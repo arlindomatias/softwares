@@ -1,0 +1,47 @@
+"""Event bus: how modules talk without importing each other. Owned by the orchestrator.
+
+Handlers run immediately inside `emit`. Every event name and its payload is
+listed here; do not invent new events without adding them to this file.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Any, Callable
+
+# name                 payload (keyword arguments)                   emitted by -> handled by
+FEED = "feed"              # pos: Vector2, amount: int (flakes)        ui -> ecosystem, behavior, audio
+TAP_GLASS = "tap_glass"    # pos: Vector2, strength: float 0..1        ui -> behavior, audio
+SCRUB = "scrub"            # pos: Vector2, radius: float               ui -> ecosystem, audio
+SIPHON = "siphon"          # pos: Vector2, radius: float               ui -> ecosystem, render, audio
+WATER_CHANGE = "water_change"  # fraction: float 0..1                  ui -> ecosystem, render, audio
+MIST = "mist"              # pos: Vector2                              ui -> scenery, render, audio
+LIGHTS = "lights"          # on: bool | None (None = back to schedule) ui -> core, audio
+FOOD_EATEN = "food_eaten"  # pos: Vector2, fish_id: int                behavior -> audio
+STARTLED = "startled"      # pos: Vector2, fish_id: int                behavior -> audio
+SURFACE_GULP = "surface_gulp"  # pos: Vector2                          behavior -> render, audio
+SPLASH = "splash"          # pos: Vector2, size: float                 ecosystem/render -> render, audio
+
+ALL = {FEED, TAP_GLASS, SCRUB, SIPHON, WATER_CHANGE, MIST, LIGHTS,
+       FOOD_EATEN, STARTLED, SURFACE_GULP, SPLASH}
+
+
+class EventBus:
+    def __init__(self) -> None:
+        self._handlers: dict[str, list[Callable[..., Any]]] = defaultdict(list)
+        self.log: list[tuple[float, str]] = []  # (world time, name), for tests and debugging
+        self.clock: Callable[[], float] = lambda: 0.0
+
+    def on(self, name: str, handler: Callable[..., Any]) -> None:
+        if name not in ALL:
+            raise ValueError(f"unknown event {name!r}; add it to core/events.py")
+        self._handlers[name].append(handler)
+
+    def emit(self, name: str, **payload: Any) -> None:
+        if name not in ALL:
+            raise ValueError(f"unknown event {name!r}; add it to core/events.py")
+        self.log.append((self.clock(), name))
+        if len(self.log) > 1000:
+            del self.log[:500]
+        for handler in list(self._handlers[name]):
+            handler(**payload)

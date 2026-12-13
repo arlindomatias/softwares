@@ -1,0 +1,246 @@
+"""Main loop, module loading, headless runs and screenshots. Owned by the orchestrator."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import pygame
+
+from . import config as C
+from . import events as E
+from . import layers as Z
+from .protocols import Module
+from .world import World
+
+# Update order: input first, then simulation, then visuals, then sound.
+MODULE_ORDER = ["ui", "ecosystem", "behavior", "scenery", "creatures", "render", "audio"]
+
+PROJECT_DIR = Path(__file__).resolve().parents[3]
+SCREENSHOT_DIR = PROJECT_DIR / "screenshots"
+
+
+class DebugOverlay:
+    z = Z.DEBUG
+
+    def __init__(self) -> None:
+        self.visible = False
+        self.font = pygame.font.Font(None, 20)
+
+    def draw(self, screen: pygame.Surface, world: World) -> None:
+        if not self.visible:
+            return
+        lines = [f"fps {world.stats.get('fps', 0):.0f}   day {world.day} {int(world.hour):02d}:"
+                 f"{int(world.hour % 1 * 60):02d}   light {world.light:.2f}   speed x{world.speed:g}",
+                 f"fish {len(world.fish)}  food {len(world.food)}  waste {len(world.waste)}  "
+                 f"turbidity {world.water.turbidity:.2f}  algae {world.water.glass_algae.mean():.2f}"]
+        for name in MODULE_ORDER:
+            u = world.stats.get(f"{name}.update", 0.0)
+            d = world.stats.get(f"{name}.draw", 0.0)
+            budget = C.BUDGET_MS.get(name, 1.0)
+            flag = "  OVER" if u + d > budget else ""
+            lines.append(f"{name:<10} update {u:5.2f} ms  draw {d:5.2f} ms  (budget {budget}){flag}")
+        pad = pygame.Surface((520, 18 * len(lines) + 10), pygame.SRCALPHA)
+        pad.fill((0, 0, 0, 160))
+        screen.blit(pad, (8, 8))
+        for i, line in enumerate(lines):
+            screen.blit(self.font.render(line, True, (230, 240, 230)), (14, 13 + 18 * i))
+
+
+def load_modules(world: World, strict: bool) -> dict[str, Module]:
+    modules: dict[str, Module] = {}
+    for name in MODULE_ORDER:
+        try:
+            pkg = importlib.import_module(f"aquarium.{name}")
+            mod = pkg.build(world)
+            if not isinstance(mod, Module):
+                raise TypeError(f"aquarium.{name}.build() must return core.protocols.Module")
+            modules[name] = mod
+        except Exception:
+            if strict:
+                raise
+            print(f"[aquarium] module {name!r} failed to load, skipped:", file=sys.stderr)
+            traceback.print_exc()
+    return modules
+
+
+def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
+    """Scripted input for headless runs, e.g. "1:feed:820,300;3:tap:640,420;5:scrub:900,400".
+
+    Actions: feed x,y | tap x,y | scrub x,y | siphon x,y | mist x,y | water_change f |
+             lights 0/1 | tool name
+    """
+    out = []
+    for part in filter(None, (p.strip() for p in spec.split(";"))):
+        t, name, *rest = part.split(":")
+        args = tuple(float(a) for a in rest[0].split(",")) if rest and name != "tool" else ()
+        if name == "tool":
+            args = (rest[0],)  # type: ignore[assignment]
+        out.append((float(t), name, args))
+    return sorted(out)
+
+
+def fire_action(world: World, name: str, args) -> None:
+    v = pygame.Vector2
+    if name == "feed":
+        world.events.emit(E.FEED, pos=v(args[0], args[1]), amount=12)
+    elif name == "tap":
+        world.events.emit(E.TAP_GLASS, pos=v(args[0], args[1]), strength=1.0)
+    elif name == "scrub":
+        world.events.emit(E.SCRUB, pos=v(args[0], args[1]), radius=40.0)
+    elif name == "siphon":
+        world.events.emit(E.SIPHON, pos=v(args[0], args[1]), radius=30.0)
+    elif name == "mist":
+        world.events.emit(E.MIST, pos=v(args[0], args[1]))
+    elif name == "water_change":
+        world.events.emit(E.WATER_CHANGE, fraction=args[0])
+    elif name == "lights":
+        world.events.emit(E.LIGHTS, on=bool(args[0]))
+    elif name == "tool":
+        world.tool = args[0]
+    else:
+        raise ValueError(f"unknown action {name!r}")
+
+
+def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
+        start_hour: float = C.START_HOUR, screenshot: str | None = None,
+        warmup_minutes: float = 0.0, actions: str = "", strict: bool = False,
+        report: bool = False, fullscreen: bool = False) -> World:
+    if headless:
+        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        os.environ["SDL_AUDIODRIVER"] = "dummy"
+    pygame.init()
+    try:
+        pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+    except pygame.error:
+        pass
+    flags = pygame.SCALED | (pygame.FULLSCREEN if fullscreen else 0)
+    screen = pygame.display.set_mode((C.WIDTH, C.HEIGHT), 0 if headless else flags)
+    pygame.display.set_caption(C.TITLE)
+
+    world = World(seed=seed, start_hour=start_hour)
+
+    def on_lights(on=None):
+        world.lights_override = on
+    world.events.on(E.LIGHTS, on_lights)
+
+    modules = load_modules(world, strict)
+    systems = [(name, s) for name, m in modules.items() for s in m.systems]
+    debug = DebugOverlay()
+    layers = [(name, l) for name, m in modules.items() for l in m.layers] + [("core", debug)]
+    layers.sort(key=lambda nl: nl[1].z)
+
+    clock = pygame.time.Clock()
+    fixed_dt = 1.0 / C.FPS
+    timings: dict[str, float] = {}
+    frame_times: list[float] = []
+
+    def step(dt: float, draw: bool) -> None:
+        for key in list(timings):
+            timings[key] = 0.0
+        sim_dt = 0.0 if world.paused else dt * world.speed
+        world.advance_clock(sim_dt)
+        for name, s in systems:
+            t0 = time.perf_counter()
+            s.update(world, sim_dt)
+            timings[f"{name}.update"] = timings.get(f"{name}.update", 0.0) + (time.perf_counter() - t0) * 1e3
+        if draw:
+            screen.fill((0, 0, 0))
+            for name, l in layers:
+                t0 = time.perf_counter()
+                l.draw(screen, world)
+                timings[f"{name}.draw"] = timings.get(f"{name}.draw", 0.0) + (time.perf_counter() - t0) * 1e3
+        # Exponential smoothing so the overlay is readable.
+        for key, val in timings.items():
+            world.stats[key] = world.stats.get(key, val) * 0.9 + val * 0.1
+        world.frame += 1
+
+    # Warm-up: simulate without drawing (e.g. let algae grow before a screenshot).
+    if warmup_minutes > 0:
+        speed = world.speed
+        world.speed = 10.0
+        n = int(warmup_minutes / C.SIM_MINUTES_PER_SECOND / world.speed / (1 / 30))
+        for _ in range(n):
+            step(1 / 30, draw=False)
+        world.speed = speed
+
+    pending = parse_actions(actions) if actions else []
+    start_time = world.time
+    running = True
+    while running:
+        if headless:
+            dt = fixed_dt
+        else:
+            dt = min(clock.tick(C.FPS) / 1000.0, 0.05)
+        world.input.events = pygame.event.get()
+        world.input.mouse_pos = pygame.mouse.get_pos()
+        world.input.mouse_buttons = pygame.mouse.get_pressed()[:3]
+        for ev in world.input.events:
+            if ev.type == pygame.QUIT:
+                running = False
+            elif ev.type == pygame.KEYDOWN:
+                if ev.key == pygame.K_ESCAPE:
+                    running = False
+                elif ev.key == pygame.K_F3:
+                    debug.visible = not debug.visible
+                elif ev.key == pygame.K_F12:
+                    SCREENSHOT_DIR.mkdir(exist_ok=True)
+                    path = SCREENSHOT_DIR / time.strftime("shot-%Y%m%d-%H%M%S.png")
+                    pygame.image.save(screen, str(path))
+                    print(f"[aquarium] saved {path}")
+        elapsed = world.time - start_time
+        while pending and pending[0][0] <= elapsed:
+            _, name, args = pending.pop(0)
+            fire_action(world, name, args)
+
+        t0 = time.perf_counter()
+        step(dt, draw=True)
+        frame_times.append((time.perf_counter() - t0) * 1e3)
+        world.stats["fps"] = clock.get_fps() if not headless else 1000.0 / max(frame_times[-1], 1e-3)
+        if not headless:
+            pygame.display.flip()
+        if seconds is not None and headless and len(frame_times) * fixed_dt >= seconds:
+            running = False
+        elif seconds is not None and not headless and elapsed >= seconds:
+            running = False
+
+    if screenshot:
+        Path(screenshot).parent.mkdir(parents=True, exist_ok=True)
+        pygame.image.save(screen, screenshot)
+        print(f"[aquarium] screenshot -> {screenshot}")
+    if report and frame_times:
+        ft = sorted(frame_times[min(30, len(frame_times) - 1):])
+        print(f"[aquarium] frames {len(frame_times)}  mean {sum(ft) / len(ft):.2f} ms  "
+              f"p95 {ft[int(0.95 * (len(ft) - 1))]:.2f} ms  (60 fps budget 16.7 ms)")
+        for name in MODULE_ORDER:
+            u = world.stats.get(f"{name}.update", 0.0)
+            d = world.stats.get(f"{name}.draw", 0.0)
+            budget = C.BUDGET_MS.get(name, 1.0)
+            flag = "  OVER BUDGET" if u + d > budget else ""
+            loaded = "" if name in modules else "  (not loaded)"
+            print(f"  {name:<10} update {u:6.2f}  draw {d:6.2f}  budget {budget}{flag}{loaded}")
+    pygame.quit()
+    return world
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="aquarium", description="Realistic freshwater paludarium.")
+    p.add_argument("--seconds", type=float, help="quit after N seconds (headless: simulated)")
+    p.add_argument("--headless", action="store_true", help="no window, fixed 60 fps steps")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--hour", type=float, default=C.START_HOUR, help="start time of day (0-24)")
+    p.add_argument("--warmup", type=float, default=0.0, help="simulated minutes before starting")
+    p.add_argument("--screenshot", help="save the last frame to this PNG")
+    p.add_argument("--actions", default="", help='scripted input, e.g. "1:feed:820,300;3:tap:640,420"')
+    p.add_argument("--strict", action="store_true", help="crash if any module fails to load")
+    p.add_argument("--report", action="store_true", help="print frame-time report per module")
+    p.add_argument("--fullscreen", action="store_true")
+    a = p.parse_args(argv)
+    run(seconds=a.seconds, headless=a.headless, seed=a.seed, start_hour=a.hour,
+        screenshot=a.screenshot, warmup_minutes=a.warmup, actions=a.actions,
+        strict=a.strict, report=a.report, fullscreen=a.fullscreen)

@@ -1,0 +1,44 @@
+"""Global constants shared by every module. Owned by the orchestrator.
+
+Coordinates are screen pixels: origin top-left, x to the right, y down.
+The view is the front glass of a 90 x 50 cm paludarium: water fills the
+lower part, a rock/driftwood land mass rises above the water on the left.
+"""
+
+WIDTH, HEIGHT = 1280, 720
+FPS = 60
+TITLE = "Paludarium"
+
+# Scale: 14 px per cm (the 1280 px view is ~91 cm wide; water column is ~34 cm).
+PX_PER_CM = 14.0
+
+# Water surface (flat reference; the visible ripples are drawn by `render`).
+WATER_TOP = 250
+
+# Time. Simulated minutes per real second; a full day lasts 24 real minutes.
+SIM_MINUTES_PER_SECOND = 1.0
+START_HOUR = 10.0
+LIGHTS_ON_HOUR = 8.0
+LIGHTS_OFF_HOUR = 20.0
+LIGHT_RAMP_MINUTES = 30.0  # sunrise / sunset ramp of the tank lamp
+
+# Glass algae grid: one cell per ALGAE_CELL x ALGAE_CELL pixels of the front glass.
+ALGAE_CELL = 8
+
+# Filter: outlet (spray bar) on the right, intake on the right near the bottom.
+FILTER_OUTLET = (1215, 285)
+FILTER_INTAKE = (1235, 560)
+
+# Coarse grid used for the terrain distance field.
+GRID_CELL = 8
+
+# Per-module frame-time budget in milliseconds (60 fps = 16.7 ms total).
+BUDGET_MS = {
+    "ui": 1.0,
+    "ecosystem": 1.0,
+    "behavior": 2.0,
+    "scenery": 3.5,
+    "creatures": 3.0,
+    "render": 5.0,
+    "audio": 0.5,
+}

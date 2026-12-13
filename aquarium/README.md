@@ -1,0 +1,43 @@
+# Paludarium
+
+A realistic freshwater paludarium in **pygame-ce**: a planted tank with a mossy land section, a small
+waterfall and mist above the water, stocked with neon tetras, harlequin rasboras, panda corydoras,
+otocinclus, honey gouramis and cherry shrimp. Visual realism first, plus interaction: feed the
+fish, scrub algae off the glass, siphon the substrate, change water, tap the glass, mist the land
+and switch the lights. The water slowly gets dirty (algae, waste, nitrate) if you do not take care
+of it.
+
+Built by a team of AI agents (OpenCode) coordinated by an orchestrator; rules, ownership and
+contracts are in [`AGENTS.md`](AGENTS.md), per-agent specifications in [`docs/tasks/`](docs/tasks/),
+progress in [`docs/plan.md`](docs/plan.md).
+
+## Run
+
+```bash
+conda env create -f envs/aquarium.yaml       # once
+conda run -n aquarium python run.py          # play
+conda run -n aquarium python run.py --help   # headless runs, screenshots, scripted actions
+```
+
+Keys: `1`–`7` tools (look, feed, scrub, siphon, tap, mist, water change), `L` lights, `Space` pause,
+`+`/`-` speed, `Tab` info panel, `H` help, `M` mute, `F3` performance overlay, `F12` screenshot,
+`Esc` quit.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `run.py` | Entry point |
+| `src/aquarium/core/` | Contracts and main loop: config, terrain geometry, world state, species, events, draw layers |
+| `src/aquarium/render/` | Water volume, caustics, light rays, bubbles, waterfall, surface, mist, lighting, glass |
+| `src/aquarium/scenery/` | Hardscape (backdrop, land, moss, sand, rocks, driftwood) and plants |
+| `src/aquarium/creatures/` | Procedural fish and shrimp sprites |
+| `src/aquarium/behavior/` | Swimming, schooling, feeding, fleeing, resting |
+| `src/aquarium/ecosystem/` | Food, waste, algae, water chemistry |
+| `src/aquarium/ui/` | Tools, toolbar, info panel, help |
+| `src/aquarium/audio/` | Procedural sound |
+| `tests/` | pytest suite |
+| `tools/check.sh` | Every check (syntax, tests, strict headless run with frame-time report) |
+| `tools/shots.sh` | Standard screenshot set in `screenshots/` (git-ignored) |
+| `envs/` | Conda environment and its lock |
+| `docs/` | Plan, agent task specifications, visual QA reports |
