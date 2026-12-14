@@ -25,7 +25,7 @@ class Tuning:
     wander: float = 0.6           # heading random walk strength
     wander_rate: float = 0.9      # heading random walk rate, rad/sqrt(s)
     response: float = 5.0         # 1/s, how fast vel follows the desired vel
-    pulse_gain: float = 2.0       # cruise multiplier at full tail-beat pulse
+    pulse_gain: float = 2.0       # cruise multiplier during a tail-beat pulse
     pulse_on: tuple[float, float] = (0.18, 0.38)
     pulse_off: tuple[float, float] = (0.5, 1.2)
     rest_depth: float = 0.24      # depth target while resting (0 back .. 1 front)

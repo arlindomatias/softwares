@@ -1,9 +1,10 @@
-"""Perception helpers: light activity, food, surfaces and school paths."""
+"""Perception helpers: light activity, food, surfaces, escape and school paths."""
 
 from __future__ import annotations
 
 import math
 import random
+from dataclasses import dataclass
 
 import pygame
 
@@ -11,82 +12,63 @@ from ..core import config as C
 from ..core.species import Species
 from ..core.terrain import Terrain
 from ..core.world import Fish, Food, World
-from . import tuning
 
 V = pygame.Vector2
 
+# Columns used by bottom dwellers: the whole sand floor, glass to glass.
+SAND_X = (20.0, C.WIDTH - 20.0)
+
+
+def column(terrain: Terrain) -> float:
+    """Height of the water column in px (surface to deepest substrate)."""
+    return max(p[1] for p in terrain.substrate_points) - terrain.water_top
+
 
 # -------------------------------------------------------------------- light
-def activity(light: float, species: Species) -> float:
-    """0 asleep .. 1 fully awake.  Cory and shrimp stay active at night."""
-    if species.bottom_dweller:
-        return 1.0 if light >= 0.2 else 0.8
-    x = (light - 0.16) / 0.44
+def activity(light: float) -> float:
+    """0 asleep .. 1 fully awake."""
+    x = (light - 0.16) / 0.5
     x = 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
     return x * x * (3.0 - 2.0 * x)
 
 
-# ------------------------------------------------------------------ surfaces
-def support_y(terrain: Terrain, f: Fish, now: float, step: float = 8.0) -> float:
-    """y of the first solid surface below the fish (cached for ~0.2 s)."""
-    m = f.memory
-    cache = m.get("_support")
-    if cache is not None:
-        sx, sy, stamp = cache
-        if abs(sx - f.pos.x) < 10.0 and now - stamp < 0.2:
-            return sy
-    x = f.pos.x
-    y = f.pos.y + step * 0.5
-    limit = C.HEIGHT - 2.0
-    while y < limit:
-        if terrain.solid(x, y):
-            break
-        y += step
-    sy = min(y, limit)
-    m["_support"] = (x, sy, now)
-    return sy
+class Columns:
+    """Per-column table of the sand and rock tops (the terrain never changes)."""
 
+    def __init__(self, terrain: Terrain) -> None:
+        self.floor = [terrain.floor_y(x) for x in range(C.WIDTH)]
 
-def floor_at(terrain: Terrain, x: float) -> float:
-    """Column floor (used for targets, not for collisions)."""
-    return terrain.floor_y(x)
+    def y(self, x: float) -> float:
+        i = int(x)
+        return self.floor[0 if i < 0 else (C.WIDTH - 1 if i >= C.WIDTH else i)]
 
 
 # --------------------------------------------------------------------- food
-def food_target(world: World, f: Fish) -> Food | None:
-    """Nearest flake this animal can eat, or None."""
-    bottom = f.species.bottom_dweller
+def notice_delay(f: Fish, target: pygame.Vector2, rng: random.Random) -> float:
+    """0.2 .. 1.5 s: hungry and close animals notice first."""
+    d = f.pos.distance_to(target)
+    delay = 0.2 + min(1.0, d / 700.0) * (1.5 - f.hunger) + rng.uniform(-0.05, 0.25)
+    return min(1.5, max(0.2, delay))
+
+
+def pick_food(f: Fish, foods: list[Food]) -> Food | None:
+    """Nearest flake, with a stable per-animal bias so they spread over the food."""
     best: Food | None = None
-    best_d2 = 1e18
-    for food in world.food:
+    best_d = 1e18
+    px, py = f.pos.x, f.pos.y
+    for food in foods:
         if food.eaten:
             continue
-        if bottom:
-            if not food.settled:
-                continue
-        elif food.settled and food.pos.y > world.terrain.water_top + 0.85 * _column(world.terrain):
-            # mid-water fish do not grub on the substrate
-            continue
-        d2 = f.pos.distance_squared_to(food.pos)
-        if d2 < best_d2:
-            best_d2 = d2
+        bias = 1.0 + ((f.id * 31 + food.seed) % 11) * 0.09
+        dx, dy = food.pos.x - px, food.pos.y - py
+        d = (dx * dx + dy * dy) * bias
+        if d < best_d:
+            best_d = d
             best = food
     return best
 
 
-def _column(terrain: Terrain) -> float:
-    bottom = max(p[1] for p in terrain.substrate_points)
-    return bottom - terrain.water_top
-
-
-def notice_delay(f: Fish, target: pygame.Vector2, rng: random.Random) -> float:
-    """0.2 .. 1.5 s: hungry and close fish notice first."""
-    d = f.pos.distance_to(target)
-    delay = 0.2 + min(1.0, d / 700.0) * (1.5 - f.hunger)
-    return min(1.5, max(0.2, delay)) + rng.uniform(-0.05, 0.1)
-
-
-# -------------------------------------------------------------------- spots
+# -------------------------------------------------------------------- points
 def water_point(terrain: Terrain, rng: random.Random, x_lo: float, x_hi: float,
                 y_lo: float, y_hi: float, clearance: float = 20.0,
                 tries: int = 32) -> pygame.Vector2:
@@ -99,59 +81,73 @@ def water_point(terrain: Terrain, rng: random.Random, x_lo: float, x_hi: float,
     return terrain.random_water_point(rng, y_lo, y_hi, min(clearance, 14.0))
 
 
-def rest_spot(world: World, f: Fish, t: tuning.Tuning, rng: random.Random) -> pygame.Vector2:
-    """Low, plant/wood-side hiding place for resting and after repeated taps."""
-    terrain = world.terrain
-    col = _column(terrain)
-    top = terrain.water_top
-    lo, hi = t.rest_band
-    return water_point(terrain, rng, 500.0, 960.0,
-                       top + lo * col, top + hi * col, clearance=22.0)
+def escape_direction(terrain: Terrain, pos: pygame.Vector2, away: pygame.Vector2,
+                     reach: float, rng: random.Random) -> pygame.Vector2:
+    """Unit direction roughly ``away`` from a threat that leads into open water."""
+    if away.length_squared() < 1.0:
+        away = V(1.0 if rng.random() < 0.5 else -1.0, 0.0)
+    base = away.normalize()
+    base.y *= 0.6
+    base = base.normalize()
+    best, best_score = base, -1e9
+    for deg in (0, 30, -30, 60, -60, 95, -95, 135, -135):
+        d = base.rotate(deg + rng.uniform(-8.0, 8.0))
+        run = 0.0
+        for k in (0.33, 0.66, 1.0):
+            x, y = pos.x + d.x * reach * k, pos.y + d.y * reach * k
+            if not terrain.in_water(x, y) or terrain.clearance(x, y) < 8.0:
+                break
+            run = k
+        score = run * 160.0 + 90.0 * math.cos(math.radians(deg))
+        if score > best_score:
+            best, best_score = d, score
+    return best
 
 
-def hide_spot(world: World, f: Fish, rng: random.Random) -> pygame.Vector2:
-    """Back of the tank, low, near the driftwood (plants are not queryable yet)."""
-    terrain = world.terrain
-    col = _column(terrain)
-    top = terrain.water_top
-    return water_point(terrain, rng, 540.0, 880.0,
-                       top + 0.55 * col, top + 0.85 * col, clearance=20.0)
+# --------------------------------------------------------------------- spots
+@dataclass(frozen=True)
+class ClingSpot:
+    """A place an otocinclus can suck onto."""
+
+    pos: tuple[float, float]
+    kind: str            # rock | glass
+    depth: float
+    angle: float         # surface tangent, radians (folded to -pi/2..pi/2)
 
 
-def cling_spots(terrain: Terrain) -> list[tuple[pygame.Vector2, str, float]]:
-    """Surfaces an otocinclus can cling to: (point, kind, depth).
+def _fold(angle: float) -> float:
+    while angle > math.pi / 2:
+        angle -= math.pi
+    while angle < -math.pi / 2:
+        angle += math.pi
+    return angle
 
-    TODO(orchestrator): plants expose no leaf-surface query, so leaves are
-    approximated by the driftwood and rock spots only.
+
+def cling_spots(terrain: Terrain, seed: int) -> list[ClingSpot]:
+    """Surfaces an otocinclus can cling to.
+
+    TODO(orchestrator): plants expose no leaf-surface query, so only the rocks
+    and the front glass are used.
     """
-    spots: list[tuple[pygame.Vector2, str, float]] = []
-    for a, b, radius in terrain.driftwood:
-        ax, ay = a
-        bx, by = b
-        dx, dy = bx - ax, by - ay
-        ln = math.hypot(dx, dy) or 1.0
-        nx, ny = -dy / ln, dx / ln
-        for i in range(1, 10):
-            u = i / 10.0
-            for side in (-1.0, 1.0):
-                x = ax + dx * u + nx * side * (radius + 4.0)
-                y = ay + dy * u + ny * side * (radius + 4.0)
-                if terrain.in_water(x, y) and terrain.clearance(x, y) >= 6.0:
-                    spots.append((V(x, y), "wood", 0.72))
+    spots: list[ClingSpot] = []
     for rock in terrain.rocks:
         cx = sum(p[0] for p in rock) / len(rock)
         cy = sum(p[1] for p in rock) / len(rock)
-        for x, y in rock:
-            dx, dy = x - cx, y - cy
-            ln = math.hypot(dx, dy) or 1.0
-            px, py = x + dx / ln * 7.0, y + dy / ln * 7.0
-            if terrain.in_water(px, py) and terrain.clearance(px, py) >= 6.0:
-                spots.append((V(px, py), "rock", 0.38))
-    rng = random.Random(4242)
-    for _ in range(8):
-        p = terrain.random_water_point(rng, terrain.water_top + 40.0,
-                                       terrain.water_top + 300.0, min_clearance=30.0)
-        spots.append((p, "glass", 1.0))
+        for (x0, y0), (x1, y1) in zip(rock, rock[1:]):
+            x, y = (x0 + x1) / 2, (y0 + y1) / 2
+            ln = math.hypot(x - cx, y - cy) or 1.0
+            x += (x - cx) / ln * 7.0
+            y += (y - cy) / ln * 7.0
+            if terrain.in_water(x, y) and y < terrain.substrate_y(x) - 12.0:
+                spots.append(ClingSpot((x, y), "rock", 0.55,
+                                       _fold(math.atan2(y1 - y0, x1 - x0))))
+    rng = random.Random(seed * 101 + 4242)
+    panes = 18
+    width = (C.WIDTH - 80.0) / panes
+    for i in range(panes):                   # one glass spot per vertical strip
+        p = water_point(terrain, rng, 40.0 + i * width, 40.0 + (i + 1) * width,
+                        terrain.water_top + 40.0, terrain.water_top + 400.0, 30.0)
+        spots.append(ClingSpot((p.x, p.y), "glass", 1.0, rng.uniform(-0.5, 0.5)))
     return spots
 
 
@@ -161,13 +157,12 @@ class SchoolPath:
 
     def __init__(self, world: World, species: Species, rng: random.Random) -> None:
         terrain = world.terrain
-        top = terrain.water_top
-        col = _column(terrain)
+        col = column(terrain)
         lo, hi = species.depth_band
-        self.center = V(950.0, top + 0.5 * (lo + hi) * col)
-        self.ax = 230.0
+        self.center = V(C.WIDTH * 0.5, terrain.water_top + 0.5 * (lo + hi) * col)
+        self.ax = C.WIDTH * 0.5 - 130.0      # sweep the whole width of the tank
         self.ay = max(16.0, (hi - lo) * 0.45 * col)
-        self.w1 = rng.uniform(0.055, 0.095)
+        self.w1 = rng.uniform(0.04, 0.065)
         self.w2 = rng.uniform(0.085, 0.15)
         self.p1 = rng.uniform(0.0, math.tau)
         self.p2 = rng.uniform(0.0, math.tau)
@@ -178,7 +173,7 @@ class SchoolPath:
         x = self.center.x + self.ax * math.sin(self.w1 * t + self.p1)
         y = self.center.y + self.ay * math.sin(self.w2 * t + self.p2)
         for _ in range(3):
-            if terrain.in_water(x, y) and terrain.clearance(x, y) > 24.0:
+            if terrain.in_water(x, y) and terrain.clearance(x, y) > 40.0:
                 break
             x = (x + self.center.x) * 0.5
             y = (y + self.center.y) * 0.5

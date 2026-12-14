@@ -88,7 +88,7 @@ def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
 def fire_action(world: World, name: str, args) -> None:
     v = pygame.Vector2
     if name == "feed":
-        world.events.emit(E.FEED, pos=v(args[0], args[1]), amount=12)
+        world.events.emit(E.FEED, pos=v(args[0], args[1]), amount=16)
     elif name == "tap":
         world.events.emit(E.TAP_GLASS, pos=v(args[0], args[1]), strength=1.0)
     elif name == "scrub":

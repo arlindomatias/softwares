@@ -44,8 +44,8 @@ Animation fields:
 
 ## Needs and reactions
 
-- Hunger rises from 0 to 1 over ~48 simulated hours (`dt * config.SIM_MINUTES_PER_SECOND` minutes).
-  Balance (orchestrator, 2026-12-13): two pinches of 12 flakes a day must keep the tank fed, so one
+- Hunger rises from 0 to 1 over ~72 simulated hours (`dt * config.SIM_MINUTES_PER_SECOND` minutes).
+  Balance (orchestrator, 2026-12-13): two pinches of 16 flakes a day must keep the tank fed, so one
   flake reduces hunger by 0.35 (and adds 0.35 to `gut`). Shrimp and otocinclus also feed by
   grazing: while in `graze`/`forage` on a surface their hunger drops by ~0.05 per simulated hour
   (add the same to `gut`).

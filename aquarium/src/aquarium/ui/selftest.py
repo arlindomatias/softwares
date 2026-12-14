@@ -103,7 +103,7 @@ def test_feed() -> None:
     r.click((900, 400))
     ev = r.of(E.FEED)
     check("feed payload", len(ev) == 1 and ev[0][1]["pos"] == pygame.Vector2(900, C.WATER_TOP)
-          and ev[0][1]["amount"] == 12, str(ev[:1]))
+          and ev[0][1]["amount"] == 16, str(ev[:1]))
     r.click((900, 400))
     check("feed limited to one per 0.4 s", len(r.of(E.FEED)) == 1)
     r.run(0.4)

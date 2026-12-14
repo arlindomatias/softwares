@@ -18,7 +18,7 @@ from . import art, hud, style as S
 SPEEDS = (1.0, 4.0, 16.0, 60.0)
 FEED_GAP, SCRUB_GAP, SIPHON_GAP, MIST_GAP = 0.4, 0.05, 0.1, 0.5
 SCRUB_STILL_GAP = 0.2  # a motionless held scraper still reports (keeps the sound loop alive)
-FEED_AMOUNT, SCRUB_RADIUS, SIPHON_RADIUS = 12, 40.0, 30.0
+FEED_AMOUNT, SCRUB_RADIUS, SIPHON_RADIUS = 16, 40.0, 30.0
 CHANGE_SECONDS, CHANGE_FRACTION = 4.0, 0.25
 TAP_MEMORY = 1.2  # s; taps within this window make the next one stronger
 

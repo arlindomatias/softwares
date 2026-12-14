@@ -1,0 +1,83 @@
+"""Private per-animal state, stored in ``Fish.memory["mind"]``."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pygame
+
+from ..core.world import Fish, Food
+from .tuning import DEFAULT, TUNING, Tuning
+
+V = pygame.Vector2
+
+
+@dataclass
+class Mind:
+    """Everything behaviour remembers about one animal."""
+
+    tune: Tuning
+    length: float                 # body length, px
+    half_h: float                 # half body height, px
+    cruise: float                 # px/s
+    burst: float                  # px/s
+
+    depth_target: float = 0.5
+    depth_bias: float = 0.0       # separates animals that overlap on screen
+
+    # fear
+    taps: list[float] = field(default_factory=list)
+    flee_at: float = -1.0         # reaction starts
+    flee_until: float = -1.0
+    flee_dir: pygame.Vector2 = field(default_factory=V)
+    alarm_until: float = -1.0     # school stays compact
+    hide_until: float = -1.0
+    hide_spot: pygame.Vector2 | None = None
+
+    # feeding
+    notice_at: float | None = None
+    food: Food | None = None
+    retarget_at: float = -1.0
+    bite_at: float = -1.0         # earliest next bite
+
+    # rest
+    wake_level: float = 0.3       # sleeps while activity is below this
+    rest_spot: pygame.Vector2 | None = None
+    rest_until: float = -1.0
+
+    # swimming
+    wander: float = 0.0
+    pulse_on: bool = False
+    pulse_left: float = 0.0
+    slot: pygame.Vector2 = field(default_factory=V)   # offset inside the school
+
+    # style specific (hover, cory, grazer, shrimp)
+    mode: str = ""
+    mode_until: float = 0.0
+    target: pygame.Vector2 | None = None
+    direction: float = 1.0
+    gulp_at: float = 0.0
+    act_at: float = 0.0           # next small action (probe, creep, pick)
+    spot: int = -1                # otocinclus cling spot index
+
+
+def mind_of(f: Fish, rng, now: float) -> Mind:
+    """Return the mind of ``f``, creating it on first use."""
+    m = f.memory.get("mind")
+    if m is not None:
+        return m
+    tune = TUNING.get(f.species.id, DEFAULT)
+    length = f.length_px
+    m = Mind(
+        tune=tune, length=length, half_h=length * f.species.body_ratio * 0.5,
+        cruise=f.species.cruise_speed * length, burst=f.species.burst_speed * length,
+    )
+    m.depth_target = min(0.92, max(0.15, f.depth))
+    m.wake_level = rng.uniform(0.2, 0.6)
+    m.slot = V(rng.uniform(-1.8, 1.8) * length, rng.uniform(-0.9, 0.9) * length)
+    m.pulse_left = rng.uniform(0.0, 0.8)
+    m.direction = 1.0 if rng.random() < 0.5 else -1.0
+    m.gulp_at = now + rng.uniform(15.0, 120.0)
+    m.mode_until = now + rng.uniform(0.5, 4.0)
+    f.memory["mind"] = m
+    return m
