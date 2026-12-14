@@ -13,7 +13,9 @@ from aquarium.core import layers as Z
 from aquarium.core.protocols import Module
 from aquarium.core.world import World
 
-from .sprites import SpriteBook, draw_appendages
+from .sprites import SpriteBook
+
+_MOUTH = (78, 46, 42)
 
 
 class CreatureLayer:
@@ -32,14 +34,13 @@ class CreatureLayer:
             floor = world.terrain.floor_y(x)
             gap = floor - y
             if 0 < gap < 40:
-                shadow = self.book.shadow(f, int(120 * (1.0 - gap / 40.0)))
+                shadow = self.book.shadow(f, gap)
                 screen.blit(shadow, (x - shadow.get_width() * 0.5,
-                                     floor - shadow.get_height() * 0.5))
+                                     floor - shadow.get_height() * 0.5 + 2))
             placed = self.book.get(f, world.light)
-            surf = placed.surf
-            screen.blit(surf, (round(placed.x - surf.get_width() * 0.5),
-                               round(placed.y - surf.get_height() * 0.5)))
-            draw_appendages(screen, f, placed)
+            screen.blit(placed.surf, placed.topleft, special_flags=pygame.BLEND_PREMULTIPLIED)
+            if placed.mouth is not None and placed.mouth_r >= 0.6:
+                pygame.draw.circle(screen, _MOUTH, placed.mouth, placed.mouth_r)
 
 
 def build(world: World) -> Module:
