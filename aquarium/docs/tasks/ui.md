@@ -12,8 +12,8 @@ bright colours except small status dots. Cache rendered text; re-render only whe
 
 ## Tools (keys 1–7, and a toolbar)
 
-Toolbar: vertical column of 7 round buttons at the top-right corner (above the water, over the
-background), each with a small procedural icon drawn with `pygame.draw` (no image files), a
+Toolbar: horizontal row of 7 round buttons (~32 px) at the top-right corner, inside the band
+above the water (y < 170; the water line is y = 180), each with a small procedural icon drawn with `pygame.draw` (no image files), a
 tooltip with name + key on hover, and the active one highlighted.
 
 | Key | Tool | Behaviour | Cursor |

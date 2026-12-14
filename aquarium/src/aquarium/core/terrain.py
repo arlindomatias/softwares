@@ -17,14 +17,14 @@ from . import config as C
 # Land mass on the left: rock wall + slope covered in moss, rising above the water.
 # Polygon in screen pixels, clockwise from bottom-left.
 LAND_POLYGON: list[tuple[int, int]] = [
-    (0, 720), (0, 95), (60, 78), (130, 72), (200, 92), (260, 118), (320, 148),
-    (395, 166),  # ledge where the waterfall starts
-    (418, 176), (438, 200), (452, 232), (466, 262), (488, 320), (520, 395),
-    (556, 470), (592, 540), (626, 600), (660, 640), (700, 662), (700, 720),
+    (0, 720), (0, 52), (60, 40), (130, 36), (200, 50), (262, 70), (322, 94),
+    (384, 108),  # ledge where the waterfall starts
+    (408, 118), (426, 138), (440, 162), (452, 190), (470, 238), (496, 306),
+    (528, 384), (562, 460), (598, 536), (632, 598), (664, 638), (700, 662), (700, 720),
 ]
 
-# Waterfall: water runs off the ledge and falls into the pool.
-WATERFALL_TOP = (404, 168)
+# Waterfall: water runs off the ledge and falls into the pool (water line y = 180).
+WATERFALL_TOP = (394, 110)
 WATERFALL_WIDTH = 16
 
 # Substrate (sand/gravel) profile under the open water, control points x -> y.
@@ -38,11 +38,11 @@ ROCKS: list[list[tuple[int, int]]] = [
     [(1100, 662), (1106, 640), (1124, 628), (1150, 630), (1166, 648), (1168, 662)],
 ]
 
-# Driftwood branch from the land into the water: capsules (start, end, radius).
+# Driftwood branch from the land (above water) down into the water: capsules (start, end, radius).
 DRIFTWOOD: list[tuple[tuple[int, int], tuple[int, int], int]] = [
-    ((430, 214), (600, 318), 16),
-    ((600, 318), (760, 470), 11),
-    ((760, 470), (812, 540), 7),
+    ((420, 146), (600, 262), 16),
+    ((600, 262), (760, 430), 11),
+    ((760, 430), (814, 516), 7),
 ]
 
 

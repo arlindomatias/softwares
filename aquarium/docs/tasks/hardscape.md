@@ -1,9 +1,16 @@
 # Task: hardscape (backdrop, land, moss, substrate, rocks, driftwood)
 
-> **Pending change (see `docs/tasks/backdrop.md`):** before the next wave the orchestrator moves the
-> water line to y = 180, reworks the terrain and adds a generated backdrop image
-> `assets/backdrop.png`; the `BACKDROP` layer will then load that image instead of a procedural
-> wall. This file will be updated then.
+> **Changed 2026-12-13:** the water line is now y = 180 (water fills 75 % of the height) and the
+> terrain was reworked (`core/terrain.py`). A previous agent left a first version of
+> `hardscape.py`: review it, keep what is good, fix it for the new geometry.
+>
+> **Backdrop image:** if `assets/backdrop.png` exists (project root, generated photo-like back wall:
+> emersed ferns/bromeliads/moss in the top band, dark mossy submerged wall below), `BACKDROP` loads
+> it (`convert()`), scales it to 1280×720, applies a slight depth-of-field blur and mild darkening,
+> and you colour-match land, moss and wood to it. If the file is missing (it may not exist yet),
+> use the procedural backdrop described below. Both paths must work. Style reference for the whole
+> tank: a lush paludarium with a dense emersed wall of maidenhair/boston ferns, pink-red bromeliads,
+> spider-wood roots, cushion moss, pothos and dark lava rock, a small waterfall into the pool.
 
 File: `src/aquarium/scenery/hardscape.py` (you may add `scenery/hardscape_*.py`). It must expose
 `build(world) -> Module`. Do not edit `scenery/__init__.py` or `scenery/plants.py`.

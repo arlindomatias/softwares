@@ -13,7 +13,7 @@ $PY -m pytest -q tests || fail=1
 
 echo "== Headless run (strict, 8 s simulated, scripted interaction)"
 out=$($PY run.py --headless --strict --seconds 8 --report --warmup 120 \
-  --actions "1:feed:900,300;2:tap:700,450;3:scrub:1000,420;4:siphon:900,650;5:mist:200,150;6:lights:0;7:lights:1" \
+  --actions "1:feed:900,300;2:tap:700,450;3:scrub:1000,420;4:siphon:900,650;5:mist:300,70;6:lights:0;7:lights:1" \
   --screenshot screenshots/check.png 2>&1)
 status=$?
 echo "$out" | grep -v "^pygame-ce" | tail -12

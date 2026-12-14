@@ -34,7 +34,7 @@ these files or in `src/aquarium/core/`.
 
 | File | What it defines |
 |---|---|
-| `core/config.py` | Screen size, scale (14 px/cm), water line (y = 250), time, filter position, frame-time budgets |
+| `core/config.py` | Screen size, scale (14 px/cm), water line (y = 180, water fills 75 % of the height), time, filter position, frame-time budgets |
 | `core/terrain.py` | Fixed geometry: land polygon, waterfall, substrate, rocks, driftwood; `solid`, `in_water`, `floor_y`, `top_y`, `clearance`, `repel`; `current_at` |
 | `core/world.py` | `World` (clock, light, fish, food, waste, water state, tool, wetness), `Fish`, `Food`, `Waste`, `WaterState` and who writes each field |
 | `core/species.py` | The 6 species with real sizes, colours, depth bands and schooling |
@@ -49,6 +49,8 @@ by the game speed (0 when paused). `draw` must not change world state.
 
 - Python 3.12, pygame-ce 2.5 and numpy only. No other packages, no image or sound files: every
   texture and sound is generated in code (procedural), at `build()` time when possible.
+  Only exception: `assets/backdrop.png` (generated photo-like back wall, used by hardscape as
+  `BACKDROP`; optional, there is always a procedural fallback).
 - Performance is part of realism: 60 fps at 1280×720. Stay inside your frame budget
   (`core/config.py: BUDGET_MS`, shown by `--report` and the F3 overlay).
   - No per-pixel Python loops per frame. Pre-render to Surfaces in `build()`, then blit, scroll,

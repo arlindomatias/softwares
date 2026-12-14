@@ -9,11 +9,11 @@ WIDTH, HEIGHT = 1280, 720
 FPS = 60
 TITLE = "Paludarium"
 
-# Scale: 14 px per cm (the 1280 px view is ~91 cm wide; water column is ~34 cm).
+# Scale: 14 px per cm (the 1280 px view is ~91 cm wide; water column is ~35 cm).
 PX_PER_CM = 14.0
 
 # Water surface (flat reference; the visible ripples are drawn by `render`).
-WATER_TOP = 250
+WATER_TOP = 180  # water fills ~75 % of the height (user decision 2026-12-13)
 
 # Time. Simulated minutes per real second; a full day lasts 24 real minutes.
 SIM_MINUTES_PER_SECOND = 1.0
@@ -26,7 +26,7 @@ LIGHT_RAMP_MINUTES = 30.0  # sunrise / sunset ramp of the tank lamp
 ALGAE_CELL = 8
 
 # Filter: outlet (spray bar) on the right, intake on the right near the bottom.
-FILTER_OUTLET = (1215, 285)
+FILTER_OUTLET = (1215, 215)
 FILTER_INTAKE = (1235, 560)
 
 # Coarse grid used for the terrain distance field.
