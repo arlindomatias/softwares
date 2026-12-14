@@ -13,7 +13,9 @@ TERRAIN = 15         # scenery: land mass, moss, substrate, rocks, driftwood
 CAUSTICS = 18        # render: caustic light on terrain and substrate (underwater only)
 PLANTS_BACK = 20     # scenery: plants behind the fish
 BOTTOM_PARTICLES = 25  # ecosystem: waste/detritus and sunken food on the substrate
-CREATURES = 30       # creatures: fish and shrimp
+CREATURES_BACK = 28  # creatures: animals with depth < config.PROP_DEPTH (behind the wreck)
+PROPS = 29           # scenery (hardscape): sunken shipwreck ornament, between the two fish groups
+CREATURES = 30       # creatures: animals with depth >= config.PROP_DEPTH (in front of the wreck)
 FOOD = 35            # ecosystem: floating and sinking food
 PLANTS_FRONT = 40    # scenery: foreground plants, emersed plants on the land
 WATER_FRONT = 50     # render: light shafts, suspended particles, bubbles, turbidity, waterfall

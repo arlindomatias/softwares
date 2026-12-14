@@ -29,6 +29,12 @@ ALGAE_CELL = 8
 FILTER_OUTLET = (1215, 215)
 FILTER_INTAKE = (1235, 560)
 
+# Depth (Fish.depth, 0 back .. 1 front) of the sunken shipwreck ornament on the left: animals
+# with a smaller depth are drawn behind it (layer CREATURES_BACK), the others in front (CREATURES).
+# The wreck has no collision: fish pass in front of it or behind it (user request 2026-12-13).
+PROP_DEPTH = 0.5
+WRECK_BOX = (70, 330, 560, 668)  # x0, y0, x1, y1: area the wreck (hull, masts, rigging) may occupy
+
 # Coarse grid used for the terrain distance field.
 GRID_CELL = 8
 
