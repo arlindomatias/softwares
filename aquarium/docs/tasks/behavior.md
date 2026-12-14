@@ -44,11 +44,15 @@ Animation fields:
 
 ## Needs and reactions
 
-- Hunger rises from 0 to 1 over ~24 simulated hours (`dt * config.SIM_MINUTES_PER_SECOND` minutes).
+- Hunger rises from 0 to 1 over ~48 simulated hours (`dt * config.SIM_MINUTES_PER_SECOND` minutes).
+  Balance (orchestrator, 2026-12-13): two pinches of 12 flakes a day must keep the tank fed, so one
+  flake reduces hunger by 0.35 (and adds 0.35 to `gut`). Shrimp and otocinclus also feed by
+  grazing: while in `graze`/`forage` on a surface their hunger drops by ~0.05 per simulated hour
+  (add the same to `gut`).
 - `FEED` event: food appears at the surface. Fish notice after a delay of 0.2–1.5 s (shorter when
   hungry or close). Mid/upper fish rise and snap at floating and sinking flakes; cory and shrimp
   eat food that reached the bottom (`Food.settled`). The mouth is at `pos + heading * length/2`; a
-  bite within ~6 px eats the flake: `food.eaten = True`, `hunger -= 0.06`, `gut += 0.06`, emit
+  bite within ~6 px eats the flake: `food.eaten = True`, `hunger -= 0.35`, `gut += 0.35`, emit
   `FOOD_EATEN`. Full fish (hunger < 0.05) lose interest. Fish compete and the school becomes
   chaotic while feeding.
 - `TAP_GLASS` event: animals within ~350 px flee away from the tap point at burst speed for
