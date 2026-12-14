@@ -6,7 +6,9 @@ whole frame and the glass are applied by `render` in its own layers.
 
 ROOM = 0             # render: room wall seen above the water, behind the tank
 BACKDROP = 5         # scenery: tank back wall / background behind the water
+BACK_FAR = 7         # scenery: far underwater aquascape (roots, stones, plants), tinted by WATER_BACK
 WATER_BACK = 10      # render: water colour and distance fog over the backdrop
+BACK_MID = 12        # scenery: nearer underwater aquascape behind the fish (pre-hazed, no collision)
 TERRAIN = 15         # scenery: land mass, moss, substrate, rocks, driftwood
 CAUSTICS = 18        # render: caustic light on terrain and substrate (underwater only)
 PLANTS_BACK = 20     # scenery: plants behind the fish
