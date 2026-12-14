@@ -20,7 +20,7 @@ tooltip with name + key on hover, and the active one highlighted.
 |---|---|---|---|
 | 1 | Look | Hover a fish (nearest within 30 px): small tag with species common name, scientific name in italics and a hunger bar. | normal arrow |
 | 2 | Feed | Click anywhere: emit `FEED(pos=(mouse.x, water_top), amount=12)`; max one pinch per 0.4 s. | a pinch of flakes / food can |
-| 3 | Scrub | Hold left button over the glass (water area): emit `SCRUB(pos, radius=40)` every 0.05 s while moving. | magnetic algae scraper |
+| 3 | Scrub | Hold left button over the glass (water area): emit `SCRUB(pos, radius=40)` every 0.05 s while moving, and at least every 0.2 s while held still (audio keeps the scrub loop alive on these events). | magnetic algae scraper |
 | 4 | Siphon | Hold over the water: emit `SIPHON(pos, radius=30)` every 0.1 s; draw the siphon tube from the top of the screen down to the cursor (translucent tube, slight bend). | the tube itself |
 | 5 | Tap | Click on the glass: `TAP_GLASS(pos, strength)`; strength grows with fast repeated clicks. Small expanding ring at the point. | finger |
 | 6 | Mist | Click/hold above the water: `MIST(pos)` max 2×/s; short spray cone animation from the cursor. | spray bottle |

@@ -1,223 +1,96 @@
-"""Export every procedural sound as a WAV file, check for clipping and seamless loops.
+"""Export every procedural sound as WAV and check levels and loop seams.
 
-Writes to screenshots/audio/ (git-ignored).  Run from the project root:
-    conda run -n aquarium python -c "
-        import sys; sys.path.insert(0, 'src')
-        from aquarium.audio.export_wavs import export_all
-        export_all()
-    "
+Run from the project folder; files go to screenshots/audio/ (git-ignored):
 
-or simply:  python -m aquarium.audio.export_wavs  (if run from the project dir
-with the proper path already set).
+    PYTHONPATH=src conda run -n aquarium python -m aquarium.audio.export_wavs
+
+`ambience_preview.wav` is the idle mix (loops + bubbles) at the default volume.
+Exit code 1 if a sound exceeds its level or a loop seam would click.
 """
 
 from __future__ import annotations
 
-import numpy as np
-import pygame
-import wave
 import sys
+import time
+import wave
 from pathlib import Path
 
-# Add project src to path so we can import audio generation functions
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import numpy as np
 
-from aquarium.core.protocols import Module
 from aquarium.core import config as C
-from aquarium.core.events import (
-    FEED,
-    TAP_GLASS,
-    SCRUB,
-    SIPHON,
-    WATER_CHANGE,
-    MIST,
-    LIGHTS,
-    SURFACE_GULP,
-    SPLASH,
-    FOOD_EATEN,
-)
-from aquarium.audio import (
-    SAMPLE_RATE,
-    DURATION_LOOP,
-    _float_to_sound,
-    _NS,
-    _gen_filter_tone,
-    _gen_waterfall_trickle,
-    _gen_bubbles_chirp,
-    _RUSTLE_VARIANTS,
-    _PLOT_VARIANTS,
-    _TAP_KNOCK_VARIANTS,
-    _SIPHON_VARIANTS,
-    _WATER_CHANGE_VARIANT,
-    _MIST_VARIANTS,
-    _LIGHTS_VARIANTS,
-    _SURFACE_GULP_VARIANTS,
-    _SPLASH_VARIANTS,
-    _FOOD_EATEN_VARIANTS,
-    _glass_knock_variant,
-    _siphon_gurgle,
-    _water_change_pour,
-    _mist_pssht,
-    _light_click,
-    _tiny_plop,
-)
+from aquarium.core.world import World
+
+from . import synth
+from .system import pan
+
+SAMPLE_RATE = 44100
+AUDIO_DIR = Path(__file__).resolve().parents[3] / "screenshots" / "audio"
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-AUDIO_DIR = Path("screenshots/audio")
-AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-
-
-def check_clipping_from_array(arr: np.ndarray, name: str) -> None:
-    """Print clipping info from a numpy int16 array.
-
-    *arr* is the int16 array (N,2) or (N,) that was written to the WAV.
-    """
-    if arr.dtype != np.int16:
-        arr = arr.astype(np.int16)
-    float_arr = arr.astype(np.float32) / 32767.0
-    if float_arr.ndim == 2:
-        float_arr = float_arr[:, 0]
-    peak = float(np.max(np.abs(float_arr)))
-    status = "CLIPPING!" if peak >= 0.95 else "OK"
-    print(f"  {name}: peak = {peak:.5f} ({status})")
+def write_wav(path: Path, data: np.ndarray) -> None:
+    """Write a float array, mono (N,) or stereo (N, 2), as 16-bit WAV."""
+    pcm = np.round(np.clip(data, -1, 1) * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1 if pcm.ndim == 1 else pcm.shape[1])
+        f.setsampwidth(2)
+        f.setframerate(SAMPLE_RATE)
+        f.writeframes(pcm.tobytes())
 
 
-def _write_wav(name: str, arr: np.ndarray) -> None:
-    """Write a float32 stereo numpy array as a 16-bit stereo WAV file."""
-    if arr.dtype != np.float32:
-        arr = arr.astype(np.float32)
-    np.clip(arr, -1.0, 1.0, out=arr)
-    int_arr = (arr * 32767.0).astype(np.int16)
-
-    n_channels = 2
-    n_frames = int_arr.shape[0]
-    with wave.open(str(AUDIO_DIR / f"{name}.wav"), "w") as wf:
-        wf.setnchannels(n_channels)
-        wf.setsampwidth(2)  # 16-bit
-        wf.setframerate(SAMPLE_RATE)
-        wf.writeframes(int_arr.tobytes())
-
-    print(f"  Wrote {name}.wav ({n_frames} frames)")
+def seam_ratio(x: np.ndarray) -> float:
+    """Jump across the loop point relative to the 99.9th percentile sample step."""
+    steps = np.abs(np.diff(x))
+    return float(abs(x[0] - x[-1]) / max(np.percentile(steps, 99.9), 1e-9))
 
 
-# ---------------------------------------------------------------------------
-# Export all sounds
-# ---------------------------------------------------------------------------
+def ambience(bank: dict[str, list[np.ndarray]], volume: float, seconds: float = 20.0) -> np.ndarray:
+    """Offline approximation of the idle mix."""
+    n = int(seconds * SAMPLE_RATE)
+    out = np.zeros((n, 2))
+    world = World()
+    for name, x in (("filter", 1000.0),
+                    ("waterfall", world.terrain.waterfall_top[0] + world.terrain.waterfall_width)):
+        out += np.resize(bank[name][0], n)[:, None] * pan(x)
+    rng = np.random.default_rng(1)
+    t = 0.3
+    while t < seconds - 0.2:
+        b = bank["bubble"][int(rng.integers(len(bank["bubble"])))]
+        i = int(t * SAMPLE_RATE)
+        out[i:i + len(b)] += b[:, None] * pan(C.FILTER_OUTLET[0]) * rng.uniform(0.4, 1.0)
+        t += rng.uniform(0.05, 0.12) if rng.random() < 0.3 else 0.2 + rng.exponential(0.55)
+    return out * volume
 
-def export_all() -> None:
-    """Generate every sound, write WAV files, and print checks."""
 
-    pygame.mixer.init(frequency=SAMPLE_RATE, size=-16, channels=2, buffer=512)
-
-    print("=== filter tone ===")
-    arr = _gen_filter_tone()  # float32 (N,2)
-    int_arr = (arr * 32767.0).astype(np.int16)
-    _write_wav("filter_tone", arr)
-    check_clipping_from_array(int_arr, "filter_tone")
-
-    print("\n=== waterfall trickle ===")
-    arr = _gen_waterfall_trickle()  # float32 (N,2)
-    int_arr = (arr * 32767.0).astype(np.int16)
-    _write_wav("waterfall_trickle", arr)
-    check_clipping_from_array(int_arr, "waterfall_trickle")
-
-    print("\n=== bubbles chirp (one-shot) ===")
-    chirp = _gen_bubbles_chirp()  # mono float32
-    arr_stereo = np.column_stack([chirp, chirp])
-    int_arr = (arr_stereo * 32767.0).astype(np.int16)
-    _write_wav("bubbles_chirp", arr_stereo)
-    check_clipping_from_array(int_arr, "bubbles_chirp")
-
-    print("\n=== FEED rustle variants ===")
-    for i, rv in enumerate(_RUSTLE_VARIANTS):
-        # rv is float32 (N,2)
-        int_arr = (rv * 32767.0).astype(np.int16)
-        _write_wav(f"feed_rustle_{i}", rv)
-        check_clipping_from_array(int_arr, f"feed_rustle_{i}")
-
-    print("\n=== FEED plop variants ===")
-    for key, pv in _PLOT_VARIANTS.items():
-        # pv is float32 (N,2)
-        int_arr = (pv * 32767.0).astype(np.int16)
-        _write_wav(f"feed_plop_{key}", pv)
-        check_clipping_from_array(int_arr, f"feed_plop_{key}")
-
-    print("\n=== TAP_GLASS knock variants ===")
-    for i, tkv in enumerate(_TAP_KNOCK_VARIANTS):
-        # tkv is float32 (N,2)
-        int_arr = (tkv * 32767.0).astype(np.int16)
-        _write_wav(f"tap_glass_{i}", tkv)
-        check_clipping_from_array(int_arr, f"tap_glass_{i}")
-
-    print("\n=== SIPHON ===")
-    arr = _siphon_gurgle()  # float32 (N,2)
-    int_arr = (arr * 32767.0).astype(np.int16)
-    _write_wav("siphon", arr)
-    check_clipping_from_array(int_arr, "siphon")
-
-    print("\n=== WATER_CHANGE ===")
-    arr = _water_change_pour()  # float32 (N,2)
-    int_arr = (arr * 32767.0).astype(np.int16)
-    _write_wav("water_change", arr)
-    check_clipping_from_array(int_arr, "water_change")
-
-    print("\n=== MIST variants ===")
-    for i, mv in enumerate(_MIST_VARIANTS):
-        # mv is float32 (N,2)
-        int_arr = (mv * 32767.0).astype(np.int16)
-        _write_wav(f"mist_{i}", mv)
-        check_clipping_from_array(int_arr, f"mist_{i}")
-
-    print("\n=== LIGHTS variants ===")
-    for i, lv in enumerate(_LIGHTS_VARIANTS):
-        # lv is float32 (N,2)
-        int_arr = (lv * 32767.0).astype(np.int16)
-        _write_wav(f"lights_{i}", lv)
-        check_clipping_from_array(int_arr, f"lights_{i}")
-
-    print("\n=== SURFACE_GULP variants ===")
-    for i, sgv in enumerate(_SURFACE_GULP_VARIANTS):
-        # sgv is float32 (N,2)
-        int_arr = (sgv * 32767.0).astype(np.int16)
-        _write_wav(f"surface_gulp_{i}", sgv)
-        check_clipping_from_array(int_arr, f"surface_gulp_{i}")
-
-    print("\n=== SPLASH variants ===")
-    for i, sv in enumerate(_SPLASH_VARIANTS):
-        # sv is float32 (N,2)
-        int_arr = (sv * 32767.0).astype(np.int16)
-        _write_wav(f"splash_{i}", sv)
-        check_clipping_from_array(int_arr, f"splash_{i}")
-
-    print("\n=== FOOD_EATEN variants ===")
-    for i, fev in enumerate(_FOOD_EATEN_VARIANTS):
-        # fev is float32 (N,2)
-        int_arr = (fev * 32767.0).astype(np.int16)
-        _write_wav(f"food_eaten_{i}", fev)
-        check_clipping_from_array(int_arr, f"food_eaten_{i}")
-
-    print("\n=== SCRUB (squeak) ===")
-    n = int(0.6 * SAMPLE_RATE)
-    t = np.arange(n, dtype=np.float32) / SAMPLE_RATE
-    noise = _NS.standard_normal(n)
-    tone = 0.3 * np.sin(2 * np.pi * 200 * t)
-    env = np.abs(_NS.standard_normal(n)) * 0.5
-    signal = noise * 0.5 + tone * 0.5
-    signal *= env
-    peak = np.max(np.abs(signal))
-    if peak > 0:
-        signal = signal / peak * 0.15
-    stereo = np.column_stack([signal, signal])
-    int_array = (stereo * 32767.0).astype(np.int16)
-    _write_wav("scrub", stereo)
-    check_clipping_from_array(int_array, "scrub")
-
-    print("\n=== All sounds exported and checked ===")
+def export_all() -> bool:
+    """Write all WAVs, print a level table, return True if every check passes."""
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    start = time.perf_counter()
+    bank = synth.build_bank(SAMPLE_RATE, seed=0)
+    print(f"synthesis: {time.perf_counter() - start:.2f} s")
+    ok = True
+    print(f"{'sound':<20}{'takes':>6}{'seconds':>9}{'peak':>8}{'rms':>9}{'seam':>7}")
+    for name, takes in bank.items():
+        for i, data in enumerate(takes):
+            write_wav(AUDIO_DIR / (f"{name}.wav" if len(takes) == 1 else f"{name}_{i}.wav"), data)
+        peak = max(float(np.abs(a).max()) for a in takes)
+        rms = float(np.sqrt(np.mean(takes[0] ** 2)))
+        if name in synth.LOOPS:
+            ratio = seam_ratio(takes[0])
+            bad_seam, seam = ratio > 1.5, f"{ratio:.2f}"
+        else:  # one-shots must start and end silent
+            bad_seam = any(max(abs(a[0]), abs(a[-1])) > 1e-3 for a in takes)
+            seam = "-"
+        bad = bad_seam or not np.isfinite(peak) or peak > synth.LEVELS[name] + 1e-4
+        ok &= not bad
+        print(f"{name:<20}{len(takes):>6}{len(takes[0]) / SAMPLE_RATE:>9.2f}{peak:>8.3f}"
+              f"{rms:>9.4f}{seam:>7}{'  FAIL' if bad else ''}")
+    mix = ambience(bank, volume=0.7)
+    write_wav(AUDIO_DIR / "ambience_preview.wav", mix)
+    print(f"ambience mix at volume 0.7: peak {np.abs(mix).max():.3f}, "
+          f"rms L {np.sqrt(np.mean(mix[:, 0] ** 2)):.4f} R {np.sqrt(np.mean(mix[:, 1] ** 2)):.4f}")
+    print(f"{'ALL OK' if ok else 'CHECK FAILED'}: {AUDIO_DIR}")
+    return ok
 
 
 if __name__ == "__main__":
-    export_all()
+    sys.exit(0 if export_all() else 1)

@@ -1,12 +1,12 @@
 # Plan
 
-Orchestrator: Opus 5.5. Agents run as OpenCode subagents with free models; each owns one package
-(see `AGENTS.md`).
+Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
+Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).
 
 ## Milestone 1: first playable, realistic tank
 
 - [x] orchestrator: contracts (`core/`), terrain geometry, main loop, placeholders, checks, task specs
-- [ ] orchestrator, FIRST when agents run again: `docs/tasks/backdrop.md` (water to 75 % of the
+- [x] orchestrator, FIRST when agents run again (image itself still to generate): `docs/tasks/backdrop.md` (water to 75 % of the
       height, `WATER_TOP = 180`, terrain rework, generated photo-like backdrop `assets/backdrop.png`),
       then update every task spec before relaunching agents
 - [ ] render (DeepSeek V4.1 Flash, max): `docs/tasks/render.md` (stopped by the free-tier limit, nothing written)

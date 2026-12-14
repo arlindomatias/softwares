@@ -20,7 +20,7 @@ LIGHTS = "lights"          # on: bool | None (None = back to schedule) ui -> cor
 FOOD_EATEN = "food_eaten"  # pos: Vector2, fish_id: int                behavior -> audio
 STARTLED = "startled"      # pos: Vector2, fish_id: int                behavior -> audio
 SURFACE_GULP = "surface_gulp"  # pos: Vector2                          behavior -> render, audio
-SPLASH = "splash"          # pos: Vector2, size: float                 ecosystem/render -> render, audio
+SPLASH = "splash"          # pos: Vector2, size: float (radius in px, ~2 drop .. 12 big)  ecosystem/render -> render, audio
 
 ALL = {FEED, TAP_GLASS, SCRUB, SIPHON, WATER_CHANGE, MIST, LIGHTS,
        FOOD_EATEN, STARTLED, SURFACE_GULP, SPLASH}
