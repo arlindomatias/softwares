@@ -1,0 +1,334 @@
+"""Turns mouse and keyboard input into events and draws the whole UI.
+
+The UI keeps its own clock in real seconds (independent of the game speed), so
+rate limits, toasts and animations behave the same at any speed and in
+headless runs.
+"""
+
+from __future__ import annotations
+
+import pygame
+
+from aquarium.core import config as C
+from aquarium.core import events as E
+from aquarium.core import layers as Z
+
+from . import art, hud, style as S
+
+SPEEDS = (1.0, 4.0, 16.0, 60.0)
+FEED_GAP, SCRUB_GAP, SIPHON_GAP, MIST_GAP = 0.4, 0.05, 0.1, 0.5
+SCRUB_STILL_GAP = 0.2  # a motionless held scraper still reports (keeps the sound loop alive)
+FEED_AMOUNT, SCRUB_RADIUS, SIPHON_RADIUS = 12, 40.0, 30.0
+CHANGE_SECONDS, CHANGE_FRACTION = 4.0, 0.25
+TAP_MEMORY = 1.2  # s; taps within this window make the next one stronger
+
+# Where a tool cursor rests before the mouse has ever been seen (headless runs).
+PARKED = {"mist": (330, 66), "feed": (860, 150)}
+PARKED_DEFAULT = (780, 440)
+
+
+def _surface_left(terrain) -> float:
+    """x where the open water surface starts (right edge of the land at the water line)."""
+    y = terrain.water_top
+    edges = [0.0]
+    pts = terrain.land_polygon
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):
+        if y0 != y1 and min(y0, y1) <= y <= max(y0, y1):
+            edges.append(x0 + (x1 - x0) * (y - y0) / (y1 - y0))
+    return max(edges) + 10.0
+
+
+class UI:
+    """The `ui` system and its single layer."""
+
+    z = Z.UI
+
+    def __init__(self, world) -> None:
+        self.toolbar = hud.Toolbar()
+        self.panel = hud.InfoPanel()
+        self.help = hud.HelpOverlay()
+        self.toasts = hud.Toasts()
+        self.pill = hud.ProgressPill()
+        self.tag = hud.FishTag()
+        self.cursors = {"feed": art.food_can(), "scrub": art.scraper(), "tap": art.finger(),
+                        "mist": art.spray_bottle()}
+        self.intake = art.intake()
+        self.tube = art.Tube()
+        self.rings = (art.ring_frames(130, 28), art.ring_frames(210, 46))
+        self.spray = art.spray_frames(world.seed + 71)
+        self.water_left = _surface_left(world.terrain)
+
+        self.now = 0.0
+        self.hidden = False
+        self.pressed = False            # left button gesture that started on the tank
+        self.tube_side = 1
+        self.change: float | None = None  # seconds into a water change
+        self.next_at = {"feed": 0.0, "scrub": 0.0, "siphon": 0.0, "mist": 0.0}
+        self.last_scrub: tuple[int, int] | None = None
+        self.taps: list[float] = []
+        self.ring_fx: list[tuple[float, tuple[int, int], int]] = []  # born, pos, strong
+        self.spray_at = -10.0
+        self.pinch_at = -10.0
+        self.mouse = (0, 0)
+        self.mouse_seen = False
+        self.mouse_inside = True
+        self.cursor_visible: bool | None = None
+
+        world.events.on(E.LIGHTS, self._on_lights)
+        world.events.on(E.WATER_CHANGE, self._on_water_change)
+        world.events.on(E.MIST, self._on_mist)
+        world.events.on(E.TAP_GLASS, self._on_tap)
+
+    # ----------------------------------------------------------------- events
+    def _on_lights(self, on=None) -> None:
+        message = "Lights: schedule" if on is None else ("Lights on" if on else "Lights off")
+        self.toasts.add(message, self.now, "lights")
+
+    def _on_water_change(self, fraction: float) -> None:
+        self.toasts.add(f"Water change {fraction * 100:.0f} % done", self.now, "water")
+
+    def _on_mist(self, pos) -> None:
+        self.spray_at = self.now
+
+    def _on_tap(self, pos, strength: float) -> None:
+        self.ring_fx.append((self.now, (int(pos[0]), int(pos[1])), int(strength > 0.6)))
+        del self.ring_fx[:-6]
+
+    # ----------------------------------------------------------------- update
+    def update(self, world, dt: float) -> None:
+        # ui is the only writer of speed and runs first, so dt / speed is the real frame time.
+        real = dt / world.speed if dt > 0 and world.speed > 0 else 1.0 / C.FPS
+        self.now += min(real, 0.1)
+        inp = world.input
+        force = False
+
+        if tuple(inp.mouse_pos) != (0, 0):
+            self.mouse_seen = True
+        self.mouse = tuple(inp.mouse_pos)
+
+        for ev in inp.events:
+            if ev.type == pygame.KEYDOWN:
+                force |= self._key(world, ev)
+            elif ev.type == pygame.MOUSEBUTTONDOWN:
+                self.mouse_seen = True
+                if ev.button == 1:
+                    self._left_down(world, ev.pos)
+                elif ev.button == 3:
+                    world.tool = "look"
+                    self.pressed = False
+            elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+                self.pressed = False
+            elif ev.type == pygame.WINDOWLEAVE:
+                self.mouse_inside = False
+            elif ev.type in (pygame.WINDOWENTER, pygame.MOUSEMOTION):
+                self.mouse_inside = True
+
+        if not inp.mouse_buttons[0]:
+            self.pressed = False
+        if self.pressed and not self.help.visible:
+            self._hold(world, self.mouse)
+
+        if self.change is not None and not world.paused:
+            self.change += min(real, 0.1)
+            if self.change >= CHANGE_SECONDS - 1e-6:
+                self.change = None
+                world.events.emit(E.WATER_CHANGE, fraction=CHANGE_FRACTION)
+
+        if self.mouse[0] > C.WIDTH - 170:
+            self.tube_side = -1
+        elif self.mouse[0] < C.WIDTH - 230:
+            self.tube_side = 1
+
+        self.toasts.update(self.now)
+        self.ring_fx = [r for r in self.ring_fx if self.now - r[0] < 0.6]
+        if not self.hidden:
+            self.panel.refresh(world, self.now, force)
+        # Hover opens the panel, but not while a tool is being used over it (misting the land).
+        can_hover = (self.mouse_seen and self.mouse_inside and not self.pressed
+                     and not self.hidden and not self.help.visible)
+        self.panel.hover(self.mouse if can_hover else None)
+
+        visible = not self._custom_cursor(world)
+        if visible != self.cursor_visible:
+            self.cursor_visible = visible
+            pygame.mouse.set_visible(visible)
+
+    def _key(self, world, ev) -> bool:
+        """Handle a key; True when the info panel should refresh at once."""
+        key, char = ev.key, getattr(ev, "unicode", "")
+        for tool, digit, _ in hud.TOOLS:
+            if char == digit or key in (getattr(pygame, f"K_{digit}"), getattr(pygame, f"K_KP{digit}")):
+                self._select(world, tool)
+                return False
+        if key == pygame.K_l:
+            order = {None: True, True: False, False: None}
+            world.events.emit(E.LIGHTS, on=order[world.lights_override])
+        elif key == pygame.K_SPACE:
+            world.paused = not world.paused
+            self.toasts.add("Paused" if world.paused else "Resumed", self.now, "speed")
+        elif char in ("+", "=") or key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
+            self._speed(world, 1)
+        elif char == "-" or key in (pygame.K_MINUS, pygame.K_KP_MINUS):
+            self._speed(world, -1)
+        elif key == pygame.K_m:
+            world.muted = not world.muted
+            self.toasts.add("Sound muted" if world.muted else "Sound on", self.now, "volume")
+        elif char == "[" or key == pygame.K_LEFTBRACKET:
+            self._volume(world, -0.1)
+        elif char == "]" or key == pygame.K_RIGHTBRACKET:
+            self._volume(world, 0.1)
+        elif key == pygame.K_TAB:
+            self.panel.expanded = not self.panel.expanded
+        elif key == pygame.K_h or char == "?":
+            self.help.visible = not self.help.visible
+            self.hidden = False
+            self.pressed = False
+        elif key == pygame.K_u:
+            self.hidden = not self.hidden
+            self.help.visible = False
+        else:
+            return False
+        return True
+
+    def _speed(self, world, step: int) -> None:
+        nearest = min(range(len(SPEEDS)), key=lambda i: abs(SPEEDS[i] - world.speed))
+        world.speed = SPEEDS[min(max(nearest + step, 0), len(SPEEDS) - 1)]
+        self.toasts.add(f"Speed ×{world.speed:g}", self.now, "speed")
+
+    def _volume(self, world, step: float) -> None:
+        world.volume = round(min(max(world.volume + step, 0.0), 1.0), 2)
+        muted = " (muted)" if world.muted else ""
+        self.toasts.add(f"Volume {world.volume * 100:.0f} %{muted}", self.now, "volume")
+
+    def _select(self, world, tool: str) -> None:
+        if tool == "water_change":
+            if self.change is None:
+                self.change = 0.0
+            return
+        if tool != world.tool:
+            world.tool = tool
+            self.pressed = False
+
+    # ------------------------------------------------------------------ mouse
+    def _over_toolbar(self, pos) -> bool:
+        return not self.hidden and self.toolbar.rect.collidepoint(pos)
+
+    def _left_down(self, world, pos) -> None:
+        if self.help.visible:
+            self.help.visible = False
+            return
+        if self._over_toolbar(pos):
+            tool = self.toolbar.hit(pos)
+            if tool is not None:
+                self._select(world, tool)
+            return
+        self.pressed = True
+        self.last_scrub = None
+        if world.tool == "tap":
+            self.taps = [t for t in self.taps if self.now - t < TAP_MEMORY]
+            strength = min(1.0, 0.35 + 0.22 * len(self.taps))
+            self.taps.append(self.now)
+            world.events.emit(E.TAP_GLASS, pos=pygame.Vector2(pos), strength=strength)
+        elif world.tool == "feed":
+            self._feed(world, pos)
+        else:
+            self._hold(world, pos)
+
+    def _feed(self, world, pos) -> None:
+        if not self._ready("feed", FEED_GAP):
+            return
+        x = min(max(float(pos[0]), self.water_left), C.WIDTH - 10.0)
+        self.pinch_at = self.now
+        world.events.emit(E.FEED, pos=pygame.Vector2(x, world.terrain.water_top), amount=FEED_AMOUNT)
+
+    def _ready(self, name: str, gap: float) -> bool:
+        if self.now < self.next_at[name] - 1e-6:
+            return False
+        self.next_at[name] = self.now + gap
+        return True
+
+    def _hold(self, world, pos) -> None:
+        """Repeated action of the tools used by holding the button."""
+        if self._over_toolbar(pos):
+            return
+        in_water = pos[1] > world.terrain.water_top
+        if world.tool == "scrub":
+            # next_at is one SCRUB_GAP after the last event; a still scraper waits longer.
+            still = 0.0 if pos != self.last_scrub else SCRUB_STILL_GAP - SCRUB_GAP
+            if in_water and self.now >= self.next_at["scrub"] + still - 1e-6:
+                self.next_at["scrub"] = self.now + SCRUB_GAP
+                self.last_scrub = pos
+                world.events.emit(E.SCRUB, pos=pygame.Vector2(pos), radius=SCRUB_RADIUS)
+        elif world.tool == "siphon":
+            if in_water and self._ready("siphon", SIPHON_GAP):
+                world.events.emit(E.SIPHON, pos=pygame.Vector2(pos), radius=SIPHON_RADIUS)
+        elif world.tool == "mist":
+            if not in_water and self._ready("mist", MIST_GAP):
+                world.events.emit(E.MIST, pos=pygame.Vector2(pos))
+
+    # ------------------------------------------------------------------- draw
+    def _custom_cursor(self, world) -> bool:
+        """True when a tool cursor replaces the system arrow."""
+        if world.tool not in self.cursors and world.tool != "siphon":
+            return False
+        if self.help.visible or not self.mouse_inside:
+            return False
+        return not (self.mouse_seen and self._over_toolbar(self.mouse))
+
+    def draw(self, screen: pygame.Surface, world) -> None:
+        for born, pos, strong in self.ring_fx:
+            frames = self.rings[strong]
+            i = int((self.now - born) / 0.6 * len(frames))
+            if i < len(frames):
+                frames[i].blit(screen, pos)
+
+        tool = world.tool
+        pos = self.mouse if self.mouse_seen else PARKED.get(tool, PARKED_DEFAULT)
+        custom = self._custom_cursor(world)
+        if custom:
+            self._draw_cursor(screen, world, tool, pos)
+        elif self.spray_at + 0.4 > self.now and tool == "mist":
+            self._draw_spray(screen, pos)
+
+        change = None if self.change is None else min(1.0, self.change / CHANGE_SECONDS)
+        if not self.hidden:
+            hover = self.toolbar.hit(self.mouse) if self.mouse_seen and self.mouse_inside else None
+            if tool == "look" and self.mouse_seen and self.mouse_inside and hover is None \
+                    and not self.help.visible:
+                fish = self.tag.find(world, pos)
+                if fish is not None:
+                    self.tag.draw(screen, fish)
+            self.panel.draw(screen)
+            self.toolbar.draw(screen, tool, hover, change)
+            if change is not None:
+                self.pill.draw(screen, change)
+            bottom = C.HEIGHT - (66 if change is not None else 16)
+            if not self.help.visible:
+                self.toasts.draw(screen, self.now, bottom)
+        self.help.draw(screen)
+
+    def _draw_cursor(self, screen, world, tool: str, pos) -> None:
+        if tool == "siphon":
+            sucking = self.pressed and pos[1] > world.terrain.water_top
+            top = (pos[0], pos[1] - 45)
+            self.tube.draw(screen, top, self.tube_side, self.now if sucking else None)
+            self.intake.blit(screen, pos)
+            return
+        if tool == "mist":
+            self._draw_spray(screen, pos)
+        if tool == "feed" and self.now - self.pinch_at < 0.25:  # little shake of the can
+            pos = (pos[0], pos[1] + (3 if int((self.now - self.pinch_at) * 24) % 2 == 0 else 0))
+        elif tool == "tap" and self.pressed:
+            pos = (pos[0], pos[1] - 2)
+        self.cursors[tool].blit(screen, pos)
+
+    def _draw_spray(self, screen, pos) -> None:
+        age = (self.now - self.spray_at) / 0.4
+        if 0.0 <= age < 1.0:
+            self.spray[int(age * len(self.spray))].blit(screen, pos)
+
+
+def clear_caches() -> None:
+    """Forget fonts and surfaces from a previous pygame session."""
+    S.clear_caches()
+    hud._PILLS.clear()

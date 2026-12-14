@@ -1,0 +1,287 @@
+"""Procedural icons, cursors and effects, pre-rendered at build time.
+
+Everything is drawn at SS times the final size and smooth-scaled down.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass
+
+import pygame
+
+from .style import ICON
+
+SS = 4
+
+
+@dataclass
+class Sprite:
+    """A surface and the pixel inside it that sits on the mouse position."""
+    surf: pygame.Surface
+    hot: tuple[int, int]
+
+    def blit(self, screen: pygame.Surface, pos) -> None:
+        screen.blit(self.surf, (pos[0] - self.hot[0], pos[1] - self.hot[1]))
+
+
+def _canvas(w: int, h: int, ss: int = SS) -> pygame.Surface:
+    return pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+
+
+def _down(big: pygame.Surface, ss: int = SS) -> pygame.Surface:
+    size = (big.get_width() // ss, big.get_height() // ss)
+    return pygame.transform.smoothscale(big, size).convert_alpha()
+
+
+def _s(*pts) -> list[tuple[float, float]]:
+    return [(x * SS, y * SS) for x, y in pts]
+
+
+def _line(surf, color, a, b, width: float) -> None:
+    """Thick line with round caps (coordinates in final pixels)."""
+    a, b = _s(a, b)
+    w = max(1, int(width * SS))
+    pygame.draw.line(surf, color, a, b, w)
+    pygame.draw.circle(surf, color, a, w / 2)
+    pygame.draw.circle(surf, color, b, w / 2)
+
+
+def _with_shadow(sprite: pygame.Surface, hot: tuple[int, int], alpha: int = 90) -> Sprite:
+    """Add a soft drop shadow so a cursor reads on bright and dark areas."""
+    pad = 6
+    out = pygame.Surface((sprite.get_width() + pad * 2, sprite.get_height() + pad * 2),
+                         pygame.SRCALPHA)
+    shadow = out.copy()
+    dark = sprite.copy()
+    dark.fill((0, 0, 0, alpha), special_flags=pygame.BLEND_RGBA_MULT)
+    shadow.blit(dark, (pad + 2, pad + 3))
+    out.blit(pygame.transform.gaussian_blur(shadow, 3), (0, 0))
+    out.blit(sprite, (pad, pad))
+    return Sprite(out.convert_alpha(), (hot[0] + pad, hot[1] + pad))
+
+
+# ---------------------------------------------------------------- toolbar icons
+def icon(name: str) -> pygame.Surface:
+    """24 px light line icon for a tool."""
+    s = _canvas(24, 24)
+    c = ICON
+    if name == "look":
+        pygame.draw.circle(s, c, _s((10, 10))[0], 7 * SS, int(2 * SS))
+        _line(s, c, (15, 15), (20.5, 20.5), 2.8)
+    elif name == "feed":
+        pygame.draw.rect(s, c, (6 * SS, 3 * SS, 12 * SS, 3.5 * SS), border_radius=SS)
+        pygame.draw.rect(s, c, (7 * SS, 7.5 * SS, 10 * SS, 9 * SS), int(1.7 * SS),
+                         border_radius=2 * SS)
+        for x, y, r in ((7, 20, 1.5), (12.5, 21.5, 1.2), (17, 19.5, 1.5)):
+            pygame.draw.circle(s, c, _s((x, y))[0], r * SS)
+    elif name == "scrub":
+        pygame.draw.rect(s, c, (3 * SS, 7 * SS, 18 * SS, 8 * SS), int(1.8 * SS),
+                         border_radius=3 * SS)
+        pygame.draw.rect(s, c, (3 * SS, 15.5 * SS, 18 * SS, 3 * SS), border_radius=SS)
+        _line(s, c, (8, 4), (16, 4), 1.8)
+    elif name == "siphon":
+        pts = [(19, 2), (18, 7), (14, 10), (9, 11), (7, 13)]
+        for a, b in zip(pts, pts[1:]):
+            _line(s, c, a, b, 2.2)
+        pygame.draw.rect(s, c, (4 * SS, 13 * SS, 6.5 * SS, 9 * SS), int(1.7 * SS),
+                         border_radius=SS)
+    elif name == "tap":
+        _line(s, c, (9.5, 4), (9.5, 14), 3.4)
+        _line(s, c, (13, 12), (13, 15), 3.2)
+        _line(s, c, (16.5, 13), (16.5, 15.5), 3.2)
+        pygame.draw.polygon(s, c, _s((8, 12), (18, 14), (16.5, 21), (10, 21), (5, 15)))
+        pygame.draw.arc(s, c, (4.5 * SS, 1 * SS, 10 * SS, 10 * SS), math.radians(15),
+                        math.radians(165), int(1.2 * SS))
+    elif name == "mist":
+        pygame.draw.rect(s, c, (11 * SS, 11 * SS, 9 * SS, 11 * SS), border_radius=3 * SS)
+        pygame.draw.rect(s, c, (13 * SS, 7 * SS, 5 * SS, 4 * SS))
+        pygame.draw.polygon(s, c, _s((10, 4), (19, 4), (19, 7.5), (10, 7)))
+        _line(s, c, (14, 8), (11.5, 12), 1.5)
+        for x, y in ((6.5, 4), (3, 3), (4, 7.5), (6, 10), (2.5, 11)):
+            pygame.draw.circle(s, c, _s((x, y))[0], 1.0 * SS)
+    elif name == "water_change":
+        pygame.draw.polygon(s, c, _s((12, 6), (15.6, 12), (8.4, 12)))
+        pygame.draw.circle(s, c, _s((12, 13.6))[0], 3.9 * SS)
+        box = (2 * SS, 2 * SS, 20 * SS, 20 * SS)
+        for start in (20, 200):
+            pygame.draw.arc(s, c, box, math.radians(start), math.radians(start + 130),
+                            int(1.7 * SS))
+            end = math.radians(start)  # arrow head at the clockwise end
+            tip = pygame.Vector2(12 + 9.2 * math.cos(end), 12 - 9.2 * math.sin(end))
+            fwd = pygame.Vector2(math.sin(end), math.cos(end))
+            side = pygame.Vector2(-fwd.y, fwd.x)
+            pygame.draw.polygon(s, c, _s(tip + fwd * 3.2, tip + side * 2.4, tip - side * 2.4))
+    return _down(s)
+
+
+# ---------------------------------------------------------------------- cursors
+def food_can() -> Sprite:
+    """Small tilted can of flakes held just above the pinch point."""
+    can = _canvas(30, 36)
+    pygame.draw.rect(can, (126, 104, 80), (5 * SS, 7 * SS, 20 * SS, 27 * SS), border_radius=4 * SS)
+    pygame.draw.rect(can, (196, 184, 150), (5 * SS, 14 * SS, 20 * SS, 13 * SS))
+    pygame.draw.ellipse(can, (112, 134, 116), (9 * SS, 17 * SS, 12 * SS, 7 * SS))
+    pygame.draw.rect(can, (164, 140, 110), (8 * SS, 8 * SS, 3 * SS, 25 * SS), border_radius=SS)
+    pygame.draw.ellipse(can, (78, 66, 54), (6 * SS, 3 * SS, 18 * SS, 8 * SS))
+    pygame.draw.ellipse(can, (152, 116, 76), (8 * SS, 4.5 * SS, 14 * SS, 4.5 * SS))
+    tilted = _down(pygame.transform.rotozoom(can, 122, 1.0))  # mouth points down-left
+    out = pygame.Surface((64, 60), pygame.SRCALPHA)
+    out.blit(tilted, tilted.get_rect(center=(38, 20)))
+    rng = random.Random(3)
+    for x, y in ((20, 34), (14, 38), (10, 44), (15, 46), (8, 50)):
+        col = rng.choice([(190, 120, 70), (170, 150, 80), (150, 90, 66)])
+        pygame.draw.polygon(out, col, [(x, y - 2), (x + 3, y), (x, y + 2), (x - 2, y)])
+    return _with_shadow(out, (11, 45))
+
+
+def scraper() -> Sprite:
+    """Magnetic algae scraper seen through the glass."""
+    s = _canvas(64, 44)
+    pygame.draw.rect(s, (48, 56, 60, 235), (2 * SS, 4 * SS, 60 * SS, 36 * SS), border_radius=11 * SS)
+    pygame.draw.rect(s, (72, 82, 88, 235), (6 * SS, 7 * SS, 52 * SS, 14 * SS), border_radius=7 * SS)
+    pygame.draw.rect(s, (104, 118, 124, 255), (2 * SS, 4 * SS, 60 * SS, 36 * SS), int(1.5 * SS),
+                     border_radius=11 * SS)
+    pygame.draw.rect(s, (92, 118, 110, 235), (6 * SS, 33 * SS, 52 * SS, 5 * SS), border_radius=2 * SS)
+    pygame.draw.circle(s, (132, 146, 150), (32 * SS, 22 * SS), 7 * SS)
+    pygame.draw.circle(s, (86, 98, 104), (32 * SS, 22 * SS), 4 * SS)
+    return _with_shadow(_down(s), (32, 22))
+
+
+def finger() -> Sprite:
+    """Pointing hand; the index fingertip is the hotspot."""
+    s = _canvas(40, 52)
+    skin, shade = (206, 168, 142), (166, 128, 108)
+
+    def hand(color, grow: float) -> None:
+        _line(s, color, (10, 7), (15, 30), 9 + grow)
+        _line(s, color, (21, 25), (23, 32), 8 + grow)
+        _line(s, color, (27, 28), (28, 35), 7.5 + grow)
+        _line(s, color, (32, 32), (31, 37), 6.5 + grow)
+        _line(s, color, (8, 30), (15, 39), 7 + grow)  # thumb
+        _line(s, color, (19, 36), (23, 41), 16 + grow)
+
+    hand(shade, 1.8)
+    hand(skin, 0.0)
+    for a, b in (((18, 27), (20, 34)), ((24.5, 30), (25.5, 36))):
+        _line(s, shade, a, b, 0.8)
+    pygame.draw.ellipse(s, (224, 196, 176), (7 * SS, 4 * SS, 5 * SS, 7 * SS))
+    return _with_shadow(_down(s), (9, 4))
+
+
+def spray_bottle() -> Sprite:
+    """Spray bottle; the nozzle (hotspot) points left."""
+    s = _canvas(46, 62)
+    pygame.draw.rect(s, (150, 184, 190, 120), (15 * SS, 24 * SS, 24 * SS, 36 * SS), border_radius=8 * SS)
+    pygame.draw.rect(s, (112, 162, 174, 150), (17 * SS, 40 * SS, 20 * SS, 18 * SS), border_radius=6 * SS)
+    pygame.draw.rect(s, (196, 222, 226, 210), (15 * SS, 24 * SS, 24 * SS, 36 * SS), int(1.4 * SS),
+                     border_radius=8 * SS)
+    _line(s, (222, 240, 242, 150), (20, 29), (20, 53), 2.2)
+    pygame.draw.rect(s, (86, 100, 108), (21 * SS, 16 * SS, 12 * SS, 9 * SS), border_radius=2 * SS)
+    pygame.draw.polygon(s, (112, 128, 136),
+                        _s((4, 7), (12, 5), (33, 5), (36, 10), (34, 17), (20, 17), (13, 14), (4, 12)))
+    pygame.draw.rect(s, (70, 82, 90), (2 * SS, 7 * SS, 4 * SS, 5.5 * SS), border_radius=SS)
+    for a, b in (((22, 17), (17, 24)), ((17, 24), (17, 31))):
+        _line(s, (96, 110, 118), a, b, 2.6)
+    return _with_shadow(_down(s), (2, 9))
+
+
+def intake() -> Sprite:
+    """Rigid clear siphon cylinder; the mouth (hotspot) is at the bottom."""
+    s = _canvas(22, 50)
+    pygame.draw.rect(s, (170, 204, 208, 80), (3 * SS, 2 * SS, 16 * SS, 46 * SS), border_radius=4 * SS)
+    pygame.draw.rect(s, (206, 230, 234, 175), (3 * SS, 2 * SS, 16 * SS, 46 * SS), int(1.3 * SS),
+                     border_radius=4 * SS)
+    _line(s, (236, 248, 250, 130), (6.5, 8), (6.5, 40), 2.0)
+    pygame.draw.rect(s, (96, 116, 122, 230), (6 * SS, 0, 10 * SS, 6 * SS), border_radius=2 * SS)
+    pygame.draw.ellipse(s, (60, 76, 82, 200), (3 * SS, 43 * SS, 16 * SS, 7 * SS))
+    pygame.draw.ellipse(s, (200, 224, 228, 210), (3 * SS, 43 * SS, 16 * SS, 7 * SS), int(1.2 * SS))
+    return Sprite(_down(s), (11, 47))
+
+
+class Tube:
+    """Long translucent hose, pre-rendered once; its top runs off the screen."""
+
+    LENGTH = 780
+    BEND = 110
+
+    def __init__(self) -> None:
+        w = self.BEND + 24
+        s = _canvas(w, self.LENGTH + 12, 2)
+        left, mid, right = [], [], []
+        for h in range(0, self.LENGTH + 1, 6):
+            x = (12 + self.bend_x(h)) * 2
+            y = (self.LENGTH + 6 - h) * 2
+            left.append((x - 11, y))
+            mid.append((x - 5, y))
+            right.append((x + 11, y))
+        pygame.draw.polygon(s, (158, 196, 200, 58), left + right[::-1])
+        pygame.draw.lines(s, (188, 216, 222, 140), False, left, 3)
+        pygame.draw.lines(s, (188, 216, 222, 140), False, right, 3)
+        pygame.draw.lines(s, (232, 246, 248, 100), False, mid, 4)
+        normal = _down(s, 2)
+        hot = (12, self.LENGTH + 6)
+        self.sprites = {1: Sprite(normal, hot),
+                        -1: Sprite(pygame.transform.flip(normal, True, False).convert_alpha(),
+                                   (w - 1 - hot[0], hot[1]))}
+        bubble = _canvas(6, 6)
+        pygame.draw.circle(bubble, (214, 236, 240, 110), (3 * SS, 3 * SS), 2.6 * SS)
+        pygame.draw.circle(bubble, (244, 252, 255, 170), (2.4 * SS, 2.4 * SS), 1.0 * SS)
+        self.bubble = Sprite(_down(bubble), (3, 3))
+
+    def bend_x(self, h: float) -> float:
+        """Sideways offset of the hose h px above its lower end."""
+        return self.BEND * (1.0 - math.exp(-h / 240.0)) ** 1.4
+
+    def draw(self, screen: pygame.Surface, end, side: int, flow_t: float | None) -> None:
+        """Draw the hose ending at `end`; side is +1 to lean right, -1 left."""
+        self.sprites[side].blit(screen, end)
+        if flow_t is None:
+            return
+        for i in range(10):
+            h = (flow_t * 260.0 + i * 47.0) % 470.0
+            if end[1] - h > -6:
+                self.bubble.blit(screen, (end[0] + side * self.bend_x(h) + math.sin(i * 2.1) * 2,
+                                          end[1] - h))
+
+
+# ---------------------------------------------------------------------- effects
+def ring_frames(peak_alpha: int, max_r: int, count: int = 18) -> list[Sprite]:
+    """Expanding ripple on the glass after a tap."""
+    frames = []
+    size = max_r * 2 + 8
+    for i in range(count):
+        t = i / count
+        s = _canvas(size, size, 2)
+        r = 5 + (max_r - 5) * (1 - (1 - t) ** 2)
+        alpha = int(peak_alpha * (1 - t) ** 1.3)
+        pygame.draw.circle(s, (220, 238, 242, alpha), (size, size), r * 2, 4)
+        if r > 14:
+            pygame.draw.circle(s, (220, 238, 242, alpha // 2), (size, size), (r - 9) * 2, 2)
+        frames.append(Sprite(_down(s, 2), (size // 2, size // 2)))
+    return frames
+
+
+def spray_frames(seed: int, count: int = 14) -> list[Sprite]:
+    """Short cone of droplets leaving the nozzle towards the lower left."""
+    rng = random.Random(seed)
+    drops = [(math.radians(rng.gauss(163, 9)), rng.uniform(0.35, 1.0), rng.uniform(0.7, 1.7),
+              rng.uniform(0.0, 0.25)) for _ in range(90)]
+    w, h = 110, 90
+    apex = (w - 4, 22)
+    frames = []
+    for i in range(count):
+        t = (i + 1) / count
+        s = _canvas(w, h, 2)
+        for ang, speed, size, delay in drops:
+            age = (t - delay) / (1 - delay)
+            if age <= 0:
+                continue
+            dist = 100 * speed * (1 - (1 - age) ** 2)
+            x = apex[0] + math.cos(ang) * dist
+            y = apex[1] + math.sin(ang) * dist + 14 * age * age  # screen y grows down
+            alpha = int(190 * (1 - age) ** 0.8)
+            pygame.draw.circle(s, (226, 240, 244, alpha), (x * 2, y * 2), size * 2 * (1 - 0.3 * age))
+        frames.append(Sprite(_down(s, 2), apex))
+    return frames

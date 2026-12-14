@@ -1,0 +1,397 @@
+"""Self-test of the ui module with fake input, plus UI screenshots.
+
+    PYTHONPATH=src python -m aquarium.ui.selftest [--shots]
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pygame  # noqa: E402
+
+from aquarium.core import config as C  # noqa: E402
+from aquarium.core import events as E  # noqa: E402
+from aquarium.core.world import World  # noqa: E402
+
+import aquarium.ui as ui_pkg  # noqa: E402
+
+DT = 1.0 / C.FPS
+SHOTS = Path(__file__).resolve().parents[3] / "screenshots"
+FAILED: list[str] = []
+
+
+class Rig:
+    """A World plus the ui module, driven frame by frame."""
+
+    def __init__(self) -> None:
+        self.world = World(seed=0)
+
+        def on_lights(on=None):  # what core does
+            self.world.lights_override = on
+        self.world.events.on(E.LIGHTS, on_lights)
+        self.ui = ui_pkg.build(self.world).systems[0]
+        self.got: list[tuple[str, float, dict]] = []
+        for name in E.ALL:
+            self.world.events.on(name, lambda _n=name, **kw: self.got.append((_n, self.ui.now, kw)))
+        self.pos = (700, 400)
+        self.down = False
+
+    def frame(self, *events) -> None:
+        inp = self.world.input
+        inp.events = list(events)
+        inp.mouse_pos = self.pos
+        inp.mouse_buttons = (self.down, False, False)
+        dt = 0.0 if self.world.paused else DT * self.world.speed
+        self.world.advance_clock(dt)
+        self.ui.update(self.world, dt)
+
+    def run(self, seconds: float, move=(0, 0)) -> None:
+        for _ in range(round(seconds * C.FPS)):
+            self.pos = (self.pos[0] + move[0], self.pos[1] + move[1])
+            self.frame()
+
+    def key(self, key: int, char: str = "") -> None:
+        self.frame(pygame.event.Event(pygame.KEYDOWN, key=key, unicode=char, mod=0))
+
+    def press(self, pos, button: int = 1) -> None:
+        self.pos = pos
+        self.down = button == 1
+        self.frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=pos, button=button))
+
+    def release(self) -> None:
+        self.down = False
+        self.frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=self.pos, button=1))
+
+    def click(self, pos, button: int = 1) -> None:
+        self.press(pos, button)
+        self.release()
+
+    def of(self, name: str) -> list[tuple[float, dict]]:
+        return [(t, kw) for n, t, kw in self.got if n == name]
+
+
+def check(name: str, ok: bool, info: str = "") -> None:
+    print(f"  {'ok  ' if ok else 'FAIL'} {name}" + (f"  [{info}]" if info else ""))
+    if not ok:
+        FAILED.append(name)
+
+
+def gaps_ok(events: list, gap: float) -> bool:
+    return all(b[0] - a[0] >= gap - 1e-6 for a, b in zip(events, events[1:]))
+
+
+def test_tools() -> None:
+    r = Rig()
+    for n, tool in enumerate(("look", "feed", "scrub", "siphon", "tap", "mist"), start=1):
+        r.key(getattr(pygame, f"K_{n}"), str(n))
+        check(f"key {n} selects {tool}", r.world.tool == tool)
+    r.click((700, 400), button=3)
+    check("right click returns to look", r.world.tool == "look")
+    r.click(r.ui.toolbar.centers[1])
+    check("toolbar button selects feed", r.world.tool == "feed" and not r.of(E.FEED))
+
+
+def test_feed() -> None:
+    r = Rig()
+    r.world.tool = "feed"
+    r.click((900, 400))
+    ev = r.of(E.FEED)
+    check("feed payload", len(ev) == 1 and ev[0][1]["pos"] == pygame.Vector2(900, C.WATER_TOP)
+          and ev[0][1]["amount"] == 12, str(ev[:1]))
+    r.click((900, 400))
+    check("feed limited to one per 0.4 s", len(r.of(E.FEED)) == 1)
+    r.run(0.4)
+    r.click((100, 300))
+    ev = r.of(E.FEED)
+    check("feed over land clamps to open water", len(ev) == 2 and ev[1][1]["pos"].x > 440,
+          f"x={ev[-1][1]['pos'].x:.0f}")
+
+
+def test_scrub_siphon_mist() -> None:
+    r = Rig()
+    r.world.tool = "scrub"
+    r.press((600, 400))
+    r.run(1.0, move=(5, 0))
+    r.release()
+    ev = r.of(E.SCRUB)
+    check("scrub every 0.05 s while moving", 18 <= len(ev) <= 22 and gaps_ok(ev, 0.05),
+          f"{len(ev)} in 1 s")
+    check("scrub payload", ev[0][1]["radius"] == 40.0 and ev[0][1]["pos"] == pygame.Vector2(600, 400))
+    n = len(ev)
+    r.press((600, 400))
+    r.run(1.0)
+    r.release()
+    still = r.of(E.SCRUB)[n:]
+    steps = [b[0] - a[0] for a, b in zip(still, still[1:])]
+    check("scrub held still every 0.2 s", 5 <= len(still) <= 6 and all(abs(d - 0.2) < 1e-6 for d in steps),
+          f"{len(still)} in 1 s")
+    n = len(r.of(E.SCRUB))
+    r.press((600, 90))
+    r.run(0.3, move=(4, 0))
+    r.release()
+    check("scrub ignores above water", len(r.of(E.SCRUB)) == n)
+    r.run(0.3, move=(4, 0))
+    check("no scrub after release", len(r.of(E.SCRUB)) == n)
+
+    r.world.tool = "siphon"
+    r.press((900, 600))
+    r.run(1.0)
+    r.release()
+    ev = r.of(E.SIPHON)
+    check("siphon every 0.1 s while held", 10 <= len(ev) <= 11 and gaps_ok(ev, 0.1), f"{len(ev)} in 1 s")
+    check("siphon payload", ev[0][1]["radius"] == 30.0)
+
+    r.world.tool = "mist"
+    r.press((300, 70))
+    r.run(2.0)
+    r.release()
+    ev = r.of(E.MIST)
+    check("mist max 2 per second", 4 <= len(ev) <= 5 and gaps_ok(ev, 0.5), f"{len(ev)} in 2 s")
+    r.run(0.6)
+    r.click((700, 400))
+    check("mist ignores under water", len(r.of(E.MIST)) == len(ev))
+
+
+def test_tap() -> None:
+    r = Rig()
+    r.world.tool = "tap"
+    for _ in range(4):
+        r.click((700, 450))
+        r.run(0.15)
+    s = [kw["strength"] for _, kw in r.of(E.TAP_GLASS)]
+    check("tap strength grows with fast clicks", len(s) == 4 and s == sorted(s) and s[0] < s[-1] <= 1.0,
+          " ".join(f"{v:.2f}" for v in s))
+    r.run(2.0)
+    r.click((700, 450))
+    check("tap strength resets", r.of(E.TAP_GLASS)[-1][1]["strength"] == s[0])
+
+
+def test_water_change() -> None:
+    r = Rig()
+    r.world.tool = "feed"
+    r.click(r.ui.toolbar.centers[6])
+    r.run(2.0)
+    r.click(r.ui.toolbar.centers[6])
+    r.key(pygame.K_7, "7")
+    check("water change keeps tool, waits", r.world.tool == "feed" and not r.of(E.WATER_CHANGE))
+    r.key(pygame.K_SPACE)
+    r.run(5.0)
+    check("water change frozen while paused", not r.of(E.WATER_CHANGE))
+    r.key(pygame.K_SPACE)
+    r.run(2.1)
+    ev = r.of(E.WATER_CHANGE)
+    check("water change emitted once after 4 s", len(ev) == 1 and ev[0][1] == {"fraction": 0.25})
+    check("water change toast", "Water change 25 % done" in r.ui.toasts.messages)
+
+
+def test_keys() -> None:
+    r = Rig()
+    seq = []
+    for _ in range(4):
+        r.key(pygame.K_l, "l")
+        seq.append(r.world.lights_override)
+    check("L cycles schedule/on/off", seq == [True, False, None, True], str(seq))
+    check("lights toast", "Lights off" in r.ui.toasts.messages)
+
+    speeds = []
+    for _ in range(5):
+        r.key(pygame.K_EQUALS, "+")
+        speeds.append(r.world.speed)
+    for _ in range(5):
+        r.key(pygame.K_MINUS, "-")
+        speeds.append(r.world.speed)
+    check("speed steps", speeds == [4, 16, 60, 60, 60, 16, 4, 1, 1, 1], str(speeds))
+    r.world.speed = 60.0
+    t0 = r.ui.now
+    r.run(1.0)
+    check("ui clock is independent of speed", abs(r.ui.now - t0 - 1.0) < 1e-6)
+
+    r.key(pygame.K_m, "m")
+    check("M mutes", r.world.muted)
+    r.key(pygame.K_RIGHTBRACKET, "]")
+    r.key(pygame.K_RIGHTBRACKET, "]")
+    r.key(pygame.K_RIGHTBRACKET, "]")
+    r.key(pygame.K_RIGHTBRACKET, "]")
+    check("volume clamps at 1", r.world.volume == 1.0)
+    r.key(pygame.K_LEFTBRACKET, "[")
+    check("volume down", r.world.volume == 0.9)
+
+    check("panel starts collapsed", not r.ui.panel.open and r.ui.panel.shown.get_height() == 26)
+    r.key(pygame.K_TAB)
+    check("Tab expands panel", r.ui.panel.open and r.ui.panel.shown.get_height() > 150)
+    r.key(pygame.K_TAB)
+    check("Tab collapses panel", not r.ui.panel.open)
+    r.pos = (40, 24)
+    r.frame()
+    check("hover expands panel", r.ui.panel.open)
+    r.pos = (40, 150)
+    r.frame()
+    check("panel stays open over its full area", r.ui.panel.open)
+    r.pos = (600, 400)
+    r.frame()
+    check("panel collapses when the mouse leaves", not r.ui.panel.open)
+    r.world.tool = "mist"
+    r.press((330, 66))
+    r.pos = (40, 24)
+    r.frame()
+    check("no hover expansion while a tool is held", not r.ui.panel.open)
+    r.release()
+    r.world.tool = "feed"
+    r.key(pygame.K_h, "h")
+    check("H opens help", r.ui.help.visible)
+    r.click((900, 400))
+    check("click closes help without acting", not r.ui.help.visible and not r.of(E.FEED))
+    r.key(pygame.K_SLASH, "?")
+    check("? opens help", r.ui.help.visible)
+    r.key(pygame.K_u, "u")
+    check("U hides all UI", r.ui.hidden and not r.ui.help.visible)
+    r.click(r.ui.toolbar.centers[0])
+    check("hidden toolbar does not capture clicks", r.world.tool == "feed" and len(r.of(E.FEED)) == 1)
+    r.run(3.0)
+    check("toasts expire", not r.ui.toasts.items)
+
+
+def test_cursor_and_look() -> None:
+    r = Rig()
+    r.frame()
+    check("look keeps system cursor", r.ui.cursor_visible is True)
+    r.key(pygame.K_4, "4")
+    check("siphon hides system cursor", r.ui.cursor_visible is False)
+    r.pos = r.ui.toolbar.centers[3]
+    r.frame()
+    check("system cursor over toolbar", r.ui.cursor_visible is True)
+    fish = r.world.fish[0]
+    near = (fish.pos.x + 5, fish.pos.y + 5)
+    check("hover finds fish within 30 px", r.ui.tag.find(r.world, near) is not None)
+    r.world.fish[:] = [fish]
+    check("no fish beyond 30 px", r.ui.tag.find(r.world, (fish.pos.x + 31, fish.pos.y)) is None)
+
+
+# ------------------------------------------------------------------ screenshots
+def backdrop(world) -> pygame.Surface:
+    """Simple stand-in tank so the UI can be judged in isolation."""
+    s = pygame.Surface((C.WIDTH, C.HEIGHT))
+    for y in range(C.HEIGHT):
+        if y < C.WATER_TOP:
+            col = (66 + y // 8, 72 + y // 8, 70 + y // 10)
+        else:
+            t = (y - C.WATER_TOP) / (C.HEIGHT - C.WATER_TOP)
+            col = (int(78 - 50 * t), int(132 - 70 * t), int(132 - 66 * t))
+        pygame.draw.line(s, col, (0, y), (C.WIDTH, y))
+    pygame.draw.polygon(s, (58, 74, 46), world.terrain.land_polygon)
+    for x in range(640, C.WIDTH, 6):
+        y = world.terrain.substrate_y(x)
+        pygame.draw.rect(s, (142, 124, 96), (x, y, 6, C.HEIGHT - y))
+    return s
+
+
+def shot(r: Rig, name: str, base: pygame.Surface | None = None) -> None:
+    screen = pygame.display.get_surface()
+    screen.blit(base or backdrop(r.world), (0, 0))
+    for f in r.world.fish:
+        pygame.draw.ellipse(screen, (206, 150, 110), (f.pos.x - 14, f.pos.y - 5, 28, 10))
+    r.ui.draw(screen, r.world)
+    SHOTS.mkdir(exist_ok=True)
+    pygame.image.save(screen, str(SHOTS / f"ui-{name}.png"))
+
+
+def screenshots() -> None:
+    r = Rig()
+    w = r.world.water
+    w.ammonia, w.nitrate, w.turbidity = 0.4, 52.0, 0.12
+    fish = r.world.fish[0]
+    fish.pos.update(760, 380)
+    r.pos = (762, 383)
+    r.run(0.3)
+    shot(r, "look")
+    r.pos = (40, 24)
+    r.run(0.1)
+    shot(r, "panel")
+    r.pos = r.ui.toolbar.centers[2]
+    r.run(0.1)
+    shot(r, "tooltip")
+    r.pos = (700, 450)
+    r.key(pygame.K_EQUALS, "+")
+    r.key(pygame.K_l, "l")
+    r.key(pygame.K_7, "7")
+    r.run(1.6)
+    shot(r, "toasts")
+    r.key(pygame.K_h, "h")
+    shot(r, "help")
+
+    cursors = Rig()
+    screen = pygame.display.get_surface()
+    base = backdrop(cursors.world)
+    sheet = pygame.Surface((C.WIDTH, C.HEIGHT))
+    cells = [("feed", (210, 150)), ("scrub", (640, 150)), ("siphon", (1060, 250)),
+             ("tap", (210, 500)), ("mist", (640, 500))]
+    sheet.blit(base, (0, 0))
+    screen.blit(base, (0, 0))
+    cursors.ui.hidden = True
+    for tool, pos in cells:
+        cursors.world.tool = tool
+        cursors.pos = pos
+        if tool == "tap":
+            cursors.click(pos)
+            cursors.run(0.12)
+        elif tool in ("mist", "siphon"):
+            cursors.press(pos if tool == "siphon" else (pos[0], 100))
+            cursors.pos = (pos[0], pos[1] if tool == "siphon" else 100)
+            cursors.run(0.18)
+        cursors.ui.draw(screen, cursors.world)
+        if cursors.down:
+            cursors.release()
+        cursors.ui.ring_fx.clear()
+        cursors.ui.spray_at = -10.0
+    pygame.image.save(screen, str(SHOTS / "ui-cursors.png"))
+
+
+def timings() -> None:
+    screen = pygame.display.get_surface()
+    print("timings (update + draw, mean ms over 600 frames):")
+    for label, tool, held in (("look", "look", False), ("siphon held", "siphon", True),
+                              ("mist held", "mist", True), ("help open", "look", False),
+                              ("x60 speed", "scrub", True)):
+        r = Rig()
+        r.world.tool = tool
+        if label == "help open":
+            r.ui.help.visible = True
+        if label == "x60 speed":
+            r.world.speed = 60.0
+        if held:
+            r.press((700, 100) if tool == "mist" else (700, 450))
+        total = 0.0
+        for i in range(600):
+            r.pos = (600 + i % 200, r.pos[1])
+            t0 = time.perf_counter()
+            r.frame()
+            r.ui.draw(screen, r.world)
+            total += time.perf_counter() - t0
+        ms = total / 600 * 1e3
+        check(f"{label} within 1 ms", ms <= C.BUDGET_MS["ui"], f"{ms:.3f} ms")
+
+
+def main() -> None:
+    pygame.init()
+    pygame.display.set_mode((C.WIDTH, C.HEIGHT))
+    for test in (test_tools, test_feed, test_scrub_siphon_mist, test_tap, test_water_change,
+                 test_keys, test_cursor_and_look):
+        print(test.__name__)
+        test()
+    timings()
+    if "--shots" in sys.argv:
+        screenshots()
+        print(f"screenshots -> {SHOTS}/ui-*.png")
+    pygame.quit()
+    print("ALL PASSED" if not FAILED else f"{len(FAILED)} FAILED: {FAILED}")
+    sys.exit(1 if FAILED else 0)
+
+
+if __name__ == "__main__":
+    main()
