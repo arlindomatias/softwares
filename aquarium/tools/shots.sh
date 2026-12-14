@@ -12,6 +12,6 @@ shot startle    --hour 12 --actions "5.6:tap:900,450"
 shot dirty      --hour 12 --warmup 4320
 shot cleaning   --hour 12 --warmup 4320 --actions "1:scrub:950,400;1.3:scrub:990,420;1.6:scrub:1030,440;3:siphon:900,655"
 shot misted     --hour 12 --actions "1:mist:250,60;2:mist:320,80"
-shot sunset     --hour 19.9
+shot sunset     --hour 20.22
 shot night      --hour 23
 ls -1 screenshots/*.png

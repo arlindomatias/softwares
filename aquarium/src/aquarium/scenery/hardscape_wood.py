@@ -14,6 +14,7 @@ from aquarium.core import config as C
 from aquarium.core.terrain import Terrain
 
 from . import hardscape_paint as P
+from .hardscape_back import spline
 from .hardscape_land import Palette, underwater
 
 WY = float(C.WATER_TOP)
@@ -131,23 +132,13 @@ def paint_driftwood(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
         a, b, _ = segs[seg]
         return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
 
-    def twig(start: tuple[float, float], angle: float, length: float, radius: float,
-             seed_off: float, dim: float, depth: int = 0) -> None:
-        a = math.radians(angle)
-        pts = [start]
-        x, y = start
-        curl = float(rng.uniform(-0.22, 0.22))
-        for i in range(5):
-            a += curl + float(rng.uniform(-0.40, 0.40))
-            x += math.cos(a) * length / 5.0
-            y += math.sin(a) * length / 5.0
-            pts.append((x, y))
-        rad = [radius * f for f in (1.0, 0.82, 0.66, 0.52, 0.38)] + [1.0]
-        p, r = _path(noise, pts, rad, gnarl=1.6, seed_off=seed_off)
-        _limb(cv, noise, p, r, pal, seed_off, dim)
-        if depth < 1 and radius > 5.0:
-            da = math.degrees(a) + float(rng.choice([-1, 1])) * float(rng.uniform(28, 55))
-            twig(pts[2], da, length * 0.62, rad[2] * 0.80, seed_off + 13.0, dim, depth + 1)
+    def twig(seg: int, t: float, path: list[tuple[float, float]], radius: float,
+             seed_off: float, dim: float) -> None:
+        """A curved, tapering branch from the main limb through ``path`` offsets."""
+        x, y = on_main(seg, t)
+        control = [(x, y)] + [(x + dx, y + dy) for dx, dy in path]
+        points, radii = spline(control, (radius, 1.3), step=4.0, gnarl=2.2, phase=seed_off, belly=0.75)
+        _limb(cv, noise, np.array(points, np.float32), np.array(radii, np.float32), pal, seed_off, dim)
 
     # Soft shadow of the whole limb on the stones behind it.
     for i in range(0, len(main_p), 4):
@@ -157,20 +148,17 @@ def paint_driftwood(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
         gx, gy = P.grid(win)
         cv.darken(win, 0.11 * P.clip01(1.0 - np.hypot(gx - px, gy - py) / rad))
 
-    # Branches behind the main limb (dimmer: further back).
-    twig(on_main(0, 0.10), -72, 108, 8.5, 2.0, 0.78)      # emersed fork into the air
-    twig(on_main(0, 0.55), -34, 100, 6.5, 3.0, 0.76)
-    twig(on_main(1, 0.20), -55, 90, 5.5, 4.0, 0.72)
-    twig(on_main(1, 0.75), 104, 58, 3.6, 5.0, 0.70)
-    twig(on_main(0, 0.80), 98, 70, 4.0, 6.0, 0.68)
+    # Branches behind the main limb (dimmer: further back). Emersed fork
+    # arching over, one reaching along the surface, one hooking downwards.
+    twig(0, 0.08, [(16, -34), (44, -55), (78, -61), (106, -48)], 10.0, 2.0, 0.80)
+    twig(0, 0.62, [(30, -24), (66, -30), (92, -16), (108, 6)], 7.5, 3.0, 0.78)
+    twig(1, 0.55, [(-12, 30), (-6, 60), (14, 82), (40, 90)], 5.5, 5.0, 0.68)
 
     _limb(cv, noise, main_p, main_r, pal, 7.0)
 
-    # Branches in front, and a thick root gripping the stones.
-    twig((segs[0][0][0] + 6.0, segs[0][0][1] + 4.0), 112, 56, 8.0, 8.0, 0.95)
-    twig(on_main(1, 0.42), -8, 66, 4.6, 10.0, 0.98)
-    twig(on_main(2, 0.15), 38, 46, 3.6, 11.0, 0.95)
-    twig(on_main(2, 0.90), 18, 30, 3.0, 12.0, 0.92)
+    # In front: a thick root gripping the stones and one low side branch.
+    twig(0, 0.02, [(6, 30), (20, 52), (40, 68)], 9.0, 8.0, 0.95)
+    twig(1, 0.40, [(34, -14), (58, -38), (64, -66)], 6.0, 10.0, 0.96)
 
     # Knots.
     for seg, t in ((0, 0.42), (1, 0.55), (2, 0.5)):
@@ -191,6 +179,18 @@ def paint_driftwood(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
 
     # Moss tufts tied onto the wood, and moss where it leaves the land.
     leaf_x, leaf_y, leaf_c = [], [], []
+    # Moss along the side branches.
+    for seg, t, dx, dy, count in ((0, 0.08, 44, -57, 14), (0, 0.08, 70, -62, 9),
+                                  (0, 0.62, 58, -31, 10), (1, 0.40, 40, -20, 7)):
+        bx, by = on_main(seg, t)
+        for _ in range(count):
+            px = bx + dx + float(rng.normal(0, 8.0))
+            py = by + dy - 2.0 + float(rng.normal(0, 2.2))
+            r = float(rng.uniform(2.2, 4.6))
+            base = pal.moss * float(rng.uniform(0.70, 1.15))
+            c = underwater((base * pal.tint)[None, None, :], np.float32(py)[None, None], 0.2)[0, 0]
+            P.clump(cv, noise, px, py, r, r * 0.75, c.astype(np.float32), rough=0.6, shadow=0.18,
+                    fuzz=0.7)
     spots = [(0, 0.04, 16), (0, 0.13, 9), (0, 0.66, 7), (1, 0.12, 9), (1, 0.66, 5), (2, 0.55, 4)]
     for seg, t, count in spots:
         cx, cy = on_main(seg, t)

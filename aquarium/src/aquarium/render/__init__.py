@@ -1,16 +1,24 @@
-"""Water, light and glass rendering. Owner: render agent. PLACEHOLDER: replace."""
-from aquarium.core import layers as Z
+"""Water, light and glass rendering. Owner: render agent.
+
+Layers: ROOM, WATER_BACK, CAUSTICS, WATER_FRONT, SURFACE, MIST, LIGHTING, GLASS.
+All textures are generated in :func:`build`; :class:`RenderState` holds what moves.
+"""
+
+from __future__ import annotations
+
 from aquarium.core.protocols import Module
 
-
-class _Water:
-    z = Z.WATER_BACK
-
-    def draw(self, screen, world):
-        top = world.terrain.water_top
-        screen.fill((48, 44, 40), (0, 0, screen.get_width(), top))
-        screen.fill((26, 70, 62), (0, top, screen.get_width(), screen.get_height() - top))
+from .air import Mist
+from .fx import WaterFront
+from .glass import Glass, Lighting
+from .state import RenderState
+from .water import Caustics, Room, Surface, WaterBack
 
 
 def build(world) -> Module:
-    return Module(layers=[_Water()])
+    state = RenderState(world)
+    return Module(
+        systems=[state],
+        layers=[Room(), WaterBack(world.terrain), Caustics(state, world), WaterFront(state, world),
+                Surface(state), Mist(state, world), Lighting(world), Glass(world)],
+    )

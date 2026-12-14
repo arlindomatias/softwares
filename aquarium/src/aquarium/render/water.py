@@ -1,0 +1,422 @@
+"""Room, water volume, caustics and the water surface."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pygame
+
+from aquarium.core import config as C
+from aquarium.core import layers as Z
+
+from .state import FALL_HIT_X, RenderState
+from .util import smoothstep, surface_rgb, surface_rgba, value_noise
+
+W, H = C.WIDTH, C.HEIGHT
+ADD = pygame.BLEND_ADD
+TOP = C.WATER_TOP
+WH = H - TOP
+
+
+class Room:
+    """Dark warm grey wall behind everything."""
+
+    z = Z.ROOM
+
+    def __init__(self) -> None:
+        t = np.linspace(0.0, 1.0, H)[:, None, None]
+        rgb = np.array([30, 27, 25]) * (1 - t) + np.array([10, 9, 9]) * t
+        rgb = np.repeat(rgb, W, axis=1)
+        rgb += np.random.default_rng(3).uniform(-0.7, 0.7, (H, W, 1))
+        self.surf = surface_rgb(rgb)
+
+    def draw(self, screen, world) -> None:
+        # Below the water line the backdrop and the water cover everything.
+        screen.blit(self.surf, (0, 0), (0, 0, W, TOP + 4))
+
+
+def water_tint(tannin: float, turbidity: float, depth: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Colour (N, 3) and opacity (N,) 0..1 of the water for depth fractions 0..1."""
+    d = depth[:, None]
+    mid = smoothstep(d, 0.0, 0.55)
+    low = smoothstep(d, 0.45, 1.0)
+    rgb = np.array([84.0, 138, 118]) * (1 - mid) + np.array([30.0, 86, 84]) * mid
+    rgb = rgb * (1 - low) + np.array([9.0, 40, 50]) * low
+    alpha = 0.13 + 0.25 * d[:, 0] ** 1.2
+    # Tea stain from the driftwood.
+    k = min(max(tannin, 0.0), 1.0)
+    rgb = rgb * (1 - 0.55 * k) + np.array([106.0, 74, 28]) * (0.55 * k)
+    alpha = alpha + 0.12 * k
+    # Grey-green haze.
+    u = min(max(turbidity, 0.0), 1.0)
+    rgb = rgb * (1 - 0.7 * u) + np.array([98.0, 112, 84]) * (0.7 * u)
+    alpha = alpha + 0.34 * u
+    return rgb, np.clip(alpha, 0.0, 0.9)
+
+
+class WaterValues:
+    """Quantised tannin / turbidity, so surfaces are rebuilt only on visible changes."""
+
+    def __init__(self) -> None:
+        self.key: tuple[int, int] | None = None
+
+    def changed(self, world) -> bool:
+        key = (round(world.water.tannin * 40), round(world.water.turbidity * 40))
+        if key == self.key:
+            return False
+        self.key = key
+        return True
+
+
+def water_volume(tannin: float, turbidity: float, glow: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Colour (WH, W, 3) and opacity (WH, 1) of the water below the surface, lamp glow included."""
+    rgb, a = water_tint(tannin, turbidity, np.linspace(0.0, 1.0, WH))
+    return rgb[:, None, :] + glow[:, :, None] * np.array([30.0, 44, 36]), a[:, None]
+
+
+def lamp_glow() -> np.ndarray:
+    """Lamp light scattered in the upper water, centre-right."""
+    yy, xx = np.mgrid[0:WH, 0:W].astype(np.float32)
+    return np.exp(-(((xx - 820) / 520.0) ** 2 + (yy / 170.0) ** 2)).astype(np.float32)
+
+
+class WaterBack:
+    """Semi-transparent water volume over the backdrop."""
+
+    z = Z.WATER_BACK
+
+    BAND_H = 36
+    MARGIN = 26  # px of water kept under the ragged painted edge of the rock
+
+    def __init__(self, terrain) -> None:
+        rng = np.random.default_rng(11)
+        # Soft vertical variation (light columns in the volume) plus dithering.
+        self.cloud = (value_noise(rng, WH, W, 260, 150) - 0.5) * 0.05
+        self.dither = rng.uniform(-0.6, 0.6, (WH, W)).astype(np.float32)
+        self.glow = lamp_glow()
+        self.values = WaterValues()
+        self.surf: pygame.Surface | None = None
+        land = pygame.Surface((W, H))
+        pygame.draw.polygon(land, (255, 255, 255), terrain.land_polygon)
+        open_water = pygame.surfarray.array_red(land).T[TOP:] == 0
+        first = np.where(open_water.any(axis=1), open_water.argmax(axis=1), W)
+        bottom = int(max(terrain.substrate_y(x) for x in range(0, W, 4))) + 8 - TOP
+        self.areas = []
+        for y in range(0, bottom, self.BAND_H):
+            h = min(self.BAND_H, bottom - y)
+            x = max(0, int(first[y:y + h].min()) - self.MARGIN)
+            self.areas.append(pygame.Rect(x, y, W - x, h))
+
+    def draw(self, screen, world) -> None:
+        if self.values.changed(world) or self.surf is None:
+            rgb, a = water_volume(world.water.tannin, world.water.turbidity, self.glow)
+            alpha = (a + self.cloud) * 255.0 + self.dither
+            self.surf = surface_rgba(rgb + self.dither[:, :, None], alpha).premul_alpha()
+        screen.blits([(self.surf, (r.x, TOP + r.y), r, pygame.BLEND_PREMULTIPLIED) for r in self.areas], False)
+
+
+# ---------------------------------------------------------------- caustics
+TILE_W, TILE_H = 320, 160
+N_FRAMES = 32
+STRIP = 8
+# Two nets of different scale and speed, so no period is ever visible:
+# (tile scale, loop seconds, horizontal drift px/s, weight, phase offset in frames)
+NET_LAYERS = ((1.0, 4.9, 5.0, 0.62, 0), (1.73, 7.3, -3.1, 0.52, 13))
+
+
+def caustic_frames(seed: int) -> list[pygame.Surface]:
+    """Tileable, looping caustic net: ridges between drifting Voronoi cells, domain warped."""
+    rng = np.random.default_rng(seed)
+    nx, ny = 6, 5
+    cw, ch = TILE_W / nx, TILE_H / ny
+    base = np.array([[(i + rng.uniform(0.05, 0.95)) * cw, (j + rng.uniform(0.05, 0.95)) * ch]
+                     for j in range(ny) for i in range(nx)], np.float32)
+    phase = rng.uniform(0, 6.283, len(base))
+    spin = rng.choice([-1.0, 1.0], len(base))
+    yy, xx = np.mgrid[0:TILE_H, 0:TILE_W].astype(np.float32)
+    tau = 2.0 * math.pi
+    frames = []
+    for f in range(N_FRAMES):
+        a = tau * f / N_FRAMES
+        wx = xx + 10.0 * np.sin(tau * (2 * yy / TILE_H + xx / TILE_W) + a)
+        wy = yy + 6.0 * np.sin(tau * (3 * xx / TILE_W - yy / TILE_H) - a)
+        pts = base + np.stack([np.cos(a * spin + phase) * cw * 0.22,
+                               np.sin(a * spin + phase * 1.3) * ch * 0.22], axis=1)
+        f1 = np.full(xx.shape, 1e9, np.float32)
+        f2 = f1.copy()
+        for px, py in pts:
+            dx = (wx - px + TILE_W / 2) % TILE_W - TILE_W / 2
+            dy = ((wy - py + TILE_H / 2) % TILE_H - TILE_H / 2) * 1.55  # floor foreshortening
+            d = np.sqrt(dx * dx + dy * dy, dtype=np.float32)
+            closer = d < f1
+            f2 = np.where(closer, f1, np.minimum(f2, d))
+            f1 = np.where(closer, d, f1)
+        edge = f2 - f1
+        line = np.exp(-edge / 3.4) * 0.8 + np.exp(-edge / 14.0) * 0.2
+        # Uneven brightness along the net, so it never reads as a honeycomb.
+        line *= 0.62 + 0.75 * (0.5 + 0.5 * np.sin(tau * (xx / TILE_W + 2 * yy / TILE_H) + a)
+                               * np.cos(tau * (2 * xx / TILE_W - yy / TILE_H) - a))
+        frames.append(surface_rgb(line[:, :, None] * np.array([190.0, 232, 196])))
+    return frames
+
+
+class RockHaze:
+    """Water between the glass and the land mass / driftwood, which stand at the back of the tank."""
+
+    def __init__(self, terrain) -> None:
+        mask = pygame.Surface((W, H))
+        white = (255, 255, 255)
+        pygame.draw.polygon(mask, white, terrain.land_polygon)
+        for a, b, r in terrain.driftwood:
+            pygame.draw.line(mask, white, a, b, r * 2)
+            pygame.draw.circle(mask, white, a, r)
+            pygame.draw.circle(mask, white, b, r)
+        m = pygame.surfarray.array_red(pygame.transform.box_blur(mask, 2)).T.astype(np.float32) / 255.0
+        # The sand and the stones on it are in the foreground: no haze there.
+        sub = np.array([terrain.substrate_y(x) for x in range(W)], np.float32)
+        m *= 1.0 - smoothstep(np.arange(H, dtype=np.float32)[:, None] - sub[None, :], -14.0, 2.0)
+        m = m[TOP:]
+        # Blit only the runs that contain rock or wood, band by band.
+        self.areas = []
+        for y in range(0, m.shape[0], 24):
+            cols = np.flatnonzero((m[y:y + 24] > 0.01).any(axis=0))
+            if not len(cols):
+                continue
+            for run in np.split(cols, np.flatnonzero(np.diff(cols) > 32) + 1):
+                self.areas.append(pygame.Rect(int(run[0]), y, int(run[-1] - run[0]) + 1,
+                                              min(24, m.shape[0] - y)))
+        self.mask = m
+        self.glow = lamp_glow()
+        self.values = WaterValues()
+        self.surf: pygame.Surface | None = None
+
+    def draw(self, screen, world) -> None:
+        if self.values.changed(world) or self.surf is None:
+            rgb, a = water_volume(world.water.tannin, world.water.turbidity, self.glow)
+            alpha = (a * 1.05 + 0.04) * self.mask
+            self.surf = surface_rgba(rgb, alpha * 255.0).premul_alpha()
+        screen.blits([(self.surf, (r.x, TOP + r.y), r, pygame.BLEND_PREMULTIPLIED) for r in self.areas], False)
+
+
+class Caustics:
+    """Moving light net on submerged terrain (land, wood, rocks, substrate).
+
+    The same layer first hazes the rock and wood that stand behind the water."""
+
+    z = Z.CAUSTICS
+    BLOCK = (80, 36)
+
+    def __init__(self, state: RenderState, world) -> None:
+        self.state = state
+        self.haze = RockHaze(world.terrain)
+        self.frames = caustic_frames(world.seed + 5)
+        raw = pygame.surfarray.array_red(world.terrain.solid_surface).T > 0
+        solid = raw.copy()
+        solid[:TOP + 2] = False
+        # Distance below the closest upper face: light hits tops, much less the cut faces.
+        since = np.zeros((H, W), np.float32)
+        run = np.zeros(W, np.float32)
+        for y in range(H):
+            run = np.where(raw[y], run + 1.0, 0.0)
+            since[y] = run
+        depth = np.clip((np.arange(H) - TOP) / (H - TOP), 0.0, 1.0)[:, None]
+        rng = np.random.default_rng(world.seed + 6)
+        patch = 0.55 + 0.9 * value_noise(rng, H, W, 90, 120)
+        face = 0.24 * np.clip(1.0 - depth / 0.38, 0.0, 1.0)
+        weight = (face + 0.9 * np.exp(-since / 34.0)) * (1.0 - 0.4 * depth) * patch
+        sub = np.array([world.terrain.substrate_y(x) for x in range(W)], np.float32)
+        on_sand = np.arange(H)[:, None] >= sub[None, :] - 2
+        sand = 0.75 * patch * np.clip(1.1 - (np.arange(H)[:, None] - sub[None, :]) / 75.0, 0.0, 1.0)
+        weight = np.where(on_sand, np.maximum(weight, sand) * 0.75, weight)
+        yy, xx = np.arange(H, dtype=np.float32)[:, None], np.arange(W, dtype=np.float32)[None, :]
+        lamp = np.exp(-(((xx - 760.0) / 640.0) ** 2 + ((yy - TOP) / 760.0) ** 2))
+        weight *= (0.35 + 0.85 * lamp) * (1.0 - 0.25 * depth)
+        # Broad low-frequency patches where the net dies out.
+        weight *= 0.35 + 1.3 * smoothstep(value_noise(rng, H, W, 55, 170), 0.2, 0.85)
+        weight = np.clip(weight * 1.05 - 0.05, 0.0, 1.0) * solid  # faint tail cut: smaller blits
+        soft = surface_rgb(np.repeat(weight[:, :, None] * 255.0, 3, axis=2))
+        self.weight = pygame.transform.box_blur(soft, 1)
+
+        # Only the blocks that receive light are composed and blitted.
+        bw, bh = self.BLOCK
+        self.rects: list[pygame.Rect] = []
+        for y in range(0, H, bh):
+            run_rect = None
+            for x in range(0, W, bw):
+                if (weight[y:y + bh, x:x + bw] > 0.008).any():
+                    r = pygame.Rect(x, y, bw, min(bh, H - y))
+                    run_rect = r if run_rect is None else run_rect.union(r)
+                elif run_rect is not None:
+                    self.rects.append(run_rect)
+                    run_rect = None
+            if run_rect is not None:
+                self.rects.append(run_rect)
+        self.work = pygame.Surface((W, H)).convert()
+        self.layers = []
+        for scale, loop, drift, gain, shift in NET_LAYERS:
+            size = (int(TILE_W * scale), int(TILE_H * scale))
+            frames = []
+            for f in self.frames:
+                big = pygame.transform.smoothscale(f, size) if scale != 1.0 else f.copy()
+                big.fill((int(255 * gain),) * 3, special_flags=pygame.BLEND_MULT)
+                frames.append(big.convert())
+            self.layers.append((frames, pygame.Surface(size).convert(), loop, drift, shift))
+        del self.frames
+        # Low-frequency horizontal distortion, one smooth random offset per strip.
+        self.warp = (value_noise(rng, H // STRIP + 1, len(NET_LAYERS), 12, 1) - 0.5) * 18.0
+        self.tick = -1
+
+    def _compose(self, world) -> None:
+        t = self.state.t
+        level = world.light * max(0.15, 1.0 - 0.85 * world.water.turbidity) * 0.78
+        level += 0.02 * (1.0 - world.light)  # faint moonlight net
+        work = self.work
+        for n, (frames, tile, loop, drift, shift) in enumerate(self.layers):
+            f = t / loop * N_FRAMES + shift
+            i = int(f)
+            tile.blit(frames[i % N_FRAMES], (0, 0))
+            nxt = frames[(i + 1) % N_FRAMES]
+            nxt.set_alpha(int((f % 1.0) * 255))
+            tile.blit(nxt, (0, 0))
+            nxt.set_alpha(None)
+            tile.fill((int(255 * level),) * 3, special_flags=pygame.BLEND_MULT)
+            tw, th = tile.get_size()
+            flag = 0 if n == 0 else ADD
+            warp = self.warp[:, n]
+            for rect in self.rects:
+                blits = []
+                for y in range(rect.y, rect.bottom, STRIP):
+                    k = y // STRIP
+                    dx = drift * t + warp[k] + 4.0 * math.sin(k * 0.23 + t * 0.35 + n * 2.0)
+                    ay = y % th
+                    area = (0, ay, tw, min(STRIP, th - ay, rect.bottom - y))
+                    for x in range(rect.x - int(rect.x - dx) % tw, rect.right, tw):
+                        blits.append((tile, (x, y), area, flag))
+                    if area[3] < min(STRIP, rect.bottom - y):  # wrap the tile vertically
+                        area2 = (0, 0, tw, min(STRIP, rect.bottom - y) - area[3])
+                        for x in range(rect.x - int(rect.x - dx) % tw, rect.right, tw):
+                            blits.append((tile, (x, y + area[3]), area2, flag))
+                work.set_clip(rect)
+                work.blits(blits, False)
+        for rect in self.rects:
+            work.set_clip(rect)
+            work.blit(self.weight, rect.topleft, rect, pygame.BLEND_MULT)
+        work.set_clip(None)
+
+    def draw(self, screen, world) -> None:
+        self.haze.draw(screen, world)
+        tick = int(self.state.t * 12.0)
+        if tick != self.tick:
+            self.tick = tick
+            self._compose(world)
+        screen.blits([(self.work, r.topleft, r, ADD) for r in self.rects], False)
+
+
+# ---------------------------------------------------------------- surface
+BAND = 30
+STEP = 6
+
+
+class Surface:
+    """Water line seen from the side: meniscus, ripples, total internal reflection."""
+
+    z = Z.SURFACE
+
+    def __init__(self, state: RenderState) -> None:
+        self.state = state
+        self.x = np.arange(0, W + STEP, STEP, dtype=np.float32)
+        self.line = pygame.Surface((W, 24)).convert()
+        # Soft light just under the surface.
+        y = np.arange(BAND + 8, dtype=np.float32)
+        g = np.exp(-y / 9.0)[:, None, None] * np.array([13.0, 22, 19])
+        noise = 0.7 + 0.6 * value_noise(np.random.default_rng(23), len(y), W, 6, 90)[:, :, None]
+        self.glow = surface_rgb(g * noise)
+        self.film = self._film_surface()
+        glint = 0.62 + 0.75 * value_noise(np.random.default_rng(29), 1, W, 1, 46)[0]
+        glint = np.concatenate([glint, glint])
+        self.glint = surface_rgb(np.tile(glint[None, :, None] * np.array([132.0, 170, 160]), (24, 1, 1)))
+        self.tone = pygame.Surface((W, 24)).convert()
+        self.tick = -1
+        self.h = np.zeros(len(self.x), np.float32)
+        self.ys = TOP + self.h
+
+    def _film_surface(self) -> pygame.Surface:
+        rng = np.random.default_rng(31)
+        h = 7
+        n = value_noise(rng, h, W, 3, 40)
+        fine = value_noise(rng, h, W, 1.5, 6)
+        alpha = smoothstep(n * 0.75 + fine * 0.25, 0.38, 0.75) * 255.0
+        alpha *= np.array([0.3, 0.8, 1.0, 0.9, 0.7, 0.45, 0.2])[:, None]
+        rgb = np.zeros((h, W, 3)) + np.array([150.0, 146, 118])
+        rgb += (value_noise(rng, h, W, 7, 120)[:, :, None] - 0.5) * np.array([60.0, -10, 50])
+        return surface_rgba(rgb, alpha)
+
+    def heights(self) -> np.ndarray:
+        """Surface offset in px (positive = down) at columns self.x."""
+        t, x = self.state.t, self.x
+        h = (0.55 * np.sin(x * 0.043 + t * 2.1) + 0.40 * np.sin(x * 0.101 - t * 3.3)
+             + 0.30 * np.sin(x * 0.019 + t * 1.2))
+        for x0, amp, speed, k, reach in ((FALL_HIT_X, 2.3, 17.0, 0.27, 75.0),
+                                         (C.FILTER_OUTLET[0] - 30.0, 1.3, 11.0, 0.19, 130.0)):
+            d = np.abs(x - x0)
+            h += amp * np.exp(-d / reach) * np.sin(d * k - t * speed)
+        for x0, start, amp in self.state.ripples:
+            age = t - start
+            d = np.abs(x - x0)
+            front = 75.0 * age
+            env = amp * math.exp(-age * 1.1) * np.exp(-((d - front * 0.7) / (14.0 + front * 0.4)) ** 2)
+            h += env * np.sin((d - front) * 0.32)
+        return h
+
+    def draw(self, screen, world) -> None:
+        t = self.state.t
+        tick = int(t * 30.0)
+        fresh = tick != self.tick
+        if fresh:
+            self.tick = tick
+            self.h = self.heights()
+        h = self.h
+        light = 0.2 + 0.62 * world.light
+
+        # Total internal reflection: wavy mirrored copy of what is just below.
+        src = screen.subsurface((0, TOP + 12, W, BAND))
+        mirror = pygame.transform.flip(src, False, True)
+        seg = 64
+        for part, alpha in enumerate((105, 68, 30)):
+            mirror.set_alpha(alpha)
+            y0 = part * BAND // 3
+            blits = []
+            for i in range(W // seg):
+                dy = round(1.3 * math.sin(i * 0.9 + t * 1.9 + part * 1.7) + float(h[i * seg // STEP]))
+                dx = round(2.0 * math.sin(i * 1.7 - t * 1.4 + part))
+                blits.append((mirror, (i * seg + dx, TOP + 3 + y0 + dy), (i * seg, y0, seg, BAND // 3)))
+            screen.blits(blits, False)
+        screen.blit(self.glow, (0, TOP), special_flags=pygame.BLEND_ADD)
+
+        film = world.water.surface_film
+        if film > 0.03:
+            self.film.set_alpha(int(min(1.0, film * 1.2) * 170))
+            screen.blit(self.film, (int(6 * math.sin(t * 0.11)) - 0, TOP - 2))
+
+        ys = TOP + h
+        # Thin dark edge of the meniscus above the bright line.
+        pygame.draw.lines(screen, (30, 42, 40), False, list(zip(self.x.tolist(), (ys - 1.6).tolist())))
+        if fresh:
+            self._draw_line(ys, light, film, t)
+        screen.blit(self.line, (0, TOP - 8), special_flags=ADD)
+
+    def _draw_line(self, ys: np.ndarray, light: float, film: float, t: float) -> None:
+        line = self.line
+        line.fill((0, 0, 0))
+        local = ys - TOP + 8.0
+        xs = self.x.tolist()
+        # Faint far edge of the surface, then the bright meniscus and its soft underside.
+        back = 8.0 + 6.0 - (local - 8.0) * 0.8
+        pygame.draw.lines(line, (30, 30, 30), False, list(zip(xs, back.tolist())))
+        pygame.draw.lines(line, (84, 84, 84), False, list(zip(xs, (local + 1.4).tolist())))
+        pygame.draw.aalines(line, (255, 255, 255), False, list(zip(xs, local.tolist())))
+        level = int(255 * light * (1.0 - 0.35 * film))
+        self.tone.fill((level, level, level))
+        self.tone.blit(self.glint, (-int(t * 14) % W - W, 0), special_flags=pygame.BLEND_MULT)
+        line.blit(self.tone, (0, 0), special_flags=pygame.BLEND_MULT)

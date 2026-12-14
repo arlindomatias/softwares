@@ -1,0 +1,207 @@
+"""Animation state shared by the render layers: own clock, events, ripples, particles, bubbles."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from aquarium.core import config as C
+from aquarium.core import events as E
+
+# Waterfall path (quadratic Bezier from the ledge into the pool).
+FALL_HIT_X = 464.0
+
+N_PARTICLES = 380          # 150 always visible, the rest only in murky / stirred water
+BASE_PARTICLES = 150
+N_BUBBLES = 260
+
+# Bubble kinds
+OUTLET, PEARL, PLUME, CHANGE = range(4)
+
+
+class RenderState:
+    """Everything that moves in the render package. Updated once per frame."""
+
+    def __init__(self, world) -> None:
+        self.rng = np.random.default_rng(world.seed + 7151)
+        self.water_top = float(world.terrain.water_top)
+        self.t = 0.0
+        self.mist_boost = 0.0      # 0..1, set by MIST, fades over ~20 s
+        self.change = 0.0          # seconds of WATER_CHANGE turbulence left
+        self.stir = 0.0            # 0..1, temporary extra particles
+        self.ripples: list[tuple[float, float, float]] = []  # (x, start time, amplitude px)
+
+        rng = self.rng
+        # Suspended micro-particles.
+        n = N_PARTICLES
+        self.p_pos = np.empty((n, 2), np.float32)
+        self.p_pos[:, 0] = rng.uniform(0, C.WIDTH, n)
+        self.p_pos[:, 1] = rng.uniform(self.water_top + 6, C.HEIGHT - 60, n)
+        for i in range(n):  # keep them out of the land mass at start
+            while world.terrain.solid(*self.p_pos[i]):
+                self.p_pos[i] = (rng.uniform(0, C.WIDTH), rng.uniform(self.water_top + 6, C.HEIGHT - 60))
+        self.p_vel = np.zeros((n, 2), np.float32)
+        self.p_extra = np.zeros((n, 2), np.float32)  # stirred velocity, decays
+        self.p_seed = rng.uniform(0, 6.283, n).astype(np.float32)
+        self.p_sprite = rng.integers(0, 6, n)
+        self._p_cursor = 0
+        for i in range(n):
+            self.p_vel[i] = world.current(*self.p_pos[i])
+
+        # Bubble pool.
+        m = N_BUBBLES
+        self.b_pos = np.zeros((m, 2), np.float32)
+        self.b_vel = np.zeros((m, 2), np.float32)
+        self.b_r = np.zeros(m, np.float32)
+        self.b_phase = rng.uniform(0, 6.283, m).astype(np.float32)
+        self.b_kind = np.zeros(m, np.int8)
+        self.b_alive = np.zeros(m, bool)
+        self._acc = [0.0, 0.0, 0.0, 0.0]
+
+        self.pearl_spots = self._pearl_spots(world)
+
+        ev = world.events
+        ev.on(E.FEED, self._on_feed)
+        ev.on(E.SURFACE_GULP, self._on_gulp)
+        ev.on(E.SPLASH, self._on_splash)
+        ev.on(E.SIPHON, self._on_siphon)
+        ev.on(E.WATER_CHANGE, self._on_water_change)
+        ev.on(E.MIST, self._on_mist)
+
+    # ------------------------------------------------------------------ events
+    def _ripple(self, x: float, amp: float) -> None:
+        self.ripples.append((float(x), self.t, amp))
+        del self.ripples[:-16]
+
+    def _on_feed(self, pos, amount=12) -> None:
+        for dx in self.rng.uniform(-22, 22, 3):
+            self._ripple(pos[0] + dx, 1.4)
+
+    def _on_gulp(self, pos) -> None:
+        self._ripple(pos[0], 1.8)
+
+    def _on_splash(self, pos, size=1.0) -> None:
+        self._ripple(pos[0], min(4.0, 1.5 + float(size)))
+
+    def _on_siphon(self, pos, radius) -> None:
+        self.stir = min(1.0, self.stir + 0.12)
+        d = self.p_pos - np.array([pos[0], pos[1]], np.float32)
+        near = (d * d).sum(axis=1) < (radius * 2.2) ** 2
+        k = int(near.sum())
+        if k:
+            self.p_extra[near] = self.rng.uniform(-38, 38, (k, 2)).astype(np.float32)
+        # A puff of stirred detritus: move some idle particles to the spot.
+        idx = self.rng.integers(BASE_PARTICLES, N_PARTICLES, 24)
+        self.p_pos[idx] = np.array([pos[0], pos[1]], np.float32) + self.rng.normal(0, radius * 0.45, (24, 2))
+        self.p_extra[idx] = self.rng.normal(0, 24, (24, 2)) - np.array([0, 12])
+
+    def _on_water_change(self, fraction) -> None:
+        self.change = 3.0 + 5.0 * float(fraction)
+        self.stir = 1.0
+        for x in self.rng.uniform(700, 1250, 6):
+            self._ripple(x, 2.5)
+
+    def _on_mist(self, pos) -> None:
+        self.mist_boost = min(1.0, self.mist_boost + 0.6)
+
+    # ------------------------------------------------------------------ update
+    def update(self, world, dt: float) -> None:
+        dt = min(dt, 0.05)  # game speed x10 must not make the water flicker
+        if dt <= 0.0:
+            return
+        self.t += dt
+        self.mist_boost = max(0.0, self.mist_boost - dt / 20.0)
+        self.change = max(0.0, self.change - dt)
+        self.stir = max(0.0, self.stir - dt / 9.0)
+        self.ripples = [r for r in self.ripples if self.t - r[1] < 4.0]
+        self._update_particles(world, dt)
+        self._update_bubbles(world, dt)
+
+    def _update_particles(self, world, dt: float) -> None:
+        # Refresh the current for a slice of the particles each frame.
+        a = self._p_cursor
+        b = min(a + 8, N_PARTICLES)
+        for i in range(a, b):
+            x, y = self.p_pos[i]
+            self.p_vel[i] = world.current(x, y)
+        self._p_cursor = 0 if b >= N_PARTICLES else b
+
+        wob = np.empty_like(self.p_pos)
+        wob[:, 0] = np.sin(self.t * 0.7 + self.p_seed) * 3.0
+        wob[:, 1] = np.cos(self.t * 0.53 + self.p_seed * 1.7) * 2.5 + 0.8
+        depth = np.where(self.p_sprite < 3, 0.55, 0.85)[:, None]
+        self.p_pos += (self.p_vel * depth + wob + self.p_extra) * dt
+        self.p_extra *= np.float32(np.exp(-dt / 0.9))
+
+        x, y = self.p_pos[:, 0], self.p_pos[:, 1]
+        x[x < -5] += C.WIDTH + 8
+        x[x > C.WIDTH + 5] -= C.WIDTH + 8
+        low = y > C.HEIGHT - 55
+        y[low] = self.water_top + 10
+        y[y < self.water_top + 4] = self.water_top + 4
+
+    def _spawn(self, kind: int, x: float, y: float, vx: float, vy: float, r: float) -> None:
+        free = np.flatnonzero(~self.b_alive)
+        if not len(free):
+            return
+        i = free[0]
+        self.b_alive[i] = True
+        self.b_kind[i] = kind
+        self.b_pos[i] = (x, y)
+        self.b_vel[i] = (vx, vy)
+        self.b_r[i] = r
+
+    def _emit(self, slot: int, rate: float, dt: float) -> int:
+        self._acc[slot] += rate * dt
+        n = int(self._acc[slot])
+        self._acc[slot] -= n
+        return n
+
+    def _pearl_spots(self, world) -> list[tuple[float, float]]:
+        terr = world.terrain
+        spots = [(x, terr.substrate_y(x) - self.rng.uniform(12, 70))
+                 for x in (742.0, 828.0, 1046.0, 1082.0, 1210.0)]
+        spots += [(563.0, 224.0), (712.0, 372.0)]  # moss on the driftwood
+        return spots
+
+    def _update_bubbles(self, world, dt: float) -> None:
+        rng = self.rng
+        ox, oy = C.FILTER_OUTLET
+        for _ in range(self._emit(OUTLET, 9.0, dt)):
+            r = 1.0 + rng.gamma(1.6, 0.7)
+            self._spawn(OUTLET, ox - 2, oy + rng.uniform(-3, 4), rng.uniform(-105, -45),
+                        rng.uniform(-6, 22), min(r, 4.6))
+        if world.light > 0.7:
+            for _ in range(self._emit(PEARL, 3.0 * world.light, dt)):
+                sx, sy = self.pearl_spots[rng.integers(len(self.pearl_spots))]
+                self._spawn(PEARL, sx + rng.uniform(-3, 3), sy, 0.0, -rng.uniform(12, 24),
+                            rng.uniform(0.9, 1.7))
+        for _ in range(self._emit(PLUME, 30.0, dt)):
+            self._spawn(PLUME, FALL_HIT_X + rng.normal(0, 4), self.water_top + 3,
+                        rng.normal(6, 9), rng.uniform(45, 105), rng.uniform(0.8, 2.3))
+        if self.change > 0.0:
+            for _ in range(self._emit(CHANGE, 45.0, dt)):
+                self._spawn(CHANGE, rng.uniform(1080, 1240), self.water_top + rng.uniform(20, 180),
+                            rng.uniform(-70, 10), rng.uniform(-20, 60), rng.uniform(1.0, 4.0))
+
+        al = self.b_alive
+        if not al.any():
+            return
+        kind = self.b_kind
+        vx, vy = self.b_vel[:, 0], self.b_vel[:, 1]
+        # Horizontal drag and buoyancy towards a size-dependent terminal speed.
+        vx *= np.float32(np.exp(-dt * 0.9))
+        terminal = -(14.0 + 13.0 * self.b_r)
+        accel = np.where(kind == PLUME, 140.0, 70.0).astype(np.float32)
+        vy[:] = np.maximum(vy - accel * dt, terminal)
+        drift = np.where(kind == OUTLET, -9.0, 0.0).astype(np.float32)
+        self.b_pos[:, 0] += (vx + drift + np.sin(self.t * 7.0 + self.b_phase) * 6.0) * dt
+        self.b_pos[:, 1] += vy * dt
+        self.b_r += np.where(al, 0.10 * dt, 0.0).astype(np.float32)
+
+        top = al & (self.b_pos[:, 1] <= self.water_top + 2)
+        for i in np.flatnonzero(top):
+            if self.b_r[i] > 1.9 and rng.random() < 0.5:
+                self._ripple(self.b_pos[i, 0], 0.5)
+        al[top] = False
+        al[(self.b_pos[:, 0] < 0) | (self.b_pos[:, 0] > C.WIDTH)] = False
+        al[(kind == PLUME) & (vy < -18.0) & (self.b_r < 1.5)] = False  # fine foam dissolves

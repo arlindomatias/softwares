@@ -1,7 +1,8 @@
-"""Backdrop, land/moss, substrate, rocks and driftwood (pre-rendered at build).
+"""Backdrop, background aquascape, land/moss, substrate, rocks and driftwood.
 
 Owner: hardscape agent. Layers: ``BACKDROP`` (opaque back wall, from
-``assets/backdrop.png`` or procedural) and ``TERRAIN`` (land wall, moss,
+``assets/backdrop.png`` or procedural), ``BACK_FAR`` / ``BACK_MID`` (roots and
+stones behind the fish, geometry in :mod:`hardscape_back`) and ``TERRAIN`` (land wall, moss,
 waterfall stones, sand, Seiryu rocks, spider wood). Everything is painted once
 in :func:`build`; per frame only tiles are blitted, plus the wet version of the
 emersed land blended by ``world.wetness``.
@@ -16,7 +17,7 @@ from aquarium.core import config as C
 from aquarium.core import layers as Z
 from aquarium.core.protocols import Module
 
-from . import hardscape_backdrop, hardscape_land, hardscape_paint as P, hardscape_wood
+from . import hardscape_back_paint, hardscape_backdrop, hardscape_land, hardscape_paint as P, hardscape_wood
 
 W, H = C.WIDTH, C.HEIGHT
 WY = C.WATER_TOP
@@ -92,6 +93,25 @@ class _BackdropLayer:
         screen.blit(self.surf, (0, 0))
 
 
+class _RowLayer:
+    """One static background row (``BACK_FAR`` or ``BACK_MID``).
+
+    A single run-length encoded surface: thin roots are mostly empty space,
+    which RLE skips (about twice as fast as tiles here).
+    """
+
+    def __init__(self, z: int, color: np.ndarray, alpha: np.ndarray) -> None:
+        self.z = z
+        full = P.to_surface(color, alpha).convert_alpha()
+        rect = full.get_bounding_rect()
+        self.surf = full.subsurface(rect).copy()
+        self.surf.set_alpha(255, pygame.RLEACCEL)
+        self.pos = rect.topleft
+
+    def draw(self, screen: pygame.Surface, world) -> None:
+        screen.blit(self.surf, self.pos)
+
+
 class _TerrainLayer:
     z = Z.TERRAIN
 
@@ -130,8 +150,13 @@ def build(world) -> Module:
     hardscape_land.paint_substrate(canvas, noise, terrain, palette)
     hardscape_land.paint_rocks(canvas, noise, terrain, palette)
 
+    far = hardscape_back_paint.paint_row(noise, palette, "far")
+    mid = hardscape_back_paint.paint_row(noise, palette, "mid")
+
     return Module(layers=[
         _BackdropLayer(backdrop.convert()),
+        _RowLayer(Z.BACK_FAR, far.color, far.alpha),
+        _RowLayer(Z.BACK_MID, mid.color, mid.alpha),
         _TerrainLayer(_tiles(canvas.color, canvas.alpha),
                       _wet_overlay(noise, canvas.color, canvas.alpha)),
     ])
