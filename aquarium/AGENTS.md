@@ -34,7 +34,7 @@ these files or in `src/aquarium/core/`.
 
 | File | What it defines |
 |---|---|
-| `core/config.py` | Screen size, scale (14 px/cm), water line (y = 180, water fills 75 % of the height), time, filter position, frame-time budgets |
+| `core/config.py` | Screen size, scale (14 px/cm), water line (y = 180, water fills 75 % of the height), time, filter position, diver air stone (`DIVER_BASE`, `AIR_OUTLET`), wreck (`WRECK_BOX`, `PROP_DEPTH`), frame-time budgets |
 | `core/terrain.py` | Fixed geometry: land polygon, waterfall, substrate, rocks, driftwood. Collision (`solid`, `in_water`, `floor_y`, `clearance`, `repel`) = substrate + rocks only: the land and the driftwood stand at the back and fish swim in front of them. Drawing: `visual_solid`, `back_y`, `top_y`, `solid_surface`. `current_at` |
 | `core/world.py` | `World` (clock, light, fish, food, waste, water state, tool, wetness), `Fish`, `Food`, `Waste`, `WaterState` and who writes each field |
 | `core/species.py` | The 6 species with real sizes, colours, depth bands and schooling |

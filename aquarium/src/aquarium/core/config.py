@@ -25,7 +25,14 @@ LIGHT_RAMP_MINUTES = 30.0  # sunrise / sunset ramp of the tank lamp
 # Glass algae grid: one cell per ALGAE_CELL x ALGAE_CELL pixels of the front glass.
 ALGAE_CELL = 8
 
+# Air stone: a diver ornament standing on the sand; the bubble stream rises from the top of its
+# helmet (user request 2026-12-13). DIVER_BASE = centre of its feet on the sand.
+DIVER_BASE = (760, 662)
+DIVER_HEIGHT = 112
+AIR_OUTLET = (760, 552)  # top of the helmet: where the bubbles come out
+
 # Filter: outlet (spray bar) on the right, intake on the right near the bottom.
+# The spray bar only ripples the surface; the visible bubble stream comes from AIR_OUTLET.
 FILTER_OUTLET = (1215, 215)
 FILTER_INTAKE = (1235, 560)
 

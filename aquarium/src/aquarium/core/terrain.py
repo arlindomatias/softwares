@@ -38,12 +38,21 @@ ROCKS: list[list[tuple[int, int]]] = [
     [(1100, 662), (1106, 640), (1124, 628), (1150, 630), (1166, 648), (1168, 662)],
 ]
 
+# Diver ornament (air stone) on the sand: collision capsule (feet -> helmet), drawn by hardscape.
+DIVER: tuple[tuple[int, int], tuple[int, int], int] = ((760, 650), (760, 572), 22)
+
 # Driftwood branch from the land (above water) down into the water: capsules (start, end, radius).
 DRIFTWOOD: list[tuple[tuple[int, int], tuple[int, int], int]] = [
     ((420, 146), (600, 262), 16),
     ((600, 262), (760, 430), 11),
     ((760, 430), (814, 516), 7),
 ]
+
+
+def _capsule(surf: pygame.Surface, color, a, b, r: int) -> None:
+    pygame.draw.line(surf, color, a, b, r * 2)
+    pygame.draw.circle(surf, color, a, r)
+    pygame.draw.circle(surf, color, b, r)
 
 
 def _substrate_y(x: float) -> float:
@@ -67,6 +76,7 @@ class Terrain:
         self.land_polygon = LAND_POLYGON
         self.rocks = ROCKS
         self.driftwood = DRIFTWOOD
+        self.diver = DIVER
         self.substrate_points = SUBSTRATE_POINTS
         self.waterfall_top = WATERFALL_TOP
         self.waterfall_width = WATERFALL_WIDTH
@@ -82,6 +92,7 @@ class Terrain:
         pygame.draw.polygon(surf, white, LAND_POLYGON)
         for rock in ROCKS:
             pygame.draw.polygon(surf, white, rock)
+        _capsule(surf, white, *DIVER)
         for a, b, r in DRIFTWOOD:
             pygame.draw.line(surf, white, a, b, r * 2)
             pygame.draw.circle(surf, white, a, r)
@@ -97,6 +108,7 @@ class Terrain:
         col.fill((0, 0, 0))
         for rock in ROCKS:
             pygame.draw.polygon(col, white, rock)
+        _capsule(col, white, *DIVER)
         pygame.draw.polygon(col, white, sub_poly)
         self.collision_surface = col
         self.mask = pygame.mask.from_threshold(col, white, (1, 1, 1, 255))
