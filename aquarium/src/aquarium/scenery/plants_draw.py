@@ -97,7 +97,8 @@ class Canvas:
         pygame.draw.circle(self.surf, col, self.p(x, y), max(1.0, r * SS))
 
     def bake(self, nrng: np.random.Generator, grain: float = 0.12, top: float = 1.08,
-             bottom: float = 0.90) -> tuple[pygame.Surface, int, int]:
+             bottom: float = 0.90, haze: tuple[RGB, float] | None = None, dark: float = 1.0,
+             blur: int = 0) -> tuple[pygame.Surface, int, int]:
         """Downscale, add leaf-surface grain and top light; return (surface, x, y)."""
         out = pygame.transform.smoothscale(self.surf, (self.w, self.h))
         rgb = pygame.surfarray.pixels3d(out)
@@ -107,8 +108,13 @@ class Canvas:
         coarse = (coarse + np.roll(coarse, 2, axis=0) + np.roll(coarse, 2, axis=1)) / 3.0
         light = np.linspace(top, bottom, self.h, dtype=np.float32)[None, :]
         gain = (1.0 + grain * fine + grain * 1.6 * coarse) * light
-        rgb[:] = np.clip(rgb * gain[:, :, None], 0, 255).astype(np.uint8)
+        col = rgb * gain[:, :, None]
+        if haze is not None:  # blend toward the water colour: reads as further back
+            col = col * (1.0 - haze[1]) + np.array(haze[0], dtype=np.float32) * haze[1]
+        rgb[:] = np.clip(col * dark, 0, 255).astype(np.uint8)
         del rgb
+        if blur:
+            out = pygame.transform.gaussian_blur(out, blur)
         return out, self.x0, self.y0
 
 
@@ -218,7 +224,7 @@ class SwayLayer:
         owner: list[int] = []
         for i, s in enumerate(sprites):
             w, h = s.surf.get_size()
-            step = s.slice_h if s.amp or s.current else h
+            step = s.slice_h if s.amp or s.current else 64
             for top in range(0, h, step):
                 band = s.surf.subsurface((0, top, w, min(step, h - top)))
                 for part in _segments(band):

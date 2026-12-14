@@ -214,6 +214,51 @@ def monte_carlo(cv: Canvas, rng: random.Random, x: float, y: float, rx: float, h
              profile=rounded, base_dark=0.8, n=5)
 
 
+def bucephalandra(cv: Canvas, rng: random.Random, x: float, y: float, size: float) -> None:
+    """Bucephalandra: dense tuft of small wavy, dark leaves with pale speckles."""
+    count = rng.randint(10, 14)
+    for i in range(count):
+        ang = UP + rng.uniform(-1.6, 1.6)
+        col = mix((44, 86, 56), (86, 116, 54), rng.random())
+        col = shade(mix(col, (110, 74, 62), rng.random() ** 3), 0.8 + 0.4 * i / count)
+        sx = x + math.cos(ang) * size * 0.25 + rng.uniform(-6, 6)
+        sy = y + math.sin(ang) * size * 0.25
+        cv.stroke([(x, y), (sx, sy)], (*shade(col, 0.8), 255), 1.4, 1.0)
+        ln = size * rng.uniform(0.5, 0.85)
+        leaf(cv, sx, sy, ang, ln, ln * rng.uniform(0.34, 0.44), col, profile=ovate, droop=0.35,
+             wave=0.12, gloss=0.28, midrib=mix(col, (150, 170, 100), 0.5), n=12)
+        for _ in range(4):
+            u = rng.uniform(0.3, 0.8)
+            cv.dot(sx + math.cos(ang) * ln * u + rng.uniform(-2, 2),
+                   sy + math.sin(ang) * ln * u + rng.uniform(-2, 2), 0.5, (150, 180, 150, 255))
+
+
+def _paired_stem(cv: Canvas, rng: random.Random, x: float, y: float, height: float, lean: float,
+                 low: RGB, high: RGB, stem: RGB, size: float, slim: float, gap: float) -> None:
+    """Upright stem with opposite leaf pairs, colour changing toward the crown."""
+    pts = spine(x, y, UP + lean, height, -lean * 1.2 + rng.uniform(-0.2, 0.2), 30)
+    cv.stroke([p[:2] for p in pts], (*stem, 255), 2.4, 1.3)
+    nodes = max(3, int(height / gap))
+    for k in range(1, nodes + 1):
+        t = k / nodes
+        px, py, a = pts[min(30, int(t * 30))]
+        col = jitter(mix(low, high, t * t), rng, 0.1)
+        ln = size * (1.0 - 0.3 * t) * rng.uniform(0.85, 1.15)
+        for side in ((-1, 1) if k < nodes else (-0.4, 0.4)):
+            leaf(cv, px, py, a + side * rng.uniform(0.75, 1.2), ln, ln * slim, col, droop=0.2,
+                 curve=-side * 0.2, midrib=mix(col, (200, 200, 130), 0.35), gloss=0.15, n=9)
+
+
+def ludwigia(cv: Canvas, rng: random.Random, x: float, y: float, height: float, lean: float) -> None:
+    """Red Ludwigia / Alternanthera."""
+    _paired_stem(cv, rng, x, y, height, lean, (156, 108, 58), (232, 72, 88), (150, 70, 56), 28.0, 0.36, 14.0)
+
+
+def hygrophila(cv: Canvas, rng: random.Random, x: float, y: float, height: float, lean: float) -> None:
+    """Hygrophila: bright green stem with large pointed leaf pairs."""
+    _paired_stem(cv, rng, x, y, height, lean, (76, 128, 52), (158, 196, 74), (112, 136, 60), 40.0, 0.36, 24.0)
+
+
 # --------------------------------------------------------------------- floating
 def frogbit_leaves(cv: Canvas, rng: random.Random, x: float, y: float, radius: float) -> None:
     """Amazon frogbit pads seen almost edge-on at the water line ``y``."""

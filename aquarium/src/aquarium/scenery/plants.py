@@ -15,6 +15,7 @@ from aquarium.core import config as C
 from aquarium.core import layers as Z
 from aquarium.core.protocols import Module
 
+from . import plants_background as BG
 from . import plants_species as P
 from .plants_draw import Canvas, Sprite, SwayLayer, jitter, mix, shade
 
@@ -30,12 +31,15 @@ class _Builder:
         self.terrain = world.terrain
         self.rng = random.Random(world.seed + 4242)
         self.nrng = np.random.default_rng(world.seed + 4243)
+        self.far: list[Sprite] = []
+        self.mid: list[Sprite] = []
         self.back: list[Sprite] = []
         self.front: list[Sprite] = []
         self.wet_points: list[tuple[float, float]] = []
 
-    def add(self, layer: list[Sprite], cv: Canvas, *, grain: float = 0.12, **motion) -> Sprite:
-        surf, x, y = cv.bake(self.nrng, grain=grain)
+    def add(self, layer: list[Sprite], cv: Canvas, *, grain: float = 0.12,
+            haze: tuple | None = None, dark: float = 1.0, blur: int = 0, **motion) -> Sprite:
+        surf, x, y = cv.bake(self.nrng, grain=grain, haze=haze, dark=dark, blur=blur)
         motion.setdefault("phase", self.rng.uniform(0, 6.283))
         sprite = Sprite(surf, x, y, **motion)
         layer.append(sprite)
@@ -114,22 +118,12 @@ def _land_edge_x(terrain, y: float) -> float:
 def _plant_underwater(b: _Builder) -> None:
     rng, terrain = b.rng, b.terrain
 
-    # Far row of stems and ribbons: hazy, gives depth behind the foreground.
-    floor = terrain.substrate_y(1200) + 6
-    cv = Canvas(960, SURF - 4, 340, floor - SURF + 16, (80, 125, 56))
-    _paint_vals(b, cv, 1262, 7, 0.42, (20, 110))
-    for x, h, kind in ((1062, 300, "limno"), (1128, 360, "rotala"), (1200, 420, "limno"),
-                       (1262, 390, "rotala")):
-        _paint_stems(b, cv, x, h, kind, 4, 0.36, 17)
-    b.add(b.back, cv, base_y=floor, span=floor - SURF, amp=6.0, speed=0.6, wave=2.2, current=9.0,
-          slice_h=20)
-    # Vallisneria stand behind the swimming space.
-    _val_clump(b, 728, 7, 0.34, (60, 160))
-    _val_clump(b, 812, 4, 0.52, (40, 90))
-    _val_clump(b, 884, 7, 0.30, (90, 230))
+    # Vallisneria stands behind the swimming space; the centre stays open for the root tangle.
+    _val_clump(b, 728, 5, 0.34, (60, 160))
+    _val_clump(b, 884, 4, 0.36, (90, 230))
     # Near row of stems: the bright, coloured group on the right.
-    for x, h, kind, n in ((1052, 190, "rotala", 4), (1102, 265, "limno", 3), (1162, 345, "rotala", 5),
-                          (1228, 290, "limno", 3), (1268, 225, "rotala", 3)):
+    for x, h, kind, n in ((1076, 150, "rotala", 3), (1164, 335, "rotala", 4),
+                          (1268, 215, "rotala", 2)):
         _stem_group(b, x, h, kind, n, 0.05, spread=13)
 
     # Moss and Java fern on the driftwood.
@@ -143,7 +137,7 @@ def _plant_underwater(b: _Builder) -> None:
             P.moss(cv, rng, x + rng.uniform(-3, 3), y + rng.uniform(-1, 4), rng.uniform(10, 21),
                    rng.uniform(7, 12), col, fuzz=4.8)
     b.add(b.back, cv)
-    for seg, t, size in ((0, 0.72, 58), (1, 0.12, 88), (1, 0.56, 104), (1, 0.97, 80), (2, 0.7, 52)):
+    for seg, t, size in ((0, 0.72, 52), (1, 0.12, 70), (1, 0.56, 68), (2, 0.7, 46)):
         x, y = _driftwood_point(terrain, seg, t)
         _rosette(b, b.back, P.java_fern, x, y + 2, size, 2.4, (WATER, 0.1))
 
@@ -403,6 +397,8 @@ class _Droplets:
 
 def build(world) -> Module:
     b = _Builder(world)
+    BG.plant_far(b)
+    BG.plant_mid(b)
     _plant_underwater(b)
     _plant_carpet(b)
     _plant_floating(b)
@@ -411,5 +407,6 @@ def build(world) -> Module:
 
     visible = [p for p in b.wet_points if 2 < p[0] < 560 and 2 < p[1] < SURF - 4]
     wet = b.rng.sample(visible, min(80, len(visible)))
-    return Module(layers=[SwayLayer(Z.PLANTS_BACK, b.back), SwayLayer(Z.PLANTS_FRONT, b.front),
+    return Module(layers=[SwayLayer(Z.BACK_FAR, b.far), SwayLayer(Z.BACK_MID, b.mid),
+                          SwayLayer(Z.PLANTS_BACK, b.back), SwayLayer(Z.PLANTS_FRONT, b.front),
                           _Droplets(wet, b.rng)])
