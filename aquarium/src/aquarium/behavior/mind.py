@@ -51,7 +51,9 @@ class Mind:
     pulse_left: float = 0.0
     slot: pygame.Vector2 = field(default_factory=V)   # offset inside the school
 
-    # style specific (hover, cory, grazer, shrimp)
+    explore_at: float = 0.0       # schooling fish: next visit to the shipwreck
+
+    # style specific (school excursions, hover, cory, grazer, shrimp)
     mode: str = ""
     mode_until: float = 0.0
     target: pygame.Vector2 | None = None
@@ -79,5 +81,6 @@ def mind_of(f: Fish, rng, now: float) -> Mind:
     m.direction = 1.0 if rng.random() < 0.5 else -1.0
     m.gulp_at = now + rng.uniform(15.0, 120.0)
     m.mode_until = now + rng.uniform(0.5, 4.0)
+    m.explore_at = now + rng.uniform(2.0, 45.0)
     f.memory["mind"] = m
     return m

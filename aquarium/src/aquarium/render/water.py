@@ -234,6 +234,13 @@ class Caustics:
         weight *= (0.35 + 0.85 * lamp) * (1.0 - 0.25 * depth)
         # Broad low-frequency patches where the net dies out.
         weight *= 0.35 + 1.3 * smoothstep(value_noise(rng, H, W, 55, 170), 0.2, 0.85)
+        # The diver's capsule is wider than its silhouette: no light net there.
+        (ax, ay), (bx, by), radius = world.terrain.diver
+        diver = pygame.Surface((W, H))
+        pygame.draw.line(diver, (255, 255, 255), (ax, ay), (bx, by), radius * 2)
+        for end in ((ax, ay), (bx, by)):
+            pygame.draw.circle(diver, (255, 255, 255), end, radius)
+        solid &= ~((pygame.surfarray.array_red(diver).T > 0) & (np.arange(H)[:, None] < sub[None, :] - 2))
         weight = np.clip(weight * 1.05 - 0.05, 0.0, 1.0) * solid  # faint tail cut: smaller blits
         soft = surface_rgb(np.repeat(weight[:, :, None] * 255.0, 3, axis=2))
         self.weight = pygame.transform.box_blur(soft, 1)
@@ -361,6 +368,9 @@ class Surface:
                                          (C.FILTER_OUTLET[0] - 30.0, 1.3, 11.0, 0.19, 130.0)):
             d = np.abs(x - x0)
             h += amp * np.exp(-d / reach) * np.sin(d * k - t * speed)
+        # Boil where the air column from the diver arrives.
+        d = np.abs(x - self.state.column_x)
+        h += np.exp(-d / 55.0) * (1.5 * np.sin(d * 0.24 - t * 13.0) - 1.1 * np.exp(-(d / 20.0) ** 2))
         for x0, start, amp in self.state.ripples:
             age = t - start
             d = np.abs(x - x0)

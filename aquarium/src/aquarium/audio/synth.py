@@ -18,7 +18,9 @@ import numpy as np
 LEVELS: dict[str, float] = {
     "filter": 0.08,
     "waterfall": 0.15,
+    "airstone": 0.05,
     "bubble": 0.07,
+    "glug": 0.10,
     "scrub": 0.12,
     "siphon": 0.17,
     "water_change": 0.24,
@@ -32,7 +34,7 @@ LEVELS: dict[str, float] = {
     "food_eaten": 0.03,
 }
 
-LOOPS = ("filter", "waterfall", "scrub", "siphon")
+LOOPS = ("filter", "waterfall", "airstone", "scrub", "siphon")
 PITCH_SPREAD = 0.08  # one-shots vary by +-8 %
 
 
@@ -131,6 +133,30 @@ def waterfall(sr: int, rng: np.random.Generator) -> np.ndarray:
         drop = _chirp(sr, f0, f0 * rng.uniform(1.15, 1.6), rng.uniform(0.012, 0.035), 90.0, 0.001)
         _add_wrapped(out, drop * rng.uniform(0.08, 0.35), int(rng.integers(n)))
     return _level(out, "waterfall")
+
+
+def airstone(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """Soft gurgle of the air stone: a dense bed of small overlapping bubbles."""
+    n = int(5.0 * sr)
+    out = 0.05 * _noise(n, sr, rng, _band(250.0, 1200.0))
+    for _ in range(110):  # about 22 per second
+        f0 = rng.uniform(300, 900)
+        b = _chirp(sr, f0, f0 * rng.uniform(1.3, 1.9), rng.uniform(0.02, 0.055), 55.0, 0.005)
+        _add_wrapped(out, b * rng.uniform(0.2, 0.8), int(rng.integers(n)))
+    return _level(out, "airstone")
+
+
+def _glug(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """A burst of larger, deeper bubbles leaving the helmet."""
+    out = np.zeros(int(0.42 * sr))
+    start = 0.0
+    for gain in (1.0, 0.75, 0.55, 0.4):
+        f0 = rng.uniform(130, 230)
+        b = _chirp(sr, f0, f0 * rng.uniform(1.7, 2.3), rng.uniform(0.07, 0.11), 24.0, 0.008)
+        i = int(start * sr)
+        out[i:i + len(b)] += gain * b
+        start += rng.uniform(0.055, 0.09)
+    return out
 
 
 def scrub(sr: int, rng: np.random.Generator) -> np.ndarray:
@@ -242,11 +268,13 @@ def build_bank(sr: int, seed: int) -> dict[str, list[np.ndarray]]:
     return {
         "filter": [filter_tone(sr, rng)],
         "waterfall": [waterfall(sr, rng)],
+        "airstone": [airstone(sr, rng)],
         "scrub": [scrub(sr, rng)],
         "siphon": [siphon(sr, rng)],
         "bubble": [_level(_chirp(sr, f, f * rng.uniform(1.5, 2.1), rng.uniform(0.04, 0.09),
                                  35.0, 0.008), "bubble")
                    for f in np.linspace(340, 780, 8)],
+        "glug": _variants("glug", lambda: _glug(sr, rng)),
         "water_change": _variants("water_change", lambda: _pour(sr, rng), 2),
         "feed_rustle": _variants("feed_rustle", lambda: _rustle(sr, rng)),
         "feed_plop": _variants("feed_plop", drop(600, 1.7, 0.06, 55.0)),

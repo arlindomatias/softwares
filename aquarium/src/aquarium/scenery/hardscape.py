@@ -2,8 +2,9 @@
 
 Owner: hardscape agent. Layers: ``BACKDROP`` (opaque back wall, from
 ``assets/backdrop.png`` or procedural), ``BACK_FAR`` / ``BACK_MID`` (roots and
-stones behind the fish, geometry in :mod:`hardscape_back`) and ``TERRAIN`` (land wall, moss,
-waterfall stones, sand, Seiryu rocks, spider wood). Everything is painted once
+stones behind the fish, geometry in :mod:`hardscape_back`), ``PROPS`` (the
+sunken shipwreck) and ``TERRAIN`` (land wall, moss,
+waterfall stones, sand, Seiryu rocks, spider wood, diver ornament). Everything is painted once
 in :func:`build`; per frame only tiles are blitted, plus the wet version of the
 emersed land blended by ``world.wetness``.
 """
@@ -17,7 +18,9 @@ from aquarium.core import config as C
 from aquarium.core import layers as Z
 from aquarium.core.protocols import Module
 
-from . import hardscape_back_paint, hardscape_backdrop, hardscape_land, hardscape_paint as P, hardscape_wood
+from . import (hardscape_back_paint, hardscape_backdrop, hardscape_diver, hardscape_land, hardscape_wood,
+               hardscape_wreck)
+from . import hardscape_paint as P
 
 W, H = C.WIDTH, C.HEIGHT
 WY = C.WATER_TOP
@@ -94,7 +97,7 @@ class _BackdropLayer:
 
 
 class _RowLayer:
-    """One static background row (``BACK_FAR`` or ``BACK_MID``).
+    """One static sparse layer (``BACK_FAR``, ``BACK_MID`` or ``PROPS``).
 
     A single run-length encoded surface: thin roots are mostly empty space,
     which RLE skips (about twice as fast as tiles here).
@@ -149,14 +152,17 @@ def build(world) -> Module:
     hardscape_wood.paint_driftwood(canvas, noise, terrain, palette)
     hardscape_land.paint_substrate(canvas, noise, terrain, palette)
     hardscape_land.paint_rocks(canvas, noise, terrain, palette)
+    hardscape_diver.paint_diver(canvas, noise, terrain, palette)
 
     far = hardscape_back_paint.paint_row(noise, palette, "far")
     mid = hardscape_back_paint.paint_row(noise, palette, "mid")
+    wreck = hardscape_wreck.paint_wreck(noise, terrain, palette)
 
     return Module(layers=[
         _BackdropLayer(backdrop.convert()),
         _RowLayer(Z.BACK_FAR, far.color, far.alpha),
         _RowLayer(Z.BACK_MID, mid.color, mid.alpha),
+        _RowLayer(Z.PROPS, wreck.color, wreck.alpha),
         _TerrainLayer(_tiles(canvas.color, canvas.alpha),
                       _wet_overlay(noise, canvas.color, canvas.alpha)),
     ])

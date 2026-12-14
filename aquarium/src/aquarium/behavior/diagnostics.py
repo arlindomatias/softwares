@@ -21,6 +21,7 @@ from ..core import config as C
 from ..core import events as E
 from ..core.world import World
 from . import build
+from .brain import over_wreck
 
 DT = 1.0 / C.FPS
 
@@ -50,10 +51,20 @@ class Probe:
         if name == E.FOOD_EATEN:
             self.counts["eaten:" + self.world.fish[kw["fish_id"]].species.id] += 1
 
+    def check_wreck(self, depths: list[float]) -> None:
+        """No animal may swap sides of the shipwreck while overlapping it."""
+        for f, before in zip(self.world.fish, depths):
+            half_w = f.length_px * 0.5
+            half_h = half_w * f.species.body_ratio
+            if (over_wreck(f.pos.x, f.pos.y, half_w, half_h)
+                    and (before >= C.PROP_DEPTH) != (f.depth >= C.PROP_DEPTH)):
+                self.violations["wreck crossing:" + f.species.id] += 1
+
     def run(self, seconds: float, sample=None) -> None:
         world = self.world
         terrain = world.terrain
         for i in range(int(seconds * C.FPS)):
+            depths = [f.depth for f in world.fish]
             world.advance_clock(DT)
             for s in self.systems:
                 t0, c0 = time.perf_counter(), time.thread_time()
@@ -61,6 +72,7 @@ class Probe:
                 if s is self.behavior:
                     self.cpu += time.thread_time() - c0
                     self.times.append((time.perf_counter() - t0) * 1e3)
+            self.check_wreck(depths)
             for f in world.fish:
                 x, y = f.pos.x, f.pos.y
                 if not (math.isfinite(x) and math.isfinite(y)):
@@ -112,9 +124,11 @@ def feeding_balance(seed: int, days: int = 3) -> None:
             if key not in fed and hour <= w.hour < hour + 1:
                 fed.add(key)
                 w.events.emit(E.FEED, pos=pygame.Vector2(950, 182), amount=16)
+        depths = [f.depth for f in w.fish]
         w.advance_clock(dt)
         for s in p.systems:
             s.update(w, dt)
+        p.check_wreck(depths)
         means.append(mean(f.hunger for f in w.fish))
         for f in w.fish:
             if w.terrain.solid(*f.pos) or f.pos.y <= w.terrain.water_top and f.state != "gulp":
@@ -143,9 +157,18 @@ def main() -> None:
 
     xs: dict = defaultdict(list)
 
+    wreck: dict = defaultdict(Counter)
+    visitors: dict = defaultdict(set)
+
     def calm(world):
         for f in world.fish:
             xs[f.species.id].append(f.pos.x)
+            sid = f.species.id
+            wreck[sid]["all"] += 1
+            half_w = f.length_px * 0.5
+            if over_wreck(f.pos.x, f.pos.y, half_w, half_w * f.species.body_ratio):
+                wreck[sid]["front" if f.depth >= C.PROP_DEPTH else "behind"] += 1
+                visitors[sid].add(f.id)
         for sid in ("neon_tetra", "harlequin_rasbora"):
             stats[sid].append(spread(world, sid))
             stats["speed:" + sid].append(mean(f.vel.length() / f.length_px
@@ -170,6 +193,9 @@ def main() -> None:
         tot = sum(c.values())
         print(f"  {sid}: " + ", ".join(f"{k} {100 * n / tot:.0f}%" for k, n in c.most_common()))
     print(f"  surface gulps: {p.counts[E.SURFACE_GULP]}")
+    for sid, c in wreck.items():
+        print(f"  {sid}: over the wreck {100 * c['behind'] / c['all']:.0f}% behind, "
+              f"{100 * c['front'] / c['all']:.0f}% in front, {len(visitors[sid])} individuals")
     for sid, v in xs.items():
         print(f"  {sid}: x {min(v):.0f}..{max(v):.0f}, time left of x=640: "
               f"{100 * sum(x < 640 for x in v) / len(v):.0f}%")
@@ -241,9 +267,11 @@ def main() -> None:
 
     print("== fast forward (dt = 1/6 s, 2 min)")
     for _ in range(720):
+        depths = [f.depth for f in w.fish]
         w.advance_clock(1 / 6)
         for s in p.systems:
             s.update(w, 1 / 6)
+        p.check_wreck(depths)
         for f in w.fish:
             if w.terrain.solid(*f.pos):
                 p.violations["solid fast:" + f.species.id] += 1

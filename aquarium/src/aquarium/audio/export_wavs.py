@@ -4,7 +4,7 @@ Run from the project folder; files go to screenshots/audio/ (git-ignored):
 
     PYTHONPATH=src conda run -n aquarium python -m aquarium.audio.export_wavs
 
-`ambience_preview.wav` is the idle mix (loops + bubbles) at the default volume.
+`ambience_preview.wav` is the idle mix (loops + air-stone bubbles) at the default volume.
 Exit code 1 if a sound exceeds its level or a loop seam would click.
 """
 
@@ -24,6 +24,7 @@ from . import synth
 from .system import pan
 
 SAMPLE_RATE = 44100
+BUBBLE_MAX = 0.12  # air-stone loop, blips and glugs together
 AUDIO_DIR = Path(__file__).resolve().parents[3] / "screenshots" / "audio"
 
 
@@ -43,21 +44,35 @@ def seam_ratio(x: np.ndarray) -> float:
     return float(abs(x[0] - x[-1]) / max(np.percentile(steps, 99.9), 1e-9))
 
 
+def bubbles(bank: dict[str, list[np.ndarray]], seconds: float = 60.0) -> np.ndarray:
+    """Offline approximation of the air stone alone (loop, blips, glugs) at volume 1."""
+    n = int(seconds * SAMPLE_RATE)
+    source = np.array(pan(C.AIR_OUTLET[0]))
+    out = np.resize(bank["airstone"][0], n)[:, None] * source
+    rng = np.random.default_rng(1)
+
+    def scatter(name: str, low: float, gap) -> None:
+        t = 0.3
+        while t < seconds - 0.5:
+            b = bank[name][int(rng.integers(len(bank[name])))]
+            i = int(t * SAMPLE_RATE)
+            out[i:i + len(b)] += b[:, None] * source * rng.uniform(low, 1.0)
+            t += gap()
+
+    scatter("bubble", 0.4, lambda: rng.uniform(0.05, 0.12) if rng.random() < 0.3
+            else 0.15 + rng.exponential(0.35))
+    scatter("glug", 0.6, lambda: rng.uniform(2.0, 4.0))
+    return out
+
+
 def ambience(bank: dict[str, list[np.ndarray]], volume: float, seconds: float = 20.0) -> np.ndarray:
     """Offline approximation of the idle mix."""
     n = int(seconds * SAMPLE_RATE)
-    out = np.zeros((n, 2))
+    out = bubbles(bank, seconds)
     world = World()
     for name, x in (("filter", 1000.0),
                     ("waterfall", world.terrain.waterfall_top[0] + world.terrain.waterfall_width)):
         out += np.resize(bank[name][0], n)[:, None] * pan(x)
-    rng = np.random.default_rng(1)
-    t = 0.3
-    while t < seconds - 0.2:
-        b = bank["bubble"][int(rng.integers(len(bank["bubble"])))]
-        i = int(t * SAMPLE_RATE)
-        out[i:i + len(b)] += b[:, None] * pan(C.FILTER_OUTLET[0]) * rng.uniform(0.4, 1.0)
-        t += rng.uniform(0.05, 0.12) if rng.random() < 0.3 else 0.2 + rng.exponential(0.55)
     return out * volume
 
 
@@ -84,6 +99,9 @@ def export_all() -> bool:
         ok &= not bad
         print(f"{name:<20}{len(takes):>6}{len(takes[0]) / SAMPLE_RATE:>9.2f}{peak:>8.3f}"
               f"{rms:>9.4f}{seam:>7}{'  FAIL' if bad else ''}")
+    air = float(np.abs(bubbles(bank)).max())
+    ok &= air <= BUBBLE_MAX
+    print(f"air stone group at volume 1: peak {air:.3f} (limit {BUBBLE_MAX})")
     mix = ambience(bank, volume=0.7)
     write_wav(AUDIO_DIR / "ambience_preview.wav", mix)
     print(f"ambience mix at volume 0.7: peak {np.abs(mix).max():.3f}, "

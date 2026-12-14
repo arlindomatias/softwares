@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from aquarium.core import config as C
@@ -12,10 +14,12 @@ FALL_HIT_X = 464.0
 
 N_PARTICLES = 380          # 150 always visible, the rest only in murky / stirred water
 BASE_PARTICLES = 150
-N_BUBBLES = 260
+N_BUBBLES = 300
 
-# Bubble kinds
-OUTLET, PEARL, PLUME, CHANGE = range(4)
+# Bubble kinds (AIR = the column from the diver's helmet, OUTLET = a few under the spray bar)
+OUTLET, PEARL, PLUME, CHANGE, AIR = range(5)
+POP_SECONDS = 0.28
+COLUMN_Y = (180.0, 300.0, 420.0, 560.0)  # heights where the current is sampled for the column
 
 
 class RenderState:
@@ -29,6 +33,10 @@ class RenderState:
         self.change = 0.0          # seconds of WATER_CHANGE turbulence left
         self.stir = 0.0            # 0..1, temporary extra particles
         self.ripples: list[tuple[float, float, float]] = []  # (x, start time, amplitude px)
+        self.pops: list[tuple[float, float, float]] = []     # (x, start time, bubble radius)
+        self.column_x = float(C.AIR_OUTLET[0])  # where the air column reaches the surface
+        self._glug_in = 1.0                     # seconds until the next glug
+        self._glug_left = 0                     # bubbles still to leave the helmet in this glug
 
         rng = self.rng
         # Suspended micro-particles.
@@ -55,7 +63,7 @@ class RenderState:
         self.b_phase = rng.uniform(0, 6.283, m).astype(np.float32)
         self.b_kind = np.zeros(m, np.int8)
         self.b_alive = np.zeros(m, bool)
-        self._acc = [0.0, 0.0, 0.0, 0.0]
+        self._acc = [0.0] * 6
 
         self.pearl_spots = self._pearl_spots(world)
 
@@ -70,7 +78,7 @@ class RenderState:
     # ------------------------------------------------------------------ events
     def _ripple(self, x: float, amp: float) -> None:
         self.ripples.append((float(x), self.t, amp))
-        del self.ripples[:-16]
+        del self.ripples[:-20]
 
     def _on_feed(self, pos, amount=12) -> None:
         for dx in self.rng.uniform(-22, 22, 3):
@@ -113,6 +121,7 @@ class RenderState:
         self.change = max(0.0, self.change - dt)
         self.stir = max(0.0, self.stir - dt / 9.0)
         self.ripples = [r for r in self.ripples if self.t - r[1] < 4.0]
+        self.pops = [p for p in self.pops if self.t - p[1] < POP_SECONDS]
         self._update_particles(world, dt)
         self._update_bubbles(world, dt)
 
@@ -156,20 +165,41 @@ class RenderState:
         self._acc[slot] -= n
         return n
 
+    def _air_bubble(self, r: float, spread: float) -> None:
+        rng = self.rng
+        x, y = C.AIR_OUTLET
+        self._spawn(AIR, x + rng.normal(0, spread), y - rng.uniform(0, 4),
+                    rng.normal(0, 8), -rng.uniform(30, 70), r)
+
+    def _emit_air(self, dt: float) -> None:
+        """Steady stream in short bursts, plus a bigger glug every 2-4 s."""
+        rng = self.rng
+        puff = max(0.0, math.sin(self.t * 5.3) + 0.5 * math.sin(self.t * 2.1))
+        for _ in range(self._emit(AIR, 11.0 + 17.0 * puff, dt)):
+            self._air_bubble(min(1.0 + rng.gamma(1.4, 0.65), 3.6), 1.6)
+        self._glug_in -= dt
+        if self._glug_in <= 0.0:
+            self._glug_in = rng.uniform(2.0, 4.0)
+            self._glug_left = int(rng.integers(10, 16))
+        for _ in range(min(self._glug_left, self._emit(5, 55.0, dt))):
+            self._glug_left -= 1
+            big = self._glug_left % 5 == 0
+            self._air_bubble(rng.uniform(3.6, 4.4) if big else rng.uniform(1.4, 3.0), 3.0)
+
     def _pearl_spots(self, world) -> list[tuple[float, float]]:
         terr = world.terrain
         spots = [(x, terr.substrate_y(x) - self.rng.uniform(12, 70))
-                 for x in (742.0, 828.0, 1046.0, 1082.0, 1210.0)]
+                 for x in (690.0, 828.0, 1046.0, 1082.0, 1210.0)]
         spots += [(563.0, 224.0), (712.0, 372.0)]  # moss on the driftwood
         return spots
 
     def _update_bubbles(self, world, dt: float) -> None:
         rng = self.rng
-        ox, oy = C.FILTER_OUTLET
-        for _ in range(self._emit(OUTLET, 9.0, dt)):
-            r = 1.0 + rng.gamma(1.6, 0.7)
-            self._spawn(OUTLET, ox - 2, oy + rng.uniform(-3, 4), rng.uniform(-105, -45),
-                        rng.uniform(-6, 22), min(r, 4.6))
+        self._emit_air(dt)
+        ox = C.FILTER_OUTLET[0]
+        for _ in range(self._emit(OUTLET, 3.0, dt)):  # spray bar: only surface agitation
+            self._spawn(OUTLET, ox - rng.uniform(5, 110), self.water_top + rng.uniform(8, 34),
+                        rng.uniform(-50, -20), rng.uniform(-4, 14), rng.uniform(0.9, 1.4))
         if world.light > 0.7:
             for _ in range(self._emit(PEARL, 3.0 * world.light, dt)):
                 sx, sy = self.pearl_spots[rng.integers(len(self.pearl_spots))]
@@ -187,21 +217,36 @@ class RenderState:
         if not al.any():
             return
         kind = self.b_kind
+        air = kind == AIR
         vx, vy = self.b_vel[:, 0], self.b_vel[:, 1]
         # Horizontal drag and buoyancy towards a size-dependent terminal speed.
-        vx *= np.float32(np.exp(-dt * 0.9))
-        terminal = -(14.0 + 13.0 * self.b_r)
-        accel = np.where(kind == PLUME, 140.0, 70.0).astype(np.float32)
+        keep = np.float32(np.exp(-dt * 0.9))
+        vx *= np.where(air, 1.0, keep).astype(np.float32)
+        # The air column bends with the water current; each bubble also keeps a little spread.
+        bend = np.interp(self.b_pos[:, 1], COLUMN_Y,
+                         [world.current(C.AIR_OUTLET[0], max(y, self.water_top + 30)).x for y in COLUMN_Y])
+        spread = np.sin(self.b_phase * 5.0) * 7.0
+        vx[air] += ((0.45 * bend + spread - vx) * min(1.0, dt * 1.4))[air].astype(np.float32)
+        terminal = -np.where(air, 72.0 + 20.0 * self.b_r, 14.0 + 13.0 * self.b_r)
+        accel = np.select([air, kind == PLUME], [190.0, 140.0], 70.0).astype(np.float32)
         vy[:] = np.maximum(vy - accel * dt, terminal)
         drift = np.where(kind == OUTLET, -9.0, 0.0).astype(np.float32)
-        self.b_pos[:, 0] += (vx + drift + np.sin(self.t * 7.0 + self.b_phase) * 6.0) * dt
+        # Big air bubbles zig-zag wider.
+        wobble = np.where(air, 5.0 + 4.0 * self.b_r, 6.0)
+        self.b_pos[:, 0] += (vx + drift + np.sin(self.t * 7.0 + self.b_phase) * wobble) * dt
         self.b_pos[:, 1] += vy * dt
         self.b_r += np.where(al, 0.10 * dt, 0.0).astype(np.float32)
 
         top = al & (self.b_pos[:, 1] <= self.water_top + 2)
         for i in np.flatnonzero(top):
-            if self.b_r[i] > 1.9 and rng.random() < 0.5:
-                self._ripple(self.b_pos[i, 0], 0.5)
+            x, r = float(self.b_pos[i, 0]), float(self.b_r[i])
+            if kind[i] == AIR:
+                self.column_x += (x - self.column_x) * 0.06
+                self.pops.append((x, self.t, r))
+                if r > 3.4:
+                    self._ripple(x, 1.1)
+            elif r > 1.9 and rng.random() < 0.5:
+                self._ripple(x, 0.5)
         al[top] = False
         al[(self.b_pos[:, 0] < 0) | (self.b_pos[:, 0] > C.WIDTH)] = False
         al[(kind == PLUME) & (vy < -18.0) & (self.b_r < 1.5)] = False  # fine foam dissolves

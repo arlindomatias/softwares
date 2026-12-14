@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 CHANNELS = 24
 # Channels reserved for long sounds; the rest is the one-shot pool.
-RESERVED = ("filter", "waterfall", "scrub", "siphon", "water_change")
+RESERVED = ("filter", "waterfall", "airstone", "scrub", "siphon", "water_change")
 
 NIGHT_LIGHT = 0.2       # world.light below this is night
 NIGHT_GAIN = 0.7        # loops and bubbles are 30 % quieter at night
@@ -91,6 +91,8 @@ class AudioSystem:
         self.master = 0.0
         self.last_time: float | None = None
         self.next_bubble = 0.0
+        self.glug_rng = random.Random(world.seed ^ 0x9106)
+        self.next_glug = 0.0
 
     # ------------------------------------------------------------------ setup
     def build_sounds(self) -> None:
@@ -220,17 +222,23 @@ class AudioSystem:
         self.night += min(max(target - self.night, -0.3 * step), 0.3 * step)
         ambient = master * self.night
         for name, x in (("filter", 1000.0),
-                        ("waterfall", world.terrain.waterfall_top[0] + world.terrain.waterfall_width)):
+                        ("waterfall", world.terrain.waterfall_top[0] + world.terrain.waterfall_width),
+                        ("airstone", C.AIR_OUTLET[0])):
             left, right = pan(x)
             self._loop(name, left * ambient, right * ambient)
 
-        # Bubbles of the filter outlet: sparse, sometimes a small cluster.
+        # Larger bubbles of the diver's air stone, over the gurgle loop.
         if now >= self.next_bubble:
             if self.next_bubble > 0 and master > 0:
-                self._bubble(world)
+                self._bubble("bubble", self.rng)
             gap = self.rng.uniform(0.05, 0.12) if self.rng.random() < 0.3 else \
-                0.2 + self.rng.expovariate(1 / 0.55)
+                0.15 + self.rng.expovariate(1 / 0.35)
             self.next_bubble = now + gap
+
+        if now >= self.next_glug:
+            if self.next_glug > 0 and master > 0:
+                self._bubble("glug", self.glug_rng)
+            self.next_glug = now + self.glug_rng.uniform(2.0, 4.0)
 
         # Scrub and siphon: continuous while events keep coming.
         for name, held in self.held.items():
@@ -263,13 +271,13 @@ class AudioSystem:
             for _, name, x, gain in due:
                 self._one_shot(name, x, gain, now)
 
-    def _bubble(self, world: "World") -> None:
+    def _bubble(self, name: str, rng: random.Random) -> None:
         channel = pygame.mixer.find_channel()
         if channel is None:
             return
-        sound = self.rng.choice(self.sounds["bubble"])
-        left, right = pan(C.FILTER_OUTLET[0])
-        gain = self.rng.uniform(0.4, 1.0) * self.night
+        sound = rng.choice(self.sounds[name])
+        left, right = pan(C.AIR_OUTLET[0])
+        gain = rng.uniform(0.6 if name == "glug" else 0.4, 1.0) * self.night
         left, right = left * gain, right * gain
         self._start(channel, sound, left * self.master, right * self.master)
         self.voices.append((channel, sound, left, right))

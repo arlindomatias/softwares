@@ -10,7 +10,7 @@ import pygame
 from aquarium.core import config as C
 from aquarium.core import layers as Z
 
-from .state import BASE_PARTICLES, FALL_HIT_X, N_PARTICLES, RenderState
+from .state import BASE_PARTICLES, FALL_HIT_X, N_PARTICLES, POP_SECONDS, RenderState
 from .util import smoothstep, soft_dot, surface_rgb, surface_rgba, value_noise
 
 W, H = C.WIDTH, C.HEIGHT
@@ -86,6 +86,26 @@ def bubble_sprite(radius: float) -> pygame.Surface:
     alpha = np.maximum(alpha, hi * 240 * inside)
     surf = surface_rgba(rgb, alpha)
     return pygame.transform.smoothscale(surf, (n, n))
+
+
+def pop_frames() -> list[pygame.Surface]:
+    """A burst bubble seen side-on at the surface: widening ring and two thrown droplets."""
+    s, w, h = 4, 28, 14
+    frames = []
+    for i in range(6):
+        k = (i + 1) / 6
+        a = int(190 * (1 - k) + 30)
+        surf = pygame.Surface((w * s, h * s), pygame.SRCALPHA)
+        rx, ry = (3 + 9 * k) * s, (1.2 + 2.0 * k) * s
+        cx, cy = w * s / 2, (h - 4) * s
+        pygame.draw.ellipse(surf, (214, 236, 232, a), (cx - rx, cy - ry, 2 * rx, 2 * ry), s)
+        for side in (-1, 1):
+            px = cx + side * (2 + 7 * k) * s
+            py = cy - (1.0 + 26 * k * (1 - k)) * s
+            pygame.draw.circle(surf, (232, 244, 242, a), (px, py), 1.1 * s)
+        small = pygame.transform.smoothscale(surf, (w, h)).convert_alpha()
+        frames.append(small)
+    return frames
 
 
 class Waterfall:
@@ -272,6 +292,7 @@ class WaterFront:
         self.offs = np.array([d.get_width() / 2 for d in self.dots], np.float32)
         self.radii = [0.9 + 0.35 * i for i in range(14)]
         self.bubbles = [bubble_sprite(r) for r in self.radii]
+        self.pop = pop_frames()
 
     def draw(self, screen, world) -> None:
         st = self.state
@@ -301,5 +322,7 @@ class WaterFront:
                 half = s.get_width() / 2
                 blits.append((s, (x - half, y - half)))
             screen.fblits(blits)
+        screen.fblits([(self.pop[min(5, int((t - t0) / POP_SECONDS * 6))], (x - 14, TOP - 10))
+                       for x, t0, _ in st.pops])
 
         self.fall.draw(screen, t)

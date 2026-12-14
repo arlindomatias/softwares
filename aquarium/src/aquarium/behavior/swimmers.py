@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 V = pygame.Vector2
 
+EXPLORERS = 2               # fish of one school away at the wreck at most
+
 
 # ------------------------------------------------------------- shared drives
 def _flee(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
@@ -140,10 +142,61 @@ def _common(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     return False
 
 
+# --------------------------------------------------------------- exploration
+def _wreck_point(sys: "BehaviorSystem", f: Fish, m: Mind) -> pygame.Vector2:
+    """A spot among the masts and hull, at a height the species likes."""
+    terrain = sys.world.terrain
+    x0, y0, x1, y1 = C.WRECK_BOX
+    lo, hi = f.species.depth_band
+    col, top = senses.column(terrain), terrain.water_top
+    y_lo = min(max(y0 + 20.0, top + lo * col), y1 - 120.0)
+    y_hi = max(y_lo + 60.0, min(y1 - 30.0, top + (hi + 0.3) * col))
+    return senses.water_point(terrain, sys.rng, x0 + m.length, x1 - m.length,
+                              y_lo, y_hi, m.half_h + 6.0)
+
+
+def _explore(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
+    """Now and then a few fish leave the school to nose around the shipwreck."""
+    now = sys.now
+    rng = sys.rng
+    if m.mode != "explore":
+        if now < m.explore_at or now < m.alarm_until:
+            return False
+        busy = sum(om.mode == "explore" for o, om in zip(sys.fish, sys.minds)
+                   if o.species.id == f.species.id)
+        if busy >= EXPLORERS:
+            m.explore_at = now + rng.uniform(5.0, 15.0)
+            return False
+        m.mode, m.mode_until = "explore", now + rng.uniform(14.0, 30.0)
+        m.target = _wreck_point(sys, f, m)
+        # Pick a side of the wreck; the depth can only change outside its box.
+        m.depth_target = rng.uniform(0.2, 0.38) if rng.random() < 0.5 else rng.uniform(0.62, 0.85)
+    if now >= m.mode_until or now < m.alarm_until:
+        m.mode = ""
+        m.explore_at = now + rng.uniform(20.0, 70.0)
+        return False
+    offset = m.target - f.pos
+    dist = offset.length()
+    if dist < m.length:
+        m.target = _wreck_point(sys, f, m)
+    row = sys.flock.rows.get(f.id)
+    want = offset / max(dist, 1.0)
+    if row:
+        want += V(row[0], row[1]) * m.tune.sep
+    want.y *= 0.7
+    # slow, curious, in little spurts
+    spurt = 0.5 + 0.7 * max(0.0, math.sin(now * 2.6 + f.id * 1.9))
+    sys.swim(f, m, dt, want, m.cruise * spurt, "cruise", response=3.5,
+             pitch_limit=0.3, beat=0.4 + 0.5 * spurt)
+    return True
+
+
 # ------------------------------------------------------------------- schools
 def school(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     """Tetras and rasboras: burst-and-glide inside a loose school."""
     if _common(sys, f, m, dt):
+        return
+    if _explore(sys, f, m, dt):
         return
     t = m.tune
     rng = sys.rng

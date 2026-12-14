@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
+from ..core import config as C
 from ..core.world import Fish
 from . import motion
 from .mind import Mind
@@ -28,6 +29,13 @@ def _choose_spot(sys: "BehaviorSystem", f: Fish, m: Mind, hide: bool) -> None:
     taken = {om.spot for o, om in zip(sys.fish, sys.minds)
              if o.species.id == f.species.id and o is not f}
     options = [i for i, s in enumerate(sys.spots) if i not in taken and i != m.spot]
+    if f.depth < C.PROP_DEPTH:
+        # Behind the wreck it cannot reach the front glass inside the wreck's box.
+        x0, y0, x1, y1 = C.WRECK_BOX
+        options = [i for i in options
+                   if not (sys.spots[i].kind == "glass"
+                           and x0 - 30.0 < sys.spots[i].pos[0] < x1 + 30.0
+                           and sys.spots[i].pos[1] > y0 - 15.0)]
     if hide:
         low = [i for i in options if sys.spots[i].kind == "rock"]
         options = low or options

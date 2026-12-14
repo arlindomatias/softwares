@@ -34,6 +34,7 @@ TAP_RADIUS = 350.0
 TAP_WINDOW = 6.0            # s, taps counted for hiding
 SIPHON_RADIUS = 60.0        # animals keep this far from the tube
 SIPHON_LIFE = 0.35          # s an emitted SIPHON keeps pushing animals
+PROP_MARGIN = 0.03          # depth gap kept from the wreck plane while overlapping it
 
 STYLES = {
     "burst_glide": swimmers.school,
@@ -42,6 +43,12 @@ STYLES = {
     "shrimp": bottom.shrimp,
     "grazer": grazer.otocinclus,
 }
+
+
+def over_wreck(x: float, y: float, half_w: float, half_h: float) -> bool:
+    """True if a body centred at (x, y) overlaps the shipwreck ornament's box."""
+    x0, y0, x1, y1 = C.WRECK_BOX
+    return x + half_w > x0 and x - half_w < x1 and y + half_h > y0 and y - half_h < y1
 
 
 class BehaviorSystem:
@@ -168,7 +175,14 @@ class BehaviorSystem:
                 goal = 1.0
             else:
                 goal = motion.clamp(m.depth_target + m.depth_bias, 0.1, 0.95)
+            front = f.depth >= C.PROP_DEPTH     # side of the wreck it was drawn on
             f.depth += (goal - f.depth) * ease
+            # The wreck has no collision, so never swap sides while overlapping it.
+            if over_wreck(f.pos.x, f.pos.y, m.length * 0.5, m.half_h):
+                if front:
+                    f.depth = max(f.depth, C.PROP_DEPTH + PROP_MARGIN)
+                else:
+                    f.depth = min(f.depth, C.PROP_DEPTH - PROP_MARGIN)
 
     # ----------------------------------------------------------- shared drives
     def fleeing(self, m: Mind) -> bool:

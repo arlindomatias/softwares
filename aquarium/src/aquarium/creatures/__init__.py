@@ -19,15 +19,17 @@ _MOUTH = (78, 46, 42)
 
 
 class CreatureLayer:
-    """All animals, back to front, with soft contact shadows near the bottom."""
+    """One side of the shipwreck: animals back to front, with soft contact shadows."""
 
-    z = Z.CREATURES
-
-    def __init__(self, world: World) -> None:
-        self.book = SpriteBook(world)
+    def __init__(self, book: SpriteBook, z: int, front: bool) -> None:
+        """``front`` selects the animals at or beyond ``config.PROP_DEPTH``."""
+        self.book = book
+        self.z = z
+        self.front = front
 
     def draw(self, screen: pygame.Surface, world: World) -> None:
-        for f in sorted(world.fish, key=lambda fish: fish.depth):
+        side = [f for f in world.fish if (f.depth >= C.PROP_DEPTH) == self.front]
+        for f in sorted(side, key=lambda fish: fish.depth):
             x, y = f.pos.x, f.pos.y
             if not (0 <= x < C.WIDTH and 0 <= y < C.HEIGHT):
                 continue
@@ -44,4 +46,6 @@ class CreatureLayer:
 
 
 def build(world: World) -> Module:
-    return Module(layers=[CreatureLayer(world)])
+    book = SpriteBook(world)  # one sprite cache for both layers
+    return Module(layers=[CreatureLayer(book, Z.CREATURES_BACK, front=False),
+                          CreatureLayer(book, Z.CREATURES, front=True)])
