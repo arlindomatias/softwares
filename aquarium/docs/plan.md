@@ -6,6 +6,9 @@ Orchestrator: Opus 5.5. Agents run as OpenCode subagents with free models; each 
 ## Milestone 1: first playable, realistic tank
 
 - [x] orchestrator: contracts (`core/`), terrain geometry, main loop, placeholders, checks, task specs
+- [ ] orchestrator, FIRST when agents run again: `docs/tasks/backdrop.md` (water to 75 % of the
+      height, `WATER_TOP = 180`, terrain rework, generated photo-like backdrop `assets/backdrop.png`),
+      then update every task spec before relaunching agents
 - [ ] render (DeepSeek V4.1 Flash, max): `docs/tasks/render.md` (stopped by the free-tier limit, nothing written)
 - [ ] hardscape (Muse Ember 1.1, high): `docs/tasks/hardscape.md` (code written, to review)
 - [ ] plants (Iceman; Tidepool Alpha unavailable): `docs/tasks/plants.md` (code written, to review)

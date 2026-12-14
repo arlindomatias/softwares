@@ -1,5 +1,10 @@
 # Task: hardscape (backdrop, land, moss, substrate, rocks, driftwood)
 
+> **Pending change (see `docs/tasks/backdrop.md`):** before the next wave the orchestrator moves the
+> water line to y = 180, reworks the terrain and adds a generated backdrop image
+> `assets/backdrop.png`; the `BACKDROP` layer will then load that image instead of a procedural
+> wall. This file will be updated then.
+
 File: `src/aquarium/scenery/hardscape.py` (you may add `scenery/hardscape_*.py`). It must expose
 `build(world) -> Module`. Do not edit `scenery/__init__.py` or `scenery/plants.py`.
 Budget: shared scenery budget 3.5 ms; your part should stay **≤ 1.5 ms**.
