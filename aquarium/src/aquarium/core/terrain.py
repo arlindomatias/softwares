@@ -71,10 +71,14 @@ class Terrain:
         self.waterfall_top = WATERFALL_TOP
         self.waterfall_width = WATERFALL_WIDTH
 
-        # Full-resolution solid mask (land + rocks + driftwood + substrate).
+        white = (255, 255, 255)
+        sub = [(x, int(_substrate_y(x))) for x in range(0, C.WIDTH + 1, 4)]
+        sub_poly = sub + [(C.WIDTH, C.HEIGHT), (0, C.HEIGHT)]
+
+        # VISUAL solids (land + rocks + driftwood + substrate): what is painted as solid.
+        # Use for drawing and masks (caustics, moss placement), never for collision.
         surf = pygame.Surface((C.WIDTH, C.HEIGHT))
         surf.fill((0, 0, 0))
-        white = (255, 255, 255)
         pygame.draw.polygon(surf, white, LAND_POLYGON)
         for rock in ROCKS:
             pygame.draw.polygon(surf, white, rock)
@@ -82,17 +86,33 @@ class Terrain:
             pygame.draw.line(surf, white, a, b, r * 2)
             pygame.draw.circle(surf, white, a, r)
             pygame.draw.circle(surf, white, b, r)
-        sub = [(x, int(_substrate_y(x))) for x in range(0, C.WIDTH + 1, 4)]
-        pygame.draw.polygon(surf, white, sub + [(C.WIDTH, C.HEIGHT), (0, C.HEIGHT)])
+        pygame.draw.polygon(surf, white, sub_poly)
         self.solid_surface = surf
-        self.mask = pygame.mask.from_threshold(surf, white, (1, 1, 1, 255))
-        solid = pygame.surfarray.array_red(surf).T > 0  # (H, W) bool
-        self._solid = solid
+        visual = pygame.surfarray.array_red(surf).T > 0  # (H, W) bool
 
-        # Highest solid pixel per column (land surface or substrate).
-        any_solid = solid.any(axis=0)
-        self._top = np.where(any_solid, solid.argmax(axis=0), C.HEIGHT).astype(np.int32)
-        # Highest solid pixel per column below the water surface (floor for bottom dwellers).
+        # COLLISION solids (substrate + rocks only). The land mass and the driftwood stand at the
+        # back of the tank: fish, shrimp and particles move IN FRONT of them, so they do not block
+        # (user decision 2026-12-13: fish must swim in front of the left rock too).
+        col = pygame.Surface((C.WIDTH, C.HEIGHT))
+        col.fill((0, 0, 0))
+        for rock in ROCKS:
+            pygame.draw.polygon(col, white, rock)
+        pygame.draw.polygon(col, white, sub_poly)
+        self.collision_surface = col
+        self.mask = pygame.mask.from_threshold(col, white, (1, 1, 1, 255))
+        solid = pygame.surfarray.array_red(col).T > 0
+        self._solid = solid
+        self._visual = visual
+
+        # Highest VISUAL solid pixel per column (land surface above water, or substrate).
+        any_v = visual.any(axis=0)
+        self._top = np.where(any_v, visual.argmax(axis=0), C.HEIGHT).astype(np.int32)
+        # Highest VISUAL solid below the water line (underwater rock slope, wood, rocks, sand).
+        vb = visual.copy()
+        vb[: C.WATER_TOP + 1, :] = False
+        any_vb = vb.any(axis=0)
+        self._back = np.where(any_vb, vb.argmax(axis=0), C.HEIGHT).astype(np.int32)
+        # Highest COLLISION solid below the water line (floor for bottom dwellers and particles).
         below = solid.copy()
         below[: C.WATER_TOP + 1, :] = False
         any_below = below.any(axis=0)
@@ -102,11 +122,19 @@ class Terrain:
 
     # ------------------------------------------------------------------ queries
     def solid(self, x: float, y: float) -> bool:
-        """True inside land, rocks, driftwood or substrate. Off-screen counts as solid."""
+        """Collision: True inside the substrate or a rock on it. Off-screen counts as solid.
+        The land mass and the driftwood are at the back and do NOT block (see `visual_solid`)."""
         xi, yi = int(x), int(y)
         if xi < 0 or yi < 0 or xi >= C.WIDTH or yi >= C.HEIGHT:
             return True
         return bool(self._solid[yi, xi])
+
+    def visual_solid(self, x: float, y: float) -> bool:
+        """True where land, rock, driftwood or substrate is painted (for drawing only)."""
+        xi, yi = int(x), int(y)
+        if xi < 0 or yi < 0 or xi >= C.WIDTH or yi >= C.HEIGHT:
+            return True
+        return bool(self._visual[yi, xi])
 
     def in_water(self, x: float, y: float) -> bool:
         """True in open water: below the surface and not inside a solid."""
@@ -117,9 +145,15 @@ class Terrain:
         return _substrate_y(x)
 
     def floor_y(self, x: float) -> float:
-        """y of the first solid surface below the water line at column x."""
+        """Collision floor: y of the substrate or rock top below the water line at column x."""
         xi = min(max(int(x), 0), C.WIDTH - 1)
         return float(self._floor[xi])
+
+    def back_y(self, x: float) -> float:
+        """Visual: y of the first painted solid below the water line (underwater rock slope,
+        driftwood, rocks or sand) at column x. For placing decoration, not for collision."""
+        xi = min(max(int(x), 0), C.WIDTH - 1)
+        return float(self._back[xi])
 
     def top_y(self, x: float) -> float:
         """y of the first solid pixel from the top at column x (land surface above water)."""

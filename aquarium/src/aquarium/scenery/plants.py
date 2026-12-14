@@ -1,944 +1,415 @@
 """Aquatic and emersed plants. Owner: plants agent.
 
-Pre-renders plant clusters into sway poses at build time; draw() only blits.
+Planting layout only; painters live in ``plants_species`` and the canvas and
+animation code in ``plants_draw``. Everything is pre-rendered in :func:`build`.
 """
 from __future__ import annotations
 
 import math
 import random
-from dataclasses import dataclass, field
 
+import numpy as np
 import pygame
 
 from aquarium.core import config as C
 from aquarium.core import layers as Z
 from aquarium.core.protocols import Module
 
+from . import plants_species as P
+from .plants_draw import Canvas, Sprite, SwayLayer, jitter, mix, shade
 
-# --------------------------------------------------------------------------- util
-
-def _clamp(v: float, lo: float, hi: float) -> float:
-    return lo if v < lo else hi if v > hi else v
-
-
-def _lerp(a: float, b: float, t: float) -> float:
-    return a + (b - a) * t
+WATER = (30, 78, 72)  # haze colour that distant underwater plants fade into
+SURF = C.WATER_TOP
+UP = P.UP
 
 
-def _smoothstep(t: float) -> float:
-    t = _clamp(t, 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
+class _Builder:
+    """Shared state while planting."""
+
+    def __init__(self, world) -> None:
+        self.terrain = world.terrain
+        self.rng = random.Random(world.seed + 4242)
+        self.nrng = np.random.default_rng(world.seed + 4243)
+        self.back: list[Sprite] = []
+        self.front: list[Sprite] = []
+        self.wet_points: list[tuple[float, float]] = []
+
+    def add(self, layer: list[Sprite], cv: Canvas, *, grain: float = 0.12, **motion) -> Sprite:
+        surf, x, y = cv.bake(self.nrng, grain=grain)
+        motion.setdefault("phase", self.rng.uniform(0, 6.283))
+        sprite = Sprite(surf, x, y, **motion)
+        layer.append(sprite)
+        return sprite
 
 
-def _mix(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
-    return (
-        int(_lerp(c1[0], c2[0], t)),
-        int(_lerp(c1[1], c2[1], t)),
-        int(_lerp(c1[2], c2[2], t)),
-    )
+# ------------------------------------------------------------------ underwater
+def _paint_stems(b: _Builder, cv: Canvas, x: float, height: float, kind: str, count: int,
+                 haze: float, spread: float) -> None:
+    rng = b.rng
+    floor = b.terrain.substrate_y(x) + 6
+    paint = P.rotala if kind == "rotala" else P.limnophila
+    for i in range(count):
+        dx = (i - (count - 1) / 2) * spread + rng.uniform(-5, 5)
+        h = height * rng.uniform(0.68, 1.0)
+        paint(cv, rng, x + dx, floor + rng.uniform(-4, 4), h, rng.uniform(-0.12, 0.1) + dx * 0.002,
+              (WATER, haze + rng.uniform(0.0, 0.08)))
 
 
-def _scale_color(c: tuple[int, int, int], s: float) -> tuple[int, int, int]:
-    return (int(_clamp(c[0] * s, 0, 255)), int(_clamp(c[1] * s, 0, 255)), int(_clamp(c[2] * s, 0, 255)))
+def _stem_group(b: _Builder, x: float, height: float, kind: str, count: int, haze: float,
+                spread: float = 16.0) -> None:
+    rng = b.rng
+    floor = b.terrain.substrate_y(x) + 6
+    cv = Canvas(x - 90, floor - height - 40, 180, height + 52, (90, 130, 60))
+    _paint_stems(b, cv, x, height, kind, count, haze, spread)
+    b.add(b.back, cv, base_y=floor, span=height, amp=rng.uniform(5, 8), speed=rng.uniform(0.55, 0.8),
+          wave=1.8, current=8.0, power=1.7, slice_h=18)
 
 
-def _depth_tint(c: tuple[int, int, int], depth: float) -> tuple[int, int, int]:
-    """Further-back plants: slightly darker and bluer. depth 0=front, 1=back."""
-    d = _clamp(depth, 0.0, 1.0)
-    c2 = _mix(c, (60, 90, 120), d * 0.28)
-    return _scale_color(c2, 1.0 - d * 0.22)
+def _paint_vals(b: _Builder, cv: Canvas, x: float, count: int, haze: float,
+                lie: tuple[float, float]) -> None:
+    rng = b.rng
+    floor = b.terrain.substrate_y(x) + 6
+    for i in range(count):
+        side = (i + rng.uniform(0.1, 0.9)) / count - 0.5
+        col = mix(jitter((92, 138, 50), rng, 0.16), WATER, haze + rng.uniform(-0.04, 0.16))
+        young = i % 3 != 1  # most leaves end in mid water, a few reach the surface
+        P.vallisneria(cv, rng, x + side * 20 + rng.uniform(-6, 6), floor + rng.uniform(-3, 3),
+                      SURF + (i % 3) * 4, rng.uniform(5.0, 8.5), col,
+                      0.0 if young else rng.uniform(*lie), side * 90 + rng.uniform(-14, 14))
 
 
-def _blur_surf(surf: pygame.Surface, radius: int = 2) -> pygame.Surface:
-    if radius <= 0:
-        return surf
-    # box_blur is in-place style in pygame-ce? It returns None and modifies.
-    # Use transform.box_blur which returns a new surface in pygame-ce.
-    try:
-        return pygame.transform.box_blur(surf, radius)
-    except Exception:
-        return surf
+def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float, float]) -> None:
+    rng = b.rng
+    floor = b.terrain.substrate_y(x) + 6
+    cv = Canvas(x - 300, SURF - 4, 360, floor - SURF + 16, (70, 120, 50))
+    _paint_vals(b, cv, x, count, haze, lie)
+    b.add(b.back, cv, base_y=floor, span=floor - SURF, amp=rng.uniform(7, 11),
+          speed=rng.uniform(0.6, 0.85), wave=2.6, current=12.0, power=1.5, slice_h=22)
 
 
-def _make_leaf_sprite(w: int, h: int, color: tuple[int, int, int], shape: str,
-                      rng: random.Random, alpha: int = 230) -> pygame.Surface:
-    """Draw a single leaf at 2x-ish resolution, return downscaled surface."""
-    ss = 3
-    W, H = max(6, w * ss), max(6, h * ss)
-    s = pygame.Surface((W, H), pygame.SRCALPHA)
-    mid = _scale_color(color, 1.18)
-    edge = _scale_color(color, 0.72)
-    dark = _scale_color(color, 0.55)
-    highlight = _mix(mid, (210, 230, 180), 0.25)
-
-    if shape == "oval":
-        # layered ellipse for gradient
-        for i in range(6):
-            t = i / 5.0
-            col = _mix(edge, mid, 1.0 - abs(t - 0.35) * 1.2)
-            col = _mix(col, highlight, max(0.0, 0.25 - t) * 2.0)
-            inset = int(i * W * 0.08)
-            rect = pygame.Rect(inset, int(i * H * 0.03), max(2, W - inset * 2), max(2, H - int(i * H * 0.06)))
-            pygame.draw.ellipse(s, (*col, alpha), rect)
-        # midrib
-        pygame.draw.line(s, (*highlight, min(255, alpha)), (W // 2, int(H * 0.12)), (W // 2, int(H * 0.88)), max(1, ss))
-        # edge darkening
-        pygame.draw.ellipse(s, (*dark, alpha), (0, 0, W, H), max(1, ss))
-    elif shape == "thin":
-        # long thin ribbon leaf (vallisneria/grass)
-        pts_top = []
-        pts_bot = []
-        steps = 18
-        for i in range(steps + 1):
-            t = i / steps
-            y = int(t * (H - 1))
-            # width tapers at ends
-            taper = math.sin(t * math.pi) ** 0.5
-            half = max(1, int((W * 0.42) * taper))
-            wobble = int(math.sin(t * 6.0 + rng.uniform(-0.3, 0.3)) * W * 0.04)
-            cx = W // 2 + wobble
-            pts_top.append((cx - half, y))
-            pts_bot.append((cx + half, y))
-        poly = pts_top + list(reversed(pts_bot))
-        pygame.draw.polygon(s, (*color, alpha), poly)
-        # central lighter vein
-        for i in range(steps):
-            t = i / steps
-            y = int(t * (H - 1))
-            y2 = int((i + 1) / steps * (H - 1))
-            wobble = int(math.sin(t * 6.0) * W * 0.04)
-            c = _mix(mid, highlight, 0.3)
-            pygame.draw.line(s, (*c, int(alpha * 0.8)), (W // 2 + wobble, y), (W // 2 + wobble, y2), max(1, ss // 2))
-        # darker edge
-        pygame.draw.lines(s, (*edge, alpha), False, pts_top, 1)
-        pygame.draw.lines(s, (*edge, alpha), False, pts_bot, 1)
-    elif shape == "feathery":
-        # feathery compound leaf (limnophila) - central stem with many fine leaflets
-        stem_x = W // 2
-        pygame.draw.line(s, (*edge, alpha), (stem_x, int(H * 0.05)), (stem_x, int(H * 0.95)), max(1, ss))
-        n = 18
-        for i in range(n):
-            t = (i + 1) / (n + 1)
-            y = int(t * H)
-            side_len = int((W * 0.48) * math.sin(t * math.pi) ** 0.7)
-            ang = 0.55 + rng.uniform(-0.1, 0.1)
-            for side in (-1, 1):
-                ex = stem_x + side * side_len
-                ey = y - int(side_len * ang * 0.25)
-                col = _mix(color, mid, rng.uniform(0.0, 0.5))
-                pygame.draw.line(s, (*col, alpha), (stem_x, y), (ex, ey), max(1, ss // 2))
-                # tiny leaflet pairs
-                for k in range(3):
-                    kt = (k + 1) / 4
-                    lx = int(_lerp(stem_x, ex, kt))
-                    ly = int(_lerp(y, ey, kt))
-                    ll = max(1, side_len // 4)
-                    pygame.draw.line(s, (*col, max(80, alpha - 20)), (lx, ly), (lx + side * ll // 2, ly - ll // 3), 1)
-    elif shape == "heart":
-        # fittonia-like rounded leaf
-        pygame.draw.ellipse(s, (*color, alpha), (int(W * 0.08), int(H * 0.1), int(W * 0.84), int(H * 0.82)))
-        pygame.draw.ellipse(s, (*edge, alpha), (int(W * 0.08), int(H * 0.1), int(W * 0.84), int(H * 0.82)), max(1, ss))
-        # veins
-        for k in range(-2, 3):
-            x0 = W // 2
-            y0 = int(H * 0.15)
-            x1 = W // 2 + k * int(W * 0.16)
-            y1 = int(H * 0.78)
-            vc = (230, 180, 190) if rng.random() < 0.5 else (235, 235, 230)
-            pygame.draw.line(s, (*vc, 180), (x0, y0), (x1, y1), max(1, ss // 2))
-        pygame.draw.line(s, (* (240, 220, 225), 200), (W // 2, int(H * 0.12)), (W // 2, int(H * 0.88)), max(1, ss // 2))
-    elif shape == "fern":
-        # frond: many small leaflets along a curved stem
-        steps = 20
-        for i in range(steps + 1):
-            t = i / steps
-            y = int(t * (H - 1))
-            cx = W // 2 + int(math.sin(t * 1.5) * W * 0.08)
-            taper = math.sin(t * math.pi) ** 0.6
-            half = max(1, int(W * 0.45 * taper))
-            if i < steps:
-                y2 = int((i + 1) / steps * (H - 1))
-                cx2 = W // 2 + int(math.sin((i + 1) / steps * 1.5) * W * 0.08)
-                pygame.draw.line(s, (*edge, alpha), (cx, y), (cx2, y2), max(1, ss // 2))
-            for side in (-1, 1):
-                ex = cx + side * half
-                ey = y - int(half * 0.15)
-                col = _mix(color, mid, (1 - t) * 0.3)
-                # leaflet as small polygon
-                pts = [(cx, y), (ex, ey), (cx + side * int(half * 0.85), y + int(H * 0.025))]
-                pygame.draw.polygon(s, (*col, alpha), pts)
-    else:
-        # generic oval fallback
-        pygame.draw.ellipse(s, (*color, alpha), (0, 0, W, H))
-        pygame.draw.ellipse(s, (*edge, alpha), (0, 0, W, H), max(1, ss))
-
-    # downscale for anti-aliasing
-    out = pygame.transform.smoothscale(s, (max(2, w), max(2, h)))
-    return out
+def _rosette(b: _Builder, layer: list[Sprite], paint, x: float, y: float, size: float,
+             amp: float, *args, pad: float = 1.25) -> None:
+    reach = size * pad
+    cv = Canvas(x - reach, y - reach, reach * 2, reach + 24, (70, 100, 50))
+    paint(cv, b.rng, x, y, size, *args)
+    b.add(layer, cv, base_y=y, span=size, amp=amp, speed=b.rng.uniform(0.6, 1.0),
+          wave=1.4, current=amp * 1.2, slice_h=13)
 
 
-@dataclass
-class PlantCluster:
-    """A pre-rendered plant (or small group) with sway poses."""
-    poses: list[pygame.Surface]
-    anchor_x: float        # screen x of anchor
-    anchor_y: float        # screen y of anchor (bottom of plant)
-    base_phase: float      # radians offset
-    sway_speed: float      # radians per second
-    sway_amp: float        # extra amplitude multiplier (from current)
-    current_scale: float   # how much world.current affects phase/offset
-    y_for_current: float   # sample current at this y
-    kind: str = "underwater"  # underwater | emersed | floating
-    drift_amp: float = 0.0    # horizontal drift for floating plants
-    drift_speed: float = 0.0
+def _driftwood_point(terrain, seg: int, t: float) -> tuple[float, float]:
+    """Point on the upper side of a driftwood segment."""
+    (ax, ay), (bx, by), r = terrain.driftwood[seg]
+    d = math.hypot(bx - ax, by - ay)
+    nx, ny = (by - ay) / d, -(bx - ax) / d
+    return ax + (bx - ax) * t + nx * r * 0.75, ay + (by - ay) * t + ny * r * 0.75
 
-    def pick_pose(self, world) -> tuple[pygame.Surface, int, int]:
-        t = world.time
-        # Sway phase
-        phase = self.base_phase + t * self.sway_speed
-        if self.kind in ("underwater", "hanging"):
-            cur = world.current(self.anchor_x, self.y_for_current)
-            # current pushes phase forward and adds a bit of offset via pose selection
-            phase += cur.x * 0.015 * self.current_scale
-            # slight extra speed from current magnitude
-            phase += t * abs(cur.x) * 0.002 * self.current_scale
-        elif self.kind == "floating":
-            phase += math.sin(t * 0.25 + self.base_phase) * 0.3
 
-        n = len(self.poses)
-        idx = int((phase / (2.0 * math.pi)) * n) % n
-        surf = self.poses[idx]
+def _land_edge_x(terrain, y: float) -> float:
+    """Right edge of the land mass at height y (the submerged slope)."""
+    pts = [p for p in terrain.land_polygon if p[0] >= 384 and p[1] < 700]
+    pts.sort(key=lambda p: p[1])
+    return float(np.interp(y, [p[1] for p in pts], [p[0] for p in pts]))
 
-        dx = 0.0
-        if self.kind == "floating":
-            dx = math.sin(t * self.drift_speed + self.base_phase) * self.drift_amp
-            dx += math.sin(t * self.drift_speed * 0.6 + self.base_phase * 1.7) * self.drift_amp * 0.4
-        elif self.kind == "emersed":
-            # very subtle breeze-like motion
-            dx = math.sin(t * 0.25 + self.base_phase) * 0.6
 
-        x = int(self.anchor_x - surf.get_width() / 2 + dx)
-        if self.kind in ("floating", "hanging"):
-            # anchor_y is the top attachment point; sprite is top-anchored (hangs down)
-            y = int(self.anchor_y - 4) if self.kind == "floating" else int(self.anchor_y)
+def _plant_underwater(b: _Builder) -> None:
+    rng, terrain = b.rng, b.terrain
+
+    # Far row of stems and ribbons: hazy, gives depth behind the foreground.
+    floor = terrain.substrate_y(1200) + 6
+    cv = Canvas(960, SURF - 4, 340, floor - SURF + 16, (80, 125, 56))
+    _paint_vals(b, cv, 1262, 7, 0.42, (20, 110))
+    for x, h, kind in ((1062, 300, "limno"), (1128, 360, "rotala"), (1200, 420, "limno"),
+                       (1262, 390, "rotala")):
+        _paint_stems(b, cv, x, h, kind, 4, 0.36, 17)
+    b.add(b.back, cv, base_y=floor, span=floor - SURF, amp=6.0, speed=0.6, wave=2.2, current=9.0,
+          slice_h=20)
+    # Vallisneria stand behind the swimming space.
+    _val_clump(b, 728, 7, 0.34, (60, 160))
+    _val_clump(b, 812, 4, 0.52, (40, 90))
+    _val_clump(b, 884, 7, 0.30, (90, 230))
+    # Near row of stems: the bright, coloured group on the right.
+    for x, h, kind, n in ((1052, 190, "rotala", 4), (1102, 265, "limno", 3), (1162, 345, "rotala", 5),
+                          (1228, 290, "limno", 3), (1268, 225, "rotala", 3)):
+        _stem_group(b, x, h, kind, n, 0.05, spread=13)
+
+    # Moss and Java fern on the driftwood.
+    cv = Canvas(520, 182, 340, 360, (60, 100, 48))
+    for seg, count in ((0, 12), (1, 30), (2, 13)):
+        for i in range(count):
+            x, y = _driftwood_point(terrain, seg, (i + rng.random() * 0.7) / count)
+            if y < SURF + 12 or rng.random() < 0.2:
+                continue
+            col = mix((76, 122, 52), WATER, rng.uniform(0.05, 0.3))
+            P.moss(cv, rng, x + rng.uniform(-3, 3), y + rng.uniform(-1, 4), rng.uniform(10, 21),
+                   rng.uniform(7, 12), col, fuzz=4.8)
+    b.add(b.back, cv)
+    for seg, t, size in ((0, 0.72, 58), (1, 0.12, 88), (1, 0.56, 104), (1, 0.97, 80), (2, 0.7, 52)):
+        x, y = _driftwood_point(terrain, seg, t)
+        _rosette(b, b.back, P.java_fern, x, y + 2, size, 2.4, (WATER, 0.1))
+
+    # Moss, anubias and crypts colonising the submerged rock slope.
+    cv = Canvas(410, SURF + 4, 320, 690 - SURF, (60, 96, 46))
+    y = 196.0
+    while y < 640:
+        x = _land_edge_x(terrain, y) - rng.uniform(3, 16)
+        depth = (y - SURF) / 480
+        col = mix((82, 116, 52), WATER, 0.18 + 0.28 * depth + rng.uniform(-0.1, 0.1))
+        P.moss(cv, rng, x, y, rng.uniform(10, 24), rng.uniform(9, 18), col, density=0.75, fuzz=4.5)
+        if rng.random() < 0.45:
+            P.moss(cv, rng, x - rng.uniform(20, 55), y + rng.uniform(-10, 20), rng.uniform(14, 30),
+                   rng.uniform(8, 15), shade(col, 0.85), density=0.32)
+        y += rng.uniform(9, 24)
+    b.add(b.back, cv)
+    for y, size in ((318, 30), (452, 36), (574, 30)):
+        _rosette(b, b.back, P.anubias, _land_edge_x(terrain, y) + 2, y, size, 0.8)
+    _rosette(b, b.back, P.java_fern, _land_edge_x(terrain, 612) + 6, 614, 70, 2.0, (WATER, 0.22))
+
+    # Crypts on the sand.
+    # Kept small and away from the open patches, so shrimp and corydoras read against sand.
+    for x, size, haze in ((662, 48, 0.2), (852, 54, 0.14), (1190, 58, 0.08), (1240, 44, 0.12)):
+        _rosette(b, b.back, P.crypt, x, terrain.substrate_y(x) + 7, size, 1.8, (WATER, haze))
+
+    # Anubias on the stones and on the wood (in front of the fish, small).
+    spots = [(906, terrain.floor_y(906) + 8, 33), (966, terrain.floor_y(966) + 6, 26),
+             (1140, terrain.floor_y(1140) + 6, 25), (*_driftwood_point(terrain, 0, 0.86), 30),
+             (*_driftwood_point(terrain, 1, 0.34), 28)]
+    for x, y, size in spots:
+        _rosette(b, b.front, P.anubias, x, y, size, 0.9, pad=1.6)
+    cv = Canvas(860, 580, 320, 100, (60, 100, 46))
+    for x, dy, rx in ((894, 16, 14), (940, 2, 20), (996, 30, 12), (1116, 6, 13), (1156, 12, 11)):
+        P.moss(cv, rng, x, terrain.floor_y(x) + dy, rx, rx * 0.5, (86, 126, 52))
+    b.add(b.front, cv)
+
+
+def _plant_carpet(b: _Builder) -> None:
+    """Hairgrass and Monte Carlo along the front of the sand, with sandy gaps."""
+    rng, terrain = b.rng, b.terrain
+    gaps = ((702, 800), (918, 952), (1002, 1082))  # open sand for the bottom dwellers
+    for x0 in range(660, 1280, 124):
+        for row, lift in enumerate((2.0, 13.0)):
+            floor = terrain.substrate_y(x0 + 62) + lift
+            cv = Canvas(x0 - 20, floor - 34, 164, 44, (90, 140, 56))
+            x = x0 + rng.uniform(0, 8)
+            while x < x0 + 124:
+                if not any(a < x < c for a, c in gaps) and rng.random() > 0.1 + 0.12 * row and x > 668:
+                    y = terrain.substrate_y(x) + lift + rng.uniform(-2, 3)
+                    dim = 0.82 + 0.2 * row
+                    if math.sin(x * 0.031) + rng.uniform(-0.5, 0.5) > 0.25:
+                        P.carpet_tuft(cv, rng, x, y, rng.uniform(13, 24), dim)
+                    else:
+                        P.monte_carlo(cv, rng, x, y, rng.uniform(10, 17), rng.uniform(8, 14), dim)
+                x += rng.uniform(8, 15)
+            b.add(b.front, cv, base_y=floor, span=22, amp=1.1, speed=rng.uniform(0.9, 1.3),
+                  current=0.8, power=1.0, slice_h=9)
+
+
+def _plant_floating(b: _Builder) -> None:
+    """Frogbit patches on the surface with sheared, dangling roots."""
+    rng = b.rng
+    for x, radius, root_len in ((868, 26, 46), (990, 36, 60), (1104, 22, 38), (1152, 16, 30)):
+        cv = Canvas(x - radius - 14, SURF, radius * 2 + 28, root_len + 8, (150, 140, 110))
+        P.roots(cv, rng, x, SURF + 2, radius * 0.9, root_len)
+        phase = rng.uniform(0, 6.283)
+        b.add(b.front, cv, base_y=SURF, span=root_len, amp=3.5, speed=0.9, current=6.0, power=1.2,
+              slice_h=10, phase=phase)
+        cv = Canvas(x - radius - 14, SURF - 12, radius * 2 + 28, 22, (90, 130, 56))
+        P.frogbit_leaves(cv, rng, x, SURF + 1, radius)
+        # The pads drift as one piece: a single slice with a very slow sway.
+        b.add(b.front, cv, base_y=SURF + 60, span=60, amp=2.0, speed=0.23, wave=0.0, power=1.0,
+              slice_h=40, phase=phase)
+
+
+# --------------------------------------------------------------------- emersed
+def _plant_emersed(b: _Builder) -> None:
+    rng, terrain = b.rng, b.terrain
+    cv = Canvas(0, 0, 560, 214, (72, 108, 52))
+    wet = b.wet_points
+
+    # Cushion moss: along the ridge and in pockets of the rock face.
+    x = 6.0
+    while x < 440:
+        if not 372 < x < 430:  # leave the waterfall free
+            P.moss(cv, rng, x, terrain.top_y(x) + rng.uniform(3, 12), rng.uniform(10, 21),
+                   rng.uniform(5, 10), mix((84, 118, 48), (122, 140, 56), rng.random()))
+        x += rng.uniform(13, 30)
+    for mx, my, rx, ry in ((34, 120, 30, 16), (132, 152, 40, 18), (212, 112, 24, 12), (262, 170, 34, 12),
+                           (346, 158, 30, 16), (60, 176, 46, 10), (180, 178, 40, 8), (432, 176, 20, 9),
+                           (352, 118, 18, 9), (96, 96, 20, 10)):
+        P.moss(cv, rng, mx, my, rx, ry, mix((68, 104, 44), (108, 132, 52), rng.random()), density=0.85)
+
+    # Shingle vines climbing the face.
+    for path in ([(14, 172), (30, 144), (22, 118), (44, 96), (40, 70)],
+                 [(196, 176), (214, 148), (206, 122), (232, 100), (228, 82), (244, 70)],
+                 [(330, 176), (340, 150), (362, 136), (360, 114)],
+                 [(96, 178), (112, 156), (104, 134), (124, 112)]):
+        wet += P.marcgravia(cv, rng, path)
+
+    # Back row of ferns on the ridge.
+    fern = (70, 112, 52)
+    for fx, angles, length in ((22, (-2.0, -1.2, -0.5), 58), (112, (-2.6, -2.0, -0.9, -0.3), 66),
+                               (232, (-2.5, -1.7, -0.8), 56), (326, (-2.3, -1.4, -0.5), 46)):
+        y = terrain.top_y(fx) + 12
+        for a in angles:
+            P.fern_frond(cv, rng, fx, y, a + rng.uniform(-0.15, 0.15), length * rng.uniform(0.8, 1.15),
+                         shade(fern, 0.82), droop=rng.uniform(0.9, 1.4), pinna=11)
+
+    # Maidenhair clouds.
+    wet += P.maidenhair(cv, rng, 180, 66, 50, (128, 166, 80), stems=13)
+    wet += P.maidenhair(cv, rng, 292, 108, 44, (118, 158, 76), stems=11)
+    wet += P.maidenhair(cv, rng, 16, 100, 46, (108, 148, 72), stems=10)
+
+    # Boston fern fountains on the face.
+    for fx, fy, angles, length in ((150, 104, (-3.0, -2.45, -1.9, -1.25, -0.6, -0.1, 0.4), 76),
+                                   (366, 138, (-3.1, -2.5, -1.9, -1.2), 60)):
+        for a in angles:
+            wet += P.fern_frond(cv, rng, fx, fy, a + rng.uniform(-0.15, 0.15),
+                                length * rng.uniform(0.75, 1.1), mix((82, 128, 50), (116, 150, 58), rng.random()),
+                                droop=rng.uniform(1.2, 1.9))
+
+    # Bromeliads: two pink-red, two green.
+    wet += P.bromeliad(cv, rng, 74, 90, 46, (118, 110, 58), (198, 58, 84))
+    wet += P.bromeliad(cv, rng, 250, 136, 40, (100, 132, 58), (164, 170, 76))
+    wet += P.bromeliad(cv, rng, 328, 106, 30, (150, 86, 62), (206, 78, 98))
+    wet += P.bromeliad(cv, rng, 36, 158, 30, (78, 122, 62), (140, 160, 80))
+
+    # Foreground: nerve plants and pilea low on the face.
+    wet += P.fittonia(cv, rng, 108, 162, 34, (224, 222, 206))
+    wet += P.fittonia(cv, rng, 204, 160, 30, (212, 118, 138))
+    wet += P.fittonia(cv, rng, 318, 170, 24, (220, 134, 150))
+    wet += P.fittonia(cv, rng, 190, 92, 20, (218, 216, 196))
+    wet += P.pilea(cv, rng, 158, 178, 28)
+    wet += P.pilea(cv, rng, 290, 164, 26)
+    wet += P.pilea(cv, rng, 58, 184, 22)
+
+    # Pothos crown spilling from the ledge below the waterfall side.
+    for x0, y0, a in ((268, 122, 2.6), (282, 128, 1.9), (296, 126, 1.2), (306, 136, 0.6),
+                      (262, 130, 3.3), (280, 140, 2.2), (298, 148, 1.4), (442, 150, 0.2),
+                      (436, 160, 2.1), (448, 168, 1.1)):
+        P.heart_leaf(cv, rng, x0, y0, a, rng.uniform(17, 24), jitter((92, 134, 54), rng, 0.12))
+    b.add(b.front, cv, grain=0.16)
+
+    cv = Canvas(0, 140, 440, 90, (80, 118, 50))
+    for x in (18, 52, 122, 171, 236, 281, 344):
+        x += rng.uniform(-8, 8)
+        if rng.random() < 0.6:
+            for a in (rng.uniform(0.5, 1.2), rng.uniform(1.9, 2.7)):
+                wet += P.fern_frond(cv, rng, x, 172, a - 0.5 if a < 1.57 else a + 0.5, rng.uniform(24, 40),
+                                    (80, 116, 50), droop=1.6, pinna=8)
         else:
-            # bottom-anchored
-            y = int(self.anchor_y - surf.get_height())
-        return surf, x, y
+            path = [(x, 168)]
+            for i in range(1, 4):
+                path.append((x + rng.uniform(-9, 9), 168 + i * rng.uniform(9, 14)))
+            P.marcgravia(cv, rng, path)
+        P.moss(cv, rng, x + rng.uniform(-6, 14), 180, rng.uniform(14, 28), rng.uniform(5, 8),
+               (82, 112, 46), density=0.7)
+    b.add(b.front, cv)
+
+    # A few separate fronds that move very slightly in the draught.
+    for fx, fy, a, length in ((140, 110, -2.1, 66), (162, 108, -0.8, 62), (82, 160, -2.6, 46),
+                              (240, 100, -1.1, 52), (356, 142, -2.0, 46)):
+        cv = Canvas(fx - 80, fy - 74, 160, 120, (90, 134, 56))
+        wet += P.fern_frond(cv, rng, fx, fy, a, length, (104, 146, 60), droop=1.5, pinna=12)
+        b.add(b.front, cv, base_y=fy, span=50, amp=1.2, speed=rng.uniform(0.35, 0.6), wave=1.0,
+              power=1.0, slice_h=8)
 
 
-class PlantsLayer:
-    def __init__(self, z: int, clusters: list[PlantCluster]) -> None:
-        self.z = z
-        self.clusters = clusters
+def _vine(b: _Builder, cv: Canvas, path: list[tuple[float, float]], spacing: float,
+          size: tuple[float, float]) -> None:
+    """Pothos stem following a smooth path, leaves alternating; bluer under water."""
+    rng = b.rng
+    pts: list[tuple[float, float]] = []
+    ext = [path[0], *path, path[-1]]
+    for p0, p1, p2, p3 in zip(ext, ext[1:], ext[2:], ext[3:]):
+        for i in range(8):
+            t = i / 8
+            pts.append(tuple(0.5 * (2 * p1[k] + (p2[k] - p0[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t * t
+                                    + (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * t ** 3) for k in (0, 1)))
+    pts.append(path[-1])
+    cv.stroke(pts, (98, 112, 54, 255), 2.8, 1.2)
+    travelled, side = spacing, 1
+    for i, ((x0, y0), (x1, y1)) in enumerate(zip(pts, pts[1:])):
+        travelled += math.hypot(x1 - x0, y1 - y0)
+        if travelled < spacing:
+            continue
+        travelled = 0.0
+        side = -side
+        a = math.atan2(y1 - y0, x1 - x0) + side * rng.uniform(0.7, 1.4)
+        col = jitter((96, 138, 56), rng, 0.14)
+        if y1 > SURF + 6:
+            col = mix(col, WATER, 0.18 + 0.25 * min(1.0, (y1 - SURF) / 180))
+        scale = 1.0 - 0.4 * i / len(pts)
+        tip = P.heart_leaf(cv, rng, x1, y1, a, rng.uniform(*size) * scale, col, marbled=y1 < SURF)
+        if y1 < SURF - 8:
+            b.wet_points.append(((x1 + tip[0]) / 2, (y1 + tip[1]) / 2))
+
+
+def _plant_vines(b: _Builder) -> None:
+    """Pothos trailing over the ledge into the pool, and short emersed vines."""
+    rng = b.rng
+    cv = Canvas(0, 0, 640, 200, (84, 122, 52))
+    _vine(b, cv, [(300, 128), (330, 150), (352, 174), (368, 184)], 17, (15, 21))
+    _vine(b, cv, [(108, 100), (84, 132), (90, 160), (76, 186)], 18, (13, 19))
+    b.add(b.front, cv)
+
+    # Hanging vines: a static crown above water and a swaying part below.
+    for upper, lower, size in (
+            ([(338, 104), (366, 96), (384, 106)], None, (12, 17)),
+            ([(436, 140), (462, 150), (478, 182)], [(478, 182), (496, 232), (506, 290), (500, 342), (512, 386)], (15, 23)),
+            ([(428, 128), (452, 138), (458, 182)], [(458, 182), (470, 214), (490, 244), (522, 268)], (13, 19)),
+    ):
+        cv = Canvas(300, 40, 260, 164, (84, 122, 52))
+        _vine(b, cv, upper, 16, size)
+        b.add(b.front, cv)
+        if lower:
+            cv = Canvas(410, 178, 180, 240, (66, 110, 60))
+            _vine(b, cv, lower, 27, size)
+            b.add(b.front, cv, base_y=SURF, span=lower[-1][1] - SURF, amp=rng.uniform(2.5, 4.0), speed=0.7,
+                  wave=2.0, current=5.0, power=1.2, slice_h=8)
+
+
+# -------------------------------------------------------------------- droplets
+class _Droplets:
+    """Glints on emersed leaves while the land is freshly misted."""
+
+    z = Z.PLANTS_FRONT
+
+    def __init__(self, points: list[tuple[float, float]], rng: random.Random) -> None:
+        big = pygame.Surface((24, 24), pygame.SRCALPHA)
+        big.fill((214, 232, 232, 0))
+        pygame.draw.circle(big, (150, 180, 185, 110), (12, 13), 8)
+        pygame.draw.circle(big, (245, 250, 250, 255), (10, 9), 4)
+        drop = pygame.transform.smoothscale(big, (6, 6)).convert_alpha()
+        self.levels: list[pygame.Surface] = []
+        for i in range(8):
+            s = drop.copy()
+            s.fill((255, 255, 255, int(255 * (i + 1) / 8)), special_flags=pygame.BLEND_RGBA_MULT)
+            self.levels.append(s)
+        self.drops = [(int(x) - 3, int(y) - 3, rng.uniform(0, 6.283), rng.uniform(0.6, 1.8), rng.random())
+                      for x, y in points]
 
     def draw(self, screen: pygame.Surface, world) -> None:
-        for cl in self.clusters:
-            surf, x, y = cl.pick_pose(world)
-            screen.blit(surf, (x, y))
-
-
-def _crop_surface(surf: pygame.Surface) -> pygame.Surface:
-    rect = surf.get_bounding_rect(min_alpha=1)
-    if rect.width <= 0 or rect.height <= 0:
-        return pygame.Surface((1, 1), pygame.SRCALPHA)
-    return surf.subsurface(rect).copy()
-
-
-def _make_stem_poses(
-    height: int,
-    width: int,
-    leaves: list[dict],
-    stem_color: tuple[int, int, int],
-    n_poses: int = 14,
-    sway_px: float = 18.0,
-    curve_power: float = 1.8,
-) -> list[pygame.Surface]:
-    """Build sway poses for a stem plant.
-
-    leaves: list of dicts with keys: y (0=base,1=tip), side(-1/1), length, width,
-            angle (deg from stem upward), color, shape, alpha
-    The plant is drawn on a surface wide enough for sway.
-    """
-    poses = []
-    pad_x = int(sway_px + width + 30)
-    surf_w = pad_x * 2
-    surf_h = height + 20
-    base_x = surf_w // 2
-    base_y = surf_h - 6
-
-    for p in range(n_poses):
-        phase = (p / n_poses) * math.pi * 2.0
-        sway = math.sin(phase) * sway_px
-        s = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
-
-        # draw stem as segmented curve
-        segs = 24
-        pts = []
-        for i in range(segs + 1):
-            t = i / segs
-            y = base_y - int(t * height)
-            x = base_x + int(sway * (t ** curve_power) + math.sin(phase + t * 1.2) * sway * 0.15 * t)
-            pts.append((x, y))
-        if len(pts) >= 2:
-            pygame.draw.lines(s, (*stem_color, 200), False, pts, 3)
-            # highlight
-            hi = _mix(stem_color, (180, 220, 160), 0.4)
-            pygame.draw.lines(s, (*hi, 120), False, [(x + 1, y) for x, y in pts], 1)
-
-        # draw leaves
-        for leaf in leaves:
-            t = _clamp(leaf["y"], 0.0, 1.0)
-            ly = base_y - int(t * height)
-            lx = base_x + sway * (t ** curve_power) + math.sin(phase + t * 1.2) * sway * 0.15 * t
-            # local stem angle
-            t2 = min(1.0, t + 0.05)
-            ly2 = base_y - int(t2 * height)
-            lx2 = base_x + sway * (t2 ** curve_power) + math.sin(phase + t2 * 1.2) * sway * 0.15 * t2
-            stem_ang = math.degrees(math.atan2(ly2 - ly, lx2 - lx))  # points upward-ish
-            side = leaf.get("side", 1)
-            ang = stem_ang + side * leaf.get("angle", 45) + sway * 0.15 * side
-            L = leaf["length"]
-            W = leaf["width"]
-            leaf_surf = leaf["sprite"]
-            # rotate leaf. Leaf sprite is oriented vertically (pointing up in its own image).
-            rot = pygame.transform.rotate(leaf_surf, -ang - 90)
-            # position: attach leaf base near stem point
-            rad = math.radians(ang)
-            # anchor at leaf base (bottom-center of sprite before rotation)
-            ox = lx + math.cos(rad) * (L * 0.35)
-            oy = ly + math.sin(rad) * (L * 0.35)
-            rect = rot.get_rect(center=(int(ox), int(oy)))
-            s.blit(rot, rect)
-
-        poses.append(_crop_surface(s))
-    # normalize sizes by padding to max (so pose indexing doesn't jitter anchor)
-    max_w = max(p.get_width() for p in poses)
-    max_h = max(p.get_height() for p in poses)
-    norm = []
-    for p in poses:
-        canvas = pygame.Surface((max_w, max_h), pygame.SRCALPHA)
-        # bottom-center align
-        x = (max_w - p.get_width()) // 2
-        y = max_h - p.get_height()
-        canvas.blit(p, (x, y))
-        norm.append(canvas)
-    return norm
-
-
-def _make_ribbon_poses(
-    height: int,
-    width: int,
-    color: tuple[int, int, int],
-    n_poses: int = 14,
-    sway_px: float = 28.0,
-    curve_power: float = 1.6,
-    tip_hook: float = 0.0,
-) -> list[pygame.Surface]:
-    """Build sway poses for a single ribbon leaf (vallisneria / grass)."""
-    poses = []
-    pad_x = int(sway_px + width + 40)
-    surf_w = pad_x * 2
-    surf_h = height + 20
-    base_x = surf_w // 2
-    base_y = surf_h - 4
-    steps = 30
-    for p in range(n_poses):
-        phase = (p / n_poses) * math.pi * 2.0
-        sway = math.sin(phase) * sway_px
-        s = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
-        center_pts = []
-        for i in range(steps + 1):
-            t = i / steps
-            y = base_y - int(t * height)
-            bend = sway * (t ** curve_power)
-            # tip can hook/lie over near surface
-            hook = tip_hook * (t ** 3) * (0.5 + 0.5 * math.sin(phase * 0.7))
-            x = base_x + bend + math.sin(phase + t * 1.5) * sway * 0.12 * t + hook
-            center_pts.append((x, y, t))
-        # draw as polygon ribbon
-        left = []
-        right = []
-        for x, y, t in center_pts:
-            taper = math.sin(_clamp(t, 0, 1) * math.pi) ** 0.45
-            taper = max(0.15, taper)
-            # tip narrower
-            if t > 0.85:
-                taper *= (1.0 - (t - 0.85) / 0.15) * 0.7 + 0.3
-            half_w = max(1.2, width * 0.5 * taper)
-            # normal-ish offset (approx vertical ribbon, so horizontal width)
-            left.append((x - half_w, y))
-            right.append((x + half_w, y))
-        poly = left + list(reversed(right))
-        if len(poly) >= 3:
-            pygame.draw.polygon(s, (*color, 200), poly)
-            # midrib highlight
-            mid = _mix(color, (190, 230, 170), 0.45)
-            pts = [(int(x), int(y)) for x, y, _ in center_pts]
-            if len(pts) >= 2:
-                pygame.draw.lines(s, (*mid, 110), False, pts, 2)
-            # darker edges
-            edge = _scale_color(color, 0.65)
-            pygame.draw.lines(s, (*edge, 160), False, [(int(x), int(y)) for x, y in left], 1)
-            pygame.draw.lines(s, (*edge, 160), False, [(int(x), int(y)) for x, y in right], 1)
-        poses.append(_crop_surface(s))
-
-    max_w = max(p.get_width() for p in poses)
-    max_h = max(p.get_height() for p in poses)
-    norm = []
-    for p in poses:
-        canvas = pygame.Surface((max_w, max_h), pygame.SRCALPHA)
-        x = (max_w - p.get_width()) // 2
-        y = max_h - p.get_height()
-        canvas.blit(p, (x, y))
-        norm.append(canvas)
-    return norm
-
-
-def _make_rosette_poses(
-    radius_x: int,
-    radius_y: int,
-    leaf_count: int,
-    leaf_w: int,
-    leaf_h: int,
-    color: tuple[int, int, int],
-    shape: str,
-    rng: random.Random,
-    n_poses: int = 12,
-    sway_px: float = 6.0,
-    alpha: int = 225,
-) -> list[pygame.Surface]:
-    """Rosette plant (crypt, anubias) with leaves radiating from base."""
-    poses = []
-    pad = int(sway_px + leaf_w + 10)
-    surf_w = radius_x * 2 + pad * 2
-    surf_h = radius_y + leaf_h + pad
-    base_x = surf_w // 2
-    base_y = surf_h - 6
-
-    # prebuild leaf sprites with slight variations
-    leaf_sprites = []
-    for i in range(leaf_count):
-        c = _mix(color, _scale_color(color, 1.15), rng.uniform(-0.15, 0.15))
-        c = (max(0, min(255, c[0] + rng.randint(-8, 8))),
-             max(0, min(255, c[1] + rng.randint(-8, 8))),
-             max(0, min(255, c[2] + rng.randint(-8, 8))))
-        lw = max(6, int(leaf_w * rng.uniform(0.75, 1.15)))
-        lh = max(8, int(leaf_h * rng.uniform(0.75, 1.15)))
-        leaf_sprites.append(_make_leaf_sprite(lw, lh, c, shape, rng, alpha=alpha))
-
-    # fixed leaf layout
-    layout = []
-    for i in range(leaf_count):
-        ang = -90 + (i - (leaf_count - 1) / 2) * (80 / max(1, leaf_count - 1)) + rng.uniform(-6, 6)
-        length = rng.uniform(radius_y * 0.65, radius_y)
-        layout.append((ang, length, rng.uniform(0.85, 1.1)))
-
-    for p in range(n_poses):
-        phase = (p / n_poses) * math.pi * 2.0
-        sway = math.sin(phase) * sway_px
-        s = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
-        for (ang, length, sc), leaf_surf in zip(layout, leaf_sprites):
-            a = ang + sway * 0.8 + math.sin(phase + ang * 0.02) * 1.5
-            ls = leaf_surf
-            if abs(sc - 1.0) > 0.05:
-                ls = pygame.transform.smoothscale(ls, (max(2, int(ls.get_width() * sc)), max(2, int(ls.get_height() * sc))))
-            rot = pygame.transform.rotate(ls, -a - 90)
-            rad = math.radians(a)
-            ox = base_x + math.cos(rad) * length * 0.45 + sway * 0.3
-            oy = base_y + math.sin(rad) * length * 0.45
-            rect = rot.get_rect(center=(int(ox), int(oy)))
-            s.blit(rot, rect)
-        # small crown/base
-        pygame.draw.ellipse(s, (*_scale_color(color, 0.5), 180),
-                            (base_x - 6, base_y - 4, 12, 8))
-        poses.append(_crop_surface(s))
-
-    max_w = max(p.get_width() for p in poses)
-    max_h = max(p.get_height() for p in poses)
-    norm = []
-    for p in poses:
-        canvas = pygame.Surface((max_w, max_h), pygame.SRCALPHA)
-        x = (max_w - p.get_width()) // 2
-        y = max_h - p.get_height()
-        canvas.blit(p, (x, y))
-        norm.append(canvas)
-    return norm
-
-
-def _make_floating_poses(
-    radius: int,
-    rng: random.Random,
-    n_poses: int = 10,
-) -> list[pygame.Surface]:
-    """Floating plant patch (frogbit/salvinia) with dangling roots."""
-    poses = []
-    pad = 20
-    root_len = rng.randint(25, 55)
-    surf_w = radius * 2 + pad * 2
-    surf_h = radius + root_len + pad + 10
-    cx = surf_w // 2
-    top_y = pad + radius // 2
-
-    # leaf pads
-    pads = []
-    for _ in range(rng.randint(4, 7)):
-        px = rng.randint(-radius, radius)
-        py = rng.randint(-radius // 3, radius // 3)
-        pw = rng.randint(8, 16)
-        ph = rng.randint(6, 12)
-        col = _mix((55, 130, 55), (90, 170, 70), rng.uniform(0, 1))
-        pads.append((px, py, pw, ph, col))
-
-    roots = []
-    for _ in range(rng.randint(5, 10)):
-        rx = rng.randint(-radius + 6, radius - 6)
-        rl = rng.randint(int(root_len * 0.5), root_len)
-        roots.append((rx, rl, rng.uniform(-0.4, 0.4)))
-
-    for p in range(n_poses):
-        phase = (p / n_poses) * math.pi * 2.0
-        s = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
-        # roots
-        for rx, rl, bias in roots:
-            pts = []
-            segs = 8
-            for i in range(segs + 1):
-                t = i / segs
-                y = top_y + 6 + int(t * rl)
-                x = cx + rx + int(math.sin(phase + t * 2.0 + bias) * 4 * t) + int(bias * 10 * t)
-                pts.append((x, y))
-            if len(pts) >= 2:
-                pygame.draw.lines(s, (70, 55, 40, 160), False, pts, 2)
-                # fine root hairs
-                for i in range(2, segs, 2):
-                    x, y = pts[i]
-                    pygame.draw.line(s, (80, 65, 45, 120), (x, y), (x - 3, y + 4), 1)
-                    pygame.draw.line(s, (80, 65, 45, 120), (x, y), (x + 3, y + 4), 1)
-        # pads
-        for px, py, pw, ph, col in pads:
-            wobble = int(math.sin(phase + px * 0.1) * 1.5)
-            rect = pygame.Rect(cx + px - pw + wobble, top_y + py - ph, pw * 2, ph * 2)
-            pygame.draw.ellipse(s, (*col, 230), rect)
-            # lighter center/vein
-            pygame.draw.line(s, (*_mix(col, (180, 220, 140), 0.5), 160),
-                             (rect.centerx - pw // 2, rect.centery), (rect.centerx + pw // 2, rect.centery), 1)
-            pygame.draw.ellipse(s, (*_scale_color(col, 0.7), 200), rect, 1)
-        poses.append(_crop_surface(s))
-
-    max_w = max(p.get_width() for p in poses)
-    max_h = max(p.get_height() for p in poses)
-    norm = []
-    for p in poses:
-        canvas = pygame.Surface((max_w, max_h), pygame.SRCALPHA)
-        x = (max_w - p.get_width()) // 2
-        # top-anchored for floating (anchor_y will be water surface)
-        canvas.blit(p, (x, 0))
-        norm.append(canvas)
-    return norm
-
-
-def _carpet_poses(height: int, width: int, color: tuple[int, int, int], rng: random.Random,
-                  n_poses: int = 10) -> list[pygame.Surface]:
-    """Small grass clump for carpet."""
-    poses = []
-    blades = []
-    for _ in range(rng.randint(5, 10)):
-        blades.append((rng.uniform(-width * 0.4, width * 0.4), rng.uniform(height * 0.6, height), rng.uniform(-0.4, 0.4)))
-    pad = 10
-    surf_w = width + pad * 2
-    surf_h = height + pad
-    base_x = surf_w // 2
-    base_y = surf_h - 2
-    for p in range(n_poses):
-        phase = (p / n_poses) * math.pi * 2.0
-        s = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
-        for bx, bh, bias in blades:
-            sway = math.sin(phase + bias * 2) * (2.5 + bh * 0.08)
-            pts = []
-            for i in range(6):
-                t = i / 5
-                x = base_x + bx + sway * (t ** 1.7)
-                y = base_y - int(t * bh)
-                pts.append((int(x), int(y)))
-            col = _mix(color, _scale_color(color, 1.2), abs(bias))
-            if len(pts) >= 2:
-                pygame.draw.lines(s, (*col, 210), False, pts, 2)
-        poses.append(_crop_surface(s))
-    max_w = max(p.get_width() for p in poses)
-    max_h = max(p.get_height() for p in poses)
-    norm = []
-    for p in poses:
-        canvas = pygame.Surface((max_w, max_h), pygame.SRCALPHA)
-        canvas.blit(p, ((max_w - p.get_width()) // 2, max_h - p.get_height()))
-        norm.append(canvas)
-    return norm
-
-
-def _emersed_bush_poses(width: int, height: int, leaf_color: tuple[int, int, int],
-                        accent: tuple[int, int, int], rng: random.Random,
-                        n_poses: int = 8, shape: str = "oval") -> list[pygame.Surface]:
-    """Small emersed bush/fern cluster."""
-    poses = []
-    pad = 12
-    surf_w = width + pad * 2
-    surf_h = height + pad
-    base_x = surf_w // 2
-    base_y = surf_h - 2
-    leaves = []
-    n = rng.randint(7, 14)
-    for _ in range(n):
-        ang = rng.uniform(-80, -100) + rng.uniform(-55, 55)
-        length = rng.uniform(height * 0.35, height * 0.85)
-        lw = rng.randint(max(4, width // 8), max(6, width // 4))
-        lh = rng.randint(max(6, int(length * 0.35)), max(8, int(length * 0.7)))
-        col = _mix(leaf_color, accent, rng.uniform(0.0, 0.35))
-        col = (max(0, min(255, col[0] + rng.randint(-10, 10))),
-               max(0, min(255, col[1] + rng.randint(-10, 10))),
-               max(0, min(255, col[2] + rng.randint(-10, 10))))
-        leaves.append((ang, length, lw, lh, col))
-    for p in range(n_poses):
-        phase = (p / n_poses) * math.pi * 2.0
-        s = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
-        for ang, length, lw, lh, col in leaves:
-            a = ang + math.sin(phase + ang * 0.03) * 1.5
-            leaf = _make_leaf_sprite(lw, lh, col, shape, rng, alpha=235)
-            rot = pygame.transform.rotate(leaf, -a - 90)
-            rad = math.radians(a)
-            ox = base_x + math.cos(rad) * length * 0.45
-            oy = base_y + math.sin(rad) * length * 0.45
-            rect = rot.get_rect(center=(int(ox), int(oy)))
-            s.blit(rot, rect)
-        # small stem/base
-        pygame.draw.line(s, (60, 45, 30, 180), (base_x, base_y), (base_x, base_y - int(height * 0.2)), 2)
-        poses.append(_crop_surface(s))
-    max_w = max(p.get_width() for p in poses)
-    max_h = max(p.get_height() for p in poses)
-    norm = []
-    for p in poses:
-        canvas = pygame.Surface((max_w, max_h), pygame.SRCALPHA)
-        canvas.blit(p, ((max_w - p.get_width()) // 2, max_h - p.get_height()))
-        norm.append(canvas)
-    return norm
-
-
-def _pothos_poses(length: int, rng: random.Random, n_poses: int = 10) -> list[pygame.Surface]:
-    """Trailing pothos vine with heart-ish leaves."""
-    poses = []
-    pad = 30
-    surf_w = 120 + pad * 2
-    surf_h = length + 60
-    base_x = surf_w // 2
-    base_y = 10
-    nodes = []
-    for i in range(7):
-        t = i / 6
-        nodes.append({
-            "t": t,
-            "side": 1 if i % 2 == 0 else -1,
-            "leaf_size": rng.randint(10, 18),
-            "hang": length * t,
-            "jitter": rng.uniform(-8, 8),
-        })
-    for p in range(n_poses):
-        phase = (p / n_poses) * math.pi * 2.0
-        s = pygame.Surface((surf_w, surf_h), pygame.SRCALPHA)
-        pts = []
-        for i, node in enumerate(nodes):
-            t = node["t"]
-            sway = math.sin(phase + t * 2.0) * (4 + t * 10)
-            x = base_x + node["jitter"] + sway + t * 18
-            y = base_y + int(node["hang"])
-            pts.append((int(x), int(y)))
-        if len(pts) >= 2:
-            pygame.draw.lines(s, (70, 95, 45, 200), False, pts, 3)
-        for i, node in enumerate(nodes):
-            x, y = pts[i]
-            col = _mix((55, 120, 50), (95, 170, 70), rng.uniform(0, 0.4))
-            sz = node["leaf_size"]
-            leaf = _make_leaf_sprite(sz, int(sz * 1.2), col, "oval", rng, alpha=235)
-            ang = -90 + node["side"] * 25 + math.sin(phase + node["t"] * 2) * 3
-            rot = pygame.transform.rotate(leaf, -ang - 90)
-            rect = rot.get_rect(center=(x + node["side"] * sz // 3, y))
-            s.blit(rot, rect)
-        poses.append(_crop_surface(s))
-    max_w = max(p.get_width() for p in poses)
-    max_h = max(p.get_height() for p in poses)
-    norm = []
-    for p in poses:
-        canvas = pygame.Surface((max_w, max_h), pygame.SRCALPHA)
-        canvas.blit(p, ((max_w - p.get_width()) // 2, 0))
-        norm.append(canvas)
-    return norm
+        amount = (world.wetness - 0.5) * 2.0
+        if amount <= 0.02:
+            return
+        t = world.time
+        seq = []
+        for x, y, phase, speed, rank in self.drops:
+            if rank > amount:
+                continue
+            glint = 0.35 + 0.65 * max(0.0, math.sin(t * speed + phase)) ** 4
+            seq.append((self.levels[min(7, int(glint * min(1.0, amount * 1.5) * 8))], (x, y)))
+        screen.fblits(seq)
 
 
 def build(world) -> Module:
-    rng = random.Random(world.seed + 4242)
-    back: list[PlantCluster] = []
-    front: list[PlantCluster] = []
-    terrain = world.terrain
+    b = _Builder(world)
+    _plant_underwater(b)
+    _plant_carpet(b)
+    _plant_floating(b)
+    _plant_emersed(b)
+    _plant_vines(b)
 
-    # --- Background tall stem plants (right side x 1050-1270) ---
-    stem_positions = [1065, 1100, 1135, 1175, 1215, 1250]
-    for i, x in enumerate(stem_positions):
-        floor = terrain.floor_y(x)
-        height = int(_clamp(floor - C.WATER_TOP - rng.randint(10, 40), 260, 410))
-        kind = "rotala" if i % 2 == 0 else "limno"
-        if kind == "rotala":
-            # Rotala: fine leaves, pink-red tops
-            leaves = []
-            n_leaves = rng.randint(18, 28)
-            for j in range(n_leaves):
-                t = (j + 1) / (n_leaves + 1)
-                side = 1 if j % 2 == 0 else -1
-                topness = _clamp((t - 0.5) * 2.0, 0.0, 1.0)
-                col = _mix((55, 120, 55), (180, 70, 80), topness * 0.85)
-                col = _mix(col, (90, 160, 70), (1 - topness) * 0.3)
-                L = rng.randint(10, 18)
-                W = rng.randint(4, 7)
-                sprite = _make_leaf_sprite(W, L, col, "oval", rng, alpha=210)
-                leaves.append({"y": t, "side": side, "length": L, "width": W, "angle": rng.uniform(25, 55),
-                               "sprite": sprite})
-            poses = _make_stem_poses(height, 20, leaves, (90, 70, 55), n_poses=14,
-                                     sway_px=rng.uniform(10, 18), curve_power=1.9)
-        else:
-            # Limnophila: feathery light green
-            leaves = []
-            n_leaves = rng.randint(14, 22)
-            for j in range(n_leaves):
-                t = (j + 1) / (n_leaves + 1)
-                side = 1 if j % 2 == 0 else -1
-                col = _mix((70, 150, 65), (120, 200, 100), rng.uniform(0, 0.5))
-                L = rng.randint(16, 26)
-                W = rng.randint(8, 14)
-                sprite = _make_leaf_sprite(W, L, col, "feathery", rng, alpha=200)
-                leaves.append({"y": t, "side": side, "length": L, "width": W, "angle": rng.uniform(35, 65),
-                               "sprite": sprite})
-            poses = _make_stem_poses(height, 26, leaves, (75, 110, 55), n_poses=14,
-                                     sway_px=rng.uniform(12, 20), curve_power=1.7)
-        # Depth tint: back plants slightly darker/bluer
-        tint = 0.45 + (x - 1050) / 500 * 0.15
-        # apply tint by blending surfaces (cheap at build time)
-        tinted = []
-        for s in poses:
-            ss = s.copy()
-            overlay = pygame.Surface(ss.get_size(), pygame.SRCALPHA)
-            overlay.fill((40, 60, 90, int(35 * tint)))
-            ss.blit(overlay, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            # manual darken pass via fill multiply approximation: use a second pass
-            dark = pygame.Surface(ss.get_size(), pygame.SRCALPHA)
-            dark.fill((int(255 * (1 - 0.12 * tint)), int(255 * (1 - 0.10 * tint)), int(255 * (1 - 0.04 * tint)), 255))
-            ss.blit(dark, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            tinted.append(ss)
-        poses = tinted
-
-        back.append(PlantCluster(
-            poses=poses, anchor_x=x, anchor_y=floor,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.35, 0.55),
-            sway_amp=1.0, current_scale=0.7, y_for_current=C.WATER_TOP + 60,
-            kind="underwater",
-        ))
-
-    # --- Vallisneria (x 700-900, back) ---
-    for i in range(7):
-        x = 715 + i * 28 + rng.randint(-6, 6)
-        floor = terrain.floor_y(x)
-        height = int(_clamp(floor - C.WATER_TOP - rng.randint(-10, 20), 300, 430))
-        color = _depth_tint(_mix((55, 125, 45), (85, 160, 60), rng.uniform(0, 1)), 0.35)
-        poses = _make_ribbon_poses(
-            height=height, width=rng.randint(7, 11), color=color, n_poses=16,
-            sway_px=rng.uniform(22, 38), curve_power=1.5,
-            tip_hook=rng.uniform(18, 45),
-        )
-        back.append(PlantCluster(
-            poses=poses, anchor_x=x, anchor_y=floor,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.30, 0.50),
-            sway_amp=1.0, current_scale=1.0, y_for_current=C.WATER_TOP + 40,
-            kind="underwater",
-        ))
-
-    # --- Cryptocoryne wendtii rosettes around x 820 and 1180 ---
-    for center_x in (815, 835, 1175, 1195):
-        floor = terrain.floor_y(center_x)
-        color = _mix((75, 85, 45), (120, 90, 55), rng.uniform(0.2, 0.7))
-        poses = _make_rosette_poses(
-            radius_x=rng.randint(22, 32), radius_y=rng.randint(28, 45),
-            leaf_count=rng.randint(6, 9), leaf_w=rng.randint(10, 16), leaf_h=rng.randint(26, 42),
-            color=color, shape="oval", rng=rng, n_poses=12, sway_px=rng.uniform(3, 6), alpha=220,
-        )
-        # tint darker for depth
-        tinted = []
-        for s in poses:
-            ss = s.copy()
-            dark = pygame.Surface(ss.get_size(), pygame.SRCALPHA)
-            dark.fill((225, 225, 235, 255))
-            ss.blit(dark, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            tinted.append(ss)
-        back.append(PlantCluster(
-            poses=tinted, anchor_x=center_x + rng.randint(-8, 8), anchor_y=floor - 1,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.25, 0.45),
-            sway_amp=1.0, current_scale=0.5, y_for_current=floor - 40,
-            kind="underwater",
-        ))
-
-    # --- Java fern on the driftwood (PLANTS_BACK) ---
-    java_fern_spots = [(690, 405), (745, 455), (785, 515), (640, 355)]
-    for (x, y) in java_fern_spots:
-        # anchor to driftwood surface approximately: place a bit above the given point
-        color = _mix((35, 85, 45), (55, 110, 55), rng.uniform(0, 1))
-        poses = _make_rosette_poses(
-            radius_x=rng.randint(18, 28), radius_y=rng.randint(30, 48),
-            leaf_count=rng.randint(5, 8), leaf_w=rng.randint(8, 13), leaf_h=rng.randint(28, 44),
-            color=color, shape="fern", rng=rng, n_poses=12, sway_px=rng.uniform(3, 6), alpha=230,
-        )
-        back.append(PlantCluster(
-            poses=poses, anchor_x=x + rng.randint(-5, 5), anchor_y=y,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.25, 0.4),
-            sway_amp=1.0, current_scale=0.4, y_for_current=y - 20,
-            kind="underwater",
-        ))
-
-    # --- Anubias nana on rocks and driftwood (PLANTS_FRONT) ---
-    anubias_spots = [
-        (930, 600), (975, 602), (1125, 632), (1145, 634), (560, 292), (620, 335),
-    ]
-    for (x, y) in anubias_spots:
-        color = _mix((30, 75, 42), (50, 105, 50), rng.uniform(0, 1))
-        poses = _make_rosette_poses(
-            radius_x=rng.randint(16, 26), radius_y=rng.randint(18, 30),
-            leaf_count=rng.randint(4, 7), leaf_w=rng.randint(12, 20), leaf_h=rng.randint(16, 28),
-            color=color, shape="oval", rng=rng, n_poses=10, sway_px=rng.uniform(1.5, 3.5), alpha=235,
-        )
-        front.append(PlantCluster(
-            poses=poses, anchor_x=x + rng.randint(-4, 4), anchor_y=y,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.2, 0.35),
-            sway_amp=1.0, current_scale=0.25, y_for_current=y - 10,
-            kind="underwater",
-        ))
-
-    # --- Carpet: dwarf hairgrass / Monte Carlo along front of sand (x 660-1280) ---
-    x = 670
-    while x < 1275:
-        gap = rng.random() < 0.18
-        if gap:
-            x += rng.randint(18, 45)
-            continue
-        floor = terrain.floor_y(x)
-        h = rng.randint(10, 22)
-        w = rng.randint(10, 20)
-        # mix hairgrass (thin bright) and monte carlo (rounder darker)
-        if rng.random() < 0.55:
-            col = _mix((60, 140, 55), (90, 185, 75), rng.uniform(0, 1))
-            poses = _carpet_poses(h, w, col, rng, n_poses=10)
-        else:
-            # monte carlo: tiny round leaves on short stems
-            poses = _make_rosette_poses(
-                radius_x=rng.randint(6, 10), radius_y=rng.randint(8, 16),
-                leaf_count=rng.randint(4, 7), leaf_w=rng.randint(4, 7), leaf_h=rng.randint(4, 7),
-                color=_mix((50, 135, 60), (80, 170, 70), rng.uniform(0, 1)),
-                shape="oval", rng=rng, n_poses=8, sway_px=1.5, alpha=220,
-            )
-        front.append(PlantCluster(
-            poses=poses, anchor_x=x + rng.randint(-2, 2), anchor_y=floor + 1,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.4, 0.8),
-            sway_amp=0.5, current_scale=0.6, y_for_current=floor - 10,
-            kind="underwater",
-        ))
-        x += rng.randint(10, 22)
-
-    # --- Floating plants on surface (x 850-1200) ---
-    for fx in (880, 940, 1015, 1090, 1155):
-        if fx > 1185:
-            continue
-        poses = _make_floating_poses(radius=rng.randint(18, 30), rng=rng, n_poses=10)
-        front.append(PlantCluster(
-            poses=poses, anchor_x=fx + rng.randint(-10, 10), anchor_y=C.WATER_TOP,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.15, 0.3),
-            sway_amp=0.2, current_scale=0.2, y_for_current=C.WATER_TOP + 10,
-            kind="floating", drift_amp=rng.uniform(2.0, 5.0), drift_speed=rng.uniform(0.08, 0.16),
-        ))
-
-    # --- Emersed plants on land above water (PLANTS_FRONT) ---
-    # helper to place on land surface
-    def land_anchor(x: int) -> tuple[float, float] | None:
-        y = terrain.top_y(x)
-        if y >= C.WATER_TOP - 5:
-            return None
-        return (x, y)
-
-    # Ferns (small Asplenium / Nephrolepis)
-    for fx, fh, fw in [(90, 70, 70), (170, 60, 60), (260, 55, 65), (340, 50, 55)]:
-        a = land_anchor(fx)
-        if not a:
-            continue
-        poses = _emersed_bush_poses(fw, fh, (45, 110, 45), (80, 160, 60), rng, n_poses=8, shape="fern")
-        front.append(PlantCluster(
-            poses=poses, anchor_x=a[0], anchor_y=a[1] + 4,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.12, 0.2),
-            sway_amp=0.2, current_scale=0.0, y_for_current=a[1], kind="emersed",
-        ))
-
-    # Fittonia (nerve plant: green with pink/white veins)
-    for fx, fh, fw in [(220, 34, 46), (300, 30, 42), (150, 28, 38)]:
-        a = land_anchor(fx)
-        if not a:
-            continue
-        base_col = (45, 110, 55)
-        poses = _emersed_bush_poses(fw, fh, base_col, (70, 140, 70), rng, n_poses=8, shape="heart")
-        front.append(PlantCluster(
-            poses=poses, anchor_x=a[0] + rng.randint(-8, 8), anchor_y=a[1] + 5,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.1, 0.18),
-            sway_amp=0.1, current_scale=0.0, y_for_current=a[1], kind="emersed",
-        ))
-
-    # Small bromeliad near the top
-    for fx in (120, 200):
-        a = land_anchor(fx)
-        if not a:
-            continue
-        poses = _make_rosette_poses(
-            radius_x=22, radius_y=28, leaf_count=9, leaf_w=10, leaf_h=24,
-            color=_mix((60, 120, 50), (120, 80, 60), 0.35), shape="thin", rng=rng,
-            n_poses=8, sway_px=1.0, alpha=230,
-        )
-        front.append(PlantCluster(
-            poses=poses, anchor_x=a[0], anchor_y=a[1] + 6,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.08, 0.14),
-            sway_amp=0.1, current_scale=0.0, y_for_current=a[1], kind="emersed",
-        ))
-
-    # Pilea (small round leaves)
-    for fx in (280, 360, 130):
-        a = land_anchor(fx)
-        if not a:
-            continue
-        poses = _emersed_bush_poses(34, 30, (60, 140, 65), (90, 175, 80), rng, n_poses=8, shape="oval")
-        front.append(PlantCluster(
-            poses=poses, anchor_x=a[0] + rng.randint(-5, 5), anchor_y=a[1] + 4,
-            base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.1, 0.18),
-            sway_amp=0.1, current_scale=0.0, y_for_current=a[1], kind="emersed",
-        ))
-
-    # Pothos vine trailing down the rock into the water near x 470-560
-    vine_x = 500
-    vine_y = terrain.top_y(430) + 2  # anchor on land near waterfall/ledge area
-    if vine_y < C.WATER_TOP:
-        vine_y = 170
-    poses = _pothos_poses(length=220, rng=rng, n_poses=10)
-    front.append(PlantCluster(
-        poses=poses, anchor_x=vine_x, anchor_y=vine_y + 10,
-        base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.15, 0.25),
-        sway_amp=0.3, current_scale=0.15, y_for_current=C.WATER_TOP + 60,
-        kind="hanging",  # lower part hangs into water so it should sway
-        drift_amp=0.0, drift_speed=0.0,
-    ))
-    # a second smaller vine
-    poses2 = _pothos_poses(length=160, rng=rng, n_poses=10)
-    front.append(PlantCluster(
-        poses=poses2, anchor_x=535, anchor_y=185,
-        base_phase=rng.uniform(0, math.tau), sway_speed=rng.uniform(0.15, 0.25),
-        sway_amp=0.3, current_scale=0.12, y_for_current=C.WATER_TOP + 40,
-        kind="hanging",
-    ))
-
-    return Module(layers=[PlantsLayer(Z.PLANTS_BACK, back), PlantsLayer(Z.PLANTS_FRONT, front)])
+    visible = [p for p in b.wet_points if 2 < p[0] < 560 and 2 < p[1] < SURF - 4]
+    wet = b.rng.sample(visible, min(80, len(visible)))
+    return Module(layers=[SwayLayer(Z.PLANTS_BACK, b.back), SwayLayer(Z.PLANTS_FRONT, b.front),
+                          _Droplets(wet, b.rng)])

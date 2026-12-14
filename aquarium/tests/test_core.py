@@ -10,13 +10,18 @@ from aquarium.core.species import SPECIES
 
 def test_terrain_basic_queries(world):
     t = world.terrain
-    assert t.solid(100, 400)            # inside the land mass
+    assert t.visual_solid(100, 400)     # the land mass is painted there...
+    assert not t.solid(100, 400)        # ...but it stands at the back: fish swim in front of it
+    assert t.in_water(100, 400)
+    assert t.solid(940, 640)            # rocks on the sand block
     assert not t.solid(950, 450)        # open water
     assert t.in_water(950, 450)
     assert not t.in_water(950, 100)     # air above the water
     assert t.solid(950, 700)            # under the substrate
     assert C.WATER_TOP < t.floor_y(1200) < C.HEIGHT
     assert t.top_y(100) < C.WATER_TOP   # land rises above the water on the left
+    assert t.back_y(300) < t.floor_y(300)  # rock slope painted above the sand floor
+    assert abs(t.floor_y(300) - t.substrate_y(300)) < 2
 
 
 def test_clearance_and_repel(world):

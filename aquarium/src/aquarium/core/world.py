@@ -168,7 +168,7 @@ class World:
             bottom = max(p[1] for p in self.terrain.substrate_points)
             for _ in range(sp.count):
                 if sp.bottom_dweller:
-                    x = self.rng.uniform(720, 1240)
+                    x = self.rng.uniform(40, 1240)
                     pos = pygame.Vector2(x, self.terrain.floor_y(x) - 6)
                 else:
                     pos = self.terrain.random_water_point(

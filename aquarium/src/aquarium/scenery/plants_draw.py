@@ -1,0 +1,262 @@
+"""Drawing toolkit for the plants: supersampled canvas, leaf painter and sway layer.
+
+Owner: plants agent. Everything is painted once at build time; per frame the
+layer only shifts pre-cut horizontal slices of each sprite (smooth, sub-pose
+motion with very little overdraw).
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Callable, Sequence
+
+import numpy as np
+import pygame
+
+SS = 2  # supersampling factor of the build canvases
+
+RGB = tuple[int, int, int]
+Point = tuple[float, float]
+
+
+def mix(a: Sequence[float], b: Sequence[float], t: float) -> RGB:
+    """Linear blend of two colours."""
+    t = min(1.0, max(0.0, t))
+    return (int(a[0] + (b[0] - a[0]) * t), int(a[1] + (b[1] - a[1]) * t), int(a[2] + (b[2] - a[2]) * t))
+
+
+def shade(c: Sequence[float], f: float) -> RGB:
+    """Scale the brightness of a colour."""
+    return (min(255, int(c[0] * f)), min(255, int(c[1] * f)), min(255, int(c[2] * f)))
+
+
+def jitter(c: Sequence[float], rng, amount: float = 0.1) -> RGB:
+    """Random brightness and hue variation."""
+    f = 1.0 + rng.uniform(-amount, amount)
+    warm = rng.uniform(-amount, amount) * 40
+    return (min(255, max(0, int(c[0] * f + warm))), min(255, max(0, int(c[1] * f))),
+            min(255, max(0, int(c[2] * f - warm * 0.5))))
+
+
+# --------------------------------------------------------------- leaf profiles
+# Half-width (0..1) as a function of the position t (0 base .. 1 tip).
+def lance(t: float) -> float:
+    return math.sin(math.pi * min(1.0, t ** 0.8)) ** 0.85
+
+
+def ovate(t: float) -> float:
+    return math.sin(math.pi * min(1.0, t ** 0.7)) ** 0.6
+
+
+def rounded(t: float) -> float:
+    return math.sqrt(max(0.0, 1.0 - (2.0 * t - 1.0) ** 2))
+
+
+def strap(t: float) -> float:
+    return min(1.0, 0.65 + t * 1.2) * min(1.0, (1.0 - t) * 3.2) ** 0.7
+
+
+def ribbon(t: float) -> float:
+    return min(1.0, 0.7 + t) * min(1.0, (1.0 - t) * 9.0) ** 0.5
+
+
+def fan(t: float) -> float:
+    return min(1.0, t ** 0.9 * 1.15) * min(1.0, (1.0 - t) * 5.0) ** 0.5
+
+
+class Canvas:
+    """Supersampled SRCALPHA canvas addressed in screen coordinates."""
+
+    def __init__(self, x0: float, y0: float, w: float, h: float, ground: RGB) -> None:
+        self.x0, self.y0 = int(x0), int(y0)
+        self.w, self.h = max(2, int(w)), max(2, int(h))
+        self.surf = pygame.Surface((self.w * SS, self.h * SS), pygame.SRCALPHA)
+        # Transparent pixels carry the plant colour, so smoothscale makes no dark fringe.
+        self.surf.fill((*ground, 0))
+
+    def p(self, x: float, y: float) -> Point:
+        return ((x - self.x0) * SS, (y - self.y0) * SS)
+
+    def poly(self, pts: Sequence[Point], col: Sequence[int]) -> None:
+        pygame.draw.polygon(self.surf, col, [self.p(x, y) for x, y in pts])
+
+    def line(self, pts: Sequence[Point], col: Sequence[int], width: float = 1.0) -> None:
+        pygame.draw.lines(self.surf, col, False, [self.p(x, y) for x, y in pts], max(1, round(width * SS)))
+
+    def stroke(self, pts: Sequence[Point], col: Sequence[int], w0: float, w1: float) -> None:
+        """Tapering line with rounded joints (stems, roots)."""
+        n = len(pts) - 1
+        for i in range(n):
+            w = max(1, round((w0 + (w1 - w0) * i / max(1, n - 1)) * SS))
+            a, b = self.p(*pts[i]), self.p(*pts[i + 1])
+            pygame.draw.line(self.surf, col, a, b, w)
+            if w > 2:
+                pygame.draw.circle(self.surf, col, b, w / 2)
+
+    def dot(self, x: float, y: float, r: float, col: Sequence[int]) -> None:
+        pygame.draw.circle(self.surf, col, self.p(x, y), max(1.0, r * SS))
+
+    def bake(self, nrng: np.random.Generator, grain: float = 0.12, top: float = 1.08,
+             bottom: float = 0.90) -> tuple[pygame.Surface, int, int]:
+        """Downscale, add leaf-surface grain and top light; return (surface, x, y)."""
+        out = pygame.transform.smoothscale(self.surf, (self.w, self.h))
+        rgb = pygame.surfarray.pixels3d(out)
+        fine = nrng.random((self.w, self.h), dtype=np.float32) - 0.5
+        coarse = nrng.random((self.w // 5 + 2, self.h // 5 + 2), dtype=np.float32) - 0.5
+        coarse = np.repeat(np.repeat(coarse, 5, axis=0), 5, axis=1)[: self.w, : self.h]
+        coarse = (coarse + np.roll(coarse, 2, axis=0) + np.roll(coarse, 2, axis=1)) / 3.0
+        light = np.linspace(top, bottom, self.h, dtype=np.float32)[None, :]
+        gain = (1.0 + grain * fine + grain * 1.6 * coarse) * light
+        rgb[:] = np.clip(rgb * gain[:, :, None], 0, 255).astype(np.uint8)
+        del rgb
+        return out, self.x0, self.y0
+
+
+def spine(x: float, y: float, ang: float, length: float, curve: float, n: int,
+          droop: float = 0.0) -> list[tuple[float, float, float]]:
+    """Curved midline as (x, y, direction). ``droop`` bends the direction toward down."""
+    pts = [(x, y, ang)]
+    step = length / n
+    a = ang
+    for i in range(n):
+        a += curve / n
+        if droop:
+            diff = math.atan2(math.sin(math.pi / 2 - a), math.cos(math.pi / 2 - a))
+            a += diff * droop / n
+        x += math.cos(a) * step
+        y += math.sin(a) * step
+        pts.append((x, y, a))
+    return pts
+
+
+def leaf(cv: Canvas, x: float, y: float, ang: float, length: float, width: float, col: RGB,
+         *, profile: Callable[[float], float] = lance, curve: float = 0.0, droop: float = 0.0,
+         alpha: int = 255, midrib: RGB | None = None, veins: int = 0, vein_col: RGB | None = None,
+         wave: float = 0.0, waves: float = 3.0, gloss: float = 0.0, base_dark: float = 0.72,
+         tip_col: RGB | None = None, n: int = 12) -> Point:
+    """Paint one leaf (two shaded halves, gradient, midrib, veins). Returns its tip."""
+    mid = spine(x, y, ang, length, curve, n, droop)
+    left: list[Point] = []
+    right: list[Point] = []
+    for i, (px, py, a) in enumerate(mid):
+        t = i / n
+        half = width * 0.5 * profile(t)
+        nx, ny = -math.sin(a), math.cos(a)
+        wl = half * (1.0 + wave * math.sin(t * waves * 6.28))
+        wr = half * (1.0 + wave * math.sin(t * waves * 6.28 + 2.2))
+        left.append((px + nx * wl, py + ny * wl))
+        right.append((px - nx * wr, py - ny * wr))
+    # The half whose normal points up catches the lamp.
+    left_lit = math.cos(ang) < 0
+    for i in range(n):
+        t = i / n
+        c = col if tip_col is None else mix(col, tip_col, max(0.0, t * 1.5 - 0.5))
+        g = base_dark + (1.12 - base_dark) * min(1.0, t * 1.4)
+        for edge, lit in ((left, left_lit), (right, not left_lit)):
+            quad = [mid[i][:2], edge[i], edge[i + 1], mid[i + 1][:2]]
+            cv.poly(quad, (*shade(c, g * (1.10 if lit else 0.84)), alpha))
+    if veins:
+        vc = vein_col or shade(col, 1.3)
+        for k in range(veins):
+            i = 1 + int(k * (n - 3) / max(1, veins))
+            j = min(n, i + 2)
+            for edge in (left, right):
+                ex = mid[j][0] + (edge[j][0] - mid[j][0]) * 0.82
+                ey = mid[j][1] + (edge[j][1] - mid[j][1]) * 0.82
+                cv.line([mid[i][:2], (ex, ey)], (*vc, alpha), 0.5)
+    if gloss:
+        lit_edge = left if left_lit else right
+        pts = [((mid[i][0] + lit_edge[i][0]) / 2, (mid[i][1] + lit_edge[i][1]) / 2)
+               for i in range(n // 4, n - n // 4)]
+        if len(pts) > 1:
+            cv.line(pts, (*mix(col, (215, 232, 220), gloss), alpha), max(0.8, width * 0.09))
+    if midrib is not None:
+        cv.stroke([m[:2] for m in mid[: n]], (*midrib, alpha), max(0.6, width * 0.09), 0.4)
+    return mid[-1][0], mid[-1][1]
+
+
+# ------------------------------------------------------------------ animation
+@dataclass
+class Sprite:
+    """A baked plant part and how it moves."""
+    surf: pygame.Surface
+    x: int
+    y: int
+    base_y: float = 0.0      # attachment height: zero motion here
+    span: float = 1.0        # distance from the attachment to the free end
+    amp: float = 0.0         # sway amplitude at the free end, px (0 = static)
+    speed: float = 0.8       # rad/s
+    phase: float = 0.0
+    wave: float = 2.0        # phase lag between base and tip
+    current: float = 0.0     # px of bend at the free end per 45 px/s of current
+    power: float = 1.6
+    slice_h: int = 10
+
+
+def _segments(band: pygame.Surface, gap: int = 48) -> list[pygame.Rect]:
+    """Columns of ``band`` that hold pixels, split where at least ``gap`` px are empty."""
+    used = np.flatnonzero(pygame.surfarray.pixels_alpha(band).max(axis=1) >= 4)
+    if not used.size:
+        return []
+    cuts = np.flatnonzero(np.diff(used) > gap)
+    starts = used[np.concatenate(([0], cuts + 1))]
+    ends = used[np.concatenate((cuts, [used.size - 1]))]
+    h = band.get_height()
+    return [pygame.Rect(int(a), 0, int(b - a) + 1, h) for a, b in zip(starts, ends)]
+
+
+class SwayLayer:
+    """Draws all sprites in order; moving ones are sheared row slice by row slice."""
+
+    def __init__(self, z: int, sprites: list[Sprite]) -> None:
+        self.z = z
+        self.surfs: list[pygame.Surface] = []
+        xs: list[int] = []
+        ys: list[int] = []
+        hp: list[float] = []
+        hh: list[float] = []
+        owner: list[int] = []
+        for i, s in enumerate(sprites):
+            w, h = s.surf.get_size()
+            step = s.slice_h if s.amp or s.current else h
+            for top in range(0, h, step):
+                band = s.surf.subsurface((0, top, w, min(step, h - top)))
+                for part in _segments(band):
+                    r = band.subsurface(part).get_bounding_rect(min_alpha=4).move(part.topleft)
+                    if not r.width or not r.height:
+                        continue
+                    y = s.y + top + r.y
+                    t = min(1.2, abs(s.base_y - (s.y + top + band.get_height() / 2)) / max(1.0, s.span))
+                    piece = band.subsurface(r).convert_alpha()
+                    piece.set_alpha(255, pygame.RLEACCEL)  # skip transparent runs when blitting
+                    self.surfs.append(piece)
+                    xs.append(s.x + r.x)
+                    ys.append(y)
+                    hh.append(t)
+                    hp.append(t ** s.power if s.amp or s.current else 0.0)
+                    owner.append(i)
+        self.xs = np.array(xs, dtype=np.float32)
+        self.ys = ys
+        self.hp = np.array(hp, dtype=np.float32)
+        self.owner = np.array(owner, dtype=np.intp)
+        self.lag = np.array(hh, dtype=np.float32) * np.array([sprites[i].wave for i in owner], dtype=np.float32)
+        self.amp = np.array([s.amp for s in sprites], dtype=np.float32)
+        self.speed = np.array([s.speed for s in sprites], dtype=np.float32)
+        self.phase = np.array([s.phase for s in sprites], dtype=np.float32)
+        self.gain = [s.current for s in sprites]
+        self.probe = [(s.x + s.surf.get_width() * 0.5, s.base_y - s.span * 0.7) for s in sprites]
+        self.cur = np.zeros(len(sprites), dtype=np.float32)
+
+    def draw(self, screen: pygame.Surface, world) -> None:
+        if not self.surfs:
+            return
+        t = world.time
+        for i, gain in enumerate(self.gain):
+            if gain:
+                self.cur[i] = world.current(*self.probe[i]).x * gain / 45.0
+        o = self.owner
+        a = self.phase[o] + self.speed[o] * t - self.lag
+        sway = np.sin(a) + 0.35 * np.sin(a * 1.93 + 1.7)
+        dx = self.hp * (self.amp[o] * sway + self.cur[o])
+        xs = np.rint(self.xs + dx).astype(np.int32).tolist()
+        screen.fblits(list(zip(self.surfs, zip(xs, self.ys))))
