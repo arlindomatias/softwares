@@ -1,73 +1,135 @@
-"""Pre-rendered sprites for food flakes and waste specks (built once in `build`)."""
+"""Pre-rendered sprites for food flakes, waste specks and the mulm film (built once)."""
 
 from __future__ import annotations
 
 import math
 import random
+from typing import NamedTuple
 
 import pygame
 
-FOOD_VARIANTS = 32
+from aquarium.core import config as C
+
+FOOD_VARIANTS = 24
 FOOD_FRAMES = 8
-WASTE_VARIANTS = 16
+FOOD_SIZES = (3.6, 4.5, 5.5)      # sprite scale for Food.size 3..5
+WASTE_VARIANTS = 12
+WASTE_SIZES = (4, 5, 6, 7, 8)     # sprite px, soft edge included
+WASTE_SCALE = 1.9                 # sprite px per unit of Waste.size
+FILM_BIN = 32                     # px of sand per film patch
+FILM_LEVELS = 6
+_SS = 5                           # supersampling factor
 
 # Fish-food mix: orange-red, brown, green, beige.
 _FOOD_COLOURS = [
-    (188, 96, 52),
-    (156, 110, 66),
-    (122, 118, 74),
-    (206, 178, 128),
-    (172, 72, 44),
+    (196, 100, 54),
+    (158, 108, 64),
+    (124, 124, 72),
+    (208, 178, 124),
+    (176, 72, 46),
 ]
+
+
+_WASTE_COLOURS = {                 # by Waste.kind
+    "mulm": (50, 36, 23),
+    "algae": (68, 96, 40),
+    "plant": (82, 70, 30),
+}
+
+
+class FlakeSprite(NamedTuple):
+    flat: pygame.Surface            # lying on the surface film, seen edge-on
+    tumble: list[pygame.Surface]    # sinking, turning
+    settled: pygame.Surface
+    rotten: pygame.Surface
 
 
 class Sprites:
     """All cached surfaces the ecosystem layers blit."""
 
-    def __init__(self, seed: int) -> None:
-        self.food = _food_frames(seed)
-        self.waste = _waste_specks(seed)
+    def __init__(self, seed: int, terrain) -> None:
+        self.food = [[_flake(seed, v, size) for v in range(FOOD_VARIANTS)] for size in FOOD_SIZES]
+        # waste[kind][size bucket][variant]
+        self.waste = {kind: [[_speck(seed, v, size, colour) for v in range(WASTE_VARIANTS)]
+                             for size in WASTE_SIZES]
+                      for kind, colour in _WASTE_COLOURS.items()}
+        # film[bin] = (position, [surface per level]) along the sand.
+        self.film = {i: _film_patch(seed, terrain, i) for i in range(C.WIDTH // FILM_BIN)}
 
 
-def _food_frames(seed: int) -> list[list[pygame.Surface]]:
-    """One list of rotation frames per variant: irregular translucent flakes."""
-    out: list[list[pygame.Surface]] = []
-    for v in range(FOOD_VARIANTS):
-        r = random.Random((seed + 1) * 1_000_003 + v)
-        points = r.randint(3, 5)
-        colour = r.choice(_FOOD_COLOURS)
-        shade = tuple(min(255, max(0, c + r.randint(-14, 14))) for c in colour)
-        big = 12  # drawn 3x too big, then smoothscaled down to 4 px
-        surf = pygame.Surface((big, big), pygame.SRCALPHA)
-        pts = []
-        for i in range(points):
-            ang = i * math.tau / points + r.uniform(-0.4, 0.4)
-            rad = big * r.uniform(0.22, 0.46)
-            pts.append((big * 0.5 + math.cos(ang) * rad,
-                        big * 0.5 + math.sin(ang) * rad))
-        pygame.draw.polygon(surf, (*shade, 212), pts)
-        pygame.draw.circle(surf, (*tuple(min(255, c + 34) for c in colour), 130),
-                           (big * 0.45, big * 0.4), big * 0.12)
-        small = pygame.transform.smoothscale(surf, (4, 4))
-        out.append([pygame.transform.rotozoom(small, a * 360.0 / FOOD_FRAMES, 1.0)
-                    for a in range(FOOD_FRAMES)])
-    return out
+def _flake(seed: int, variant: int, size: float) -> FlakeSprite:
+    """An irregular translucent flake of 3-5 points and its poses."""
+    r = random.Random((seed + 1) * 1_000_003 + variant)
+    count = r.randint(3, 5)
+    base = _FOOD_COLOURS[variant % len(_FOOD_COLOURS)]
+    colour = tuple(min(255, max(0, c + r.randint(-14, 14))) for c in base)
+    light = tuple(min(255, c + 36) for c in colour)
+    big = int(size * 1.5 * _SS)
+    half = big / 2
+    pts = []
+    for i in range(count):
+        ang = i * math.tau / count + r.uniform(-0.45, 0.45)
+        rad = half * r.uniform(0.6, 1.0)
+        pts.append((half + math.cos(ang) * rad, half + math.sin(ang) * rad))
+    surf = pygame.Surface((big, big), pygame.SRCALPHA)
+    pygame.draw.polygon(surf, (*colour, 232), pts)
+    pygame.draw.polygon(surf, (*light, 232), [pts[0], pts[1], (half, half)])
+
+    def pose(angle: float, squash: float, tint: float = 1.0) -> pygame.Surface:
+        img = pygame.transform.rotate(surf, angle)
+        w, h = img.get_size()
+        img = pygame.transform.smoothscale(
+            img, (max(2, round(w / _SS)), max(2, round(h * squash / _SS))))
+        if tint < 1.0:
+            v = int(255 * tint)
+            img.fill((v, v, v, 255), special_flags=pygame.BLEND_RGBA_MULT)
+        return img
+
+    tumble = []
+    for k in range(FOOD_FRAMES):
+        a = k * math.tau / FOOD_FRAMES
+        tumble.append(pose(math.degrees(a), 0.4 + 0.6 * abs(math.cos(a))))
+    rest = r.uniform(0.0, 360.0)
+    return FlakeSprite(pose(rest, 0.55), tumble, pose(rest, 0.65), pose(rest, 0.65, 0.5))
 
 
-def _waste_specks(seed: int) -> list[pygame.Surface]:
-    """Soft dark-brown detritus specks of a few sizes."""
-    out: list[pygame.Surface] = []
-    for v in range(WASTE_VARIANTS):
-        r = random.Random((seed + 7) * 7919 + v)
-        size = r.randint(4, 8)
-        big = size * 4
-        surf = pygame.Surface((big, big), pygame.SRCALPHA)
-        shade = (52 + r.randint(-8, 10), 40 + r.randint(-8, 8), 28 + r.randint(-6, 8))
-        for _ in range(3):
-            cx = big * r.uniform(0.3, 0.7)
-            cy = big * r.uniform(0.3, 0.7)
-            rad = big * r.uniform(0.14, 0.28)
-            pygame.draw.circle(surf, (*shade, 185), (cx, cy), rad)
-        surf = pygame.transform.gaussian_blur(surf, max(1, big // 8))
-        out.append(pygame.transform.smoothscale(surf, (size, size)))
-    return out
+def _speck(seed: int, variant: int, size: int, colour: tuple[int, int, int]) -> pygame.Surface:
+    """A soft-edged clump of detritus, scraped algae or plant bits."""
+    r = random.Random((seed + 7) * 7919 + variant * 31 + size)
+    big = size * _SS
+    surf = pygame.Surface((big, big), pygame.SRCALPHA)
+    j = r.randint(-7, 9)
+    shade = (colour[0] + j, colour[1] + j, colour[2] + j // 2)
+    for _ in range(4):
+        w = big * r.uniform(0.45, 0.72)
+        h = w * r.uniform(0.55, 0.9)
+        rect = pygame.Rect(0, 0, w, h)
+        rect.center = (big * r.uniform(0.32, 0.68), big * r.uniform(0.35, 0.65))
+        pygame.draw.ellipse(surf, (*shade, 250), rect)
+    surf = pygame.transform.gaussian_blur(surf, 2)
+    return pygame.transform.smoothscale(surf, (size, size))
+
+
+def _film_patch(seed: int, terrain, index: int) -> tuple[tuple[int, int], list[pygame.Surface]]:
+    """Soft brown dirt lying on one stretch of sand, clear of rocks, in a few strengths."""
+    r = random.Random((seed + 3) * 104_729 + index)
+    width, height = FILM_BIN * 2, 56
+    left = index * FILM_BIN - FILM_BIN // 2
+    top = int(terrain.substrate_y(index * FILM_BIN + FILM_BIN / 2)) - 10
+    surf = pygame.Surface((width, height), pygame.SRCALPHA)
+    surf.fill((66, 49, 30, 0))
+    for _ in range(80):
+        x = r.gauss(width / 2, width / 6)
+        y = terrain.substrate_y(left + x) - top + r.uniform(1.0, 34.0)
+        rect = pygame.Rect(0, 0, r.uniform(4.0, 12.0), r.uniform(2.0, 4.0))
+        rect.center = (x, y)
+        pygame.draw.ellipse(surf, (66, 49, 30, r.randint(60, 150)), rect)
+    surf = pygame.transform.gaussian_blur(surf, 2)
+    for rock in terrain.rocks:  # rocks stand above the sand: no film painted over them
+        pygame.draw.polygon(surf, (0, 0, 0, 0), [(x - left, y - top) for x, y in rock])
+    levels = []
+    for k in range(1, FILM_LEVELS + 1):
+        img = surf.copy()
+        img.fill((255, 255, 255, 255 * k // FILM_LEVELS), special_flags=pygame.BLEND_RGBA_MULT)
+        levels.append(img)
+    return (left, top), levels

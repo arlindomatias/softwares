@@ -67,6 +67,7 @@ class Waste:
     age: float = 0.0
     settled: bool = False
     seed: int = 0
+    kind: str = "mulm"        # "mulm" (fish waste, rotten food) | "algae" (scraped) | "plant" (debris)
 
 
 @dataclass

@@ -19,18 +19,19 @@ from .model import (
     clear_turbidity,
     decay_wetness,
     fish_biomass,
+    health_step,
     scrub_algae,
     water_change,
+    water_is_bad,
 )
 from .particles import ParticleField
 from .sprites import Sprites
 
-HEALTH_LOSS_PER_MIN = 0.015    # under bad water or hunger
-HEALTH_RECOVER_MIN = 240.0     # time constant back to 1 when comfortable
 TURBIDITY_PER_FEED = 0.01
-TURBIDITY_PER_SCRUB = 0.004
+TURBIDITY_PER_ALGAE = 0.0006   # per unit of scraped algae
+TURBIDITY_PER_SCRUB = 0.001    # glass stirred, even when already clean
 TURBIDITY_PER_SIPHON = 0.008
-SCRUB_ALGAE_FLAKES = 5
+HUNGER_STRESS = 0.9
 
 
 class Ecosystem:
@@ -40,7 +41,7 @@ class Ecosystem:
         self.world = world
         self.model = WaterModel.build(world.seed)
         self.particles = ParticleField(world, self.model)
-        self.sprites = Sprites(world.seed)
+        self.sprites = Sprites(world.seed, world.terrain)
         self._subscribe()
 
     # ------------------------------------------------------------------ events
@@ -57,13 +58,9 @@ class Ecosystem:
         add_turbidity(self.world.water, TURBIDITY_PER_FEED * math.sqrt(max(1, amount)))
 
     def _on_scrub(self, pos, radius: float) -> None:
-        scrub_algae(self.world.water, pos.x, pos.y, radius)
-        add_turbidity(self.world.water, TURBIDITY_PER_SCRUB)
-        rng = self.particles.rng
-        for _ in range(SCRUB_ALGAE_FLAKES):
-            x = pos.x + rng.uniform(-radius * 0.6, radius * 0.6)
-            y = pos.y + rng.uniform(-radius * 0.6, radius * 0.6)
-            self.particles.spawn_waste(self.world, x, y, size=rng.uniform(1.5, 2.8))
+        removed = scrub_algae(self.world.water, pos.x, pos.y, radius)
+        add_turbidity(self.world.water, TURBIDITY_PER_SCRUB + TURBIDITY_PER_ALGAE * removed)
+        self.particles.scraped(self.world, pos, radius, removed)
 
     def _on_siphon(self, pos, radius: float) -> None:
         self.particles.suck(self.world, pos, radius)
@@ -88,15 +85,9 @@ class Ecosystem:
 
     @staticmethod
     def _update_health(world, dt_min: float) -> None:
-        water = world.water
-        stress = (water.ammonia > 0.25 or water.nitrite > 0.25 or water.nitrate > 60.0)
-        recover = 1.0 - math.exp(-dt_min / HEALTH_RECOVER_MIN)
+        bad = water_is_bad(world.water)
         for fish in world.fish:
-            if stress or fish.hunger > 0.9:
-                fish.health = max(0.0, fish.health - HEALTH_LOSS_PER_MIN * dt_min)
-            else:
-                fish.health += (1.0 - fish.health) * recover
-            fish.health = min(max(fish.health, 0.0), 1.0)
+            fish.health = health_step(fish.health, bad or fish.hunger > HUNGER_STRESS, dt_min)
 
 
 def build(world) -> Module:

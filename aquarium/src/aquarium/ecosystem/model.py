@@ -30,14 +30,16 @@ TAU_TURBIDITY = 20.0 / math.log(2.0)   # filter: half-life ~20 min
 TAU_TEMPERATURE = 10.0
 TAU_PH = 30.0
 TAU_WETNESS = 45.0         # ~2 h back to the dry baseline
+MAX_STEP_MIN = 5.0         # longer updates are sub-stepped
 
 # --- nitrogen sources (ppm of NO3 equivalent) ---
 NITROGEN_PER_FLAKE = 0.05
-FISH_BIOMASS_REF = 20.0
+FISH_BIOMASS_REF = 45.0   # fish_biomass() of the starting stock
 FISH_AMMONIA_PER_DAY = 0.55
 PLANT_NITRATE_PER_DAY = 0.35
 
 # --- other water values ---
+TURBIDITY_BASE = 0.025     # a filtered tank is never perfectly clear
 TANNIN_PER_DAY = 0.02
 TANNIN_MAX = 0.7
 FILM_GROWTH_PER_DAY = 0.08
@@ -46,27 +48,45 @@ WETNESS_BASE = 0.3
 WETNESS_PER_MIST = 0.35
 
 # --- glass algae ---
-ALGAE_PER_DAY = 0.25       # at full light, 20 ppm nitrate, average patch noise
+ALGAE_PER_DAY = 0.145      # rate at full light; top half ~0.3 after 3 days, ~0.6 after 7
 ALGAE_NITRATE_REF = 20.0
-ALGAE_SCRUB = 0.6         # glass_algae removed at the centre of one scrub event
+ALGAE_SCRUB = 0.6          # glass_algae removed at the centre of one scrub event
+
+# --- animal health ---
+HEALTH_LOSS_PER_MIN = 0.0007   # under bad water or hunger: about one day to the floor
+HEALTH_RECOVER_MIN = 240.0     # time constant back to 1 when comfortable
+HEALTH_FLOOR = 0.2             # animals do not die in this version
 
 
 # --------------------------------------------------------------------- algae
+def _value_noise(rng: np.random.Generator, rows: int, cols: int, cell: int) -> np.ndarray:
+    """Smoothly interpolated random lattice with `cell` grid cells between nodes."""
+    lattice = rng.random((rows // cell + 2, cols // cell + 2)).astype(np.float32)
+    fy = np.arange(rows, dtype=np.float32) / cell
+    fx = np.arange(cols, dtype=np.float32) / cell
+    y0, x0 = fy.astype(int), fx.astype(int)
+    ty, tx = fy - y0, fx - x0
+    ty = (ty * ty * (3 - 2 * ty))[:, None]
+    tx = (tx * tx * (3 - 2 * tx))[None, :]
+    top = lattice[y0][:, x0] * (1 - tx) + lattice[y0][:, x0 + 1] * tx
+    low = lattice[y0 + 1][:, x0] * (1 - tx) + lattice[y0 + 1][:, x0 + 1] * tx
+    return top * (1 - ty) + low * ty
+
+
 def build_algae_maps(seed: int) -> np.ndarray:
-    """Fixed patchiness map (row, col) in ~0.35..1.25, zero above the water.
+    """Fixed patchiness map (row, col), mean noise 1, zero above the water.
 
     Rows are weighted by the light reaching the glass: x2 near the surface,
     x0.5 near the substrate.
     """
     rows = C.HEIGHT // C.ALGAE_CELL
     cols = C.WIDTH // C.ALGAE_CELL
-    rng = np.random.default_rng(seed ^ 0x5EED)
-    coarse = rng.random((rows // 8 + 2, cols // 8 + 2)).astype(np.float32)
-    noise = np.kron(coarse, np.ones((8, 8), np.float32))[:rows, :cols]
-    fine = rng.random((rows, cols)).astype(np.float32)
-    noise = 0.72 * noise + 0.28 * fine
-    noise = (noise - noise.min()) / (noise.max() - noise.min() + 1e-6)
-    noise = 0.35 + 0.9 * noise
+    rng = np.random.default_rng([seed & 0x7FFFFFFF, 0x5EED])
+    noise = (0.55 * _value_noise(rng, rows, cols, 14)
+             + 0.30 * _value_noise(rng, rows, cols, 5)
+             + 0.15 * _value_noise(rng, rows, cols, 2))
+    noise = np.clip((noise - noise.mean()) / (noise.std() + 1e-6), -1.8, 2.2)
+    noise = np.clip(1.0 + 0.45 * noise, 0.15, 2.0)
 
     y = (np.arange(rows, dtype=np.float32) + 0.5) * C.ALGAE_CELL
     depth = np.clip((y - C.WATER_TOP) / (C.HEIGHT - C.WATER_TOP), 0.0, 1.0)
@@ -75,8 +95,8 @@ def build_algae_maps(seed: int) -> np.ndarray:
     return (noise * row_factor[:, None]).astype(np.float32)
 
 
-def scrub_algae(water: "WaterState", x: float, y: float, radius: float) -> None:
-    """Remove algae from the glass in a soft circle (smooth falloff to the edge)."""
+def scrub_algae(water: "WaterState", x: float, y: float, radius: float) -> float:
+    """Remove algae in a soft circle; returns the amount removed (sum over cells)."""
     grid = water.glass_algae
     cell = C.ALGAE_CELL
     c0 = max(0, int((x - radius) // cell))
@@ -84,14 +104,29 @@ def scrub_algae(water: "WaterState", x: float, y: float, radius: float) -> None:
     r0 = max(0, int((y - radius) // cell))
     r1 = min(grid.shape[0], int((y + radius) // cell) + 1)
     if c1 <= c0 or r1 <= r0:
-        return
+        return 0.0
     xs = (np.arange(c0, c1, dtype=np.float32) + 0.5) * cell
     ys = (np.arange(r0, r1, dtype=np.float32) + 0.5) * cell
     d = np.hypot(xs[None, :] - x, ys[:, None] - y) / max(radius, 1e-3)
-    fall = np.clip(1.0 - d, 0.0, 1.0)
+    fall = np.clip((1.0 - d) / 0.6, 0.0, 1.0)   # full strength in the inner 40 %
     fall = fall * fall * (3.0 - 2.0 * fall)
     patch = grid[r0:r1, c0:c1]
-    grid[r0:r1, c0:c1] = np.maximum(0.0, patch - ALGAE_SCRUB * fall)
+    cleaned = np.maximum(0.0, patch - ALGAE_SCRUB * fall)
+    removed = float((patch - cleaned).sum())
+    grid[r0:r1, c0:c1] = cleaned
+    return removed
+
+
+def health_step(health: float, stressed: bool, dt_min: float) -> float:
+    """Health of one animal after `dt_min` minutes."""
+    if stressed:
+        return max(min(health, HEALTH_FLOOR), health - HEALTH_LOSS_PER_MIN * dt_min)
+    return min(1.0, health + (1.0 - health) * (1.0 - math.exp(-dt_min / HEALTH_RECOVER_MIN)))
+
+
+def water_is_bad(water: "WaterState") -> bool:
+    """True when the chemistry harms the animals."""
+    return water.ammonia > 0.25 or water.nitrite > 0.25 or water.nitrate > 60.0
 
 
 def decay_wetness(wetness: float, dt_min: float) -> float:
@@ -125,7 +160,7 @@ class WaterModel:
         self.digest += max(0.0, nitrogen)
 
     def add_rotted_food(self, nitrogen: float) -> None:
-        """Uneaten food that settled and rotted becomes slow mineralising mulm."""
+        """Rotting food or plant matter becomes slowly mineralising mulm."""
         self.mulm += max(0.0, nitrogen)
 
     def siphoned(self, fraction: float) -> None:
@@ -138,6 +173,15 @@ class WaterModel:
         """Advance the water chemistry by ``dt_min`` simulated minutes."""
         if dt_min <= 0.0:
             return
+        steps = max(1, math.ceil(dt_min / MAX_STEP_MIN))
+        step = dt_min / steps
+        for i in range(steps):
+            self._chemistry(water, step, light, fish_biomass,
+                            minutes - (steps - 1 - i) * step)
+        self._grow_algae(water, dt_min, light)
+
+    def _chemistry(self, water: "WaterState", dt_min: float, light: float,
+                   fish_biomass: float, minutes: float) -> None:
         exp = math.exp
 
         # Nitrogen becomes ammonia: digested food fast, settled mulm slowly.
@@ -145,7 +189,7 @@ class WaterModel:
         self.digest -= digested
         mineralised = self.mulm * (1.0 - exp(-dt_min / TAU_MULM))
         self.mulm -= mineralised
-        produced = digested + 0.5 * mineralised
+        produced = digested + mineralised
         produced += (FISH_AMMONIA_PER_DAY / MIN_PER_DAY
                      * (fish_biomass / FISH_BIOMASS_REF) * dt_min)
 
@@ -168,8 +212,9 @@ class WaterModel:
         film *= exp(-FILM_MIXING * dt_min)
         water.surface_film = min(max(film, 0.0), 1.0)
 
-        # Turbidity is cleared by the filter.
-        water.turbidity = min(max(water.turbidity * exp(-dt_min / TAU_TURBIDITY), 0.0), 1.0)
+        # Turbidity is cleared by the filter, down to a faint background haze.
+        excess = water.turbidity - TURBIDITY_BASE
+        water.turbidity = min(max(TURBIDITY_BASE + excess * exp(-dt_min / TAU_TURBIDITY), 0.0), 1.0)
 
         # Temperature: heater at 25 C, slow oscillation, a little colder at night.
         target = 25.0 + 0.2 * math.sin(minutes * (2.0 * math.pi / 720.0)) - 0.3 * (1.0 - light)
@@ -183,11 +228,15 @@ class WaterModel:
         target_ph = 6.8 + 0.15 * min(1.0, self.lit_minutes / 240.0)
         water.ph += (target_ph - water.ph) * (1.0 - exp(-dt_min / TAU_PH))
 
-        # Glass algae: only under light, patchy, faster near the surface.
+    def _grow_algae(self, water: "WaterState", dt_min: float, light: float) -> None:
+        """Glass algae: only under light, patchy, faster near the surface."""
         if light > 0.01:
             nutrient = 0.6 + water.nitrate / ALGAE_NITRATE_REF
             scale = ALGAE_PER_DAY / MIN_PER_DAY * light * nutrient * dt_min
-            np.multiply(self.algae_map, scale, out=self._buf)
+            # Growth slows as a patch fills the glass: g += (1 - g) * (1 - exp(-rate)).
+            np.multiply(self.algae_map, -scale, out=self._buf)
+            np.expm1(self._buf, out=self._buf)
+            self._buf *= water.glass_algae - 1.0
             np.add(water.glass_algae, self._buf, out=water.glass_algae)
             np.clip(water.glass_algae, 0.0, 1.0, out=water.glass_algae)
 
@@ -209,7 +258,7 @@ def water_change(water: "WaterState", fraction: float) -> None:
     water.nitrate *= keep
     water.tannin *= keep
     water.surface_film *= keep
-    water.turbidity = min(1.0, water.turbidity + 0.06 * fraction)
+    water.turbidity = min(1.0, water.turbidity + 0.2 * fraction)
     water.temperature -= 1.5 * fraction
 
 
