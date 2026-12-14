@@ -1,0 +1,86 @@
+"""Per-species behaviour tuning (keyed by ``Species.id``).
+
+The numbers here are not in `core/species.py` on purpose: they are how this
+package steers each animal (radii in body lengths, response times, night rest
+band).  Species lengths/speeds still come from `core/species.py`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Tuning:
+    """Steering parameters for one species."""
+
+    style: str                    # burst_glide | cory | grazer | hover | shrimp
+    school_seek: float = 1.0      # pull toward the shared school target
+    align: float = 1.0            # match neighbours' heading
+    cohere: float = 0.8           # pull toward the neighbour centroid
+    sep: float = 1.5              # push away from neighbours
+    sep_r: float = 1.2            # separation radius, body lengths
+    align_r: float = 4.0          # alignment / cohesion radius, body lengths
+    cohere_r: float = 5.0
+    wander: float = 0.6           # heading random walk strength
+    wander_rate: float = 0.9      # heading random walk rate, rad/sqrt(s)
+    response: float = 5.0         # 1/s, how fast vel follows the desired vel
+    pulse_gain: float = 2.0       # cruise multiplier at full tail-beat pulse
+    pulse_on: tuple[float, float] = (0.18, 0.38)
+    pulse_off: tuple[float, float] = (0.5, 1.2)
+    rest_depth: float = 0.24      # depth target while resting (0 back .. 1 front)
+    rest_band: tuple[float, float] = (0.5, 0.8)   # rest band, water column fraction
+    night_speed: float = 0.25     # speed multiplier when the light is off
+    look: float = 0.9             # obstacle look-ahead, body lengths
+
+
+NEON_TETRA = Tuning(
+    style="burst_glide", school_seek=1.15, align=1.0, cohere=0.9, sep=1.6,
+    sep_r=1.1, align_r=4.5, cohere_r=5.5, wander=0.55, wander_rate=1.1,
+    response=5.5, pulse_gain=2.3, pulse_on=(0.16, 0.34), pulse_off=(0.45, 1.1),
+    rest_depth=0.20, rest_band=(0.50, 0.82), look=0.9,
+)
+
+HARLEQUIN = Tuning(
+    style="burst_glide", school_seek=0.95, align=0.9, cohere=0.75, sep=1.5,
+    sep_r=1.15, align_r=4.0, cohere_r=5.0, wander=0.65, wander_rate=1.3,
+    response=5.0, pulse_gain=2.1, pulse_on=(0.18, 0.40), pulse_off=(0.5, 1.2),
+    rest_depth=0.26, rest_band=(0.54, 0.86), look=0.9,
+)
+
+PANDA_CORY = Tuning(
+    style="cory", school_seek=0.40, align=0.5, cohere=0.7, sep=1.3,
+    sep_r=1.2, align_r=3.0, cohere_r=5.0, wander=0.7, wander_rate=1.0,
+    response=6.0, pulse_gain=1.9, pulse_on=(0.30, 0.60), pulse_off=(0.7, 1.6),
+    rest_depth=0.35, rest_band=(0.82, 0.97), look=0.8,
+)
+
+OTOCINCLUS = Tuning(
+    style="grazer", school_seek=0.0, align=0.0, cohere=0.0, sep=1.0,
+    sep_r=1.0, align_r=2.0, cohere_r=2.0, wander=0.15, wander_rate=0.3,
+    response=1.8, pulse_gain=1.0, rest_depth=0.4, look=0.7,
+)
+
+HONEY_GOURAMI = Tuning(
+    style="hover", school_seek=0.22, align=0.18, cohere=0.18, sep=1.0,
+    sep_r=1.5, align_r=3.0, cohere_r=3.0, wander=0.5, wander_rate=0.55,
+    response=2.0, pulse_gain=1.0, rest_depth=0.20, rest_band=(0.45, 0.75),
+    night_speed=0.3, look=0.8,
+)
+
+CHERRY_SHRIMP = Tuning(
+    style="shrimp", school_seek=0.0, align=0.0, cohere=0.0, sep=0.9,
+    sep_r=0.8, align_r=1.5, cohere_r=1.5, wander=0.2, wander_rate=0.4,
+    response=9.0, pulse_gain=1.0, rest_depth=0.9, look=0.5,
+)
+
+DEFAULT = Tuning(style="burst_glide")
+
+TUNING: dict[str, Tuning] = {
+    "neon_tetra": NEON_TETRA,
+    "harlequin_rasbora": HARLEQUIN,
+    "panda_cory": PANDA_CORY,
+    "otocinclus": OTOCINCLUS,
+    "honey_gourami": HONEY_GOURAMI,
+    "cherry_shrimp": CHERRY_SHRIMP,
+}
