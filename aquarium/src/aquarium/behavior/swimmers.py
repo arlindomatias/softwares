@@ -144,8 +144,14 @@ def _common(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
 
 # --------------------------------------------------------------- exploration
 def _wreck_point(sys: "BehaviorSystem", f: Fish, m: Mind) -> pygame.Vector2:
-    """A spot among the masts and hull, at a height the species likes."""
+    """A spot among the wreck's masts and hull, or in the diver's bubble column."""
     terrain = sys.world.terrain
+    if sys.rng.random() < 0.4:      # the diver's air-bubble column
+        (bx, _), (_, top_y), _r = terrain.diver
+        x = bx + sys.rng.uniform(-30.0, 30.0)
+        y = sys.rng.uniform(terrain.water_top + 40.0, top_y - 25.0)
+        if terrain.in_water(x, y):
+            return V(x, y)
     x0, y0, x1, y1 = C.WRECK_BOX
     lo, hi = f.species.depth_band
     col, top = senses.column(terrain), terrain.water_top

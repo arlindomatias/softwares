@@ -218,7 +218,7 @@ def _hull(cv: P.Canvas, noise: P.Noise, sheer: list[Point], keel: list[Point], p
     idx = np.linspace(0, 1, n)
     top = np.stack([np.interp(idx, np.linspace(0, 1, len(top)), top[:, i]) for i in (0, 1)], 1).astype(np.float32)
     bot = np.stack([np.interp(idx, np.linspace(0, 1, len(bot)), bot[:, i]) for i in (0, 1)], 1).astype(np.float32)
-    _fill(cv, noise, [tuple(p) for p in top] + [tuple(p) for p in bot[::-1]], P.rgb(30, 21, 17))
+    _fill(cv, noise, [tuple(p) for p in top] + [tuple(p) for p in bot[::-1]], P.rgb(16, 11, 9))
 
     # Ribs inside, seen through the holes and standing proud of the break.
     for k, t in enumerate(np.linspace(0.06, 0.96, 8)):
@@ -236,7 +236,7 @@ def _hull(cv: P.Canvas, noise: P.Noise, sheer: list[Point], keel: list[Point], p
         line = top + (bot - top) * f
         thick = float(np.median(np.linalg.norm(bot - top, axis=1))) / planks
         lo, hi = 0.0, 1.0
-        cut = float(rng.uniform(0.02, 0.30)) * (1.25 if k in (1, 2) else 0.8)
+        cut = float(rng.uniform(0.0, 0.16)) * (1.3 if k in (1, 2) else 0.7)
         if breaks == "right":
             hi = 1.0 - cut
         else:
@@ -253,7 +253,7 @@ def _hull(cv: P.Canvas, noise: P.Noise, sheer: list[Point], keel: list[Point], p
             if rng.uniform() < 0.3:
                 tone = WOOD_GREY * float(rng.uniform(0.75, 1.0))
             ragged = (8.0 if s0 > 0.001 else 1.0, 8.0 if s1 < 0.999 else 1.0)
-            _strip(cv, noise, line[i0:i1 + 1], thick + 0.6, tone, jag=ragged,
+            _strip(cv, noise, line[i0:i1 + 1], thick + 1.6, tone, jag=ragged,
                    light=1.08 - 0.45 * f, nails=True)
     return top, bot
 
@@ -268,17 +268,17 @@ def _castle(cv: P.Canvas, noise: P.Noise, pal: Palette) -> None:
         return x, a[1] + (x - a[0]) * slope - lift
 
     _fill(cv, noise, [deck(432, 0), deck(550, 0), deck(552, 50), deck(440, 46)], P.rgb(40, 28, 22))
-    for lift in (6.0, 16.0, 41.0):
-        _strip(cv, noise, [deck(433, lift), deck(551, lift)], 10.5, WOOD * float(rng.uniform(0.85, 1.1)),
-               jag=(5.0, 1.0), nails=True)
+    for lift in (4.0, 11.0, 18.0, 25.0, 32.0, 39.0):
+        _strip(cv, noise, [deck(433, lift), deck(551, lift)], 8.5, WOOD * float(rng.uniform(0.8, 1.15)),
+               jag=(3.0, 1.0), nails=True)
     for x in (447.0, 481.0, 515.0):  # windows
-        _fill(cv, noise, [deck(x, 19), deck(x + 22, 19), deck(x + 22, 38), deck(x, 38)], P.rgb(14, 12, 10))
+        _fill(cv, noise, [deck(x, 19), deck(x + 22, 19), deck(x + 20, 36), deck(x, 36)], P.rgb(10, 8, 7))
         _strip(cv, noise, [deck(x + 11, 19), deck(x + 11 + float(rng.uniform(-4, 4)), 36)], 3.0, WOOD_GREY,
                jag=(0.0, 5.0), shadow=0.0)
         _strip(cv, noise, [deck(x, 29), deck(x + float(rng.uniform(10, 22)), 28)], 2.6, WOOD_GREY,
                jag=(0.0, 4.0), shadow=0.0)
     for x in (436.0, 471.0, 506.0, 541.0):  # posts between them
-        _strip(cv, noise, [deck(x, 2), deck(x + 2, 46)], 8.0, WOOD_DARK * 1.3, round_=True)
+        _strip(cv, noise, [deck(x, 2), deck(x + 2, 46)], 11.0, WOOD_DARK * 1.35, round_=True)
     _strip(cv, noise, [deck(428, 47), deck(556, 49)], 9.0, WOOD * 1.12, jag=(6.0, 2.0), nails=True)
     for i, x in enumerate(np.arange(438.0, 552.0, 13.0)):
         if i in (2, 6):
@@ -333,9 +333,9 @@ def paint_wreck(noise: P.Noise, terrain: Terrain, pal: Palette) -> P.Canvas:
     # ---- bow (left) and stern (right) halves
     _strip(cv, noise, [(152, 570), (118, 547), (76, 520)], 11.0, WOOD, w1=5.0, round_=True, jag=(0.0, 4.0))
     bow_top, _ = _hull(cv, noise, [(114, 542), (158, 566), (222, 590), (296, 596)],
-                       [(132, 570), (158, 626), (206, 660), (298, 668)], 7, "right")
+                       [(132, 570), (158, 626), (206, 660), (298, 668)], 11, "right")
     stern_top, _ = _hull(cv, noise, [(338, 604), (392, 578), (452, 552), (550, 494)],
-                         [(352, 668), (428, 668), (500, 648), (536, 582)], 7, "left")
+                         [(352, 668), (428, 668), (500, 648), (536, 582)], 11, "left")
     # Heavy rails along the deck edges, wales and keel.
     _strip(cv, noise, [(110, 538), (158, 563), (222, 587), (266, 594)], 10.0, WOOD * 1.14, jag=(2.0, 9.0),
            nails=True)
@@ -384,7 +384,9 @@ def paint_wreck(noise: P.Noise, terrain: Terrain, pal: Palette) -> P.Canvas:
             (410, 648, 40, 12, 0.0, 5.0), (322, 532, 5, 5, 0.0, 4.5),
             (300, 444, 20, 14, 0.2, 5.0), (380, 424, 18, 18, 0.0, 6.0), (346, 478, 22, 9, -0.2, 4.0),
             (168, 604, 26, 9, 0.6, 4.0), (246, 646, 30, 8, 0.1, 4.0), (500, 612, 34, 12, -0.7, 4.5),
-            (420, 622, 36, 9, -0.2, 4.0), (536, 530, 6, 9, 0.0, 4.5)):
+            (420, 622, 36, 9, -0.2, 4.0), (170, 570, 34, 22, 0.5, 7.5), (230, 592, 44, 26, 0.2, 8.0),
+            (380, 585, 40, 24, -0.45, 7.5), (470, 540, 40, 24, -0.5, 7.5), (520, 500, 30, 20, -0.56, 7.0),
+            (150, 560, 30, 18, 0.5, 7.0), (330, 600, 36, 18, 0.0, 7.0), (260, 640, 50, 18, 0.0, 6.0), (536, 530, 6, 9, 0.0, 4.5)):
         _moss(cv, noise, pal, x, y, spread, count, slope, rmax)
     for pts, count, lo, hi in ((lines[0], 20, 5, 30), (lines[2], 16, 5, 34), (lines[1], 7, 4, 18),
                                (lines[5], 5, 4, 16), (lines[7], 8, 6, 34)):
@@ -399,7 +401,7 @@ def paint_wreck(noise: P.Noise, terrain: Terrain, pal: Palette) -> P.Canvas:
     # ---- stones and loose planks around the base
     for i, (cx, cy, rx, ry) in enumerate(((106, 646, 34, 28), (146, 660, 24, 16), (252, 660, 30, 19), (284, 666, 16, 10),
                                           (398, 660, 36, 20), (432, 666, 20, 11), (514, 645, 42, 32),
-                                          (550, 661, 15, 12), (196, 666, 17, 10))):
+                                          (550, 661, 15, 12), (196, 666, 17, 10), (82, 660, 20, 14), (338, 665, 22, 12), (470, 664, 24, 14), (222, 668, 12, 8))):
         poly = []
         for k in range(8):
             ang = k / 8.0 * math.tau
@@ -409,6 +411,8 @@ def paint_wreck(noise: P.Noise, terrain: Terrain, pal: Palette) -> P.Canvas:
         _stone(cv, noise, poly, pal, tone, P.rgb(104, 76, 60), veins=0.0, seed_off=60.0 + i, wet=0.0)
         if i % 2 == 0:
             _moss(cv, noise, pal, cx - 3, cy - ry * 0.7, rx * 0.8, 7, 0.0, 4.5)
+    _strip(cv, noise, [(90, 664), (140, 670)], 7.0, WOOD * 0.8, jag=(6.0, 7.0), nails=True)
+    _strip(cv, noise, [(300, 668), (362, 659)], 6.0, WOOD * 0.95, jag=(6.0, 7.0), nails=True)
     _strip(cv, noise, [(160, 666), (232, 656)], 8.0, WOOD * 1.05, jag=(7.0, 7.0), nails=True)
     _strip(cv, noise, [(420, 660), (490, 667)], 7.0, WOOD * 0.9, jag=(8.0, 6.0), nails=True)
     _debris(cv, noise, terrain, pal)

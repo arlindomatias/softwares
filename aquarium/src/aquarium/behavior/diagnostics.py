@@ -166,6 +166,8 @@ def main() -> None:
             sid = f.species.id
             wreck[sid]["all"] += 1
             half_w = f.length_px * 0.5
+            if abs(f.pos.x - 760.0) < 40.0 and f.pos.y < 560.0 and f.species.kind == "fish":
+                wreck[sid]["bubbles"] += 1
             if over_wreck(f.pos.x, f.pos.y, half_w, half_w * f.species.body_ratio):
                 wreck[sid]["front" if f.depth >= C.PROP_DEPTH else "behind"] += 1
                 visitors[sid].add(f.id)
@@ -195,7 +197,8 @@ def main() -> None:
     print(f"  surface gulps: {p.counts[E.SURFACE_GULP]}")
     for sid, c in wreck.items():
         print(f"  {sid}: over the wreck {100 * c['behind'] / c['all']:.0f}% behind, "
-              f"{100 * c['front'] / c['all']:.0f}% in front, {len(visitors[sid])} individuals")
+              f"{100 * c['front'] / c['all']:.0f}% in front, {len(visitors[sid])} individuals, "
+              f"in bubble column {100 * c['bubbles'] / c['all']:.1f}%")
     for sid, v in xs.items():
         print(f"  {sid}: x {min(v):.0f}..{max(v):.0f}, time left of x=640: "
               f"{100 * sum(x < 640 for x in v) / len(v):.0f}%")
