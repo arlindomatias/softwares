@@ -19,6 +19,7 @@ import numpy as np
 import pygame
 
 from aquarium.core import config as C
+from aquarium.core.cache import cached_surfaces
 from aquarium.core.species import SPECIES, Species
 from aquarium.core.world import Fish
 
@@ -112,11 +113,9 @@ class SpriteBook:
 
     def __init__(self, world) -> None:
         self.base: dict[tuple[str, int, bool], list[pygame.Surface]] = {}
+        painted = cached_surfaces("creatures", world.seed, lambda: self._paint_all(world))
         for sp in SPECIES:
-            noise = Noise(world.seed * 131 + sum(map(ord, sp.id)))
-            length = sp.length_cm * C.PX_PER_CM * BASE_SCALE
-            frames = _crop_centred([render_frame(sp, i, length, noise=noise)
-                                    for i in range(N_FRAMES)])
+            frames = [painted[f"{sp.id}_f{i:02d}"] for i in range(N_FRAMES)]
             sets = {0: frames}
             if sp.id == "neon_tetra":
                 sets = {v: [_neon_variant(s, v) if v != 1 else s for s in frames]
@@ -127,6 +126,19 @@ class SpriteBook:
         self._hazed: dict[tuple, pygame.Surface] = {}
         self._cache: OrderedDict[tuple, pygame.Surface] = OrderedDict()
         self._shadows: dict[tuple[int, int], pygame.Surface] = {}
+
+    @staticmethod
+    def _paint_all(world) -> dict[str, pygame.Surface]:
+        """Expensive numpy painting of every species x tail-beat frame (disk-cached)."""
+        out: dict[str, pygame.Surface] = {}
+        for sp in SPECIES:
+            noise = Noise(world.seed * 131 + sum(map(ord, sp.id)))
+            length = sp.length_cm * C.PX_PER_CM * BASE_SCALE
+            frames = _crop_centred([render_frame(sp, i, length, noise=noise)
+                                    for i in range(N_FRAMES)])
+            for i, fr in enumerate(frames):
+                out[f"{sp.id}_f{i:02d}"] = fr
+        return out
 
     def shadow(self, fish: Fish, gap: float) -> pygame.Surface:
         """Soft contact shadow for an animal ``gap`` px above the floor."""
