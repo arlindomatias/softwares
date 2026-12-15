@@ -119,7 +119,7 @@ class WaterBack:
 # ---------------------------------------------------------------- caustics
 TILE_W, TILE_H = 320, 160
 N_FRAMES = 32
-STRIP = 8
+STRIP = 12
 # Two nets of different scale and speed, so no period is ever visible:
 # (tile scale, loop seconds, horizontal drift px/s, weight, phase offset in frames)
 NET_LAYERS = ((1.0, 4.9, 5.0, 0.62, 0), (1.73, 7.3, -3.1, 0.52, 13))
@@ -179,13 +179,13 @@ class RockHaze:
         m = m[TOP:]
         # Blit only the runs that contain rock or wood, band by band.
         self.areas = []
-        for y in range(0, m.shape[0], 24):
-            cols = np.flatnonzero((m[y:y + 24] > 0.01).any(axis=0))
+        for y in range(0, m.shape[0], 16):
+            cols = np.flatnonzero((m[y:y + 16] > 0.01).any(axis=0))
             if not len(cols):
                 continue
-            for run in np.split(cols, np.flatnonzero(np.diff(cols) > 32) + 1):
+            for run in np.split(cols, np.flatnonzero(np.diff(cols) > 16) + 1):
                 self.areas.append(pygame.Rect(int(run[0]), y, int(run[-1] - run[0]) + 1,
-                                              min(24, m.shape[0] - y)))
+                                              min(16, m.shape[0] - y)))
         self.mask = m
         self.glow = lamp_glow()
         self.values = WaterValues()
@@ -313,7 +313,7 @@ class Caustics:
 
     def draw(self, screen, world) -> None:
         self.haze.draw(screen, world)
-        tick = int(self.state.t * 12.0)
+        tick = int(self.state.t * 8.0)
         if tick != self.tick:
             self.tick = tick
             self._compose(world)

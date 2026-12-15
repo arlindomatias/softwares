@@ -35,6 +35,8 @@ class RenderState:
         self.ripples: list[tuple[float, float, float]] = []  # (x, start time, amplitude px)
         self.pops: list[tuple[float, float, float]] = []     # (x, start time, bubble radius)
         self.column_x = float(C.AIR_OUTLET[0])  # where the air column reaches the surface
+        self._bend = None
+        self.frame = 0
         self._glug_in = 1.0                     # seconds until the next glug
         self._glug_left = 0                     # bubbles still to leave the helmet in this glug
 
@@ -223,8 +225,10 @@ class RenderState:
         keep = np.float32(np.exp(-dt * 0.9))
         vx *= np.where(air, 1.0, keep).astype(np.float32)
         # The air column bends with the water current; each bubble also keeps a little spread.
-        bend = np.interp(self.b_pos[:, 1], COLUMN_Y,
-                         [world.current(C.AIR_OUTLET[0], max(y, self.water_top + 30)).x for y in COLUMN_Y])
+        if self._bend is None or self.frame % 6 == 0:
+            self._bend = [world.current(C.AIR_OUTLET[0], max(y, self.water_top + 30)).x for y in COLUMN_Y]
+        self.frame += 1
+        bend = np.interp(self.b_pos[:, 1], COLUMN_Y, self._bend)
         spread = np.sin(self.b_phase * 5.0) * 7.0
         vx[air] += ((0.45 * bend + spread - vx) * min(1.0, dt * 1.4))[air].astype(np.float32)
         terminal = -np.where(air, 72.0 + 20.0 * self.b_r, 14.0 + 13.0 * self.b_r)
