@@ -61,6 +61,9 @@ by the game speed (0 when paused). `draw` must not change world state.
 - Realism checklist: no pure saturated colours, no hard black outlines, soft shading (light from the
   top lamp), depth (things further back are smaller, bluer, dimmer), constant subtle motion.
 - Draw daytime, fully lit colours. Night, global lighting and the glass are done by `render`.
+- Start-up time matters (target: the whole game opens in < 4 s on the second run). Wrap expensive
+  static painting in `core/cache.py: cached_surfaces(name, world.seed, build)`; it stores PNGs in
+  `cache/` and rebuilds automatically when your code changes.
 - Deterministic: use `world.rng` / `world.np_rng` (or a `random.Random` seeded from `world.seed`),
   never the global `random`.
 - Type hints, short docstrings, English everywhere.
