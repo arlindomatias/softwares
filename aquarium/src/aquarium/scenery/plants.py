@@ -5,6 +5,7 @@ animation code in ``plants_draw``. Everything is pre-rendered in :func:`build`.
 """
 from __future__ import annotations
 
+import json
 import math
 import random
 
@@ -13,6 +14,7 @@ import pygame
 
 from aquarium.core import config as C
 from aquarium.core import layers as Z
+from aquarium.core.cache import cached_surfaces
 from aquarium.core.protocols import Module
 
 from . import plants_background as BG
@@ -395,7 +397,12 @@ class _Droplets:
         screen.fblits(seq)
 
 
-def build(world) -> Module:
+_LAYERS = (("far", Z.BACK_FAR), ("mid", Z.BACK_MID), ("back", Z.PLANTS_BACK), ("front", Z.PLANTS_FRONT))
+_FIELDS = ("x", "y", "base_y", "span", "amp", "speed", "phase", "wave", "current", "power", "slice_h")
+
+
+def _paint_all(world) -> dict[str, pygame.Surface]:
+    """Paint every plant sprite. Placement metadata travels in the surface ``meta``."""
     b = _Builder(world)
     BG.plant_far(b)
     BG.plant_mid(b)
@@ -404,9 +411,45 @@ def build(world) -> Module:
     _plant_floating(b)
     _plant_emersed(b)
     _plant_vines(b)
-
     visible = [p for p in b.wet_points if 2 < p[0] < 560 and 2 < p[1] < SURF - 4]
-    wet = b.rng.sample(visible, min(80, len(visible)))
-    return Module(layers=[SwayLayer(Z.BACK_FAR, b.far), SwayLayer(Z.BACK_MID, b.mid),
-                          SwayLayer(Z.PLANTS_BACK, b.back), SwayLayer(Z.PLANTS_FRONT, b.front),
-                          _Droplets(wet, b.rng)])
+    meta: dict = {"wet": b.rng.sample(visible, min(80, len(visible)))}
+    out: dict[str, pygame.Surface] = {}
+    for name, _z in _LAYERS:
+        rows = []
+        for i, sp in enumerate(getattr(b, name)):
+            out[f"{name}_{i}"] = sp.surf
+            rows.append([getattr(sp, f) for f in _FIELDS])
+        meta[name] = rows
+    out["meta"] = _pack(meta)
+    return out
+
+
+def _pack(meta: dict) -> pygame.Surface:
+    """JSON bytes stored losslessly in the pixels of an opaque RGB surface."""
+    data = json.dumps(meta).encode()
+    width = 512
+    rows = -(-len(data) // (width * 3)) + 1
+    buf = np.zeros(width * 3 * rows, dtype=np.uint8)
+    head = len(data).to_bytes(4, "little")
+    buf[:4] = np.frombuffer(head, dtype=np.uint8)
+    buf[4:4 + len(data)] = np.frombuffer(data, dtype=np.uint8)
+    surf = pygame.Surface((width, rows))
+    pygame.surfarray.pixels3d(surf)[:] = buf.reshape(rows, width, 3).transpose(1, 0, 2)
+    return surf
+
+
+def _unpack(surf: pygame.Surface) -> dict:
+    buf = pygame.surfarray.array3d(surf).transpose(1, 0, 2).reshape(-1)
+    n = int.from_bytes(bytes(buf[:4]), "little")
+    return json.loads(bytes(buf[4:4 + n]).decode())
+
+
+def build(world) -> Module:
+    surfs = cached_surfaces("plants", world.seed, lambda: _paint_all(world))
+    meta = _unpack(surfs["meta"])
+    layers: list = []
+    for name, z in _LAYERS:
+        sprites = [Sprite(surfs[f"{name}_{i}"], *row) for i, row in enumerate(meta[name])]
+        layers.append(SwayLayer(z, sprites))
+    layers.append(_Droplets([tuple(p) for p in meta["wet"]], random.Random(world.seed + 4244)))
+    return Module(layers=layers)

@@ -16,6 +16,7 @@ import pygame
 
 from aquarium.core import config as C
 from aquarium.core import layers as Z
+from aquarium.core.cache import cached_surfaces
 from aquarium.core.protocols import Module
 
 from . import (hardscape_back_paint, hardscape_backdrop, hardscape_diver, hardscape_land, hardscape_wood,
@@ -31,9 +32,10 @@ WET_REFRESH_SECONDS = 0.25
 Blit = tuple[pygame.Surface, tuple[int, int]]
 
 
-def _tiles(color: np.ndarray, alpha: np.ndarray) -> list[Blit]:
-    """Split the foreground into opaque strips (cheap blits), translucent
+def _tiles(surf: pygame.Surface) -> list[Blit]:
+    """Split a full-size surface into opaque strips (cheap blits), translucent
     strips (edges) and nothing at all where it is empty."""
+    alpha = pygame.surfarray.array_alpha(surf).T  # (h, w) uint8
     h, w = alpha.shape
     out: list[Blit] = []
     for y0 in range(0, h, TILE_H):
@@ -41,24 +43,22 @@ def _tiles(color: np.ndarray, alpha: np.ndarray) -> list[Blit]:
         kinds = []
         for x0 in range(0, w, TILE_W):
             a = alpha[y0:y1, x0:x0 + TILE_W]
-            kinds.append(0 if a.max() < 0.004 else (2 if a.min() > 0.996 else 1))
+            kinds.append(0 if a.max() < 1 else (2 if a.min() > 253 else 1))
         i = 0
         while i < len(kinds):
             j = i + 1
             while j < len(kinds) and kinds[j] == kinds[i]:
                 j += 1
             x0, x1 = i * TILE_W, min(w, j * TILE_W)
-            if kinds[i] == 2:
-                out.append((P.to_surface(color[y0:y1, x0:x1]).convert(), (x0, y0)))
-            elif kinds[i] == 1:
-                surf = P.to_surface(color[y0:y1, x0:x1], alpha[y0:y1, x0:x1])
-                out.append((surf.convert_alpha(), (x0, y0)))
+            if kinds[i]:
+                piece = surf.subsurface((x0, y0, x1 - x0, y1 - y0)).copy()
+                out.append((piece.convert() if kinds[i] == 2 else piece.convert_alpha(), (x0, y0)))
             i = j
     return out
 
 
-def _wet_overlay(noise: P.Noise, color: np.ndarray, alpha: np.ndarray) -> list[Blit]:
-    """Darker, richer, glinting copy of everything above the water."""
+def _wet_overlay(noise: P.Noise, color: np.ndarray, alpha: np.ndarray) -> pygame.Surface:
+    """Darker, richer, glinting copy of everything above the water (surface)."""
     x0, y0, x1, y1 = 0, 0, 640, WY + 2
     col = color[y0:y1, x0:x1]
     a = alpha[y0:y1, x0:x1]
@@ -74,15 +74,17 @@ def _wet_overlay(noise: P.Noise, color: np.ndarray, alpha: np.ndarray) -> list[B
     sheen = P.clip01((lum - 92.0) / 60.0)
     wet += (sheen * 26.0)[:, :, None]
     fade = P.clip01((WY + 1.0 - np.arange(y0, y1, dtype=np.float32)) / 8.0)[:, None]
-    wet_a = a * fade
+    return P.to_surface(wet, a * fade)
+
+
+def _wet_blocks(surf: pygame.Surface) -> list[Blit]:
+    alpha = pygame.surfarray.array_alpha(surf).T
     out: list[Blit] = []
-    step_x, step_y = 64, 32
-    for ty in range(0, y1 - y0, step_y):
-        for tx in range(0, x1 - x0, step_x):
-            block = wet_a[ty:ty + step_y, tx:tx + step_x]
-            if block.max() > 0.01:
-                surf = P.to_surface(wet[ty:ty + step_y, tx:tx + step_x], block).convert_alpha()
-                out.append((surf, (x0 + tx, y0 + ty)))
+    for ty in range(0, alpha.shape[0], 32):
+        for tx in range(0, alpha.shape[1], 64):
+            if alpha[ty:ty + 32, tx:tx + 64].max() > 2:
+                out.append((surf.subsurface((tx, ty, min(64, alpha.shape[1] - tx),
+                                             min(32, alpha.shape[0] - ty))).copy().convert_alpha(), (tx, ty)))
     return out
 
 
@@ -103,11 +105,10 @@ class _RowLayer:
     which RLE skips (about twice as fast as tiles here).
     """
 
-    def __init__(self, z: int, color: np.ndarray, alpha: np.ndarray) -> None:
+    def __init__(self, z: int, full: pygame.Surface) -> None:
         self.z = z
-        full = P.to_surface(color, alpha).convert_alpha()
         rect = full.get_bounding_rect()
-        self.surf = full.subsurface(rect).copy()
+        self.surf = full.subsurface(rect).copy().convert_alpha()
         self.surf.set_alpha(255, pygame.RLEACCEL)
         self.pos = rect.topleft
 
@@ -138,7 +139,8 @@ class _TerrainLayer:
             screen.blits(self.wet, doreturn=False)
 
 
-def build(world) -> Module:
+def _paint(world) -> dict[str, pygame.Surface]:
+    """All the static art, full size (this is what gets cached)."""
     noise = P.Noise(np.random.default_rng(world.seed + 1009))
     backdrop, palette = hardscape_backdrop.build_backdrop(noise)
 
@@ -158,11 +160,20 @@ def build(world) -> Module:
     mid = hardscape_back_paint.paint_row(noise, palette, "mid")
     wreck = hardscape_wreck.paint_wreck(noise, terrain, palette)
 
+    def full(cv: P.Canvas) -> pygame.Surface:
+        return P.to_surface(cv.color, cv.alpha).convert_alpha()
+
+    return {"backdrop": backdrop.convert(), "terrain": full(canvas),
+            "wet": _wet_overlay(noise, canvas.color, canvas.alpha).convert_alpha(),
+            "far": full(far), "mid": full(mid), "wreck": full(wreck)}
+
+
+def build(world) -> Module:
+    surfs = cached_surfaces("hardscape", world.seed, lambda: _paint(world))
     return Module(layers=[
-        _BackdropLayer(backdrop.convert()),
-        _RowLayer(Z.BACK_FAR, far.color, far.alpha),
-        _RowLayer(Z.BACK_MID, mid.color, mid.alpha),
-        _RowLayer(Z.PROPS, wreck.color, wreck.alpha),
-        _TerrainLayer(_tiles(canvas.color, canvas.alpha),
-                      _wet_overlay(noise, canvas.color, canvas.alpha)),
+        _BackdropLayer(surfs["backdrop"]),
+        _RowLayer(Z.BACK_FAR, surfs["far"]),
+        _RowLayer(Z.BACK_MID, surfs["mid"]),
+        _RowLayer(Z.PROPS, surfs["wreck"]),
+        _TerrainLayer(_tiles(surfs["terrain"]), _wet_blocks(surfs["wet"])),
     ])
