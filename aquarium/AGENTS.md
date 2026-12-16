@@ -40,6 +40,7 @@ these files or in `src/aquarium/core/`.
 | `core/species.py` | The 6 species with real sizes, colours, depth bands and schooling |
 | `core/events.py` | Every event name and its payload |
 | `core/layers.py` | Draw order (z) of every layer |
+| `core/paths.py` | Where assets, cache and screenshots live, from source and in the packaged executable. Never build these paths from `__file__` |
 | `core/protocols.py` | `build(world) -> Module(systems, layers)`; `System.update(world, dt)`; `Layer.draw(screen, world)` |
 
 Your package exposes `build(world) -> Module`. `update` receives `dt` in seconds already scaled

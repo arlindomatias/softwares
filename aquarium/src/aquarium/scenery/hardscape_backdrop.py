@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import math
 import random
-from pathlib import Path
 
 import numpy as np
 import pygame
 
 from aquarium.core import config as C
+from aquarium.core.paths import ASSETS_DIR
 
 from . import hardscape_paint as P
 from .hardscape_land import Palette
@@ -20,7 +20,7 @@ from .hardscape_land import Palette
 W, H = C.WIDTH, C.HEIGHT
 WY = float(C.WATER_TOP)
 
-BACKDROP_PATH = Path(__file__).resolve().parents[3] / "assets" / "backdrop.png"
+BACKDROP_PATH = ASSETS_DIR / "backdrop.png"
 
 
 def build_backdrop(noise: P.Noise) -> tuple[pygame.Surface, Palette]:

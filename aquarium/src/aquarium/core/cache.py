@@ -20,18 +20,24 @@ import inspect
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Callable
 
 import pygame
 
+from .paths import CACHE_DIR, FROZEN
+
 SRC = Path(__file__).resolve().parents[1]          # src/aquarium
-CACHE_DIR = SRC.parents[1] / "cache"               # <project>/cache
 _KEY = re.compile(r"^[A-Za-z0-9_\-]+$")
 
 
 def _code_hash(package_dir: Path, seed: int) -> str:
     h = hashlib.sha1(str(seed).encode())
+    if FROZEN:  # no .py files in the bundle: a different executable means different code
+        st = os.stat(sys.executable)
+        h.update(f"{st.st_size}-{st.st_mtime_ns}".encode())
+        return h.hexdigest()[:12]
     for folder in (SRC / "core", package_dir):
         for p in sorted(folder.rglob("*.py")):
             h.update(p.name.encode())

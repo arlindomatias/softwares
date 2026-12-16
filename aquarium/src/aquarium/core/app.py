@@ -15,14 +15,12 @@ import pygame
 from . import config as C
 from . import events as E
 from . import layers as Z
+from .paths import SCREENSHOT_DIR
 from .protocols import Module
 from .world import World
 
 # Update order: input first, then simulation, then visuals, then sound.
 MODULE_ORDER = ["ui", "ecosystem", "behavior", "scenery", "creatures", "render", "audio"]
-
-PROJECT_DIR = Path(__file__).resolve().parents[3]
-SCREENSHOT_DIR = PROJECT_DIR / "screenshots"
 
 
 class DebugOverlay:
@@ -189,7 +187,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
                 elif ev.key == pygame.K_F3:
                     debug.visible = not debug.visible
                 elif ev.key == pygame.K_F12:
-                    SCREENSHOT_DIR.mkdir(exist_ok=True)
+                    SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
                     path = SCREENSHOT_DIR / time.strftime("shot-%Y%m%d-%H%M%S.png")
                     pygame.image.save(screen, str(path))
                     print(f"[aquarium] saved {path}")

@@ -1,0 +1,39 @@
+name: Build Aquarium
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: aquarium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # pygame-ce and numpy: same versions as envs/aquarium.yaml
+      - run: pip install pyinstaller==6.22.3 pygame-ce==2.5.2 numpy==2.1.3
+      # The app loads its modules by name at run time, so PyInstaller must be told to
+      # collect them all; PYTHONPATH lets it find the package.
+      - name: Build
+        env:
+          PYTHONPATH: src
+        run: pyinstaller --onefile --windowed --name Aquarium --paths src --collect-submodules aquarium --add-data "assets;assets" run.py
+      - name: Smoke test
+        timeout-minutes: 5
+        run: |
+          $p = Start-Process dist\Aquarium.exe -Wait -PassThru -ArgumentList "--headless --strict --seconds 3 --screenshot dist\preview.png"
+          if ($p.ExitCode -ne 0) { throw "Aquarium.exe failed with exit code $($p.ExitCode)" }
+          if (-not (Test-Path dist\preview.png)) { throw "no screenshot was written" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aquarium-windows
+          path: |
+            aquarium/dist/Aquarium.exe
+            aquarium/dist/preview.png
+          if-no-files-found: error

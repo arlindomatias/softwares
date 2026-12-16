@@ -23,6 +23,12 @@ Keys: `1`–`7` tools (look, feed, scrub, siphon, tap, mist, water change), `L` 
 `+`/`-` speed, `Tab` info panel, `H` help, `M` mute, `F3` performance overlay, `F12` screenshot,
 `Esc` quit.
 
+## Windows executable
+
+In GitHub, run **Actions → Build Aquarium → Run workflow** and download `Aquarium-windows`: a
+single `Aquarium.exe` that needs no Python. The executable keeps its cache and the `F12`
+screenshots in `%LOCALAPPDATA%\Aquarium`.
+
 ## Layout
 
 | Path | Contents |
