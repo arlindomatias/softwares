@@ -1,0 +1,35 @@
+appId: com.entrez-gui
+productName: entrez-gui
+description: Cross-platform Electron GUI for NCBI Entrez Direct tools
+license: MIT
+directories:
+  buildResources: resources
+files:
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**
+extraResources:
+  - resources/entrez-gui.html
+targets:
+  linux:
+    - target: AppImage
+    - target: deb
+  mac:
+    - target: dmg
+    - target: zip
+  win:
+    - target: nsis
+    - target: portable
+mac:
+  target: dmg
+  artifactName: entrez-gui-${version}-${arch}.dmg
+win:
+  target: nsis
+  artifactName: entrez-gui-${version}-${arch}.exe
+nsis:
+  artifactName: entrez-gui-${version}-win-setup.exe
+linux:
+  target: AppImage
+  artifactName: entrez-gui-${version}-${arch}.AppImage
+  deb:
+    artifactName: entrez-gui_${version}_${arch}.deb

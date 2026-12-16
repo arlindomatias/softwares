@@ -1,0 +1,44 @@
+xtract - NCBI Entrez Direct
+
+Usage: xtract [options]
+
+Options:
+  -pattern      Pattern selector
+  -record       Record selector
+  -element      Element selector
+  -first        First match
+  -last         Last match
+  -sep          Separator
+  -tab          Tab separator
+  -def          Default value
+  -block        Block selector
+  -group        Group selector
+  -subset       Subset selector
+  -if           Conditional include
+  -unless       Conditional exclude
+  -and          Boolean and
+  -or           Boolean or
+  -select       Selection expression
+  -wrp          Wrapper
+  -pkg          Package
+  -set          Set
+  -rec          Record
+  -outline      Outline mode
+  -synopsis     Synopsis mode
+  -contour      Contour mode
+  -sort-fwd     Sort forward
+  -sort-rev     Sort reverse
+  -num          Numeric format
+  -len          Length
+  -upper        Uppercase
+  -lower        Lowercase
+  -title        Title case
+  -year         Year
+  -month        Month
+  -date         Date
+  -author       Author
+  -initials     Initials
+  -doi          DOI
+  -trim         Trim
+  -fasta        FASTA format
+  -revcomp      Reverse complement

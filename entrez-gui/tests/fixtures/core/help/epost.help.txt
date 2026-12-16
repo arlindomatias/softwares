@@ -1,0 +1,6 @@
+epost - NCBI Entrez Direct
+
+Usage: epost -db <name>
+
+Options:
+  -db           Database name

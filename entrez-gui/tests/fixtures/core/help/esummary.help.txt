@@ -1,0 +1,11 @@
+esummary - NCBI Entrez Direct
+
+Usage: esummary -db <name> -id <uids>
+
+Options:
+  -db           Database name
+  -id           UID list
+  -retmax       Maximum number of records
+  -retstart     Starting index
+  -WebEnv       History WebEnv
+  -query_key    History query key

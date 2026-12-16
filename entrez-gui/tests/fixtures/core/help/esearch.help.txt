@@ -1,0 +1,20 @@
+esearch - NCBI Entrez Direct
+
+Usage: esearch -db <name> -query <str>
+
+Options:
+  -db           Database name
+  -query        Search query
+  -retmax       Maximum number of UIDs
+  -retstart     Starting index
+  -sort         Sort order
+  -datetype     Date type
+  -mindate      Minimum date
+  -maxdate      Maximum date
+  -usehistory   Store results on history server
+  -field        Search field
+  -feature      Feature filter
+  -filter       Result filter
+  -reldate      Relative date
+  -WebEnv       History WebEnv
+  -query_key    History query key

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<eSearchResult>
+  <Count>2</Count>
+  <RetMax>2</RetMax>
+  <RetStart>0</RetStart>
+  <IdList>
+    <Id>12345</Id>
+    <Id>67890</Id>
+  </IdList>
+  <WebEnv>MCID_abc123</WebEnv>
+  <QueryKey>1</QueryKey>
+  <QueryTranslation>cancer[All Fields]</QueryTranslation>
+</eSearchResult>

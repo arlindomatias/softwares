@@ -1,0 +1,10 @@
+esearch -db pubmed -query "insulin; rm -rf /"
+esearch -db pubmed -query "a && b"
+esearch -db pubmed -query "$(rm -rf /)"
+esearch -db pubmed -query 'a | b'
+foo -db pubmed
+./esearch -db pubmed
+esearch -input x
+esearch -db pubmed -query "line1
+line2"
+esearch -db pubmed -query 'unbalanced

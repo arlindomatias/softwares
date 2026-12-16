@@ -1,0 +1,13 @@
+elink - NCBI Entrez Direct
+
+Usage: elink -db <name> -id <uids>
+
+Options:
+  -db           Database name
+  -id           UID list
+  -target       Target database
+  -related      Related links
+  -cited        Cited links
+  -cites        Citing links
+  -WebEnv       History WebEnv
+  -query_key    History query key

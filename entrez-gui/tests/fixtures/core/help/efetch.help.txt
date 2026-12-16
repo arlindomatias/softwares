@@ -1,0 +1,14 @@
+efetch - NCBI Entrez Direct
+
+Usage: efetch -db <name> -id <uids> -format <fmt>
+
+Options:
+  -db           Database name
+  -id           UID list
+  -format       Output format
+  -retmax       Maximum number of records
+  -retstart     Starting index
+  -style        Output style
+  -mode         Output mode
+  -WebEnv       History WebEnv
+  -query_key    History query key
