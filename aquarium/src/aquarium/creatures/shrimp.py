@@ -24,8 +24,8 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
     ph = TAU * frame / n_frames
     c = Canvas(out_len, ss, EXTENT)
     U, Y = c.U, c.Y
-    red = np.array(sp.colors["body"], dtype=np.float32)
-    shell = np.array(sp.colors["shell"], dtype=np.float32)
+    red = np.array(sp.colors["body"], dtype=np.float32) * np.array((1.10, 1.30, 1.25), dtype=np.float32)
+    shell = np.array(sp.colors["shell"], dtype=np.float32) * np.array((1.06, 1.20, 1.20), dtype=np.float32)
     leg = np.array(sp.colors["legs"], dtype=np.float32) * 0.92
 
     def shaded(mask: np.ndarray, top: float, bottom: float, alpha: float) -> None:
@@ -49,7 +49,7 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
             lift = max(0.0, math.cos(ph + i * 2.1 + off)) * 0.022
             knee = (u - 0.012 + (i - 2) * 0.022 + s * 0.018, 0.140 - lift)
             foot = (u - 0.020 + (i - 2) * 0.045 + s * 0.042, 0.218 - lift * 1.8)
-            limb([(u, 0.050), knee, foot], 0.017, alpha, color)
+            limb([(u, 0.050), knee, foot], 0.024, alpha, color)
 
     walking_legs(math.pi, leg * 0.70, 0.55)          # far side
     for i in range(5):                               # swimmerets
@@ -109,11 +109,11 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
 
     # Antennules and the two long sweeping antennae.
     a, b = math.sin(ph), math.sin(ph - 1.6)
-    limb(spline([(0.93, -0.085), (1.05, -0.180 + a * 0.012), (1.17, -0.215 + a * 0.028)]), 0.013, 0.82, taper=0.5)
-    limb(spline([(0.93, -0.070), (1.06, -0.125 - a * 0.010), (1.19, -0.115 - a * 0.026)]), 0.012, 0.78, taper=0.5)
+    limb(spline([(0.93, -0.085), (1.05, -0.180 + a * 0.012), (1.17, -0.215 + a * 0.028)]), 0.017, 0.82, taper=0.5)
+    limb(spline([(0.93, -0.070), (1.06, -0.125 - a * 0.010), (1.19, -0.115 - a * 0.026)]), 0.017, 0.78, taper=0.5)
     limb(spline([(0.93, -0.055), (1.09, -0.075 + b * 0.012), (1.24, -0.200 + b * 0.028),
-                 (1.34, -0.330 + b * 0.045), (1.31, -0.420 + b * 0.050)]), 0.014, 0.85, taper=0.4)
+                 (1.34, -0.330 + b * 0.045), (1.31, -0.420 + b * 0.050)]), 0.017, 0.85, taper=0.4)
     limb(spline([(0.91, -0.040), (1.02, 0.015 - a * 0.012), (0.94, -0.215 - a * 0.012),
                  (0.66, -0.360 + b * 0.025), (0.30, -0.400 + b * 0.045), (0.02, -0.330 + a * 0.050)]),
-         0.011, 0.62, taper=0.5)
+         0.015, 0.7, taper=0.5)
     return c.surface()

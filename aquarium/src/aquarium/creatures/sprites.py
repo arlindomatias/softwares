@@ -37,6 +37,9 @@ SQUASH_STEPS = 8
 MAX_CACHE = 3000
 NIGHT_VARIANT = 3            # neon tetra only
 _WATER_HAZE = (28, 68, 76)   # teal-blue of the far water
+SHRIMP_BOOST = 1.15         # drawn this much larger than the species length (sprite incl. antennae must stay < 2.2 x length)
+NIGHT_STEPS = 3              # dimming buckets between lamp on and fully dark
+_NIGHT_TINT = (0.46, 0.52, 0.66)   # RGB multiplier at full dark (dim and bluish)
 
 
 @dataclass
@@ -163,6 +166,7 @@ class SpriteBook:
         depth_b = max(0, min(3, int(f.depth * 4)))
         rot_b = max(-ROT_MAX, min(ROT_MAX, round(math.degrees(f.pitch) / ROT_STEP)))
         variant = 0
+        night_b = max(0, min(NIGHT_STEPS, round((1.0 - min(1.0, light / 0.6)) * NIGHT_STEPS)))
         if sp.id == "neon_tetra":
             if light < 0.3:
                 variant = NIGHT_VARIANT
@@ -172,12 +176,16 @@ class SpriteBook:
                 variant = min(2, int(shimmer * 3))
 
         scale = (0.85 + size_b * 0.054) * (0.78 + 0.27 * (depth_b / 3.0))
+        if sp.kind == "shrimp":
+            scale *= SHRIMP_BOOST
         squash = sq_b / SQUASH_STEPS
-        key = (sp.id, variant, frame, mirror, sq_b, size_b, depth_b, rot_b)
+        key = (sp.id, variant, frame, mirror, sq_b, size_b, depth_b, rot_b, night_b)
         surf = self._cache.get(key)
         if surf is None:
             surf = self._transform(self._depth_frame(sp.id, variant, mirror, frame, depth_b),
                                    scale / BASE_SCALE, squash, rot_b, mirror)
+            if night_b:
+                self._night(surf, night_b / NIGHT_STEPS)
             self._cache[key] = surf
             if len(self._cache) > MAX_CACHE:
                 self._cache.popitem(last=False)
@@ -187,7 +195,7 @@ class SpriteBook:
         mouth, radius = None, 0.0
         if f.mouth_open > 0.15 and sp.id in ANATOMY:
             an = ANATOMY[sp.id]
-            L = sp.length_cm * C.PX_PER_CM * scale
+            L = sp.length_cm * C.PX_PER_CM * scale  # (scale already includes SHRIMP_BOOST)
             sign = -1.0 if mirror else 1.0
             mu, my = an.mouth[0]
             lx, ly = (mu - 0.528) * L * squash * sign, (my + 0.006) * L
@@ -196,6 +204,12 @@ class SpriteBook:
                      f.pos.y + lx * math.sin(ang) + ly * math.cos(ang))
             radius = 0.020 * L * min(1.0, f.mouth_open)
         return Placed(surf, f.pos.x, f.pos.y, mouth, radius)
+
+    @staticmethod
+    def _night(surf: pygame.Surface, amount: float) -> None:
+        """Dim a premultiplied sprite in place so animals are not brighter than the night scene."""
+        mult = tuple(int(255 * (1.0 - amount * (1.0 - t))) for t in _NIGHT_TINT)
+        surf.fill((*mult, 255), special_flags=pygame.BLEND_RGBA_MULT)
 
     def _depth_frame(self, sid: str, variant: int, mirror: bool, frame: int,
                      depth_b: int) -> pygame.Surface:
@@ -207,7 +221,7 @@ class SpriteBook:
         img = self._hazed.get(key)
         if img is None:
             img = self._hazed[key] = base.copy()
-            _haze(img, (3 - depth_b) * 0.13)
+            _haze(img, (3 - depth_b) * (0.05 if sid in ("cherry_shrimp", "panda_cory") else 0.13))
         return img
 
     @staticmethod

@@ -356,12 +356,12 @@ def _harlequin(p: _Painter) -> None:
 def _panda_flank(p: _Painter, U: np.ndarray, Y: np.ndarray) -> np.ndarray:
     sp, V = p.sp, p.V
     col = np.empty((*U.shape, 3), dtype=np.float32)
-    col[:] = (226, 208, 192)
-    col = blend(col, (176, 160, 136), smoothstep(-0.15, -0.85, V))
+    col[:] = (244, 222, 206)
+    col = blend(col, (200, 168, 146), smoothstep(-0.15, -0.85, V))
     col = blend(col, sp.colors["belly"], smoothstep(0.28, 0.80, V))
-    col = blend(col, (228, 184, 168), smoothstep(0.55, 0.80, U) * smoothstep(0.85, 0.2, V)
+    col = blend(col, (238, 188, 172), smoothstep(0.55, 0.80, U) * smoothstep(0.85, 0.2, V)
                 * smoothstep(0.0, 0.35, V) * 0.7)
-    col = blend(col, (176, 196, 176), np.exp(-((V + 0.15) / 0.35) ** 2) * p.noise(U, Y, 8.0, 1) * 0.55)
+    col = blend(col, (214, 200, 178), np.exp(-((V + 0.15) / 0.35) ** 2) * p.noise(U, Y, 8.0, 1) * 0.40)
     speck = smoothstep(0.70, 0.86, p.noise(U, Y, 46.0, 9)) * smoothstep(0.15, -0.5, V)
     col = blend(col, (104, 90, 78), speck * 0.55)
 
