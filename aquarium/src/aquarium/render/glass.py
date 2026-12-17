@@ -25,9 +25,10 @@ class Grime:
         rng = np.random.default_rng(seed)
         blotch = value_noise(rng, H, W, 46, 60) * 0.55 + value_noise(rng, H, W, 13, 16) * 0.45
         grain = value_noise(rng, H, W, 2.5, 2.5)
-        alpha = np.clip(46 + 150 * smoothstep(blotch, 0.3, 0.72) + 70 * (grain - 0.5), 0, 190)
+        alpha = np.clip(70 + 150 * smoothstep(blotch, 0.3, 0.72) + 70 * (grain - 0.5), 0, 225)
         hue = value_noise(rng, H, W, 90, 130)[:, :, None]
-        rgb = np.array([76.0, 108, 36]) * (1 - hue) + np.array([112.0, 112, 40]) * hue
+        # Saturated green to olive: contrasts with the grey-green water behind the glass.
+        rgb = np.array([58.0, 116, 26]) * (1 - hue) + np.array([104.0, 122, 30]) * hue
         rgb = rgb + (grain[:, :, None] - 0.5) * 36
         detail = surface_rgba(rgb, alpha)
         # Spot algae: small round green dots with a darker centre, in colonies.
@@ -41,11 +42,26 @@ class Grime:
                 pygame.draw.circle(spots, (g - 34, g, 26, int(rng.uniform(150, 235))), p, r)
                 pygame.draw.circle(spots, (g - 48, g - 24, 18, 235), p, r * 0.45)
         detail.blit(pygame.transform.smoothscale(spots, (W, H)), (0, 0))
-        return {"detail": detail, "murk": cls._murk(rng)}
+        return {"detail": detail, "murk": cls._murk(rng), "speck": cls._speckles(rng)}
+
+    @staticmethod
+    def _speckles(rng: np.random.Generator) -> pygame.Surface:
+        """Full-resolution 1-3 px green-brown dots in small groups (gated by the thin-algae cells)."""
+        out = pygame.Surface((W, H), pygame.SRCALPHA)
+        for _ in range(2600):
+            cx, cy = rng.uniform(0, W), rng.uniform(0, H)
+            for _ in range(int(rng.integers(2, 9))):
+                x, y = int(cx + rng.normal(0, 9)), int(cy + rng.normal(0, 9))
+                size = int(rng.choice((1, 1, 2, 2, 3)))
+                g = int(rng.uniform(135, 160))
+                out.fill((int(g * 0.74), g, int(rng.uniform(48, 70)), int(rng.uniform(80, 115))),
+                         (x, y, size, size))
+        return out.convert_alpha()
 
     def __init__(self, assets: dict[str, pygame.Surface]) -> None:
         self.detail = assets["detail"]
         self.murk = assets["murk"]
+        self.speck = assets["speck"]
         self.film: pygame.Surface | None = None
         self.areas: list[pygame.Rect] = []   # where the film has any visible alpha
         self.stamp = -1.0
@@ -88,11 +104,20 @@ class Grime:
             film = film.premul_alpha()
         a = np.clip(grid, 0.0, 1.0)
         if a.max() >= 0.02:
-            mask = surface_rgba((255, 255, 255), np.power(a, 0.85) * 240.0)
+            # Colonies (a > 0.5) get a clearly stronger film; thin cells keep only speckles.
+            film_a = np.minimum(np.power(a, 0.7) * 255.0 * (1.0 + 0.45 * smoothstep(a, 0.35, 0.65)), 255.0)
+            film_a *= smoothstep(a, 0.03, 0.2)
             gh, gw = a.shape
-            mask = pygame.transform.smoothscale(mask, (gw * C.ALGAE_CELL, gh * C.ALGAE_CELL))
+            size = (gw * C.ALGAE_CELL, gh * C.ALGAE_CELL)
+            mask = pygame.transform.smoothscale(surface_rgba((255, 255, 255), film_a), size)
             algae = self.detail.copy()
             algae.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            gate = smoothstep(a, 0.1, 0.22) * (1.0 - 0.6 * smoothstep(a, 0.5, 0.75)) * 255.0
+            if gate.max() >= 8:
+                gate = pygame.transform.smoothscale(surface_rgba((255, 255, 255), gate), size)
+                dots = self.speck.copy()
+                dots.blit(gate, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+                algae.blit(dots, (0, 0))
             algae = algae.premul_alpha()
             if film is None:
                 film = algae
