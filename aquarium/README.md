@@ -19,9 +19,17 @@ conda run -n aquarium python run.py          # play
 conda run -n aquarium python run.py --help   # headless runs, screenshots, scripted actions
 ```
 
-Keys: `1`–`7` tools (look, feed, scrub, siphon, tap, mist, water change), `L` lights, `Space` pause,
-`+`/`-` speed, `Tab` info panel, `H` help, `M` mute, `F11` or `Alt+Enter` full screen, `F3` performance overlay, `F12` screenshot,
-`Esc` quit.
+Keys: `1`–`7` tools (look, feed, scrub, siphon, tap, mist, water change), `L` lights (schedule /
+on / off), `Space` freeze, `R` rest mode (hides every control; `R` or `Esc` brings them back),
+`Tab` info panel, `H` help, `M` mute, `[` `]` volume, `F11` or `Alt+Enter` full screen,
+`F3` performance overlay, `F12` screenshot, `Esc` quit.
+
+**Real time.** The tank runs on the PC's date and time and is saved (`save/tank.json`; in the
+executable `%LOCALAPPDATA%\Aquarium\save`) every 2 minutes and on quit. Time keeps passing while
+the game is closed: on start the tank catches up (fish get hungry, algae grow, waste builds up).
+**Freeze** (`Space` or the snowflake button) stops the tank exactly as it is while real time goes
+on: use it before a trip. `--new` starts a new tank (the old save is kept as `tank.json.old`);
+`--hour H` runs a fast demo clock instead, without saving.
 
 ## Windows executable
 
