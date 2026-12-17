@@ -14,7 +14,7 @@ import pygame
 from ..core import config as C
 from ..core import events as E
 from ..core.world import Fish, Food, World
-from . import bottom, grazer, motion, senses, swimmers
+from . import bottom, crawl, fishnew, grazer, motion, senses, swimmers
 from .flock import Flock
 from .mind import Mind, mind_of
 
@@ -44,7 +44,16 @@ STYLES = {
     "cory": bottom.cory,
     "shrimp": bottom.shrimp,
     "grazer": grazer.otocinclus,
+    "snail": crawl.snail,
+    "crab": crawl.crab,
+    "frog": crawl.frog,
+    "betta": fishnew.betta,
+    "ram": fishnew.ram,
+    "pencil": fishnew.pencil,
 }
+CRAWLERS = ("snail", "crab", "frog")
+SCHOOL_STYLES = ("burst_glide", "pencil")     # follow a shared school path
+SELF_FEEDING = ("frog", "crab")               # find their own tiny prey (not fed from the tank)
 
 
 def over_wreck(x: float, y: float, half_w: float, half_h: float) -> bool:
@@ -63,6 +72,9 @@ class BehaviorSystem:
         self.bottom_share = BOTTOM_SHARE
         self.columns = senses.Columns(world.terrain)
         self.spots = senses.cling_spots(world.terrain, world.seed)
+        self.geo = crawl.Geometry(world.terrain)
+        self.mist_x = 0.0           # where the land was last misted, and when (frogs go there)
+        self.mist_at = -1e9
         self.paths: dict[str, senses.SchoolPath] = {}
         self.anchors: dict[str, pygame.Vector2] = {}
         #: animals alive this frame, their minds and neighbour sums
@@ -77,21 +89,21 @@ class BehaviorSystem:
         self._siphon: tuple[pygame.Vector2, float] | None = None
         self._siphon_until = -1.0
 
-        for f in world.fish:
-            sp = f.species
-            if mind_of(f, self.rng, self.now).tune.style == "burst_glide" and sp.id not in self.paths:
-                self.paths[sp.id] = senses.SchoolPath(world, sp, self.rng)
+        world.events.on(E.MIST, self._on_mist)
         world.events.on(E.FEED, self._on_feed)
         world.events.on(E.TAP_GLASS, self._on_tap)
         world.events.on(E.SIPHON, self._on_siphon)
 
     # ----------------------------------------------------------------- events
+    def _on_mist(self, pos: pygame.Vector2) -> None:
+        self.mist_x, self.mist_at = float(pos.x), self.world.time
+
     def _on_feed(self, pos: pygame.Vector2, amount: int) -> None:
         """Each hungry animal starts noticing the new food after its own delay."""
         now = self.world.time
         surface = V(pos.x, self.world.terrain.water_top)
         for f in self.world.fish:
-            if f.hunger <= FULL:
+            if f.hunger <= FULL or f.species.habitat == "land":
                 continue
             m = mind_of(f, self.rng, now)
             at = now + senses.notice_delay(f, surface, self.rng)
@@ -111,8 +123,11 @@ class BehaviorSystem:
             m.flee_at = now + self.rng.uniform(0.0, 0.08)
             m.flee_until = m.flee_at + self.rng.uniform(0.4, 1.2)
             m.alarm_until = m.flee_until + self.rng.uniform(2.0, 4.0)
-            m.flee_dir = senses.escape_direction(
-                world.terrain, f.pos, f.pos - pos, min(170.0, m.length * 4.0), self.rng)
+            if f.species.habitat != "water":          # on the land: just left or right
+                m.flee_dir = V(1.0 if f.pos.x >= pos.x else -1.0, 0.0)
+            else:
+                m.flee_dir = senses.escape_direction(
+                    world.terrain, f.pos, f.pos - pos, min(170.0, m.length * 4.0), self.rng)
             if len(m.taps) >= 3 or (len(m.taps) == 2 and self.rng.random() < 0.6):
                 m.hide_until = now + self.rng.uniform(8.0, 16.0)
                 m.hide_spot = None
@@ -120,6 +135,10 @@ class BehaviorSystem:
                 bottom.start_flick(f, m, pos, self.rng, now)
             elif m.tune.style == "grazer":
                 grazer.disturb(m)
+            elif m.tune.style == "snail":             # pulls in and stays put for a while
+                m.hide_until = max(m.hide_until, now + self.rng.uniform(15.0, 45.0))
+            elif m.tune.style == "frog":
+                crawl.frog_startle(self, f, m, now)
             world.events.emit(E.STARTLED, pos=V(f.pos), fish_id=f.id)
 
     def _on_siphon(self, pos: pygame.Vector2, radius: float) -> None:
@@ -134,11 +153,18 @@ class BehaviorSystem:
         self.now = now = world.time
         if now >= self._siphon_until:
             self._siphon = None
-        for path in self.paths.values():
-            path.update(world, now)
         self.fish = [f for f in world.fish if f.alive]
         self.minds = [mind_of(f, self.rng, now) for f in self.fish]
-        self.flock.update(self.fish, self.minds, now)
+        for f, m in zip(self.fish, self.minds):       # animals can appear at any frame
+            if m.tune.style in SCHOOL_STYLES and f.species.id not in self.paths:
+                self.paths[f.species.id] = senses.SchoolPath(world, f.species, self.rng)
+        for path in self.paths.values():
+            path.update(world, now)
+        # Crawlers (snail, crab, frog) have no neighbours to school with or avoid in depth.
+        swimmers_ = [i for i, m in enumerate(self.minds) if m.tune.style not in CRAWLERS]
+        self.flock.update([self.fish[i] for i in swimmers_], [self.minds[i] for i in swimmers_], now)
+        if len(swimmers_) != len(self.fish):
+            self.flock.overlaps = [(swimmers_[i], swimmers_[j]) for i, j in self.flock.overlaps]
         self.feeders = [(f.pos.x, f.pos.y, f.id) for f in self.fish if f.state == "feed"]
         self.food_water, self.food_settled = [], []
         for food in world.food:
@@ -156,7 +182,7 @@ class BehaviorSystem:
             f.hunger = min(1.0, f.hunger + hunger_step)
             f.mouth_open = max(0.0, f.mouth_open - mouth_step)
             STYLES[m.tune.style](self, f, m, move_dt)
-            if f.species.grazer and (f.state == "graze" or f.state == "forage"):
+            if (f.species.grazer or m.tune.style == "crab") and f.state in ("graze", "forage"):
                 grazed = min(graze_step, f.hunger)
                 f.hunger -= grazed
                 f.gut += grazed
@@ -181,7 +207,7 @@ class BehaviorSystem:
         for f in world.fish:
             if not f.alive:
                 continue
-            if f.species.grazer:
+            if f.species.grazer or f.species.kind in SELF_FEEDING:
                 grazed = min(grazed_total, f.hunger + rise)
                 f.hunger = min(1.0, max(0.0, f.hunger + rise - grazed))
                 f.gut += grazed
@@ -195,6 +221,18 @@ class BehaviorSystem:
     def _make_valid(self, world: World, f: Fish) -> None:
         terrain = world.terrain
         x, y = f.pos.x, f.pos.y
+        if f.species.habitat != "water" or f.species.kind == "snail":
+            # crawlers re-find their surface from wherever they are (a snail on the glass stays)
+            if f.species.habitat != "water":
+                lo, hi = crawl.FROG_X if f.species.kind == "frog" else crawl.CRAB_LAND_X
+                if not (lo <= x <= hi and y < terrain.water_top - 6.0):     # the crab walked home
+                    f.pos = terrain.random_land_point(self.rng)
+            elif not (terrain.in_water(x, y) and y > terrain.water_top + 6.0):
+                f.pos = V(min(max(x, 40.0), C.WIDTH - 40.0), terrain.floor_y(x))
+            f.vel = V()
+            f.pitch = 0.0
+            mind_of(f, self.rng, world.time).mode = ""
+            return
         if f.species.bottom_dweller:
             if terrain.in_water(x, y) and terrain.clearance(x, y) >= 1.0:
                 return
@@ -330,7 +368,8 @@ class BehaviorSystem:
             best, best_hunger = None, FULL
             for f, m in zip(self.fish, self.minds):
                 sp = f.species
-                if f.hunger <= best_hunger or sp.grazer and not sp.bottom_dweller:
+                if (f.hunger <= best_hunger or sp.grazer and not sp.bottom_dweller
+                        or sp.kind in ("snail", "frog", "crab")):
                     continue
                 if on_bottom != sp.bottom_dweller:
                     continue

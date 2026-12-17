@@ -208,6 +208,11 @@ def school(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         return
     if _explore(sys, f, m, dt):
         return
+    school_move(sys, f, m, dt)
+
+
+def school_move(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
+    """The cruising part of a school (no fear, feeding or sleep: see `_common`)."""
     t = m.tune
     rng = sys.rng
     alarm = sys.now < m.alarm_until
@@ -303,6 +308,11 @@ def hover(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     """Honey gourami: slow, near the surface, gentle turns, probing forward."""
     if _common(sys, f, m, dt):
         return
+    hover_move(sys, f, m, dt)
+
+
+def hover_move(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
+    """Slow wandering near the surface (no fear, feeding or sleep: see `_common`)."""
     terrain = sys.world.terrain
     rng = sys.rng
     now = sys.now

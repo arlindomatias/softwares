@@ -49,7 +49,9 @@ class Probe:
     def _event(self, name: str, **kw) -> None:
         self.counts[name] += 1
         if name == E.FOOD_EATEN:
-            self.counts["eaten:" + self.world.fish[kw["fish_id"]].species.id] += 1
+            eater = next((f for f in self.world.fish if f.id == kw["fish_id"]), None)
+            if eater is not None:
+                self.counts["eaten:" + eater.species.id] += 1
 
     def check_wreck(self, depths: list[float]) -> None:
         """No animal may swap sides of the shipwreck while overlapping it."""

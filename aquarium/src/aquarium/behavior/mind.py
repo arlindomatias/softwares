@@ -65,6 +65,19 @@ class Mind:
     act_at: float = 0.0           # next small action (probe, creep, pick)
     spot: int = -1                # otocinclus cling spot index
 
+    # new species (milestone 2)
+    kind: str = ""                # snail: surface it is heading for (floor | wood | slope | glass)
+    u: float = 0.0                # snail on the driftwood: arc length along the branch, px
+    partner: int = -1             # betta: id of the rival it displays to
+    perch_at: float = 0.0         # betta: next rest on the driftwood; ram: end of the defend cooldown
+    hops_left: int = 0            # frog: hops still to make in this series
+    hop_from: float = 0.0         # frog: x where the current hop started
+    hop_to: float = 0.0           # frog: x where it lands
+    hop_t: float = 0.0            # frog: seconds into the current hop
+    hop_len: float = 0.3          # frog: duration of the current hop, s
+    mist_seen: float = -1.0       # frog: time stamp of the last mist it reacted to
+    pause_state: str = "graze"    # snail: state shown during a pause
+
 
 def mind_of(f: Fish, rng, now: float) -> Mind:
     """Return the mind of ``f``, creating it on first use."""

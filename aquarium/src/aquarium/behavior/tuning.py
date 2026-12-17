@@ -14,7 +14,7 @@ from dataclasses import dataclass
 class Tuning:
     """Steering parameters for one species."""
 
-    style: str                    # burst_glide | cory | grazer | hover | shrimp
+    style: str                    # burst_glide | cory | grazer | hover | shrimp | snail | betta | ram | pencil | crab | frog
     school_seek: float = 1.0      # pull toward the shared school target
     align: float = 1.0            # match neighbours' heading
     cohere: float = 0.8           # pull toward the neighbour centroid
@@ -81,6 +81,33 @@ CHERRY_SHRIMP = Tuning(
     response=9.0, pulse_gain=1.0, rest_depth=0.9, look=0.5,
 )
 
+# --- milestone 2 species ---
+NERITE_SNAIL = Tuning(style="snail", response=2.0, look=0.5, wander=0.0)
+
+BETTA = Tuning(
+    style="betta", school_seek=0.1, align=0.1, cohere=0.1, sep=1.0,
+    sep_r=2.0, wander=0.4, wander_rate=0.5, response=1.8, pulse_gain=1.0,
+    rest_depth=0.25, rest_band=(0.12, 0.40), night_speed=0.3, look=0.9, feed_space=1.5,
+)
+
+RAMIREZI = Tuning(
+    style="ram", school_seek=0.2, align=0.2, cohere=0.3, sep=1.0, sep_r=1.0,
+    wander=0.4, wander_rate=0.6, response=6.0, pulse_gain=1.5,
+    rest_depth=0.40, rest_band=(0.84, 0.97), night_speed=0.25, look=0.8,
+    space=1.0, feed_space=0.7,
+)
+
+PENCILFISH = Tuning(
+    style="pencil", school_seek=0.7, align=0.6, cohere=0.6, sep=1.2,
+    sep_r=0.9, align_r=4.0, cohere_r=5.0, wander=0.6, wander_rate=1.0,
+    response=5.0, pulse_gain=1.8, pulse_on=(0.2, 0.5), pulse_off=(0.6, 1.6),
+    rest_depth=0.30, rest_band=(0.15, 0.45), look=0.9, feed_space=0.8, bias=0.2,
+)
+
+RED_DEVIL_CRAB = Tuning(style="crab", response=6.0, look=0.5, wander=0.0)
+
+DART_FROG = Tuning(style="frog", response=6.0, look=0.5, wander=0.0)
+
 DEFAULT = Tuning(style="burst_glide")
 
 TUNING: dict[str, Tuning] = {
@@ -90,4 +117,10 @@ TUNING: dict[str, Tuning] = {
     "otocinclus": OTOCINCLUS,
     "honey_gourami": HONEY_GOURAMI,
     "cherry_shrimp": CHERRY_SHRIMP,
+    "nerite_snail": NERITE_SNAIL,
+    "betta": BETTA,
+    "ramirezi": RAMIREZI,
+    "pencilfish": PENCILFISH,
+    "red_devil_crab": RED_DEVIL_CRAB,
+    "dart_frog": DART_FROG,
 }
