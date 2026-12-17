@@ -53,6 +53,53 @@ def _wood(cv: P.Canvas, noise: P.Noise, pal: Palette, root: D.Root, seed_off: fl
         cv.darken(win, 0.14 * P.clip01(1.0 - np.hypot(gx - px, gy - py) / r) * cv.alpha[win])
     wood = Palette(tint=pal.tint, wood=pal.wood * P.rgb(1.00, 0.86, 0.82), moss=pal.moss)
     _limb(cv, noise, pts, rad, wood, seed_off)
+    if float(rad[-1]) <= 3.6 and not root.name.startswith("rootlet"):
+        _tip(cv, noise, wood, pts, rad, seed_off)
+
+
+def _tip(cv: P.Canvas, noise: P.Noise, wood: Palette, pts: np.ndarray, rad: np.ndarray,
+         seed_off: float) -> None:
+    """Thin tapering sub-forks, a broken splintered stub with a pale cut end, a little moss."""
+    rng = noise.rng
+    n = len(pts)
+    i0 = max(1, int(n * 0.80))
+    base = pts[i0]
+    head = pts[min(n - 1, i0 + 3)] - pts[max(0, i0 - 3)]
+    ang0 = math.atan2(float(head[1]), float(head[0]))
+    for k, side in enumerate((-1.0, 1.0)):
+        ang = ang0 + side * float(rng.uniform(0.45, 0.8))
+        length = float(rng.uniform(20.0, 34.0))
+        m = max(4, int(length / 3.0))
+        sub = []
+        for j in range(m + 1):
+            t = j / m
+            a = ang + side * 0.5 * t * t + float(rng.normal(0, 0.05))
+            sub.append((float(base[0]) + math.cos(a) * length * t, float(base[1]) + math.sin(a) * length * t))
+        r0 = max(1.6, float(rad[i0]) * 0.62)
+        radii = np.linspace(r0, 0.6, m + 1).astype(np.float32)
+        _limb(cv, noise, np.array(sub, np.float32), radii, wood, seed_off + 13.0 + k)
+        # A second-order twig and moss on the fork.
+        mx, my = sub[m // 2]
+        for _ in range(3):
+            c = wood.moss * float(rng.uniform(0.6, 1.1)) * wood.tint
+            r = float(rng.uniform(1.8, 3.2))
+            P.clump(cv, noise, mx + float(rng.normal(0, 3)), my - 1.0, r, r * 0.75, c.astype(np.float32),
+                    rough=0.6, shadow=0.15, fuzz=0.7)
+    # Broken stub at the very tip: pale flat cut end plus splinters.
+    tip = pts[-1]
+    back = pts[max(0, n - 5)]
+    ang = math.atan2(float(tip[1] - back[1]), float(tip[0] - back[0]))
+    r = max(1.6, float(rad[-1]))
+    cut = wood.wood * P.rgb(1.45, 1.38, 1.22)
+    for sx in (0.0, 1.0, 2.0):
+        a = ang + float(rng.uniform(-0.5, 0.5))
+        L = r * float(rng.uniform(1.4, 3.0)) + sx
+        p = np.array([(float(tip[0]) + math.cos(a) * L * q / 3.0, float(tip[1]) + math.sin(a) * L * q / 3.0)
+                      for q in range(4)], np.float32)
+        _limb(cv, noise, p, np.array([r * 0.8, r * 0.55, r * 0.35, 0.5], np.float32), wood, seed_off + 29.0 + sx,
+              dim=1.0)
+    P.clump(cv, noise, float(tip[0]), float(tip[1]), r * 1.15, r * 0.8, cut.astype(np.float32),
+            rough=0.3, shadow=0.1, fuzz=0.1)
 
 
 def _boulder(cv: P.Canvas, noise: P.Noise, pal: Palette, boulder: D.Boulder,

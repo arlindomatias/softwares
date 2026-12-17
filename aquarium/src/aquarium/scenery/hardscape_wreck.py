@@ -455,8 +455,11 @@ def _finish(cv: P.Canvas, noise: P.Noise, terrain: Terrain) -> None:
     # ... and a faint one falling on the wall behind, to lift the silhouette.
     cast = np.zeros_like(ground)
     cast[12:, 9:] = P.box_blur(cv.alpha, 5, 2)[:-12, :-9]
-    ground = np.maximum(ground, 0.34 * cast * P.clip01(sand + 12.0 - y))
+    ground = np.maximum(ground, 0.24 * cast * P.clip01(sand + 12.0 - y))
 
+    # Keep every shadow inside the ornament's box (the ellipses overhung it by ~50 px).
+    fence = P.clip01((x1 + 8.0 - x) / 10.0) * P.clip01((x - (x0 - 8.0)) / 10.0)
+    ground = ground * fence
     out = cv.alpha + ground * (1.0 - cv.alpha)
     weight = np.where(out > 1e-4, cv.alpha / np.maximum(out, 1e-4), 0.0)[:, :, None]
     cv.color = (color * weight + P.rgb(6, 10, 10) * (1.0 - weight)).astype(np.float32)

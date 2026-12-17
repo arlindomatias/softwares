@@ -134,6 +134,14 @@ def paint_land(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) -> 
     side = P.clip01((150.0 - x) / 150.0)
     col *= (1.0 - 0.22 * side)[:, :, None]
     col = underwater(col * pal.tint * 1.08, y, 0.26)
+    # Light through water: brighter just under the surface, darker and bluer towards the sand.
+    sub = P.smoothstep(y, WY - 1.0, WY + 5.0)
+    depth = P.clip01((y - WY) / (660.0 - WY))
+    glow = 1.0 + 0.16 * np.exp(-np.clip(y - WY, 0.0, None) / 70.0)
+    fall = 1.0 - 0.30 * depth ** 0.85
+    gain = np.stack([glow * (1.0 - 0.38 * depth ** 0.85), glow * fall, glow * (1.0 - 0.17 * depth ** 0.85) + 0.02 * depth],
+                    axis=-1)
+    col = col * (1.0 + (gain - 1.0) * sub[..., None])
     cv.over(win, col.astype(np.float32), inside.astype(np.float32))
 
 
@@ -357,7 +365,10 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
     x, y = P.grid(win)
     x, y = np.broadcast_arrays(x, y)
     wobble = (noise.fbm(x[:1], y[:1] * 0, 46.0, 3, offset=171.0) - 0.5) * 4.0
-    surf_y = surface[None, :] + wobble
+    # Gentle dunes (+-2.5 px) on top of the fine wobble.
+    xr = x[:1]
+    dunes = 1.6 * np.sin(xr / 118.0 + 0.7) + 1.1 * np.sin(xr / 47.0 + 2.1) + 0.5 * np.sin(xr / 23.0)
+    surf_y = surface[None, :] + wobble + dunes
     grain_n = rng.random(x.shape, dtype=np.float32)
     d = y - surf_y
     alpha = P.clip01(d + (grain_n - 0.5) * 2.2 + 0.5)
@@ -371,6 +382,13 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
     col = P.mix(col, P.rgb(62, 52, 40), ((mineral < 0.07) * 0.75).astype(np.float32))
     col = P.mix(col, P.rgb(216, 204, 176), ((mineral > 0.965) * 0.8).astype(np.float32))
 
+    # Ripples: soft diagonal ridges with a lit crest and a shaded trough.
+    warp = (noise.fbm(x, y, 70.0, 3, offset=211.0) - 0.5) * 9.0
+    rip = np.sin((x * 0.35 + y * 1.35 + warp * 3.0) / 3.2)
+    rip_mask = P.smoothstep(noise.fbm(x, y * 2.0, 90.0, 3, offset=221.0), 0.30, 0.55)
+    col *= (1.0 + 0.15 * rip * rip_mask)[:, :, None]
+    # Dune crests catch light, troughs fall into shade.
+    col *= (1.0 + 0.05 * np.sin(x / 118.0 + 0.7 - 1.5) * np.exp(-np.clip(d, 0, None) / 30.0))[:, :, None]
     # Surface seen at a grazing angle: shaded back edge, then a lit crest.
     col *= (1.0 - 0.30 * np.exp(-np.clip(d, 0, None) / 3.0))[:, :, None]
     col *= (1.0 + 0.16 * np.exp(-(((d - 9.0) / 7.0) ** 2)))[:, :, None]
@@ -387,6 +405,21 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
 
     # The bed also covers the foot of the land wall.
     cv.over(win, col.astype(np.float32), alpha.astype(np.float32))
+
+    # Ambient occlusion where the ornaments sit on the bed (the wreck paints its own shadow too).
+    x0, _y0, x1, _y1 = C.WRECK_BOX
+    ao = np.exp(-np.clip(d, 0, None) / 10.0) * P.clip01((x - x0 + 8.0) / 16.0) * P.clip01((x1 + 8.0 - x) / 16.0)
+    cv.darken(win, (0.30 * ao * alpha).astype(np.float32))
+
+    # Leaf litter: a few flat dry leaves on the sand.
+    for _ in range(30):
+        px = float(rng.uniform(40, W - 40))
+        py = float(surface[int(px)]) + 6.0 + float(rng.uniform(0, 1) ** 1.2 * 44.0)
+        r = float(rng.uniform(2.6, 5.0))
+        c = P.rgb(*(132, 92, 52)) * float(rng.uniform(0.7, 1.15))
+        c = underwater(c[None, None, :] * pal.tint, np.float32(py)[None, None], 0.16)[0, 0]
+        P.clump(cv, noise, px, py, r, r * float(rng.uniform(0.28, 0.42)), c.astype(np.float32),
+                rough=0.2, shadow=0.3, fuzz=0.2)
 
     # Pebbles: many tiny ones, few larger, smaller towards the back edge.
     tones = [(150, 136, 112), (112, 104, 92), (176, 160, 130), (98, 82, 64), (132, 134, 130),
@@ -428,7 +461,7 @@ def paint_rocks(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) ->
         swin = P.window(x0 - 34, y1 - 30, x1 + 40, y1 + 24)
         sx, sy = P.grid(swin)
         sd = np.sqrt(((sx - (x0 + x1) / 2 - 7) / ((x1 - x0) * 0.60)) ** 2 + ((sy - y1 + 1) / 11.0) ** 2)
-        cv.darken(swin, 0.55 * P.clip01((1.35 - sd) / 0.75))
+        cv.darken(swin, 0.68 * P.clip01((1.45 - sd) / 0.75))
 
         _stone(cv, noise, rock, pal, P.rgb(108, 117, 124), P.rgb(126, 118, 104),
                veins=1.0, seed_off=float(ri), wet=0.16)

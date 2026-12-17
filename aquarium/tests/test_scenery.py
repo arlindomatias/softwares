@@ -119,8 +119,6 @@ def test_same_seed_same_picture():
     assert pygame.image.tobytes(fa, "RGB") == pygame.image.tobytes(fb, "RGB")
 
 
-@pytest.mark.xfail(reason="bug: the wreck layer extends ~50 px beyond config.WRECK_BOX on the right "
-                          "(painted up to x=610, box ends at 560)", strict=False)
 def test_wreck_stays_inside_its_box(built):
     world, mod = built
     layer = next(l for l in mod.layers if l.z == Z.PROPS)

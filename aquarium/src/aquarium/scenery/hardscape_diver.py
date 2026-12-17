@@ -190,10 +190,10 @@ def paint_diver(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) ->
     fx, fy = C.DIVER_BASE
     scale_y = C.DIVER_HEIGHT / 112.0
 
-    swin = P.window(fx - 52, fy - 14, fx + 62, fy + 16)
+    swin = P.window(fx - 60, fy - 14, fx + 70, fy + 20)
     sx, sy = P.grid(swin)
-    d = np.sqrt(((sx - fx - 5) / 40.0) ** 2 + ((sy - fy - 2) / 9.0) ** 2)
-    cv.darken(swin, 0.55 * P.clip01((1.35 - d) / 0.7))
+    d = np.sqrt(((sx - fx - 5) / 46.0) ** 2 + ((sy - fy - 3) / 11.0) ** 2)
+    cv.darken(swin, 0.72 * P.clip01((1.45 - d) / 0.8))
 
     base = [(fx - 30, fy + 8), (fx - 27, fy - 1), (fx - 13, fy - 4), (fx + 6, fy - 2),
             (fx + 24, fy - 5), (fx + 31, fy + 2), (fx + 28, fy + 10)]
@@ -203,6 +203,9 @@ def paint_diver(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) ->
     sculpt = _Sculpt(noise)
     _figure(sculpt)
     color, alpha = sculpt.downsample()
+    # Soften the hard silhouette: a ~1 px feather, premultiplied so the colour does not bleed.
+    soft = P.box_blur(alpha, 1, 1)
+    alpha = np.where(alpha > 0.97, alpha, np.minimum(soft * 1.1, 1.0) * 0.88).astype(np.float32)
     x0 = int(fx - HALF_W)
     y0 = int(fy - 1 - TOP * scale_y)
     win = (slice(y0, y0 + alpha.shape[0]), slice(x0, x0 + alpha.shape[1]))
@@ -211,6 +214,9 @@ def paint_diver(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) ->
     grain = 0.93 + 0.14 * rng.random(alpha.shape, dtype=np.float32)
     color = color * (grain * (1.14 - 0.24 * P.clip01((y - (fy - 100.0)) / 100.0)))[:, :, None]
     color = underwater(color * pal.tint, y, 0.12)
+    # Tint 10-18 % towards the water, more towards the feet (tank haze).
+    haze = (0.05 + 0.08 * P.clip01((y - (fy - 100.0)) / 100.0))
+    color = P.mix(color, P.rgb(60, 110, 110), np.broadcast_to(haze, color.shape[:2]))
     cv.over(win, color.astype(np.float32), alpha)
 
     # Grit banked over the base and moss tufts on stone and boots.
