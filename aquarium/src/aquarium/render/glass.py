@@ -145,8 +145,8 @@ class Lighting:
         self.day = self.day * np.where(below, 1.0 - d * np.array([0.17, 0.05, 0.05])
                                        - np.array([0.07, 0.01, 0.02]), 1.0)
         moon = np.exp(-(((x - 930) / 620.0) ** 2 + ((y - 60) / 520.0) ** 2))
-        m = np.clip((0.70 + 0.55 * moon) * (1.0 - 0.30 * edge), 0, 1.2)[:, :, None]
-        self.night = np.array([58.0, 84, 134]) * m
+        m = np.clip((0.78 + 0.55 * moon) * (1.0 - 0.30 * edge), 0, 1.2)[:, :, None]
+        self.night = np.array([66.0, 94, 146]) * m
         self.level = -1
         self.age = 0  # frames since the map was rebuilt
         self.map: pygame.Surface | None = None

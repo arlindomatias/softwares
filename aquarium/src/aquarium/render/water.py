@@ -168,7 +168,8 @@ N_FRAMES = 32
 STRIP = 12
 # Two nets of different scale and speed, so no period is ever visible:
 # (tile scale, loop seconds, horizontal drift px/s, weight, phase offset in frames)
-NET_LAYERS = ((1.0, 4.9, 5.0, 0.62, 0), (1.73, 7.3, -3.1, 0.52, 13))
+CAUSTIC_GAIN = 1.0
+NET_LAYERS = ((1.0, 4.9, 5.0, 0.85, 0), (1.73, 7.3, -3.1, 0.7, 13))
 
 
 def caustic_frames(seed: int) -> list[pygame.Surface]:
@@ -281,13 +282,13 @@ class Caustics:
         weight = (face + 0.9 * np.exp(-since / 34.0)) * (1.0 - 0.4 * depth) * patch
         sub = np.array([world.terrain.substrate_y(x) for x in range(W)], np.float32)
         on_sand = np.arange(H)[:, None] >= sub[None, :] - 2
-        sand = 0.75 * patch * np.clip(1.1 - (np.arange(H)[:, None] - sub[None, :]) / 75.0, 0.0, 1.0)
+        sand = 1.1 * patch * np.clip(1.1 - (np.arange(H)[:, None] - sub[None, :]) / 75.0, 0.0, 1.0)
         weight = np.where(on_sand, np.maximum(weight, sand) * 0.75, weight)
         yy, xx = np.arange(H, dtype=np.float32)[:, None], np.arange(W, dtype=np.float32)[None, :]
         lamp = np.exp(-(((xx - 760.0) / 640.0) ** 2 + ((yy - TOP) / 760.0) ** 2))
-        weight *= (0.35 + 0.85 * lamp) * (1.0 - 0.25 * depth)
+        weight *= (0.65 + 0.55 * lamp) * (1.0 - 0.25 * depth)
         # Broad low-frequency patches where the net dies out.
-        weight *= 0.35 + 1.3 * smoothstep(value_noise(rng, H, W, 55, 170), 0.2, 0.85)
+        weight *= 0.6 + 0.9 * smoothstep(value_noise(rng, H, W, 55, 170), 0.1, 0.7)
         # The diver's capsule is wider than its silhouette: no light net there.
         (ax, ay), (bx, by), radius = world.terrain.diver
         diver = pygame.Surface((W, H))
@@ -339,7 +340,7 @@ class Caustics:
 
     def _compose(self, world) -> None:
         t = self.state.t
-        level = world.light * max(0.15, 1.0 - 0.85 * world.water.turbidity) * 0.78
+        level = world.light * max(0.15, 1.0 - 0.85 * world.water.turbidity) * CAUSTIC_GAIN
         level += 0.02 * (1.0 - world.light)  # faint moonlight net
         work = self.work
         for n, (frames, tile, loop, drift, shift) in enumerate(self.layers):
@@ -399,7 +400,7 @@ class Surface:
         self.line = pygame.Surface((W, 24)).convert()
         # Soft light just under the surface.
         y = np.arange(BAND + 8, dtype=np.float32)
-        g = np.exp(-y / 9.0)[:, None, None] * np.array([13.0, 22, 19])
+        g = np.exp(-y / 9.0)[:, None, None] * np.array([20.0, 34, 30])
         noise = 0.7 + 0.6 * value_noise(np.random.default_rng(23), len(y), W, 6, 90)[:, :, None]
         self.glow = surface_rgb(g * noise)
         self.film = self._film_surface()
@@ -452,6 +453,12 @@ class Surface:
             self.h = self.heights()
         h = self.h
         light = 0.2 + 0.62 * world.light
+
+        # Refraction: the strip right under the line is shifted sideways by a slow wobble.
+        strip = screen.subsurface((0, TOP + 2, W, 12)).copy()
+        seg = 64
+        screen.blits([(strip, (i * seg + round(1.5 * math.sin(i * 0.9 + t * 1.3)), TOP + 2),
+                       (i * seg, 0, seg, 12)) for i in range(W // seg)], False)
 
         # Total internal reflection: wavy mirrored copy of what is just below.
         src = screen.subsurface((0, TOP + 12, W, BAND))

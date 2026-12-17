@@ -93,6 +93,8 @@ class Mist:
         self.sheets = [(assets["sheet0"], 8, 3.5), (assets["sheet1"], TOP - 68, -6.5)]
         self.fall_puffs = [assets["puff0"], assets["puff1"]]
         self.thick = [self._faded(assets["thick"], k, premultiplied=True) for k in range(1, LEVELS + 1)]
+        self.drop_px = pygame.Surface((2, 4), pygame.SRCALPHA)
+        self.drop_px.fill((214, 228, 228, 255))
         self.drops = assets["drops"].copy()
         self.drops.fill((255, 255, 255, 200), special_flags=pygame.BLEND_RGBA_MULT)
         self.drops.set_alpha(255, pygame.RLEACCEL)
@@ -116,6 +118,18 @@ class Mist:
         x0 = int(x % w) - w
         screen.blits([(sheet, (xx, y), None, PREMUL) for xx in range(x0, W, w) if xx + w > 0], False)
 
+    def _spray(self, screen, t: float, boost: float) -> None:
+        """A few fine droplets falling through the humid air after a MIST event."""
+        a = int(min(1.0, boost * 1.4) * 150)
+        self.drop_px.set_alpha(a)
+        blits = []
+        for i in range(18):
+            x = (i * 211.7 + 37 * math.sin(i * 1.9)) % (W - 480) + 460
+            speed = 38.0 + 22.0 * ((i * 7) % 5) / 4.0
+            y = 20 + (t * speed + i * 53.0) % 155.0
+            blits.append((self.drop_px, (x + 3 * math.sin(t * 0.8 + i), y)))
+        screen.blits(blits, False)
+
     def draw(self, screen, world) -> None:
         t = self.state.t
         boost = self.state.mist_boost
@@ -131,6 +145,8 @@ class Mist:
             level = min(LEVELS, math.ceil(boost * LEVELS)) - 1
             self._scroll(screen, self.thick[level], 11.0 * t, 0)
         screen.blit(self.drops, (0, 0))
+        if boost > 0.08:
+            self._spray(screen, t, boost)
         if boost > 0.01:
             screen.blit(self.fresh[min(LEVELS, math.ceil(boost * 1.6 * LEVELS)) - 1], (0, 0))
         screen.set_clip(clip)
