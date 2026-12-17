@@ -107,6 +107,27 @@ def fire_action(world: World, name: str, args) -> None:
         raise ValueError(f"unknown action {name!r}")
 
 
+def bind_core_events(world: World, headless: bool) -> None:
+    """Handlers of the events core owns: LIGHTS and FULLSCREEN."""
+    def on_lights(on=None):
+        world.lights_override = on
+    world.events.on(E.LIGHTS, on_lights)
+
+    def on_fullscreen(on=None):
+        """Switch between window and full screen (SCALED keeps 1280x720 and maps the mouse)."""
+        want = (not world.fullscreen) if on is None else bool(on)
+        if want == world.fullscreen:
+            return
+        if not headless:
+            try:
+                pygame.display.toggle_fullscreen()
+            except pygame.error as exc:
+                print(f"[aquarium] full screen not available: {exc}")
+                return
+        world.fullscreen = want
+    world.events.on(E.FULLSCREEN, on_fullscreen)
+
+
 def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
         start_hour: float = C.START_HOUR, screenshot: str | None = None,
         warmup_minutes: float = 0.0, actions: str = "", strict: bool = False,
@@ -125,24 +146,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
 
     world = World(seed=seed, start_hour=start_hour)
     world.fullscreen = fullscreen and not headless
-
-    def on_lights(on=None):
-        world.lights_override = on
-    world.events.on(E.LIGHTS, on_lights)
-
-    def on_fullscreen(on=None):
-        """Switch between window and full screen (SCALED keeps 1280x720 and maps the mouse)."""
-        want = (not world.fullscreen) if on is None else bool(on)
-        if want == world.fullscreen:
-            return
-        if not headless:
-            try:
-                pygame.display.toggle_fullscreen()
-            except pygame.error as exc:
-                print(f"[aquarium] full screen not available: {exc}")
-                return
-        world.fullscreen = want
-    world.events.on(E.FULLSCREEN, on_fullscreen)
+    bind_core_events(world, headless)
 
     modules = load_modules(world, strict)
     systems = [(name, s) for name, m in modules.items() for s in m.systems]

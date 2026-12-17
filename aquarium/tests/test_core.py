@@ -62,10 +62,15 @@ def test_modules_build(world):
     assert set(modules) == set(MODULE_ORDER)
 
 
-def test_fullscreen_action_headless():
-    """The fullscreen event toggles world.fullscreen (headless: no real display change)."""
-    from aquarium.core.app import run
-    w = run(seconds=1.0, headless=True, actions="0.2:fullscreen;0.5:fullscreen;0.7:fullscreen:1")
-    assert w.fullscreen is True
-    names = [n for _, n in w.events.log]
-    assert names.count(E.FULLSCREEN) == 3
+def test_fullscreen_event_and_action(world):
+    """FULLSCREEN toggles world.fullscreen (headless: no real display change); scripted action too."""
+    from aquarium.core.app import bind_core_events, fire_action, parse_actions
+    bind_core_events(world, headless=True)
+    assert world.fullscreen is False
+    world.events.emit(E.FULLSCREEN, on=None)
+    assert world.fullscreen is True
+    world.events.emit(E.FULLSCREEN, on=True)
+    assert world.fullscreen is True
+    for _, name, args in parse_actions("0.1:fullscreen;0.2:fullscreen:1;0.3:fullscreen:0"):
+        fire_action(world, name, args)
+    assert world.fullscreen is False
