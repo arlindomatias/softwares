@@ -140,6 +140,9 @@ def test_sprite_size_follows_species_length(built):
     world, mod = built
     book = mod.layers[0].book
     widths = {}
+    for sp in SPECIES:                 # species sold in the shop start with count 0
+        if not any(x.species is sp for x in world.fish):
+            world.add_animal(sp.id, reason="stock")
     for f in world.fish:
         f.facing, f.pitch, f.size, f.depth = 1.0, 0.0, 1.0, 0.9
     for sp in SPECIES:
@@ -148,4 +151,5 @@ def test_sprite_size_follows_species_length(built):
     assert widths["honey_gourami"] > widths["neon_tetra"] > 0
     expected = {sp.id: sp.length_cm * C.PX_PER_CM for sp in SPECIES}
     for sid, w in widths.items():
-        assert 0.8 * expected[sid] <= w <= 2.2 * expected[sid], (sid, w, expected[sid])
+        # long veil fins (betta) and legs/claws (crab, frog) make some sprites much wider than the body
+        assert 0.8 * expected[sid] <= w <= 3.2 * expected[sid], (sid, w, expected[sid])

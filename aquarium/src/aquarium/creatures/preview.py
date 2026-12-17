@@ -4,7 +4,7 @@ Run from the project folder::
 
     PYTHONPATH=src conda run -n aquarium python -m aquarium.creatures.preview
 
-Writes ``screenshots/creatures-closeup.png`` (large renders) and
+Writes ``screenshots/creatures-<species id>.png`` (large renders of every pose) and
 ``screenshots/creatures-ingame-size.png`` (cached sprites at game size, zoomed
 3x with no filtering). It is not imported by the game.
 """
@@ -20,7 +20,7 @@ import pygame
 
 from aquarium.core.species import SPECIES
 from aquarium.core.world import Fish, World
-from aquarium.creatures.sprites import SpriteBook, render_frame
+from aquarium.creatures.sprites import VARIANTS, SpriteBook, render_frame
 
 _ROOT = Path(__file__).resolve().parents[3]
 INK = (42, 52, 56)
@@ -34,22 +34,25 @@ def main() -> None:
     out = _ROOT / "screenshots"
     out.mkdir(parents=True, exist_ok=True)
 
-    sheet = pygame.Surface((1600, 1350))
-    sheet.fill((196, 208, 210))
-    pygame.draw.rect(sheet, (46, 78, 76), (800, 0, 800, 1350))
-    for i, sp in enumerate(SPECIES):
-        cy = 115 + i * 224
-        for j, (frame, bg_x) in enumerate(((0, 400), (5, 1200))):
-            surf = render_frame(sp, frame, 380.0 if sp.kind == "fish" else 340.0, ss=2)
-            sheet.blit(surf, surf.get_rect(center=(bg_x, cy)),
-                       special_flags=pygame.BLEND_PREMULTIPLIED)
-        sheet.blit(font.render(sp.common_name, True, INK), (16, cy - 100))
-    pygame.image.save(sheet, str(out / "creatures-closeup.png"))
+    # One close-up strip per species: every pose, two animation frames, light and dark background.
+    for sp in SPECIES:
+        n_var = VARIANTS.get(sp.id, VARIANTS.get(sp.kind, 1))
+        big = 380.0 if sp.kind == "fish" else 300.0
+        tiles = [render_frame(sp, fr, big, ss=2, variant=v) for v in range(n_var) for fr in (0, 6)]
+        w = max(t.get_width() for t in tiles) + 20
+        h = max(t.get_height() for t in tiles) + 20
+        cols = 2 if n_var == 1 else 2 * n_var
+        strip = pygame.Surface((w * cols, h))
+        for i, t in enumerate(tiles):
+            strip.fill((196, 208, 210) if i % 2 == 0 else (46, 78, 76), (i * w, 0, w, h))
+            strip.blit(t, t.get_rect(center=(i * w + w // 2, h // 2)), special_flags=pygame.BLEND_PREMULTIPLIED)
+        strip.blit(font.render(sp.common_name, True, INK if True else INK), (8, 6))
+        pygame.image.save(strip, str(out / f"creatures-{sp.id}.png"))
 
     t0 = time.perf_counter()
     book = SpriteBook(World(seed=0))
     print(f"[creatures] sprite build {time.perf_counter() - t0:.2f} s")
-    small = pygame.Surface((520, 420))
+    small = pygame.Surface((520, 70 * len(SPECIES)))
     small.fill((52, 86, 80))
     poses = ((1.0, 0.0, 0.95, 1.0), (-1.0, 0.0, 0.95, 1.0), (1.0, 0.45, 0.6, 1.0),
              (-0.5, -0.35, 0.3, 1.0), (1.0, 0.0, 0.1, 0.1))

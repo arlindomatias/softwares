@@ -94,8 +94,9 @@ class _Painter:
     """One frame of one fish."""
 
     def __init__(self, sp: Species, frame: int, n_frames: int,
-                 out_len: float, ss: int, noise: Noise) -> None:
-        self.sp, self.an = sp, ANATOMY[sp.id]
+                 out_len: float, ss: int, noise: Noise, variant: int = 0) -> None:
+        self.sp, self.an = sp, ANATOMY.get(sp.id) or ANATOMY["neon_tetra"]
+        self.variant = variant
         self.noise = noise
         self.phase = TAU * frame / n_frames
         ph, amp = self.phase, self.an.amp
@@ -525,9 +526,27 @@ _PAINTERS: dict[str, Callable[[_Painter], None]] = {
 }
 
 
+def _generic_flank(p: _Painter, U: np.ndarray, Y: np.ndarray) -> np.ndarray:
+    """Fallback for species without a painter: a plain two-tone fish in the species colours."""
+    cols = list(p.sp.colors.values()) or [(160, 160, 160)]
+    top = rgbf(p.sp.colors.get("back", p.sp.colors.get("body", cols[0])))
+    mid = rgbf(p.sp.colors.get("body", cols[0]))
+    col = np.empty((*U.shape, 3), dtype=np.float32)
+    col[:] = mid
+    col = blend(col, top, smoothstep(-0.1, -0.9, p.V))
+    return blend(col, rgbf(p.sp.colors.get("belly", (230, 230, 226))), smoothstep(0.3, 0.9, p.V))
+
+
+def _generic(p: _Painter) -> None:
+    fin = p.sp.colors.get("fin", (200, 200, 200))
+    p.forked_tail(fin, 0.4, 0.26, 0.15, 0.09)
+    p.body(_generic_flank)
+    p.head()
+
+
 def render_fish(sp: Species, frame: int, n_frames: int, out_len: float,
-                ss: int, noise: Noise) -> pygame.Surface:
+                ss: int, noise: Noise, variant: int = 0) -> pygame.Surface:
     """One premultiplied frame; the canvas centre is the middle of the body."""
-    p = _Painter(sp, frame, n_frames, out_len, ss, noise)
-    _PAINTERS[sp.id](p)
+    p = _Painter(sp, frame, n_frames, out_len, ss, noise, variant)
+    _PAINTERS.get(sp.id, _generic)(p)
     return p.c.surface()

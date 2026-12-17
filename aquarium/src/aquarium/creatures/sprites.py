@@ -20,12 +20,17 @@ import pygame
 
 from aquarium.core import config as C
 from aquarium.core.cache import cached_surfaces
-from aquarium.core.species import SPECIES, Species
+from aquarium.core import events as E
+from aquarium.core.species import SPECIES_BY_ID, Species
 from aquarium.core.world import Fish
 
+from . import fish_m2  # noqa: F401  (registers betta, ram and pencilfish)
+from .crab import render_crab
 from .fish import ANATOMY, render_fish
+from .frog import render_frog
 from .paint import Noise
 from .shrimp import render_shrimp
+from .snail import render_snail
 
 N_FRAMES = 12
 BASE_SCALE = 1.4             # base sprites are this much larger than adult size
@@ -33,6 +38,9 @@ SUPERSAMPLE = 2
 TAU = 2.0 * math.pi
 ROT_STEP = 5.0               # degrees per pitch bucket
 ROT_MAX = 13                 # +- buckets (65 degrees)
+ROT_MAX_SURFACE = 36         # snails, crabs and frogs may sit on walls and ceilings (+- 180 degrees)
+VARIANTS = {"crab": 2, "frog": 3, "betta": 2}   # extra poses: crab claws raised; frog hop / tongue; betta flared
+SURFACE_KINDS = ("snail", "crab", "frog")
 SQUASH_STEPS = 8
 MAX_CACHE = 3000
 NIGHT_VARIANT = 3            # neon tetra only
@@ -40,6 +48,28 @@ _WATER_HAZE = (28, 68, 76)   # teal-blue of the far water
 SHRIMP_BOOST = 1.15         # drawn this much larger than the species length (sprite incl. antennae must stay < 2.2 x length)
 NIGHT_STEPS = 3              # dimming buckets between lamp on and fully dark
 _NIGHT_TINT = (0.46, 0.52, 0.66)   # RGB multiplier at full dark (dim and bluish)
+
+
+_FLARE = {"display", "flare", "threat", "chase", "flaring"}
+_CLAWS_UP = {"flee", "display", "alert", "defend", "threat", "startle", "flare", "fight", "chase"}
+_TONGUE = {"tongue", "hunt", "snap", "catch", "strike", "flick"}
+_HOP = {"hop", "jump", "leap", "hopping"}
+
+
+def _pose(f: Fish) -> int:
+    """Pose variant of the sprite from the (read-only) behavior state."""
+    sp, state = f.species, getattr(f, "state", "")
+    if sp.kind == "crab":
+        return 1 if state in _CLAWS_UP else 0
+    if sp.kind == "frog":
+        if state in _TONGUE:
+            return 2
+        if state in _HOP or f.vel.length() > 60.0:
+            return 1
+        return 0
+    if sp.id == "betta":
+        return 1 if state in _FLARE else 0
+    return 0
 
 
 @dataclass
@@ -58,13 +88,19 @@ class Placed:
                 round(self.y - self.surf.get_height() * 0.5))
 
 
-def render_frame(sp: Species, frame: int, out_len: float,
-                 ss: int = SUPERSAMPLE, noise: Noise | None = None) -> pygame.Surface:
+def render_frame(sp: Species, frame: int, out_len: float, ss: int = SUPERSAMPLE,
+                 noise: Noise | None = None, variant: int = 0) -> pygame.Surface:
     """Paint one premultiplied frame with a body ``out_len`` px long."""
     noise = noise or Noise(sum(map(ord, sp.id)))
     if sp.kind == "shrimp":
         return render_shrimp(sp, frame, N_FRAMES, out_len, ss, noise)
-    return render_fish(sp, frame, N_FRAMES, out_len, ss, noise)
+    if sp.kind == "snail":
+        return render_snail(sp, frame, N_FRAMES, out_len, ss, noise)
+    if sp.kind == "crab":
+        return render_crab(sp, frame, N_FRAMES, out_len, ss, noise, variant)
+    if sp.kind == "frog":
+        return render_frog(sp, frame, N_FRAMES, out_len, ss, noise, variant)
+    return render_fish(sp, frame, N_FRAMES, out_len, ss, noise, variant)
 
 
 def _crop_centred(frames: list[pygame.Surface]) -> list[pygame.Surface]:
@@ -115,33 +151,51 @@ class SpriteBook:
     """Builds all base frames at startup and lazily caches transformed sprites."""
 
     def __init__(self, world) -> None:
+        self.seed = world.seed
         self.base: dict[tuple[str, int, bool], list[pygame.Surface]] = {}
-        painted = cached_surfaces("creatures", world.seed, lambda: self._paint_all(world))
-        for sp in SPECIES:
-            frames = [painted[f"{sp.id}_f{i:02d}"] for i in range(N_FRAMES)]
-            sets = {0: frames}
-            if sp.id == "neon_tetra":
-                sets = {v: [_neon_variant(s, v) if v != 1 else s for s in frames]
-                        for v in (0, 1, 2, NIGHT_VARIANT)}
-            for v, images in sets.items():
-                self.base[sp.id, v, False] = images
-                self.base[sp.id, v, True] = [pygame.transform.flip(s, True, False) for s in images]
+        self._ready: set[str] = set()
         self._hazed: dict[tuple, pygame.Surface] = {}
         self._cache: OrderedDict[tuple, pygame.Surface] = OrderedDict()
         self._shadows: dict[tuple[int, int], pygame.Surface] = {}
+        # Sprites are painted per species, only for the animals that exist (start-up stays short).
+        for f in world.fish:
+            self.ensure(f.species)
+        events = getattr(world, "events", None)
+        if events is not None:
+            events.on(E.ANIMAL_ADDED, lambda species_id, **_: self._on_added(species_id))
+
+    def _on_added(self, species_id: str) -> None:
+        sp = SPECIES_BY_ID.get(species_id)
+        if sp is not None:
+            self.ensure(sp)
+
+    def ensure(self, sp: Species) -> None:
+        """Make sure the frames of ``sp`` exist (painted once, then loaded from the disk cache)."""
+        if sp.id in self._ready:
+            return
+        n_var = VARIANTS.get(sp.id, VARIANTS.get(sp.kind, 1))
+        painted = cached_surfaces(f"creatures_{sp.id}", self.seed,
+                                  lambda: self._paint(sp, self.seed, n_var))
+        for v in range(n_var):
+            frames = [painted[f"v{v}_f{i:02d}"] for i in range(N_FRAMES)]
+            sets = {v: frames}
+            if sp.id == "neon_tetra":
+                sets = {k: [_neon_variant(s, k) if k != 1 else s for s in frames]
+                        for k in (0, 1, 2, NIGHT_VARIANT)}
+            for k, images in sets.items():
+                self.base[sp.id, k, False] = images
+                self.base[sp.id, k, True] = [pygame.transform.flip(s, True, False) for s in images]
+        self._ready.add(sp.id)
 
     @staticmethod
-    def _paint_all(world) -> dict[str, pygame.Surface]:
-        """Expensive numpy painting of every species x tail-beat frame (disk-cached)."""
-        out: dict[str, pygame.Surface] = {}
-        for sp in SPECIES:
-            noise = Noise(world.seed * 131 + sum(map(ord, sp.id)))
-            length = sp.length_cm * C.PX_PER_CM * BASE_SCALE
-            frames = _crop_centred([render_frame(sp, i, length, noise=noise)
-                                    for i in range(N_FRAMES)])
-            for i, fr in enumerate(frames):
-                out[f"{sp.id}_f{i:02d}"] = fr
-        return out
+    def _paint(sp: Species, seed: int, n_var: int) -> dict[str, pygame.Surface]:
+        """Expensive numpy painting of every pose x animation frame of one species (disk-cached)."""
+        noise = Noise(seed * 131 + sum(map(ord, sp.id)))
+        length = sp.length_cm * C.PX_PER_CM * BASE_SCALE
+        raw = [render_frame(sp, i, length, noise=noise, variant=v)
+               for v in range(n_var) for i in range(N_FRAMES)]
+        frames = _crop_centred(raw)           # one crop for all poses: the centre never jumps
+        return {f"v{k // N_FRAMES}_f{k % N_FRAMES:02d}": fr for k, fr in enumerate(frames)}
 
     def shadow(self, fish: Fish, gap: float) -> pygame.Surface:
         """Soft contact shadow for an animal ``gap`` px above the floor."""
@@ -159,13 +213,19 @@ class SpriteBook:
     def get(self, f: Fish, light: float) -> Placed:
         """Return the cached, transformed sprite for an animal's current state."""
         sp = f.species
+        if sp.id not in self._ready:
+            self.ensure(sp)
         frame = int((f.swim_phase % TAU) / TAU * N_FRAMES) % N_FRAMES
         mirror = f.facing < 0
         sq_b = max(1, min(SQUASH_STEPS, round(abs(f.facing) * SQUASH_STEPS)))
         size_b = max(0, min(5, round((f.size - 0.85) / 0.27 * 5)))
         depth_b = max(0, min(3, int(f.depth * 4)))
-        rot_b = max(-ROT_MAX, min(ROT_MAX, round(math.degrees(f.pitch) / ROT_STEP)))
-        variant = 0
+        rot_max = ROT_MAX_SURFACE if sp.kind in SURFACE_KINDS else ROT_MAX
+        deg = math.degrees(f.pitch)
+        if sp.kind in SURFACE_KINDS:
+            deg = (deg + 180.0) % 360.0 - 180.0          # any angle around the circle
+        rot_b = max(-rot_max, min(rot_max, round(deg / ROT_STEP)))
+        variant = _pose(f)
         night_b = max(0, min(NIGHT_STEPS, round((1.0 - min(1.0, light / 0.6)) * NIGHT_STEPS)))
         if sp.id == "neon_tetra":
             if light < 0.3:
@@ -176,6 +236,8 @@ class SpriteBook:
                 variant = min(2, int(shimmer * 3))
 
         scale = (0.85 + size_b * 0.054) * (0.78 + 0.27 * (depth_b / 3.0))
+        if sp.habitat == "land":
+            scale = 0.85 + size_b * 0.054            # no depth shrink for animals on the land
         if sp.kind == "shrimp":
             scale *= SHRIMP_BOOST
         squash = sq_b / SQUASH_STEPS
@@ -193,7 +255,7 @@ class SpriteBook:
             self._cache.move_to_end(key)
 
         mouth, radius = None, 0.0
-        if f.mouth_open > 0.15 and sp.id in ANATOMY:
+        if f.mouth_open > 0.15 and sp.id in ANATOMY and sp.kind == "fish":
             an = ANATOMY[sp.id]
             L = sp.length_cm * C.PX_PER_CM * scale  # (scale already includes SHRIMP_BOOST)
             sign = -1.0 if mirror else 1.0
@@ -206,6 +268,11 @@ class SpriteBook:
         return Placed(surf, f.pos.x, f.pos.y, mouth, radius)
 
     @staticmethod
+    def _no_haze(sid: str) -> bool:
+        sp = SPECIES_BY_ID.get(sid)
+        return sp is not None and sp.habitat == "land"
+
+    @staticmethod
     def _night(surf: pygame.Surface, amount: float) -> None:
         """Dim a premultiplied sprite in place so animals are not brighter than the night scene."""
         mult = tuple(int(255 * (1.0 - amount * (1.0 - t))) for t in _NIGHT_TINT)
@@ -215,7 +282,7 @@ class SpriteBook:
                      depth_b: int) -> pygame.Surface:
         """Base frame tinted toward the water colour for animals further back."""
         base = self.base[sid, variant, mirror][frame]
-        if depth_b >= 3:
+        if depth_b >= 3 or self._no_haze(sid):
             return base
         key = (sid, variant, mirror, frame, depth_b)
         img = self._hazed.get(key)
