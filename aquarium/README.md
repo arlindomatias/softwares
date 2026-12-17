@@ -31,11 +31,15 @@ the game is closed: on start the tank catches up (fish get hungry, algae grow, w
 on: use it before a trip. `--new` starts a new tank (the old save is kept as `tank.json.old`);
 `--hour H` runs a fast demo clock instead, without saving.
 
-## Windows executable
+## Executables (Windows and Linux)
 
-In GitHub, run **Actions → Build Aquarium → Run workflow** and download `Aquarium-windows`: a
-single `Aquarium.exe` that needs no Python. The executable keeps its cache and the `F12`
-screenshots in `%LOCALAPPDATA%\Aquarium`.
+In GitHub, run **Actions → Build Aquarium → Run workflow**. It builds and smoke-tests:
+
+- `Aquarium-windows`: a single `Aquarium.exe` that needs no Python. Cache, saves and `F12`
+  screenshots go to `%LOCALAPPDATA%\Aquarium`.
+- `Aquarium-linux`: `Aquarium-linux.tar.gz` with a single `Aquarium` binary (built on Ubuntu
+  22.04, runs on most current distributions): `tar -xzf Aquarium-linux.tar.gz && ./Aquarium`.
+  Cache, saves and screenshots go to `~/.local/share/Aquarium`.
 
 ## Layout
 

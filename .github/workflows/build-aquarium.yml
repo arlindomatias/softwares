@@ -37,3 +37,36 @@ jobs:
             aquarium/dist/Aquarium.exe
             aquarium/dist/preview.png
           if-no-files-found: error
+
+  linux:
+    # Ubuntu 22.04 (glibc 2.35) so the binary also runs on older distributions.
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: aquarium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # pygame-ce and numpy: same versions as envs/aquarium.yaml (the pygame-ce wheel bundles SDL2)
+      - run: pip install pyinstaller==6.22.3 pygame-ce==2.5.2 numpy==2.1.3
+      - name: Build
+        env:
+          PYTHONPATH: src
+        run: pyinstaller --onefile --windowed --name Aquarium --paths src --collect-submodules aquarium --add-data "assets:assets" run.py
+      - name: Smoke test
+        timeout-minutes: 5
+        run: |
+          dist/Aquarium --headless --strict --seconds 3 --screenshot dist/preview.png
+          test -f dist/preview.png
+      # A tarball keeps the executable bit (artifact zips drop it).
+      - name: Package
+        run: tar -czf dist/Aquarium-linux.tar.gz -C dist Aquarium
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aquarium-linux
+          path: |
+            aquarium/dist/Aquarium-linux.tar.gz
+            aquarium/dist/preview.png
+          if-no-files-found: error
