@@ -4,8 +4,8 @@
 mutates their fields and `world.food` / `world.waste`. Extra per-flake state
 (soak time, sink speed, tumble) lives here, keyed by object id.
 
-One second of `dt` is `SIM_MINUTES_PER_SECOND` simulated minutes: particle
-motion uses seconds, digestion / rot / excretion use simulated minutes.
+Particle motion uses real seconds (`dt`); digestion / rot / excretion use simulated
+minutes (`dt * world.minutes_per_second`, so real time in real mode).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import pygame
 
 from aquarium.core import config as C
 from aquarium.core.world import Food, Waste
-from .model import NITROGEN_PER_FLAKE, WaterModel
+from .model import NITROGEN_PER_FLAKE, TAU_MULM, WaterModel
 
 MAX_FOOD = 300
 MAX_WASTE = 600
@@ -152,18 +152,18 @@ class ParticleField:
 
     # ------------------------------------------------------------------ update
     def update(self, world, dt: float) -> None:
-        """Advance the particles by `dt` seconds (already scaled by the game speed)."""
+        """Advance the particles by `dt` real seconds (already scaled by the game speed)."""
         if dt <= 0.0:
             return
         self._update_food(world, dt)
         self._update_waste(world, dt)
-        self._excrete(world, dt * C.SIM_MINUTES_PER_SECOND)
+        self._excrete(world, dt * world.minutes_per_second)
         if len(world.waste) > MAX_WASTE:
             self._merge_old(world)
 
     # -------------------------------------------------------------------- food
     def _update_food(self, world, dt: float) -> None:
-        minutes = dt * C.SIM_MINUTES_PER_SECOND
+        minutes = dt * world.minutes_per_second
         keep: list[Food] = []
         for f in world.food:
             fl = self.flakes.get(id(f))
@@ -353,6 +353,109 @@ class ParticleField:
             if world.terrain.in_water(x, y):
                 self.spawn_waste(world, x, y, size=self.rng.uniform(2.5, 3.5), kind="plant")
                 self.model.add_rotted_food(0.005)
+
+    # ------------------------------------------------------------ fast forward
+    def fast_forward(self, world, minutes: float, load: float = 1.0) -> None:
+        """Skip `minutes` of simulated time without animating anything.
+
+        Food rots or is eaten as usual, drifting waste settles, the guts empty and the
+        background specks (scaled by the fish `load`, 1 = the starting stock) pile up on
+        the sand, capped like in normal play.
+        """
+        if minutes <= 0.0:
+            return
+        terrain = world.terrain
+        # Food: settled flakes keep their rot clock, anything older than the rot time is mulm.
+        keep: list[Food] = []
+        for f in world.food:
+            fl = self.flakes.get(id(f)) or self._new_flake(f)
+            self.flakes[id(f)] = fl
+            if f.eaten:
+                self.model.add_eaten_food(flake_nitrogen(f))
+                self._forget(f)
+                continue
+            fl.rest += minutes - (0.0 if f.settled else 1.0)
+            if fl.rest >= ROT_MINUTES:
+                self._settle_waste(world, f.pos.x, f.size * 0.6, f.seed, "mulm")
+                self.model.add_rotted_food(flake_nitrogen(f))
+                self._forget(f)
+                continue
+            keep.append(f)
+        world.food[:] = keep
+        # Waste still sinking lands on the sand.
+        for w in world.waste:
+            if not w.settled:
+                self._to_floor(terrain, w, w.pos.x)
+        self.sucking.clear()
+        # Digested food becomes specks, plus the background waste and dead plant bits.
+        gut = math.exp(-minutes / GUT_TAU_MINUTES)
+        for f in world.fish:
+            self._gut += f.gut * (1.0 - gut)
+            f.gut *= gut
+        specks = int(self._gut / GUT_PER_SPECK)
+        self._gut -= specks * GUT_PER_SPECK
+        self._background += BACKGROUND_SPECKS_PER_DAY / 1440.0 * minutes * max(0.0, load)
+        extra = int(self._background)
+        self._background -= extra
+        for _ in range(min(specks + extra, MAX_WASTE)):
+            self._settle_waste(world, self.rng.uniform(40.0, C.WIDTH - 40.0),
+                               self.rng.uniform(*SPECK_SIZE), None, "mulm")
+        self._debris += minutes
+        bits = int(self._debris // PLANT_DEBRIS_MINUTES)
+        self._debris -= bits * PLANT_DEBRIS_MINUTES
+        for _ in range(min(bits, MAX_WASTE)):
+            self._settle_waste(world, self.rng.uniform(700.0, 1260.0),
+                               self.rng.uniform(2.5, 3.5), None, "plant")
+        # Normal play only drops a bit where the spot is open water: sample that share.
+        probe = min(bits, 200)
+        if probe:
+            ok = 0
+            for _ in range(probe):
+                x = self.rng.uniform(700.0, 1260.0)
+                ok += terrain.in_water(x, terrain.floor_y(x) - self.rng.uniform(10.0, 90.0))
+            # Bits fall evenly over the absence: on average only part is still mulm at the end.
+            left = TAU_MULM / minutes * (1.0 - math.exp(-minutes / TAU_MULM))
+            self.model.add_rotted_food(0.005 * bits * ok / probe * left)
+        if len(world.waste) > MAX_WASTE:
+            self._merge_old(world)
+        self.moving = []
+        self.version += 1
+
+    def _to_floor(self, terrain, p, x: float) -> None:
+        """Put a particle at rest on the sand at (about) x, never inside rock or the land."""
+        for _ in range(40):
+            if terrain.in_water(x, terrain.substrate_y(x)) and not terrain.solid(
+                    x, terrain.substrate_y(x) + 1.0):
+                break
+            x += self.rng.uniform(-60.0, 60.0)
+            x = min(max(x, 40.0), C.WIDTH - 40.0)
+        p.pos.x = x
+        p.pos.y = terrain.substrate_y(x) + self.rng.randrange(SAND_DEPTH)
+        p.vel.xy = (0.0, 0.0)
+        p.settled = True
+
+    def _settle_waste(self, world, x: float, size: float, seed: int | None, kind: str) -> None:
+        """Add a speck already at rest on the sand, favouring the low-flow spots."""
+        if self.rng.random() < 0.6:
+            x = SINKS_X[self.rng.randrange(len(SINKS_X))] + self.rng.uniform(-24.0, 24.0)
+        w = Waste(pos=pygame.Vector2(x, 0.0), vel=pygame.Vector2(), size=size,
+                  age=self.rng.uniform(0.0, 3600.0),
+                  seed=self.rng.randrange(1 << 20) if seed is None else seed, kind=kind)
+        self._to_floor(world.terrain, w, x)
+        world.waste.append(w)
+
+    # ------------------------------------------------------------------- state
+    def save_state(self) -> dict:
+        return {"gut": self._gut, "background": self._background, "debris": self._debris,
+                "algae": self._algae}
+
+    def load_state(self, state: dict) -> None:
+        for key, attr in (("gut", "_gut"), ("background", "_background"),
+                          ("debris", "_debris"), ("algae", "_algae")):
+            try:
+                setattr(self, attr, max(0.0, float(state.get(key, getattr(self, attr)))))
+            except (TypeError, ValueError):
+                pass
 
     # ---------------------------------------------------------------- siphoning
     def _forget(self, p) -> None:

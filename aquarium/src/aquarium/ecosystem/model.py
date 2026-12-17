@@ -1,7 +1,7 @@
 """Water chemistry, glass algae and land wetness: pure functions, no pygame.
 
 Rates are per simulated minute unless the constant name ends in ``_PER_DAY``.
-``dt_min`` is already scaled by the game speed, so every decay is written as an
+``dt_min`` is simulated minutes (real minutes in real mode), so every decay is written as an
 exponential (exact for any step) and growth is linear and clipped: the model is
 stable for the large steps of a fast-forward warm-up.
 """
@@ -56,6 +56,19 @@ ALGAE_SCRUB = 0.6          # glass_algae removed at the centre of one scrub even
 HEALTH_LOSS_PER_MIN = 0.0007   # under bad water or hunger: about one day to the floor
 HEALTH_RECOVER_MIN = 240.0     # time constant back to 1 when comfortable
 HEALTH_FLOOR = 0.2             # animals do not die in this version
+
+
+def scheduled_light(h: float) -> float:
+    """Lamp level at hour-of-day `h` for the daily schedule (same curve as World.scheduled_light)."""
+    ramp = C.LIGHT_RAMP_MINUTES / 60.0
+    on, off = C.LIGHTS_ON_HOUR, C.LIGHTS_OFF_HOUR
+    if h < on or h >= off + ramp:
+        return 0.0
+    if h < on + ramp:
+        return (h - on) / ramp
+    if h >= off:
+        return 1.0 - (h - off) / ramp
+    return 1.0
 
 
 # --------------------------------------------------------------------- algae
@@ -237,6 +250,41 @@ class WaterModel:
             self.lit_minutes = max(0.0, self.lit_minutes - 2.0 * dt_min)
         target_ph = 6.8 + 0.15 * min(1.0, self.lit_minutes / 240.0)
         water.ph += (target_ph - water.ph) * (1.0 - exp(-dt_min / TAU_PH))
+
+    def fast_forward(self, water: "WaterState", minutes: float, hour_now: float,
+                     sim_minutes_now: float, fish_biomass: float, step_min: float = 20.0) -> list[bool]:
+        """Run the chemistry over `minutes` in coarse steps, following the lamp schedule.
+
+        ``hour_now`` / ``sim_minutes_now`` are the clock at the END of the absence.
+        Algae growth is integrated in closed form (``1 - g`` decays by ``exp(-map * S)``
+        with S the summed rate). Returns, per step, whether the water was bad (health).
+        """
+        if minutes <= 0.0:
+            return []
+        # Coarse steps, then fine ones for the last hour so the final state matches normal play.
+        fine = min(60.0, minutes)
+        steps: list[float] = []
+        if minutes > fine:
+            n = math.ceil((minutes - fine) / step_min)
+            steps += [(minutes - fine) / n] * n
+        steps += [fine / math.ceil(fine / MAX_STEP_MIN)] * math.ceil(fine / MAX_STEP_MIN)
+        t = minutes - sum(steps)   # ~0
+        start_h = hour_now * 60.0 - minutes
+        start_m = sim_minutes_now - minutes
+        growth = 0.0
+        bad: list[bool] = []
+        for step in steps:
+            light = scheduled_light(((start_h + t + step / 2) / 60.0) % 24.0)
+            self._chemistry(water, step, light, fish_biomass, start_m + t + step / 2)
+            t += step
+            if light > 0.01:
+                nutrient = 0.6 + water.nitrate / ALGAE_NITRATE_REF
+                growth += ALGAE_PER_DAY / MIN_PER_DAY * light * nutrient * step
+            bad.append(water_is_bad(water))
+        if growth > 0.0:
+            rest = (1.0 - water.glass_algae) * np.exp(-self.algae_map * growth)
+            np.clip(1.0 - rest, 0.0, 1.0, out=water.glass_algae)
+        return bad
 
     def _grow_algae(self, water: "WaterState", dt_min: float, light: float) -> None:
         """Glass algae: only under light, patchy, faster near the surface."""
