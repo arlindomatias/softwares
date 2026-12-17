@@ -71,7 +71,7 @@ def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
     """Scripted input for headless runs, e.g. "1:feed:820,300;3:tap:640,420;5:scrub:900,400".
 
     Actions: feed x,y | tap x,y | scrub x,y | siphon x,y | mist x,y | water_change f |
-             lights 0/1 | tool name
+             lights 0/1 | fullscreen [0/1] (no value = toggle) | tool name
     """
     out = []
     for part in filter(None, (p.strip() for p in spec.split(";"))):
@@ -99,6 +99,8 @@ def fire_action(world: World, name: str, args) -> None:
         world.events.emit(E.WATER_CHANGE, fraction=args[0])
     elif name == "lights":
         world.events.emit(E.LIGHTS, on=bool(args[0]))
+    elif name == "fullscreen":
+        world.events.emit(E.FULLSCREEN, on=None if not args else bool(args[0]))
     elif name == "tool":
         world.tool = args[0]
     else:
@@ -122,10 +124,25 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     pygame.display.set_caption(C.TITLE)
 
     world = World(seed=seed, start_hour=start_hour)
+    world.fullscreen = fullscreen and not headless
 
     def on_lights(on=None):
         world.lights_override = on
     world.events.on(E.LIGHTS, on_lights)
+
+    def on_fullscreen(on=None):
+        """Switch between window and full screen (SCALED keeps 1280x720 and maps the mouse)."""
+        want = (not world.fullscreen) if on is None else bool(on)
+        if want == world.fullscreen:
+            return
+        if not headless:
+            try:
+                pygame.display.toggle_fullscreen()
+            except pygame.error as exc:
+                print(f"[aquarium] full screen not available: {exc}")
+                return
+        world.fullscreen = want
+    world.events.on(E.FULLSCREEN, on_fullscreen)
 
     modules = load_modules(world, strict)
     systems = [(name, s) for name, m in modules.items() for s in m.systems]
@@ -183,7 +200,13 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
                 running = False
             elif ev.type == pygame.KEYDOWN:
                 if ev.key == pygame.K_ESCAPE:
-                    running = False
+                    if world.fullscreen:          # Esc first leaves full screen, then quits
+                        world.events.emit(E.FULLSCREEN, on=False)
+                    else:
+                        running = False
+                elif ev.key == pygame.K_F11 or (
+                        ev.key == pygame.K_RETURN and ev.mod & pygame.KMOD_ALT):
+                    world.events.emit(E.FULLSCREEN, on=None)
                 elif ev.key == pygame.K_F3:
                     debug.visible = not debug.visible
                 elif ev.key == pygame.K_F12:
@@ -237,7 +260,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--actions", default="", help='scripted input, e.g. "1:feed:820,300;3:tap:640,420"')
     p.add_argument("--strict", action="store_true", help="crash if any module fails to load")
     p.add_argument("--report", action="store_true", help="print frame-time report per module")
-    p.add_argument("--fullscreen", action="store_true")
+    p.add_argument("--fullscreen", action="store_true", help="start in full screen (F11 toggles)")
     a = p.parse_args(argv)
     run(seconds=a.seconds, headless=a.headless, seed=a.seed, start_hour=a.hour,
         screenshot=a.screenshot, warmup_minutes=a.warmup, actions=a.actions,

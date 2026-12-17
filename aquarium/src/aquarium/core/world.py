@@ -120,6 +120,7 @@ class World:
         self.tool: str = "look"               # current ui tool, written by ui
         self.volume = 0.7                     # master volume 0..1, written by ui
         self.muted = False                    # written by ui
+        self.fullscreen = False               # written by core (F11, Alt+Enter, FULLSCREEN event); read by ui
         self.wetness = 0.5                    # 0 dry .. 1 freshly misted land, written by ecosystem
         self.stats: dict[str, float] = {}     # per-module timings (ms), written by core
 

@@ -20,7 +20,7 @@ conda run -n aquarium python run.py --help   # headless runs, screenshots, scrip
 ```
 
 Keys: `1`–`7` tools (look, feed, scrub, siphon, tap, mist, water change), `L` lights, `Space` pause,
-`+`/`-` speed, `Tab` info panel, `H` help, `M` mute, `F3` performance overlay, `F12` screenshot,
+`+`/`-` speed, `Tab` info panel, `H` help, `M` mute, `F11` or `Alt+Enter` full screen, `F3` performance overlay, `F12` screenshot,
 `Esc` quit.
 
 ## Windows executable

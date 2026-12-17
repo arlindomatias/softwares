@@ -4,7 +4,7 @@ Package: `src/aquarium/ui/`. Budget: **1 ms** per frame. Read `AGENTS.md` and
 `src/aquarium/core/` first. You are the only module that reads `world.input` (pygame events of the
 frame, mouse position and buttons). You act on the tank **only by emitting events**
 (`core/events.py`) and by writing `world.tool`, `world.speed`, `world.paused`, `world.volume`,
-`world.muted`. Core already handles Esc (quit), F3 (debug overlay) and F12 (screenshot).
+`world.muted`. Core already handles Esc (quit), F3 (debug overlay), F11 / Alt+Enter (full screen) and F12 (screenshot).
 
 The UI must be discreet: the tank is the star. Translucent dark panels (alpha ~150), rounded
 corners, small clean font (`pygame.font.SysFont("dejavusans,arial", 14)`), soft light text, no
