@@ -32,3 +32,4 @@ else:
 ASSETS_DIR = RESOURCE_DIR / "assets"
 CACHE_DIR = DATA_DIR / "cache"
 SCREENSHOT_DIR = DATA_DIR / "screenshots"
+SAVE_FILE = DATA_DIR / "save" / "tank.json"   # real-clock tank (core/save.py); git-ignored

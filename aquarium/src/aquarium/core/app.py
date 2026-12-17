@@ -204,7 +204,9 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
                 running = False
             elif ev.type == pygame.KEYDOWN:
                 if ev.key == pygame.K_ESCAPE:
-                    if world.fullscreen:          # Esc first leaves full screen, then quits
+                    if world.rest_mode:           # ui leaves rest mode on Esc
+                        pass
+                    elif world.fullscreen:          # Esc first leaves full screen, then quits
                         world.events.emit(E.FULLSCREEN, on=False)
                     else:
                         running = False

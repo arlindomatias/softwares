@@ -17,13 +17,14 @@ SIPHON = "siphon"          # pos: Vector2, radius: float               ui -> eco
 WATER_CHANGE = "water_change"  # fraction: float 0..1                  ui -> ecosystem, render, audio
 MIST = "mist"              # pos: Vector2                              ui -> scenery, render, audio
 LIGHTS = "lights"          # on: bool | None (None = back to schedule) ui -> core, audio
+FREEZE = "freeze"          # on: bool | None (None = toggle)            ui -> core (core sets world.frozen), audio
 FULLSCREEN = "fullscreen"  # on: bool | None (None = toggle)            ui -> core (core also handles F11, Alt+Enter)
 FOOD_EATEN = "food_eaten"  # pos: Vector2, fish_id: int                behavior -> audio
 STARTLED = "startled"      # pos: Vector2, fish_id: int                behavior -> audio
 SURFACE_GULP = "surface_gulp"  # pos: Vector2                          behavior -> render, audio
 SPLASH = "splash"          # pos: Vector2, size: float (radius in px, ~2 drop .. 12 big)  ecosystem/render -> render, audio
 
-ALL = {FEED, TAP_GLASS, SCRUB, SIPHON, WATER_CHANGE, MIST, LIGHTS, FULLSCREEN,
+ALL = {FEED, TAP_GLASS, SCRUB, SIPHON, WATER_CHANGE, MIST, LIGHTS, FREEZE, FULLSCREEN,
        FOOD_EATEN, STARTLED, SURFACE_GULP, SPLASH}
 
 

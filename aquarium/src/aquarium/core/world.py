@@ -6,6 +6,7 @@ read everything. Add fields only through the orchestrator.
 
 from __future__ import annotations
 
+import datetime as dt
 import random
 from dataclasses import dataclass, field
 from typing import Any
@@ -94,6 +95,11 @@ class InputState:
     mouse_buttons: tuple[bool, bool, bool] = (False, False, False)
 
 
+def dt_now() -> dt.datetime:
+    """The PC's local date and time (a function so tests can replace it)."""
+    return dt.datetime.now()
+
+
 class World:
     def __init__(self, seed: int = 0, start_hour: float = C.START_HOUR) -> None:
         self.seed = seed
@@ -104,11 +110,16 @@ class World:
         self.terrain = Terrain()
         self.input = InputState()
 
-        # Clock (written by core).
-        self.time = 0.0                       # real seconds since start (scaled by speed)
-        self.sim_minutes = start_hour * 60.0  # minutes since day 0 midnight
-        self.speed = 1.0                      # time multiplier, set by ui
-        self.paused = False                   # set by ui
+        # Clock (written by core). See core/config.py for the two clock modes.
+        self.clock_mode = "sim"               # "real" (PC clock, saved) | "sim" (demo/test clock)
+        self.minutes_per_second = C.SIM_MINUTES_PER_SECOND  # simulated minutes per real second
+        self.time = 0.0                       # real seconds the simulation has run (0 while frozen)
+        self.sim_minutes = start_hour * 60.0  # simulated minutes since the tank started (day 0 midnight in sim mode)
+        self.sim_dt_minutes = 0.0             # simulated minutes advanced in the current frame (0 while frozen)
+        self.wall = dt.datetime.now()         # real mode: the PC's local date and time, updated every frame
+        self.created = self.wall.date()       # real mode: date the tank was set up ("Day 1")
+        self.frozen = False                   # freeze ("vacation") mode: the tank does not change; real time passes
+        self.speed = 1.0                      # internal time multiplier (warm-up only); not a player control
         self.lights_override: bool | None = None  # None = follow the schedule
         self.light = 1.0                      # 0 dark .. 1 tank lamp fully on
         self.frame = 0
@@ -120,6 +131,7 @@ class World:
         self.tool: str = "look"               # current ui tool, written by ui
         self.volume = 0.7                     # master volume 0..1, written by ui
         self.muted = False                    # written by ui
+        self.rest_mode = False                # written by ui: every ui element hidden (core leaves Esc to ui then)
         self.fullscreen = False               # written by core (F11, Alt+Enter, FULLSCREEN event); read by ui
         self.wetness = 0.5                    # 0 dry .. 1 freshly misted land, written by ecosystem
         self.stats: dict[str, float] = {}     # per-module timings (ms), written by core
@@ -129,11 +141,33 @@ class World:
     # ------------------------------------------------------------------ clock
     @property
     def hour(self) -> float:
+        """Hour of day 0..24: the PC's in real mode, the demo clock's in sim mode."""
+        if self.clock_mode == "real":
+            w = self.wall
+            return w.hour + w.minute / 60.0 + (w.second + w.microsecond / 1e6) / 3600.0
         return (self.sim_minutes / 60.0) % 24.0
 
     @property
     def day(self) -> int:
+        """Days since the tank was set up (0 = first day)."""
+        if self.clock_mode == "real":
+            return (self.wall.date() - self.created).days
         return int(self.sim_minutes // (24 * 60))
+
+    @property
+    def paused(self) -> bool:
+        """Deprecated alias of `frozen` (the old pause became the freeze mode, 2026-12-17)."""
+        return self.frozen
+
+    @paused.setter
+    def paused(self, value: bool) -> None:
+        self.frozen = bool(value)
+
+    def use_real_clock(self) -> None:
+        """Switch to the PC clock (normal play). Called by core before modules are built."""
+        self.clock_mode = "real"
+        self.minutes_per_second = C.REAL_MINUTES_PER_SECOND
+        self.wall = dt.datetime.now()
 
     def scheduled_light(self) -> float:
         h = self.hour
@@ -148,11 +182,16 @@ class World:
         return 1.0
 
     def advance_clock(self, dt: float) -> None:
+        """Advance by dt real seconds already scaled by `speed` and 0 while frozen."""
+        if self.clock_mode == "real":
+            self.wall = dt_now()
         self.time += dt
-        self.sim_minutes += dt * C.SIM_MINUTES_PER_SECOND
+        self.sim_dt_minutes = dt * self.minutes_per_second
+        self.sim_minutes += self.sim_dt_minutes
         target = self.scheduled_light() if self.lights_override is None else float(self.lights_override)
-        # The lamp responds smoothly (about 1 s) to switches.
-        self.light += (target - self.light) * min(1.0, dt * 3.0)
+        # The lamp responds smoothly (about 1 s) to switches (it keeps working while frozen).
+        step = dt if dt > 0 else 1.0 / C.FPS
+        self.light += (target - self.light) * min(1.0, step * 3.0)
 
     # ------------------------------------------------------------- helpers
     def current(self, x: float, y: float) -> pygame.Vector2:

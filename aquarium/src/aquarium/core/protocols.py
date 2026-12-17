@@ -7,6 +7,10 @@ Each package `aquarium/<module>/__init__.py` exposes:
 called once after pygame is initialised (display exists, may be headless).
 `systems` are updated every frame in the fixed module order of core/app.py;
 `layers` are drawn sorted by `z` (see core/layers.py).
+
+Optional System methods (core calls them only if they exist, see `OptionalSystem`):
+`fast_forward` for the time the game was closed, `save_state` / `load_state` for what the module
+must keep between runs.
 """
 
 from __future__ import annotations
@@ -22,7 +26,25 @@ if TYPE_CHECKING:
 
 class System(Protocol):
     def update(self, world: "World", dt: float) -> None:
-        """Advance by dt real seconds (already multiplied by world.speed; 0 when paused)."""
+        """Advance by dt real seconds (0 while frozen). For slow processes (hunger, chemistry,
+        growth, ageing) use simulated minutes: `world.sim_dt_minutes` (= dt * world.minutes_per_second)."""
+
+
+class OptionalSystem(Protocol):
+    """Methods a System MAY add. Core calls each one only on systems that define it."""
+
+    def fast_forward(self, world: "World", minutes: float) -> None:
+        """Real mode, on start: the game was closed for `minutes` simulated minutes (up to
+        config.CATCH_UP_MAX_DAYS). Apply the slow processes analytically or in coarse steps
+        (hunger, water chemistry, algae, waste, growth, ageing): do not animate. Called once per
+        system, in module order, after load_state; `world.clock_mode == "real"`."""
+
+    def save_state(self, world: "World") -> dict:
+        """JSON-serialisable state this module needs to restore the tank (real mode only).
+        Fish, food, waste, water, clock and settings are saved by core already."""
+
+    def load_state(self, world: "World", state: dict) -> None:
+        """Restore what `save_state` returned (missing keys: keep defaults; never crash on old saves)."""
 
 
 class Layer(Protocol):

@@ -15,9 +15,20 @@ PX_PER_CM = 14.0
 # Water surface (flat reference; the visible ripples are drawn by `render`).
 WATER_TOP = 180  # water fills ~75 % of the height (user decision 2026-12-13)
 
-# Time. Simulated minutes per real second; a full day lasts 24 real minutes.
+# Time. Two clock modes (`World.clock_mode`):
+# - "real" (normal play, user decision 2026-12-17): the tank's date and time are the PC's, one
+#   simulated minute per real minute (REAL_MINUTES_PER_SECOND); the tank is saved, and the time it
+#   was closed is caught up on start (`System.fast_forward`), unless it was frozen.
+# - "sim" (headless runs, tests, screenshots, `--hour`): a fast demo clock that starts at
+#   `--hour`; one simulated minute per real second (SIM_MINUTES_PER_SECOND), a day lasts 24 real
+#   minutes; nothing is saved.
+# Modules convert real seconds to simulated minutes with `world.minutes_per_second`, never with
+# these constants directly (SIM_MINUTES_PER_SECOND is the sim-mode value only).
 SIM_MINUTES_PER_SECOND = 1.0
+REAL_MINUTES_PER_SECOND = 1.0 / 60.0
 START_HOUR = 10.0
+AUTOSAVE_SECONDS = 120.0          # real mode: save every 2 minutes and on quit
+CATCH_UP_MAX_DAYS = 60.0          # longest absence simulated on start (beyond: capped)
 LIGHTS_ON_HOUR = 8.0
 LIGHTS_OFF_HOUR = 20.0
 LIGHT_RAMP_MINUTES = 30.0  # sunrise / sunset ramp of the tank lamp
