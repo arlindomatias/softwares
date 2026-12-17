@@ -104,7 +104,7 @@ the end; specs go to `docs/tasks/m2-<feature>.md` before agents start.
 - [x] behavior: simulated minutes, `fast_forward` (82e399a)
 - [x] ecosystem: simulated minutes, `fast_forward` (0.17 s for 60 days), `save_state` (ac49212)
 - [x] ui: speed keys removed, Space = freeze, PC date clock, lights/freeze/rest buttons, rest mode `R` (e1e9509)
-- [ ] tests: update ui tests, add fast_forward/save tests (in progress)
+- [x] tests: ui, fast_forward and save tests (b484376); 122 tests; README (9523fee). Step 1 DONE.
 
 Measured catch-up after N days away (no feeding): 1 d hunger 0.60, health 1.00; 2 d health mean
 0.62, min 0.20; 3 d+ health at the 0.20 floor. **Re-balance in step 2 (health)**: at real time this
