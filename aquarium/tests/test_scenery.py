@@ -20,7 +20,7 @@ def _display_alive():
     yield
 
 V = pygame.Vector2
-EXPECTED = {Z.BACKDROP, Z.BACK_FAR, Z.BACK_MID, Z.TERRAIN, Z.PLANTS_BACK, Z.PROPS, Z.PLANTS_FRONT}
+EXPECTED = {Z.BACKDROP, Z.BACK_FAR, Z.BACK_MID, Z.TERRAIN, Z.ROCK_FRONT, Z.PLANTS_BACK, Z.PROPS, Z.PLANTS_FRONT}
 
 
 @pytest.fixture(scope="module")
