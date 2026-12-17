@@ -66,3 +66,11 @@ BUDGET_MS = {
     "render": 5.0,
     "audio": 0.5,
 }
+
+# Temperature (user request 2026-12-17): a heater with a thermostat. Without heating the water
+# drifts toward the room temperature, a little warmer by day than at night.
+ROOM_TEMP_C = 22.0            # mean room temperature
+ROOM_TEMP_SWING_C = 1.5       # +- daily swing (warmest mid-afternoon)
+HEATER_RANGE_C = (18.0, 32.0) # thermostat limits
+HEATER_DEFAULT_C = 25.0
+HEATER_WATTS = 150            # enough for ~150 L

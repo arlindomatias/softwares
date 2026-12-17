@@ -56,3 +56,23 @@ real hours and days.
   overlay. Remove ui's use of `world.paused` and `world.speed`.
 - **tests**: update tests that relied on `world.speed`/`paused`; add tests for the new behaviour
   of each module (after the module agents finish).
+
+## Temperature control (added 2026-12-17, user request)
+
+Core: `world.heater_on` and `world.heater_setpoint` (ui writes; saved), `world.heater_heating`
+(ecosystem writes: element on right now), `world.room_temperature()` (config `ROOM_TEMP_C` ± daily
+swing), limits `config.HEATER_RANGE_C`, default 25 °C, `HEATER_WATTS` 150 for ~150 L.
+
+- **ecosystem**: water temperature physics in simulated minutes: without heating it relaxes toward
+  the room temperature (time constant a few hours for ~150 L, e.g. τ ≈ 4–6 h); the heater adds heat
+  at a rate that warms the tank ~1 °C per hour when far below the setpoint, with a thermostat
+  (hysteresis ±0.2 °C) switching `world.heater_heating`; a heater cannot cool (above the setpoint the
+  water just drifts toward the room); water changes still cool the water (new water at room
+  temperature, proportional to the fraction); lamp adds a tiny warming by day. Include it in
+  `fast_forward` (closed form or coarse steps) and keep `save_state` compatible. pH/ammonia toxicity
+  vs temperature is step 2 (health); do not change health now.
+- **ui**: thermostat control: `+`/`−` (keys now free) change the setpoint by 0.5 °C within the
+  limits, with a toast "Heater 25.5 °C"; a toolbar button (thermometer/heater icon) that toggles
+  the heater on/off (tooltip shows state and setpoint); the info panel shows water temperature,
+  setpoint and whether it is heating (e.g. "25.0 °C → 26.0 °C · heating", a small red dot when the
+  element is on); help overlay lines. Keep the toolbar right edge ≤ 1200.

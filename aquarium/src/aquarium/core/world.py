@@ -131,6 +131,9 @@ class World:
         self.tool: str = "look"               # current ui tool, written by ui
         self.volume = 0.7                     # master volume 0..1, written by ui
         self.muted = False                    # written by ui
+        self.heater_on = True                 # written by ui: heater switched on
+        self.heater_setpoint = C.HEATER_DEFAULT_C  # written by ui: thermostat target, deg C (config.HEATER_RANGE_C)
+        self.heater_heating = False           # written by ecosystem: the element is on right now (thermostat)
         self.rest_mode = False                # written by ui: every ui element hidden (core leaves Esc to ui then)
         self.fullscreen = False               # written by core (F11, Alt+Enter, FULLSCREEN event); read by ui
         self.wetness = 0.5                    # 0 dry .. 1 freshly misted land, written by ecosystem
@@ -192,6 +195,11 @@ class World:
         # The lamp responds smoothly (about 1 s) to switches (it keeps working while frozen).
         step = dt if dt > 0 else 1.0 / C.FPS
         self.light += (target - self.light) * min(1.0, step * 3.0)
+
+    def room_temperature(self) -> float:
+        """Room air temperature now (deg C): config mean +- daily swing, warmest at 15:00."""
+        import math
+        return C.ROOM_TEMP_C + C.ROOM_TEMP_SWING_C * math.cos((self.hour - 15.0) / 24.0 * 2 * math.pi)
 
     # ------------------------------------------------------------- helpers
     def current(self, x: float, y: float) -> pygame.Vector2:

@@ -22,6 +22,7 @@ from typing import Any
 import numpy as np
 import pygame
 
+from . import config as C
 from .paths import SAVE_FILE
 from .species import SPECIES_BY_ID
 from .world import Fish, Waste, WaterState, World
@@ -80,6 +81,8 @@ def world_to_dict(world: World, modules: dict[str, Any] | None = None) -> dict:
         "lights_override": world.lights_override,
         "volume": world.volume,
         "muted": world.muted,
+        "heater_on": world.heater_on,
+        "heater_setpoint": world.heater_setpoint,
         "water": water,
         "fish": fish,
         "waste": waste,
@@ -130,6 +133,9 @@ def apply_core(world: World, data: dict) -> None:
     world.lights_override = None if lo is None else bool(lo)
     world.volume = float(data.get("volume", world.volume))
     world.muted = bool(data.get("muted", world.muted))
+    world.heater_on = bool(data.get("heater_on", world.heater_on))
+    lo_c, hi_c = C.HEATER_RANGE_C
+    world.heater_setpoint = min(hi_c, max(lo_c, float(data.get("heater_setpoint", world.heater_setpoint))))
 
     water = data.get("water") or {}
     for key in WaterState.__dataclass_fields__:
