@@ -36,6 +36,8 @@ HELP_LINES: list[tuple[str, str] | str] = [
     ("Right click", "back to Look"),
     "Tank",
     ("L", "lights: schedule / on / off"),
+    ("T", "heater on / off (toolbar thermometer)"),
+    ("+  \u2212", "heater setpoint up / down 0.5 \u00b0C"),
     ("Space", "freeze: the tank stops changing"),
     ("M", "mute"),
     ("[  ]", "volume down / up"),
@@ -58,12 +60,13 @@ class Toolbar:
     PAD = 6
     SEP = 8  # extra space between the groups
     FS = "fullscreen"
-    LIGHTS, FREEZE, REST = "lights", "freeze", "rest"
+    LIGHTS, FREEZE, REST, HEATER = "lights", "freeze", "rest", "heater"
     RIGHT = 1200  # right edge: clears the filter pipe at x ~1215-1260
     EXTRAS: list[tuple[str, str, str]] = [
         (LIGHTS, "L", "Lights"),
         (FREEZE, "Space", "Freeze"),
         (REST, "R", "Rest mode"),
+        (HEATER, "T", "Heater"),
     ]
     LAMPS = {None: "lamp_auto", True: "lamp_on", False: "lamp_off"}
 
@@ -94,7 +97,7 @@ class Toolbar:
         }
         self.buttons: dict[str, dict[str, pygame.Surface]] = {}
         names = [t for t, _, _ in TOOLS] + list(self.LAMPS.values()) + \
-            ["freeze", "rest", "expand", "collapse"]
+            ["freeze", "rest", "heater", "expand", "collapse"]
         icons = {name: art.icon(name) for name in names}
         for state, (fill, edge, icon_alpha) in styles.items():
             self.buttons[state] = {}
@@ -117,8 +120,10 @@ class Toolbar:
 
     def draw(self, screen: pygame.Surface, active: str, hover: str | None,
              change: float | None, fullscreen: bool = False,
-             lights: bool | None = None, frozen: bool = False) -> None:
-        """change: water change progress 0..1, or None when idle; lights: world.lights_override."""
+             lights: bool | None = None, frozen: bool = False,
+             heater: tuple[bool, float, bool] = (True, 25.0, False)) -> None:
+        """change: water change progress 0..1, or None when idle; lights: world.lights_override;
+        heater: (on, setpoint, element heating now)."""
         screen.blit(self.back, self.rect)
         for tool, _, _ in TOOLS:
             if tool == "water_change" and change is not None:
@@ -136,10 +141,17 @@ class Toolbar:
         self._blit(screen, "active" if frozen else self._state(self.FREEZE, hover),
                    "freeze", self.FREEZE)
         self._blit(screen, self._state(self.REST, hover), "rest", self.REST)
+        h_on, _, h_heating = heater
+        self._blit(screen, "active" if h_on else self._state(self.HEATER, hover), "heater",
+                   self.HEATER)
+        if h_on and h_heating:  # small red dot: the element is on right now
+            cx, cy = self.pos[self.HEATER]
+            pygame.draw.circle(screen, (232, 70, 60), (cx + 10, cy - 10), 4)
+            pygame.draw.circle(screen, (255, 170, 150), (cx + 10, cy - 10), 4, 1)
         self._blit(screen, self._state(self.FS, hover), "collapse" if fullscreen else "expand",
                    self.FS)
         if hover is not None:
-            self._tooltip(screen, hover, change, fullscreen, lights, frozen)
+            self._tooltip(screen, hover, change, fullscreen, lights, frozen, heater)
 
     @staticmethod
     def _state(button: str, hover: str | None) -> str:
@@ -151,7 +163,7 @@ class Toolbar:
 
     def _tooltip(self, screen: pygame.Surface, tool: str, change: float | None,
                  fullscreen: bool = False, lights: bool | None = None,
-                 frozen: bool = False) -> None:
+                 frozen: bool = False, heater: tuple[bool, float, bool] = (True, 25.0, False)) -> None:
         if tool == self.FS:
             key = "F11"
             name = "Leave full screen" if fullscreen else "Full screen"
@@ -163,6 +175,9 @@ class Toolbar:
             name = "Unfreeze the tank" if frozen else "Freeze the tank"
         elif tool == self.REST:
             key, name = "R", "Rest mode (hide the controls)"
+        elif tool == self.HEATER:
+            key = "T"
+            name = f"Heater on · {heater[1]:.1f} °C (+/−)" if heater[0] else "Heater off"
         else:
             _, key, name = next(t for t in TOOLS if t[0] == tool)
             if tool == "water_change":
@@ -207,6 +222,12 @@ def panel_rows(world) -> tuple:
     override = world.lights_override
     lights = f"auto ({lit})" if override is None else ("on" if override else "off")
     head = [("Lights", lights)]
+    if world.heater_on:
+        state = "heating" if world.heater_heating else "idle"
+        head.append(("Heater", f"{world.heater_setpoint:.1f} °C · {state}",
+                     (232, 70, 60) if world.heater_heating else None))
+    else:
+        head.append(("Heater", "off", None))
     if world.frozen:
         head.append(("Tank", "frozen"))
 
@@ -282,7 +303,7 @@ class InfoPanel:
 
     def _render_compact(self, clock, head, water, fed) -> pygame.Surface:
         text = S.text(clock, size=13)
-        flake = self._flake() if dict(head).get("Tank") == "frozen" else None
+        flake = self._flake() if any(r[0] == "Tank" for r in head) else None
         x0 = 12 + (flake.get_width() + 6 if flake else 0)
         w = x0 + text.get_width() + 12 + 3 * 11 + 6
         surf = S.panel(w, 26, radius=13, color=self.BACK, edge=S.DARK_EDGE)
@@ -307,16 +328,21 @@ class InfoPanel:
     def _render(self, clock, head, water, fed) -> pygame.Surface:
         h = 40 + len(head) * self.ROW + 10 + len(water) * self.ROW + 30
         title = S.text(clock, size=15 if len(clock) < 20 else 13, bold=True)
-        flake = self._flake() if dict(head).get("Tank") == "frozen" else None
+        flake = self._flake() if any(r[0] == "Tank" for r in head) else None
         tx = 12 + (flake.get_width() + 6 if flake else 0)
-        self.W = max(184, tx + title.get_width() + 12)
+        rows = [S.text(v, size=13).get_width() + S.text(l, S.DIM, 13).get_width() + 52
+                for l, v, *_ in list(head) + list(water)]
+        self.W = max(184, tx + title.get_width() + 12, *rows)
         surf = S.panel(self.W, h, color=self.BACK, edge=S.DARK_EDGE)
         if flake:
             surf.blit(flake, (12, 10))
         surf.blit(title, (tx, 9 + (15 - title.get_height()) // 2 + 2))
         y = 33
-        for label, value in head:
+        for label, value, *extra in head:
             self._row(surf, y, label, value)
+            dot = extra[0] if extra else None
+            if dot is not None:
+                pygame.draw.circle(surf, dot, (self.W - 16, y + 9), 3)
             y += self.ROW
         pygame.draw.line(surf, S.PANEL_EDGE, (12, y + 4), (self.W - 12, y + 4))
         y += 11

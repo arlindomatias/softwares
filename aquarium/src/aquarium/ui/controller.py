@@ -184,6 +184,12 @@ class UI:
             world.events.emit(E.FREEZE, on=None)
         elif key == pygame.K_r:
             self._set_rest(world, True)
+        elif key == pygame.K_t:
+            self._toggle_heater(world)
+        elif key in (pygame.K_PLUS, pygame.K_KP_PLUS, pygame.K_EQUALS) or char == "+":
+            self._setpoint(world, 0.5)
+        elif key in (pygame.K_MINUS, pygame.K_KP_MINUS) or char in ("-", "\u2212"):
+            self._setpoint(world, -0.5)
         elif key == pygame.K_m:
             world.muted = not world.muted
             self.toasts.add("Sound muted" if world.muted else "Sound on", self.now, "volume")
@@ -207,6 +213,16 @@ class UI:
     def _cycle_lights(self, world) -> None:
         order = {None: True, True: False, False: None}
         world.events.emit(E.LIGHTS, on=order[world.lights_override])
+
+    def _toggle_heater(self, world) -> None:
+        world.heater_on = not world.heater_on
+        self.toasts.add(f"Heater on · {world.heater_setpoint:.1f} °C" if world.heater_on
+                        else "Heater off", self.now, "heater")
+
+    def _setpoint(self, world, step: float) -> None:
+        lo, hi = C.HEATER_RANGE_C
+        world.heater_setpoint = round(min(max(world.heater_setpoint + step, lo), hi) * 2) / 2
+        self.toasts.add(f"Heater {world.heater_setpoint:.1f} °C", self.now, "heater")
 
     def _set_rest(self, world, on: bool) -> None:
         """Enter or leave rest mode (every ui element hidden, clicks ignored)."""
@@ -251,6 +267,8 @@ class UI:
                 world.events.emit(E.FREEZE, on=None)
             elif tool == hud.Toolbar.REST:
                 self._set_rest(world, True)
+            elif tool == hud.Toolbar.HEATER:
+                self._toggle_heater(world)
             elif tool is not None:
                 self._select(world, tool)
             return
@@ -335,7 +353,8 @@ class UI:
                     self.tag.draw(screen, fish)
             self.panel.draw(screen)
             self.toolbar.draw(screen, tool, hover, change, world.fullscreen,
-                              world.lights_override, world.frozen)
+                              world.lights_override, world.frozen,
+                              (world.heater_on, world.heater_setpoint, world.heater_heating))
             if change is not None:
                 self.pill.draw(screen, change)
             bottom = C.HEIGHT - (66 if change is not None else 16)

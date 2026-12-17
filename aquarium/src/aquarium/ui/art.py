@@ -143,6 +143,15 @@ def icon(name: str) -> pygame.Surface:
     elif name == "rest":  # crescent moon: the screen saver
         pygame.draw.circle(s, c, _s((12, 12))[0], 9 * SS)
         pygame.draw.circle(s, (0, 0, 0, 0), _s((17, 8.5))[0], 7.6 * SS)
+    elif name == "heater":  # thermometer with a wavy heat line
+        pygame.draw.circle(s, c, _s((9, 17.5))[0], 4.6 * SS)
+        pygame.draw.rect(s, c, (7 * SS, 3 * SS, 4 * SS, 12 * SS), border_radius=2 * SS)
+        pygame.draw.rect(s, (0, 0, 0, 0), (8.3 * SS, 4.5 * SS, 1.4 * SS, 9 * SS), border_radius=SS)
+        pygame.draw.circle(s, c, _s((9, 17.5))[0], 2.8 * SS)
+        _line(s, c, (9, 8), (9, 17), 1.6)
+        for k in range(3):  # tick marks / heat waves on the right
+            y = 5 + k * 4
+            _line(s, c, (14.5, y), (20, y), 1.7)
     elif name in ("expand", "collapse"):
         for sx in (1, -1):
             for sy in (1, -1):
