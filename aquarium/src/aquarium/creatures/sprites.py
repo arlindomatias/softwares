@@ -46,6 +46,8 @@ MAX_CACHE = 3000
 NIGHT_VARIANT = 3            # neon tetra only
 _WATER_HAZE = (28, 68, 76)   # teal-blue of the far water
 SHRIMP_BOOST = 1.15         # drawn this much larger than the species length (sprite incl. antennae must stay < 2.2 x length)
+CAVE_DARK = 0.35             # darkening of an animal deep inside a cave
+CAVE_STEPS = 5
 NIGHT_STEPS = 3              # dimming buckets between lamp on and fully dark
 _NIGHT_TINT = (0.46, 0.52, 0.66)   # RGB multiplier at full dark (dim and bluish)
 
@@ -157,6 +159,8 @@ class SpriteBook:
         self._hazed: dict[tuple, pygame.Surface] = {}
         self._cache: OrderedDict[tuple, pygame.Surface] = OrderedDict()
         self._shadows: dict[tuple[int, int], pygame.Surface] = {}
+        self._dark: dict[tuple[int, int], pygame.Surface] = {}
+        self._dark_src: list[pygame.Surface] = []
         # Sprites are painted per species, only for the animals that exist (start-up stays short).
         for f in world.fish:
             self.ensure(f.species)
@@ -210,7 +214,7 @@ class SpriteBook:
             s = self._shadows[w, a] = pygame.transform.gaussian_blur(s, 4)
         return s
 
-    def get(self, f: Fish, light: float) -> Placed:
+    def get(self, f: Fish, light: float, haze: bool = True) -> Placed:
         """Return the cached, transformed sprite for an animal's current state."""
         sp = f.species
         if sp.id not in self._ready:
@@ -241,10 +245,11 @@ class SpriteBook:
         if sp.kind == "shrimp":
             scale *= SHRIMP_BOOST
         squash = sq_b / SQUASH_STEPS
-        key = (sp.id, variant, frame, mirror, sq_b, size_b, depth_b, rot_b, night_b)
+        hz_b = depth_b if haze else 3           # animals inside a cave get no depth haze
+        key = (sp.id, variant, frame, mirror, sq_b, size_b, depth_b, rot_b, night_b, hz_b)
         surf = self._cache.get(key)
         if surf is None:
-            surf = self._transform(self._depth_frame(sp.id, variant, mirror, frame, depth_b),
+            surf = self._transform(self._depth_frame(sp.id, variant, mirror, frame, hz_b),
                                    scale / BASE_SCALE, squash, rot_b, mirror)
             if night_b:
                 self._night(surf, night_b / NIGHT_STEPS)
@@ -266,6 +271,21 @@ class SpriteBook:
                      f.pos.y + lx * math.sin(ang) + ly * math.cos(ang))
             radius = 0.020 * L * min(1.0, f.mouth_open)
         return Placed(surf, f.pos.x, f.pos.y, mouth, radius)
+
+    def darkened(self, surf: pygame.Surface, bucket: int) -> pygame.Surface:
+        """``surf`` dimmed by ``bucket`` / CAVE_STEPS of the full cave darkening (cached)."""
+        key = (id(surf), bucket)
+        out = self._dark.get(key)
+        if out is None:
+            out = surf.copy()
+            m = int(255 * (1.0 - CAVE_DARK * bucket / CAVE_STEPS))
+            out.fill((m, m, m, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            self._dark[key] = out
+            self._dark_src.append(surf)          # keep the source alive so id() stays unique
+            if len(self._dark) > MAX_CACHE:
+                self._dark.clear()
+                self._dark_src.clear()
+        return out
 
     @staticmethod
     def _no_haze(sid: str) -> bool:

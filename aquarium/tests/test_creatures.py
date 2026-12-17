@@ -44,7 +44,7 @@ def blank():
 def test_module_shape(built):
     _, mod = built
     assert isinstance(mod, Module)
-    assert sorted(l.z for l in mod.layers) == [Z.CREATURES_BACK, Z.CREATURES]
+    assert sorted(l.z for l in mod.layers) == [Z.CREATURES_CAVE, Z.CREATURES_BACK, Z.CREATURES]
 
 
 def test_draw_is_read_only(built):
@@ -58,6 +58,8 @@ def test_draw_is_read_only(built):
 def test_every_animal_leaves_pixels_on_its_layer(built):
     world, mod = built
     for layer in mod.layers:
+        if layer.z == Z.CREATURES_CAVE:      # nobody is in a cave here (see test_sheltered_animals_*)
+            continue
         front = layer.z == Z.CREATURES
         for f in world.fish:
             on_layer = (f.depth >= C.PROP_DEPTH) == front
@@ -153,3 +155,40 @@ def test_sprite_size_follows_species_length(built):
     for sid, w in widths.items():
         # long veil fins (betta) and legs/claws (crab, frog) make some sprites much wider than the body
         assert 0.8 * expected[sid] <= w <= 3.2 * expected[sid], (sid, w, expected[sid])
+
+
+def test_sheltered_animals_draw_only_in_the_cave_layer_darker_inside(built):
+    world, mod = built
+    cave = world.terrain.caves[2]                     # small hole at (236, 318)
+    neon = next(f for f in world.fish if f.species.id == "neon_tetra")
+    saved = (V(neon.pos), neon.shelter, neon.depth)
+    others = [(f, V(f.pos)) for f in world.fish if f is not neon]
+    try:
+        for f, _ in others:                             # move everyone else away
+            f.pos.update(1200, 300)
+        neon.shelter = cave.id
+        layers = {l.z: l for l in mod.layers}
+
+        def brightness(pos):
+            neon.pos.update(pos)
+            total = {}
+            for z, layer in layers.items():
+                s = blank()
+                layer.draw(s, world)
+                arr = pygame.surfarray.array3d(s)[:900]   # the others were moved to x=1200
+                total[z] = int(arr.sum())
+            return total
+
+        at_mouth = brightness(cave.mouths[0][:2])
+        assert at_mouth[Z.CREATURES_CAVE] > 0
+        assert at_mouth[Z.CREATURES] == 0 and at_mouth[Z.CREATURES_BACK] == 0
+        tunnel = world.terrain.caves[1]                 # darker in the middle of the tunnel than at a mouth
+        neon.shelter = tunnel.id
+        near = brightness(tunnel.mouths[0][:2])[Z.CREATURES_CAVE]
+        deep = brightness(tunnel.path[2])[Z.CREATURES_CAVE]
+        assert 0 < deep < near
+    finally:
+        neon.pos.update(saved[0])
+        neon.shelter, neon.depth = saved[1], saved[2]
+        for f, p in others:
+            f.pos.update(p)
