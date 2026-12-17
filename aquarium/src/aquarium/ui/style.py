@@ -14,6 +14,8 @@ ICON = (214, 226, 228)
 OK = (118, 176, 128)
 WARN = (212, 168, 92)
 BAD = (196, 98, 90)
+DARK = (20, 30, 30, 170)       # pills over the busy backdrop
+DARK_EDGE = (190, 215, 220, 90)
 BAR_BG = (70, 84, 90, 170)
 
 
@@ -36,11 +38,11 @@ def clear_caches() -> None:
     text.cache_clear()
 
 
-def panel(w: int, h: int, radius: int = 10, color=PANEL) -> pygame.Surface:
+def panel(w: int, h: int, radius: int = 10, color=PANEL, edge=PANEL_EDGE) -> pygame.Surface:
     """Translucent rounded panel with a faint edge."""
     surf = pygame.Surface((w, h), pygame.SRCALPHA)
     pygame.draw.rect(surf, color, surf.get_rect(), border_radius=radius)
-    pygame.draw.rect(surf, PANEL_EDGE, surf.get_rect(), 1, border_radius=radius)
+    pygame.draw.rect(surf, edge, surf.get_rect(), 1, border_radius=radius)
     return surf.convert_alpha()
 
 

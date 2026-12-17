@@ -58,16 +58,18 @@ class Toolbar:
     PAD = 6
     SEP = 8  # extra space before the full-screen button
     FS = "fullscreen"
+    RIGHT = 1200  # right edge: clears the filter pipe at x ~1215-1260
 
     def __init__(self) -> None:
         d = self.R * 2
         n = len(TOOLS) + 1
         width = n * d + (n - 1) * self.GAP + self.SEP + self.PAD * 2
-        self.rect = pygame.Rect(C.WIDTH - width - 12, 12, width, d + self.PAD * 2)
+        self.rect = pygame.Rect(self.RIGHT - width, 12, width, d + self.PAD * 2)
         self.centers = [(self.rect.x + self.PAD + self.R + i * (d + self.GAP),
                          self.rect.y + self.PAD + self.R) for i in range(len(TOOLS))]
         self.fs_center = (self.rect.right - self.PAD - self.R, self.centers[0][1])
-        self.back = S.panel(self.rect.width, self.rect.height, radius=self.rect.height // 2)
+        self.back = S.panel(self.rect.width, self.rect.height, radius=self.rect.height // 2,
+                       color=S.DARK, edge=S.DARK_EDGE)
         styles = {
             "normal": ((255, 255, 255, 12), (200, 222, 226, 40), 215),
             "hover": ((255, 255, 255, 34), (210, 230, 234, 90), 255),
@@ -144,7 +146,7 @@ _PILLS: dict[tuple[int, int], pygame.Surface] = {}
 
 def _pill(w: int, h: int) -> pygame.Surface:
     if (w, h) not in _PILLS:
-        _PILLS[w, h] = S.panel(w, h, radius=8, color=(12, 19, 23, 185))
+        _PILLS[w, h] = S.panel(w, h, radius=8, color=(12, 19, 23, 200), edge=S.DARK_EDGE)
     return _PILLS[w, h]
 
 
@@ -197,7 +199,7 @@ class InfoPanel:
 
     W, ROW, PERIOD = 184, 19, 0.2
     POS = (12, 12)
-    BACK = (12, 19, 23, 115)
+    BACK = S.DARK
 
     def __init__(self) -> None:
         self.expanded = False   # pinned open with Tab
@@ -238,7 +240,7 @@ class InfoPanel:
             label += f" · {speed}"
         text = S.text(label, size=13)
         w = 12 + text.get_width() + 12 + 3 * 11 + 6
-        surf = S.panel(w, 26, radius=13, color=self.BACK)
+        surf = S.panel(w, 26, radius=13, color=self.BACK, edge=S.DARK_EDGE)
         surf.blit(text, (12, (26 - text.get_height()) // 2))
         for i, color in enumerate(summary_colors(water, fed[1])):
             pygame.draw.circle(surf, color, (12 + text.get_width() + 14 + i * 11, 13), 3)
@@ -246,7 +248,7 @@ class InfoPanel:
 
     def _render(self, clock, head, water, fed) -> pygame.Surface:
         h = 40 + len(head) * self.ROW + 10 + len(water) * self.ROW + 30
-        surf = S.panel(self.W, h, color=self.BACK)
+        surf = S.panel(self.W, h, color=self.BACK, edge=S.DARK_EDGE)
         surf.blit(S.text(clock, size=15, bold=True), (12, 9))
         y = 33
         for label, value in head:
