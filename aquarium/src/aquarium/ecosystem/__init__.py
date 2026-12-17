@@ -28,7 +28,7 @@ from .model import (
 from .particles import ParticleField
 from .sprites import Sprites
 
-TURBIDITY_PER_FEED = 0.01
+TURBIDITY_PER_FEED = 0.003   # a pinch (16) clouds by ~0.012 (was 0.01: demo-clock tuning, 2026-12-17)
 TURBIDITY_PER_ALGAE = 0.0006   # per unit of scraped algae
 TURBIDITY_PER_SCRUB = 0.001    # glass stirred, even when already clean
 TURBIDITY_PER_SIPHON = 0.008

@@ -33,7 +33,7 @@ TAU_WETNESS = 45.0         # ~2 h back to the dry baseline
 MAX_STEP_MIN = 5.0         # longer updates are sub-stepped
 
 # --- nitrogen sources (ppm of NO3 equivalent) ---
-NITROGEN_PER_FLAKE = 0.05
+NITROGEN_PER_FLAKE = 0.004   # ppm per flake in ~150 L: a pinch (16) gives ~0.06 (was 0.05: tuned for the demo clock, 2026-12-17)
 FISH_BIOMASS_REF = 45.0   # fish_biomass() of the starting stock
 FISH_AMMONIA_PER_DAY = 0.55
 PLANT_NITRATE_PER_DAY = 0.35
