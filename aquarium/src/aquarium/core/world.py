@@ -19,6 +19,7 @@ from . import config as C
 from . import events as E
 from .events import EventBus
 from .species import SPECIES, SPECIES_BY_ID, Species
+from .layout import Layout
 from .terrain import Terrain, current_at
 
 
@@ -110,7 +111,8 @@ class World:
         self.np_rng = np.random.default_rng(seed)
         self.events = EventBus()
         self.events.clock = lambda: self.time
-        self.terrain = Terrain()
+        self.layout = Layout()                # written by core (MOVE_ITEM / LAYOUT_RESET)
+        self.terrain = Terrain(self.layout)   # rebuilt in place by core when the layout changes
         self.input = InputState()
 
         # Clock (written by core). See core/config.py for the two clock modes.
@@ -140,6 +142,8 @@ class World:
         self.heater_on = True                 # written by ui: heater switched on
         self.heater_setpoint = C.HEATER_DEFAULT_C  # written by ui: thermostat target, deg C (config.HEATER_RANGE_C)
         self.heater_heating = False           # written by ecosystem: the element is on right now (thermostat)
+        self.edit_mode = False                # written by ui: layout editor active
+        self.drag_preview: dict[str, tuple[float, bool]] = {}  # written by ui: item id -> (x, flip) while dragging
         self.ui_modal = False                 # written by ui: a panel (shop) is open; Esc closes it, does not quit
         self.rest_mode = False                # written by ui: every ui element hidden (core leaves Esc to ui then)
         self.fullscreen = False               # written by core (F11, Alt+Enter, FULLSCREEN event); read by ui

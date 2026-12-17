@@ -82,6 +82,7 @@ def world_to_dict(world: World, modules: dict[str, Any] | None = None) -> dict:
         "volume": world.volume,
         "muted": world.muted,
         "coins": world.coins,
+        "layout": world.layout.to_dict(),
         "heater_on": world.heater_on,
         "heater_setpoint": world.heater_setpoint,
         "water": water,
@@ -139,6 +140,9 @@ def apply_core(world: World, data: dict) -> None:
         world.coins = max(0, int(data.get("coins", world.coins)))
     except (TypeError, ValueError):
         pass
+    if isinstance(data.get("layout"), dict):
+        world.layout.load(data["layout"])
+        world.terrain.rebuild(world.layout)
     world.heater_on = bool(data.get("heater_on", world.heater_on))
     lo_c, hi_c = C.HEATER_RANGE_C
     world.heater_setpoint = min(hi_c, max(lo_c, float(data.get("heater_setpoint", world.heater_setpoint))))

@@ -145,18 +145,57 @@ def _substrate_y(x: float) -> float:
 class Terrain:
     """Collision and shape queries for the fixed paludarium layout."""
 
-    def __init__(self) -> None:
+    def __init__(self, layout=None) -> None:
         self.width, self.height = C.WIDTH, C.HEIGHT
         self.water_top = C.WATER_TOP
         self.land_polygon = LAND_POLYGON
-        self.rocks = ROCKS
         self.driftwood = DRIFTWOOD
-        self.diver = DIVER
         self.substrate_points = SUBSTRATE_POINTS
         self.waterfall_top = WATERFALL_TOP
         self.waterfall_width = WATERFALL_WIDTH
         self.caves = CAVES
+        self.rebuild(layout)
 
+    # ------------------------------------------------------------------ layout
+    def rebuild(self, layout=None) -> None:
+        """(Re)derive the movable geometry from a `core.layout.Layout` (None = original layout)
+        and rebuild every mask, in place (~90 ms: only on a layout change, never per frame).
+
+        Derived fields everyone must read instead of the constants: `rocks`, `diver`,
+        `diver_base`, `air_outlet`, `wreck_box`, `wreck_flip`."""
+        def place(item_id, default_x):
+            p = layout.items.get(item_id) if layout is not None else None
+            if p is None:
+                return default_x, 0.0, False
+            return p.x, _substrate_y(p.x) - _substrate_y(p.default_x), p.flip
+
+        def moved(points, ax, nx, dy, flip):
+            out = []
+            for x, y in points:
+                rx = x - ax
+                out.append((int(round(nx + (-rx if flip else rx))), int(round(y + dy))))
+            return out
+
+        nx, dy, fl = place("stone_big", 943.0)
+        rocks = [moved(ROCKS[0], 943.0, nx, dy, fl)]
+        nx, dy, fl = place("stone_small", 1134.0)
+        rocks.append(moved(ROCKS[1], 1134.0, nx, dy, fl))
+        self.rocks = rocks
+        dx0 = float(C.DIVER_BASE[0])
+        nx, dy, _ = place("diver", dx0)
+        (ax, ay), (bx, by), r = DIVER
+        self.diver = ((int(nx + ax - dx0), int(ay + dy)), (int(nx + bx - dx0), int(by + dy)), r)
+        self.diver_base = (nx, C.DIVER_BASE[1] + dy)
+        self.air_outlet = (nx + C.AIR_OUTLET[0] - dx0, C.AIR_OUTLET[1] + dy)
+        x0, y0, x1, y1 = C.WRECK_BOX
+        wx = (x0 + x1) / 2
+        nx, dy, fl = place("wreck", wx)
+        self.wreck_box = (int(nx - (wx - x0)), int(y0 + dy), int(nx + (x1 - wx)), int(y1 + dy))
+        self.wreck_flip = fl
+        self._build_masks()
+
+    def _build_masks(self) -> None:
+        ROCKS_NOW, DIVER_NOW = self.rocks, self.diver
         white = (255, 255, 255)
         sub = [(x, int(_substrate_y(x))) for x in range(0, C.WIDTH + 1, 4)]
         sub_poly = sub + [(C.WIDTH, C.HEIGHT), (0, C.HEIGHT)]
@@ -166,9 +205,9 @@ class Terrain:
         surf = pygame.Surface((C.WIDTH, C.HEIGHT))
         surf.fill((0, 0, 0))
         pygame.draw.polygon(surf, white, LAND_POLYGON)
-        for rock in ROCKS:
+        for rock in ROCKS_NOW:
             pygame.draw.polygon(surf, white, rock)
-        _capsule(surf, white, *DIVER)
+        _capsule(surf, white, *DIVER_NOW)
         for a, b, r in DRIFTWOOD:
             pygame.draw.line(surf, white, a, b, r * 2)
             pygame.draw.circle(surf, white, a, r)
@@ -182,9 +221,9 @@ class Terrain:
         # (user decision 2026-12-13: fish must swim in front of the left rock too).
         col = pygame.Surface((C.WIDTH, C.HEIGHT))
         col.fill((0, 0, 0))
-        for rock in ROCKS:
+        for rock in ROCKS_NOW:
             pygame.draw.polygon(col, white, rock)
-        _capsule(col, white, *DIVER)
+        _capsule(col, white, *DIVER_NOW)
         pygame.draw.polygon(col, white, sub_poly)
         self.collision_surface = col
         self.mask = pygame.mask.from_threshold(col, white, (1, 1, 1, 255))

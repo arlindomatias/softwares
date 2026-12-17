@@ -73,18 +73,21 @@ def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
     """Scripted input for headless runs, e.g. "1:feed:820,300;3:tap:640,420;5:scrub:900,400".
 
     Actions: feed x,y | tap x,y | scrub x,y | siphon x,y | mist x,y | water_change f |
-             lights 0/1 | freeze [0/1] | stock species_id[,n] | buy item_id[,n] | fullscreen [0/1] (no value = toggle) |
+             lights 0/1 | freeze [0/1] | stock species_id[,n] | buy item_id[,n] | move item_id,x[,flip] | fullscreen [0/1] (no value = toggle) |
              tool name
     """
     out = []
     for part in filter(None, (p.strip() for p in spec.split(";"))):
         t, name, *rest = part.split(":")
-        args = tuple(float(a) for a in rest[0].split(",")) if rest and name not in ("tool", "stock", "buy") else ()
+        args = tuple(float(a) for a in rest[0].split(",")) if rest and name not in ("tool", "stock", "buy", "move") else ()
         if name == "tool":
             args = (rest[0],)  # type: ignore[assignment]
         elif name in ("stock", "buy"):
             sid, _, n = rest[0].partition(",")
             args = (sid, float(n or 1))  # type: ignore[assignment]
+        elif name == "move":
+            sid, *nums = rest[0].split(",")
+            args = (sid, *(float(v) for v in nums))  # type: ignore[assignment]
         out.append((float(t), name, args))
     return sorted(out)
 
@@ -108,6 +111,9 @@ def fire_action(world: World, name: str, args) -> None:
     elif name == "stock":
         for _ in range(int(args[1]) if len(args) > 1 else 1):
             world.add_animal(str(args[0]), reason="stock")
+    elif name == "move":
+        world.events.emit(E.MOVE_ITEM, item_id=str(args[0]), x=float(args[1]),
+                          flip=None if len(args) < 3 else bool(float(args[2])))
     elif name == "buy":
         world.events.emit(E.BUY, item_id=str(args[0]), n=int(args[1]) if len(args) > 1 else 1)
     elif name == "freeze":
@@ -121,7 +127,7 @@ def fire_action(world: World, name: str, args) -> None:
 
 
 def bind_core_events(world: World, headless: bool) -> None:
-    """Handlers of the events core owns: LIGHTS, FREEZE and FULLSCREEN."""
+    """Handlers of the events core owns: LIGHTS, FREEZE, FULLSCREEN, MOVE_ITEM, LAYOUT_RESET."""
     def on_lights(on=None):
         world.lights_override = on
     world.events.on(E.LIGHTS, on_lights)
@@ -129,6 +135,21 @@ def bind_core_events(world: World, headless: bool) -> None:
     def on_freeze(on=None):
         world.frozen = (not world.frozen) if on is None else bool(on)
     world.events.on(E.FREEZE, on_freeze)
+
+    def on_move_item(item_id, x, flip=None):
+        problem = world.layout.move(item_id, x, flip)
+        if problem:
+            world.events.emit(E.LAYOUT_REFUSED, item_id=item_id, reason=problem)
+            return
+        world.terrain.rebuild(world.layout)
+        world.events.emit(E.LAYOUT_CHANGED, item_id=item_id)
+    world.events.on(E.MOVE_ITEM, on_move_item)
+
+    def on_layout_reset():
+        world.layout.reset()
+        world.terrain.rebuild(world.layout)
+        world.events.emit(E.LAYOUT_CHANGED, item_id="*")
+    world.events.on(E.LAYOUT_RESET, on_layout_reset)
 
     def on_fullscreen(on=None):
         """Switch between window and full screen (SCALED keeps 1280x720 and maps the mouse)."""
