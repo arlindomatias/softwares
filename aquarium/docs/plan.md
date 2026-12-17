@@ -74,7 +74,20 @@ the end; specs go to `docs/tasks/m2-<feature>.md` before agents start.
 - **View transform** (F11): every layer draws to the 1280×720 world surface; the camera scales
   and crops it to the screen; mouse positions map back to world coordinates.
 
-### Suggested order
+### Order (revised by the user, 2026-12-17)
+
+The user put new species, the shop and the left rock first; health and the life cycle come last.
+
+1. DONE: foundations (save/load, real clock, catch-up, freeze, rest mode, lights button), heater.
+2. New species + dynamic population (F1; spec `docs/tasks/m2-species.md`).
+3. Shop + coins (F4).
+4. Left rock caves (F10).
+5. Layout editor (F9), camera + photo (F11), plant growth + pruning (F12).
+6. Health (F3, incl. temperature ranges per species), life cycle (F2), death (D1).
+
+Freeze (user decision 2026-12-17): animals keep moving, only tank parameters stop.
+
+### Original suggested order
 
 1. Foundations: save/load, real clock + catch-up + freeze mode (F5, F6), re-balance; manual lights
    button (F8) and rest mode (F7) are small and can go with them.

@@ -81,10 +81,12 @@ def world_to_dict(world: World, modules: dict[str, Any] | None = None) -> dict:
         "lights_override": world.lights_override,
         "volume": world.volume,
         "muted": world.muted,
+        "coins": world.coins,
         "heater_on": world.heater_on,
         "heater_setpoint": world.heater_setpoint,
         "water": water,
         "fish": fish,
+        "next_animal_id": world.next_animal_id,
         "waste": waste,
         "modules": mods,
     }
@@ -133,6 +135,10 @@ def apply_core(world: World, data: dict) -> None:
     world.lights_override = None if lo is None else bool(lo)
     world.volume = float(data.get("volume", world.volume))
     world.muted = bool(data.get("muted", world.muted))
+    try:
+        world.coins = max(0, int(data.get("coins", world.coins)))
+    except (TypeError, ValueError):
+        pass
     world.heater_on = bool(data.get("heater_on", world.heater_on))
     lo_c, hi_c = C.HEATER_RANGE_C
     world.heater_setpoint = min(hi_c, max(lo_c, float(data.get("heater_setpoint", world.heater_setpoint))))
@@ -167,11 +173,14 @@ def apply_core(world: World, data: dict) -> None:
                 ))
             except (KeyError, TypeError, ValueError):
                 continue
-        # Keep animals inside the water if the layout changed since the save.
+        # Keep animals where they can live if the layout changed since the save.
         for f in fish:
+            if f.species.habitat != "water":
+                continue          # land animals stand on the land (behavior keeps them there)
             if not world.terrain.in_water(f.pos.x, f.pos.y) or world.terrain.solid(f.pos.x, f.pos.y):
                 f.pos = world.terrain.random_water_point(world.rng)
         world.fish = fish
+        world.next_animal_id = max([int(data.get("next_animal_id", 0))] + [f.id + 1 for f in fish])
 
     waste: list[Waste] = []
     for d in data.get("waste", []):

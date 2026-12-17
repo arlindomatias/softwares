@@ -7,6 +7,7 @@ read everything. Add fields only through the orchestrator.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import random
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,8 +16,9 @@ import numpy as np
 import pygame
 
 from . import config as C
+from . import events as E
 from .events import EventBus
-from .species import SPECIES, Species
+from .species import SPECIES, SPECIES_BY_ID, Species
 from .terrain import Terrain, current_at
 
 
@@ -39,6 +41,7 @@ class Fish:
     mouth_open: float = 0.0   # 0..1, for eating animation
     gut: float = 0.0          # food eaten but not yet excreted (ecosystem turns it into waste)
     alive: bool = True
+    shelter: int = -1         # behavior: id of the cave (terrain.caves) the animal is inside, -1 = outside
     memory: dict[str, Any] = field(default_factory=dict)  # private scratch space of `behavior`
 
     @property
@@ -125,7 +128,10 @@ class World:
         self.frame = 0
 
         self.water = WaterState()             # written by ecosystem
-        self.fish: list[Fish] = []            # written by behavior
+        self.fish: list[Fish] = []            # all animals (fish, shrimp, snails, crabs, frogs); positions
+                                              # written by behavior; the list itself only via add/remove_animal
+        self.next_animal_id = 0               # written by core (add_animal)
+        self.coins = C.START_COINS            # written by core (economy.py: BUY, SELL, rewards)
         self.food: list[Food] = []            # written by ecosystem (+ eaten flag by behavior)
         self.waste: list[Waste] = []          # written by ecosystem
         self.tool: str = "look"               # current ui tool, written by ui
@@ -134,6 +140,7 @@ class World:
         self.heater_on = True                 # written by ui: heater switched on
         self.heater_setpoint = C.HEATER_DEFAULT_C  # written by ui: thermostat target, deg C (config.HEATER_RANGE_C)
         self.heater_heating = False           # written by ecosystem: the element is on right now (thermostat)
+        self.ui_modal = False                 # written by ui: a panel (shop) is open; Esc closes it, does not quit
         self.rest_mode = False                # written by ui: every ui element hidden (core leaves Esc to ui then)
         self.fullscreen = False               # written by core (F11, Alt+Enter, FULLSCREEN event); read by ui
         self.wetness = 0.5                    # 0 dry .. 1 freshly misted land, written by ecosystem
@@ -211,7 +218,6 @@ class World:
 
     def room_temperature(self) -> float:
         """Room air temperature now (deg C): config mean +- daily swing, warmest at 15:00."""
-        import math
         return C.ROOM_TEMP_C + C.ROOM_TEMP_SWING_C * math.cos((self.hour - 15.0) / 24.0 * 2 * math.pi)
 
     # ------------------------------------------------------------- helpers
@@ -221,26 +227,49 @@ class World:
             return pygame.Vector2()
         return current_at(x, y, self.time)
 
+    # ------------------------------------------------------------- population
+    def spawn_point(self, sp: Species) -> pygame.Vector2:
+        """Where a new animal of this species appears (by habitat)."""
+        t = self.terrain
+        if sp.habitat in ("land", "amphibious"):
+            return t.random_land_point(self.rng)
+        if sp.bottom_dweller:
+            x = self.rng.uniform(40, 1240)
+            return pygame.Vector2(x, t.floor_y(x) - 6)
+        lo, hi = sp.depth_band
+        top = t.water_top
+        bottom = max(p[1] for p in t.substrate_points)
+        return t.random_water_point(self.rng, top + lo * (bottom - top), top + hi * (bottom - top))
+
+    def add_animal(self, species_id: str, pos: pygame.Vector2 | None = None,
+                   reason: str = "shop", emit: bool = True) -> Fish:
+        """Add one animal (shop, --stock, births). Emits ANIMAL_ADDED. Raises KeyError for an
+        unknown species."""
+        sp = SPECIES_BY_ID[species_id]
+        if pos is None:
+            pos = self.spawn_point(sp)
+        ang = self.rng.uniform(0, 6.283)
+        vel = pygame.Vector2(1, 0).rotate_rad(ang) * (0.0 if sp.habitat != "water" or sp.kind == "snail" else 10.0)
+        fish = Fish(
+            id=self.next_animal_id, species=sp, pos=pygame.Vector2(pos), vel=vel,
+            depth=self.rng.uniform(0.15, 0.95), size=self.rng.uniform(0.85, 1.12),
+            hunger=self.rng.uniform(0.2, 0.5), swim_phase=self.rng.uniform(0, 6.283),
+            facing=1.0 if math.cos(ang) >= 0 else -1.0,
+        )
+        self.next_animal_id += 1
+        self.fish.append(fish)
+        if emit:
+            self.events.emit(E.ANIMAL_ADDED, fish_id=fish.id, species_id=sp.id, reason=reason)
+        return fish
+
+    def remove_animal(self, fish: Fish, reason: str = "removed") -> None:
+        """Take an animal out of the tank (sold, removed, a dead body siphoned). Emits ANIMAL_REMOVED."""
+        if fish in self.fish:
+            self.fish.remove(fish)
+            self.events.emit(E.ANIMAL_REMOVED, fish_id=fish.id, species_id=fish.species.id, reason=reason)
+
     def _spawn_fish(self) -> None:
-        next_id = 0
+        """Stock a new tank with each species' starting count (no events: modules are not built yet)."""
         for sp in SPECIES:
-            lo, hi = sp.depth_band
-            top = self.terrain.water_top
-            bottom = max(p[1] for p in self.terrain.substrate_points)
             for _ in range(sp.count):
-                if sp.bottom_dweller:
-                    x = self.rng.uniform(40, 1240)
-                    pos = pygame.Vector2(x, self.terrain.floor_y(x) - 6)
-                else:
-                    pos = self.terrain.random_water_point(
-                        self.rng, top + lo * (bottom - top), top + hi * (bottom - top))
-                ang = self.rng.uniform(0, 6.283)
-                vel = pygame.Vector2(1, 0).rotate_rad(ang) * 10
-                self.fish.append(Fish(
-                    id=next_id, species=sp, pos=pos, vel=vel,
-                    depth=self.rng.uniform(0.15, 0.95), size=self.rng.uniform(0.85, 1.12),
-                    hunger=self.rng.uniform(0.2, 0.5),
-                    swim_phase=self.rng.uniform(0, 6.283),
-                    facing=1.0 if vel.x >= 0 else -1.0,
-                ))
-                next_id += 1
+                self.add_animal(sp.id, reason="stock", emit=False)

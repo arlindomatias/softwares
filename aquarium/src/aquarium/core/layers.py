@@ -10,6 +10,8 @@ BACK_FAR = 7         # scenery: far underwater aquascape (roots, stones, plants)
 WATER_BACK = 10      # render: water colour and distance fog over the backdrop
 BACK_MID = 12        # scenery: nearer underwater aquascape behind the fish (pre-hazed, no collision)
 TERRAIN = 15         # scenery: land mass, moss, substrate, rocks, driftwood
+CREATURES_CAVE = 16  # creatures: animals inside a cave of the left rock (fish.shelter >= 0)
+ROCK_FRONT = 17      # scenery (hardscape): cave rims, the grotto overhang, the tunnel bridge (over animals in caves)
 CAUSTICS = 18        # render: caustic light on terrain and substrate (underwater only)
 PLANTS_BACK = 20     # scenery: plants behind the fish
 BOTTOM_PARTICLES = 25  # ecosystem: waste/detritus and sunken food on the substrate

@@ -17,6 +17,7 @@ from . import events as E
 from . import layers as Z
 from . import save as S
 from .paths import SAVE_FILE, SCREENSHOT_DIR
+from .economy import Economy
 from .protocols import Module
 from .world import World
 
@@ -72,14 +73,18 @@ def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
     """Scripted input for headless runs, e.g. "1:feed:820,300;3:tap:640,420;5:scrub:900,400".
 
     Actions: feed x,y | tap x,y | scrub x,y | siphon x,y | mist x,y | water_change f |
-             lights 0/1 | freeze [0/1] | fullscreen [0/1] (no value = toggle) | tool name
+             lights 0/1 | freeze [0/1] | stock species_id[,n] | buy item_id[,n] | fullscreen [0/1] (no value = toggle) |
+             tool name
     """
     out = []
     for part in filter(None, (p.strip() for p in spec.split(";"))):
         t, name, *rest = part.split(":")
-        args = tuple(float(a) for a in rest[0].split(",")) if rest and name != "tool" else ()
+        args = tuple(float(a) for a in rest[0].split(",")) if rest and name not in ("tool", "stock", "buy") else ()
         if name == "tool":
             args = (rest[0],)  # type: ignore[assignment]
+        elif name in ("stock", "buy"):
+            sid, _, n = rest[0].partition(",")
+            args = (sid, float(n or 1))  # type: ignore[assignment]
         out.append((float(t), name, args))
     return sorted(out)
 
@@ -100,6 +105,11 @@ def fire_action(world: World, name: str, args) -> None:
         world.events.emit(E.WATER_CHANGE, fraction=args[0])
     elif name == "lights":
         world.events.emit(E.LIGHTS, on=bool(args[0]))
+    elif name == "stock":
+        for _ in range(int(args[1]) if len(args) > 1 else 1):
+            world.add_animal(str(args[0]), reason="stock")
+    elif name == "buy":
+        world.events.emit(E.BUY, item_id=str(args[0]), n=int(args[1]) if len(args) > 1 else 1)
     elif name == "freeze":
         world.events.emit(E.FREEZE, on=None if not args else bool(args[0]))
     elif name == "fullscreen":
@@ -140,7 +150,7 @@ def catch_up(world: World, modules: dict[str, Module], minutes: float) -> float:
     minutes = min(max(0.0, minutes), C.CATCH_UP_MAX_DAYS * 24 * 60)
     if minutes <= 0:
         return 0.0
-    for name in MODULE_ORDER:
+    for name in ["core", *MODULE_ORDER]:
         mod = modules.get(name)
         if mod is None:
             continue
@@ -190,7 +200,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
             S.apply_core(world, saved)
     bind_core_events(world, headless)
 
-    modules = load_modules(world, strict)
+    modules = {"core": Module(systems=[Economy(world)]), **load_modules(world, strict)}
     if saved:
         S.apply_modules(world, saved, modules)
         away = catch_up(world, modules, S.absence_minutes(saved))
@@ -261,7 +271,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
                 running = False
             elif ev.type == pygame.KEYDOWN:
                 if ev.key == pygame.K_ESCAPE:
-                    if world.rest_mode:           # ui leaves rest mode on Esc
+                    if world.rest_mode or world.ui_modal:   # ui leaves rest mode / closes its panel
                         pass
                     elif world.fullscreen:          # Esc first leaves full screen, then quits
                         world.events.emit(E.FULLSCREEN, on=False)
@@ -330,8 +340,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--strict", action="store_true", help="crash if any module fails to load")
     p.add_argument("--report", action="store_true", help="print frame-time report per module")
     p.add_argument("--fullscreen", action="store_true", help="start in full screen (F11 toggles)")
+    p.add_argument("--stock", default="", help='add animals at start, e.g. "betta:1,dart_frog:2" (testing; saved in real mode)')
     p.add_argument("--new", action="store_true", help="start a new tank (the old save is kept as .old)")
     a = p.parse_args(argv)
+    stock = ";".join(f"0:stock:{sid.strip()},{n or 1}" for sid, _, n in
+                     (item.partition(":") for item in a.stock.split(",") if item.strip()))
+    actions = ";".join(filter(None, (stock, a.actions)))
     run(seconds=a.seconds, headless=a.headless, seed=a.seed, start_hour=a.hour,
-        screenshot=a.screenshot, warmup_minutes=a.warmup, actions=a.actions,
+        screenshot=a.screenshot, warmup_minutes=a.warmup, actions=actions,
         strict=a.strict, report=a.report, fullscreen=a.fullscreen, new_tank=a.new)

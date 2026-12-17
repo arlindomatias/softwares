@@ -173,3 +173,50 @@ def test_frozen_tank_moves_but_parameters_stand_still():
     assert len(moved) > len(w.fish) // 2                 # most animals are swimming
     assert all(abs(a.hunger - b.hunger) < 1e-9 for a, b in zip(w.fish, start.fish))
     assert w.water.ammonia == start.water.ammonia and w.water.temperature == start.water.temperature
+
+
+def test_add_and_remove_animals_by_habitat():
+    """Dynamic population: shop/stock add animals where they live, with events and fresh ids."""
+    from aquarium.core import events as E
+    from aquarium.core.world import World
+    w = World(seed=3, start_hour=12)
+    seen = []
+    w.events.on(E.ANIMAL_ADDED, lambda **k: seen.append(("add", k["species_id"], k["reason"])))
+    w.events.on(E.ANIMAL_REMOVED, lambda **k: seen.append(("rm", k["species_id"], k["reason"])))
+    n0, ids = len(w.fish), {f.id for f in w.fish}
+    frog = w.add_animal("dart_frog")
+    crab = w.add_animal("red_devil_crab", reason="stock")
+    betta = w.add_animal("betta")
+    assert frog.id not in ids and len({frog.id, crab.id, betta.id}) == 3
+    lo, hi = w.terrain.land_walk_x
+    for a in (frog, crab):                      # on the land surface, above the water
+        assert lo <= a.pos.x <= hi and a.pos.y < w.terrain.water_top
+        assert abs(a.pos.y - w.terrain.land_y(a.pos.x)) < 1.0
+    assert w.terrain.in_water(betta.pos.x, betta.pos.y)
+    w.remove_animal(betta, reason="sold")
+    assert len(w.fish) == n0 + 2
+    assert seen == [("add", "dart_frog", "shop"), ("add", "red_devil_crab", "stock"),
+                    ("add", "betta", "shop"), ("rm", "betta", "sold")]
+
+
+def test_new_species_survive_save_round_trip(tmp_path):
+    from aquarium.core import save as S
+    from aquarium.core.world import World
+    w = World(seed=1, start_hour=12)
+    w.use_real_clock()
+    frog = w.add_animal("dart_frog")
+    path = tmp_path / "tank.json"
+    S.save(w, {}, path)
+    w2 = World(seed=1, start_hour=12)
+    w2.use_real_clock()
+    S.apply_core(w2, S.read(path))
+    frogs = [f for f in w2.fish if f.species.id == "dart_frog"]
+    assert len(frogs) == 1 and frogs[0].pos.distance_to(frog.pos) < 0.1   # not moved into the water
+    assert w2.next_animal_id == w.next_animal_id
+    assert w2.add_animal("nerite_snail").id == w.next_animal_id
+
+
+def test_stock_action_parses():
+    from aquarium.core.app import parse_actions
+    assert parse_actions("0:stock:betta,2;1:feed:10,20") == [(0.0, "stock", ("betta", 2.0)),
+                                                            (1.0, "feed", (10.0, 20.0))]

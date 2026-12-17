@@ -19,13 +19,19 @@ MIST = "mist"              # pos: Vector2                              ui -> sce
 LIGHTS = "lights"          # on: bool | None (None = back to schedule) ui -> core, audio
 FREEZE = "freeze"          # on: bool | None (None = toggle)            ui -> core (core sets world.frozen), audio
 FULLSCREEN = "fullscreen"  # on: bool | None (None = toggle)            ui -> core (core also handles F11, Alt+Enter)
+ANIMAL_ADDED = "animal_added"      # fish_id: int, species_id: str, reason: str ("shop" | "stock" | "born")   core -> all
+ANIMAL_REMOVED = "animal_removed"  # fish_id: int, species_id: str, reason: str ("sold" | "removed" | "died") core -> all
+BUY = "buy"                # item_id: str, n: int                      ui -> core (economy checks coins and limits)
+SELL = "sell"              # fish_id: int                              ui -> core (economy)
+COINS = "coins"            # delta: int, balance: int, reason: str     core -> ui (toast), audio (coin sound)
+SHOP_REFUSED = "shop_refused"  # item_id: str, reason: str (human readable)  core -> ui
 FOOD_EATEN = "food_eaten"  # pos: Vector2, fish_id: int                behavior -> audio
 STARTLED = "startled"      # pos: Vector2, fish_id: int                behavior -> audio
 SURFACE_GULP = "surface_gulp"  # pos: Vector2                          behavior -> render, audio
 SPLASH = "splash"          # pos: Vector2, size: float (radius in px, ~2 drop .. 12 big)  ecosystem/render -> render, audio
 
 ALL = {FEED, TAP_GLASS, SCRUB, SIPHON, WATER_CHANGE, MIST, LIGHTS, FREEZE, FULLSCREEN,
-       FOOD_EATEN, STARTLED, SURFACE_GULP, SPLASH}
+       ANIMAL_ADDED, ANIMAL_REMOVED, BUY, SELL, COINS, SHOP_REFUSED, FOOD_EATEN, STARTLED, SURFACE_GULP, SPLASH}
 
 
 class EventBus:

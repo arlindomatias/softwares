@@ -8,6 +8,7 @@ avoids it, `ecosystem` lets particles settle on it.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 import pygame
@@ -40,6 +41,80 @@ ROCKS: list[list[tuple[int, int]]] = [
 
 # Diver ornament (air stone) on the sand: collision capsule (feet -> helmet), drawn by hardscape.
 DIVER: tuple[tuple[int, int], tuple[int, int], int] = ((760, 650), (760, 572), 22)
+
+# Caves in the left rock (user request 2026-12-17, F10): holes, crevices, a grotto with an
+# overhang, a tunnel with two mouths and a nest cave by the sand, plus burrows on the land for the
+# crab and the frog. Seen from the front, an animal enters a cave through one of its mouths (moving
+# "into" the rock face); inside it is drawn in `layers.CREATURES_CAVE`, behind the rock rims and the
+# tunnel bridge that hardscape paints in `layers.ROCK_FRONT`. Caves do not block animals that swim
+# in front of the rock (the land is not a collision solid).
+
+
+@dataclass(frozen=True)
+class Cave:
+    id: int
+    kind: str                        # "grotto" | "tunnel" | "hole" | "crevice" | "nest" | "burrow"
+    interior: tuple[tuple[int, int], ...]     # polygon of the hollow (screen px)
+    mouths: tuple[tuple[int, int, int], ...]  # (x, y, radius): openings an animal passes through
+    path: tuple[tuple[int, int], ...]         # centre line inside (mouth -> mouth for a tunnel)
+    max_len_cm: float                # largest animal (species length) that fits
+    nest: bool = False               # a spawning site (life cycle, later)
+    habitat: str = "water"           # "water" (under water) | "land" (above the water line)
+
+
+def _ellipse(cx: float, cy: float, rx: float, ry: float, n: int = 20, tilt: float = 0.0):
+    pts = []
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        x, y = rx * math.cos(a), ry * math.sin(a)
+        pts.append((int(cx + x * math.cos(tilt) - y * math.sin(tilt)),
+                    int(cy + x * math.sin(tilt) + y * math.cos(tilt))))
+    return tuple(pts)
+
+
+def _tube(points, width: float):
+    """Polygon around a polyline (a passage `width` px wide)."""
+    left, right = [], []
+    for i, (x, y) in enumerate(points):
+        ax, ay = points[max(0, i - 1)]
+        bx, by = points[min(len(points) - 1, i + 1)]
+        dx, dy = bx - ax, by - ay
+        ln = math.hypot(dx, dy) or 1.0
+        nx, ny = -dy / ln * width / 2, dx / ln * width / 2
+        left.append((int(x + nx), int(y + ny)))
+        right.append((int(x - nx), int(y - ny)))
+    return tuple(left + right[::-1])
+
+
+CAVES: list[Cave] = [
+    # Grotto: wide shallow cave under an overhanging lip, upper middle of the rock face.
+    Cave(0, "grotto", _ellipse(330, 240, 62, 32), ((330, 252, 52),),
+         ((290, 246), (330, 242), (372, 246)), max_len_cm=6.5),
+    # Tunnel: two round mouths joined by a passage hidden behind a rock bridge.
+    Cave(1, "tunnel", _tube(((62, 214), (98, 246), (140, 276), (186, 300)), 34),
+         ((62, 214, 20), (186, 300, 20)), ((62, 214), (98, 246), (140, 276), (186, 300)),
+         max_len_cm=5.0),
+    # Small holes for neons, pencilfish, otos, shrimp and snails.
+    Cave(2, "hole", _ellipse(236, 318, 13, 10), ((236, 318, 11),), ((236, 318),), max_len_cm=3.6),
+    Cave(3, "hole", _ellipse(408, 300, 15, 12), ((408, 300, 12),), ((408, 300),), max_len_cm=4.0),
+    Cave(4, "hole", _ellipse(26, 312, 11, 9), ((26, 312, 9),), ((26, 312),), max_len_cm=3.0),
+    # Crevice: a narrow slanted crack (shrimp, otos, snails, the crab under water).
+    Cave(5, "crevice", _tube(((424, 208), (432, 250), (446, 300), (452, 332)), 12),
+         ((432, 250, 8), (446, 300, 8)), ((424, 208), (432, 250), (446, 300), (452, 332)),
+         max_len_cm=2.6),
+    # Nest cave by the sand, left of the wreck: rams spawn here, corys and the crab rest.
+    Cave(6, "nest", _ellipse(34, 612, 32, 26), ((40, 630, 22),), ((26, 606), (40, 626)),
+         max_len_cm=5.5, nest=True),
+    # Burrows in the land above the water: the crab hides, the frog sits in the opening.
+    Cave(7, "burrow", _ellipse(178, 112, 14, 10), ((178, 116, 11),), ((178, 112),),
+         max_len_cm=3.6, habitat="land"),
+    Cave(8, "burrow", _ellipse(338, 128, 13, 9), ((338, 132, 10),), ((338, 128),),
+         max_len_cm=3.6, habitat="land"),
+]
+
+# Land animals (frog, crab) walk on the land surface between these x limits (above the water line);
+# the amphibious crab may also walk down the underwater slope of the land to the sand.
+LAND_WALK_X: tuple[int, int] = (14, 436)
 
 # Driftwood branch from the land (above water) down into the water: capsules (start, end, radius).
 DRIFTWOOD: list[tuple[tuple[int, int], tuple[int, int], int]] = [
@@ -80,6 +155,7 @@ class Terrain:
         self.substrate_points = SUBSTRATE_POINTS
         self.waterfall_top = WATERFALL_TOP
         self.waterfall_width = WATERFALL_WIDTH
+        self.caves = CAVES
 
         white = (255, 255, 255)
         sub = [(x, int(_substrate_y(x))) for x in range(0, C.WIDTH + 1, 4)]
@@ -129,6 +205,21 @@ class Terrain:
         below[: C.WATER_TOP + 1, :] = False
         any_below = below.any(axis=0)
         self._floor = np.where(any_below, below.argmax(axis=0), C.HEIGHT).astype(np.int32)
+
+        # Top of the land polygon per column (land animals walk on it).
+        land = pygame.Surface((C.WIDTH, C.HEIGHT))
+        land.fill((0, 0, 0))
+        pygame.draw.polygon(land, white, LAND_POLYGON)
+        lv = pygame.surfarray.array_red(land).T > 0
+        self._land_top = np.where(lv.any(axis=0), lv.argmax(axis=0), C.HEIGHT).astype(np.int32)
+        self.land_walk_x = LAND_WALK_X
+
+        # Cave id per pixel (-1 = none), for cave_at / in_cave.
+        cid = pygame.Surface((C.WIDTH, C.HEIGHT))
+        cid.fill((0, 0, 0))
+        for cave in CAVES:
+            pygame.draw.polygon(cid, (cave.id + 1, 0, 0), cave.interior)
+        self._cave_id = pygame.surfarray.array_red(cid).T.astype(np.int16) - 1
 
         self._build_distance_field()
 
@@ -184,6 +275,34 @@ class Terrain:
         if v.length_squared() < 1e-9:
             return pygame.Vector2()
         return v.normalize()
+
+    def cave_at(self, x: float, y: float) -> Cave | None:
+        """The cave whose hollow contains (x, y), if any."""
+        xi, yi = int(x), int(y)
+        if not (0 <= xi < C.WIDTH and 0 <= yi < C.HEIGHT):
+            return None
+        idx = int(self._cave_id[yi, xi])
+        return self.caves[idx] if idx >= 0 else None
+
+    def in_cave(self, cave: Cave, x: float, y: float) -> bool:
+        """True if (x, y) is inside this cave's hollow (use to keep a sheltered animal inside)."""
+        found = self.cave_at(x, y)
+        return found is not None and found.id == cave.id
+
+    def caves_for(self, length_cm: float, habitat: str = "water") -> list[Cave]:
+        """Caves an animal of this length can use (habitat "water" or "land")."""
+        return [c for c in self.caves if c.max_len_cm >= length_cm and c.habitat == habitat]
+
+    def land_y(self, x: float) -> float:
+        """y of the land surface at x (top of the land polygon, may be under water past the shore).
+        Land animals stand on it; use with `LAND_WALK_X` to stay above the water."""
+        xi = int(min(max(x, 0), C.WIDTH - 1))
+        return float(self._land_top[xi])
+
+    def random_land_point(self, rng) -> pygame.Vector2:
+        """A point on the land surface above the water, for frogs and crabs."""
+        x = rng.uniform(*LAND_WALK_X)
+        return pygame.Vector2(x, self.land_y(x))
 
     def random_water_point(self, rng, y_min: float | None = None, y_max: float | None = None,
                            min_clearance: float = 12.0) -> pygame.Vector2:
