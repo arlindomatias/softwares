@@ -97,3 +97,18 @@ the end; specs go to `docs/tasks/m2-<feature>.md` before agents start.
   them; the crab may also enter the water).
 - D6: Layout editor: **free placement inside the water area** (rocks, plants, wreck, diver,
   driftwood on the sand/floor); the land and the waterfall stay fixed.
+
+### Step 1 status (2026-12-17)
+
+- [x] core: clock modes, freeze, rest_mode, save/load, catch-up, autosave (543551b, fc22189)
+- [x] behavior: simulated minutes, `fast_forward` (82e399a)
+- [x] ecosystem: simulated minutes, `fast_forward` (0.17 s for 60 days), `save_state` (ac49212)
+- [x] ui: speed keys removed, Space = freeze, PC date clock, lights/freeze/rest buttons, rest mode `R` (e1e9509)
+- [ ] tests: update ui tests, add fast_forward/save tests (in progress)
+
+Measured catch-up after N days away (no feeding): 1 d hunger 0.60, health 1.00; 2 d health mean
+0.62, min 0.20; 3 d+ health at the 0.20 floor. **Re-balance in step 2 (health)**: at real time this
+is too harsh (healthy adult fish survive 1–2 weeks without food). Target: a 2–3 day weekend away
+leaves fish hungry but healthy; starvation damage starts after ~5–7 days; death (D1) only after
+~2–3 weeks without food, or sooner with bad water / old age / disease. Hunger for behaviour (eager
+feeding) can keep the 72 h scale; the health response needs a separate, slower starvation clock.
