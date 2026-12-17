@@ -74,3 +74,86 @@ def test_fullscreen_event_and_action(world):
     for _, name, args in parse_actions("0.1:fullscreen;0.2:fullscreen:1;0.3:fullscreen:0"):
         fire_action(world, name, args)
     assert world.fullscreen is False
+
+
+def test_freeze_event_stops_simulated_time(world):
+    from aquarium.core.app import bind_core_events
+    bind_core_events(world, headless=True)
+    world.events.emit(E.FREEZE, on=None)
+    assert world.frozen and world.paused          # paused is the deprecated alias
+    world.events.emit(E.FREEZE, on=False)
+    assert not world.frozen
+
+
+def test_real_clock_follows_the_pc(world, monkeypatch):
+    import datetime as dt
+    from aquarium.core import world as W
+    world.use_real_clock()
+    monkeypatch.setattr(W, "dt_now", lambda: dt.datetime(2026, 12, 20, 21, 30))
+    world.created = dt.date(2026, 12, 17)
+    world.advance_clock(1.0)
+    assert abs(world.hour - 21.5) < 1e-6
+    assert world.day == 3
+    assert world.light < 1.0 or C.LIGHTS_OFF_HOUR > 21.5   # lamp follows the PC hour
+    assert abs(world.sim_dt_minutes - 1.0 / 60.0) < 1e-9     # one real second = 1/60 sim minute
+
+
+def test_save_round_trip_and_catch_up(tmp_path, monkeypatch):
+    import time as _time
+    from aquarium.core import save as S
+    from aquarium.core.app import catch_up
+    from aquarium.core.protocols import Module
+    from aquarium.core.world import World
+
+    class Probe:
+        def __init__(self):
+            self.minutes = None
+            self.state = {"n": 0}
+        def update(self, world, dt):
+            pass
+        def fast_forward(self, world, minutes):
+            self.minutes = minutes
+        def save_state(self, world):
+            return dict(self.state)
+        def load_state(self, world, state):
+            self.state = dict(state)
+
+    w = World(seed=3)
+    w.use_real_clock()
+    w.fish[0].hunger = 0.77
+    w.water.nitrate = 23.0
+    w.water.glass_algae[5, 7] = 0.5
+    probe = Probe()
+    probe.state = {"n": 42}
+    path = tmp_path / "tank.json"
+    S.save(w, {"ecosystem": Module(systems=[probe])}, path)
+
+    data = S.read(path)
+    w2 = World(seed=9)
+    w2.use_real_clock()
+    S.apply_core(w2, data)
+    assert len(w2.fish) == len(w.fish)
+    assert abs(w2.fish[0].hunger - 0.77) < 1e-4
+    assert w2.water.nitrate == 23.0
+    assert abs(float(w2.water.glass_algae[5, 7]) - 0.5) < 0.01
+    probe2 = Probe()
+    mods = {"ecosystem": Module(systems=[probe2])}
+    S.apply_modules(w2, data, mods)
+    assert probe2.state == {"n": 42}
+
+    # Two hours later: catch-up calls fast_forward with the absence; frozen saves skip it.
+    absence = S.absence_minutes(data, now=data["saved_at"] + 7200)
+    assert abs(absence - 120) < 1e-6
+    before = w2.sim_minutes
+    assert catch_up(w2, mods, absence) == absence and probe2.minutes == absence
+    assert abs(w2.sim_minutes - before - 120) < 1e-6
+    data["frozen"] = True
+    assert S.absence_minutes(data, now=data["saved_at"] + 7200) == 0.0
+
+
+def test_damaged_save_starts_a_new_tank(tmp_path):
+    from aquarium.core import save as S
+    path = tmp_path / "tank.json"
+    path.write_text("{not json")
+    assert S.read(path) is None
+    assert (tmp_path / "tank.json.bad").exists()

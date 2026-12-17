@@ -15,7 +15,8 @@ import pygame
 from . import config as C
 from . import events as E
 from . import layers as Z
-from .paths import SCREENSHOT_DIR
+from . import save as S
+from .paths import SAVE_FILE, SCREENSHOT_DIR
 from .protocols import Module
 from .world import World
 
@@ -108,10 +109,14 @@ def fire_action(world: World, name: str, args) -> None:
 
 
 def bind_core_events(world: World, headless: bool) -> None:
-    """Handlers of the events core owns: LIGHTS and FULLSCREEN."""
+    """Handlers of the events core owns: LIGHTS, FREEZE and FULLSCREEN."""
     def on_lights(on=None):
         world.lights_override = on
     world.events.on(E.LIGHTS, on_lights)
+
+    def on_freeze(on=None):
+        world.frozen = (not world.frozen) if on is None else bool(on)
+    world.events.on(E.FREEZE, on_freeze)
 
     def on_fullscreen(on=None):
         """Switch between window and full screen (SCALED keeps 1280x720 and maps the mouse)."""
@@ -128,10 +133,36 @@ def bind_core_events(world: World, headless: bool) -> None:
     world.events.on(E.FULLSCREEN, on_fullscreen)
 
 
+def catch_up(world: World, modules: dict[str, Module], minutes: float) -> float:
+    """Apply `minutes` of absence (capped) through each system's optional `fast_forward`."""
+    minutes = min(max(0.0, minutes), C.CATCH_UP_MAX_DAYS * 24 * 60)
+    if minutes <= 0:
+        return 0.0
+    for name in MODULE_ORDER:
+        mod = modules.get(name)
+        if mod is None:
+            continue
+        for system in mod.systems:
+            fn = getattr(system, "fast_forward", None)
+            if callable(fn):
+                try:
+                    fn(world, minutes)
+                except Exception:
+                    print(f"[aquarium] {name}: fast_forward failed:", file=sys.stderr)
+                    traceback.print_exc()
+    world.sim_minutes += minutes
+    return minutes
+
+
 def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
-        start_hour: float = C.START_HOUR, screenshot: str | None = None,
+        start_hour: float | None = None, screenshot: str | None = None,
         warmup_minutes: float = 0.0, actions: str = "", strict: bool = False,
-        report: bool = False, fullscreen: bool = False) -> World:
+        report: bool = False, fullscreen: bool = False, save_path: Path | None = None,
+        new_tank: bool = False) -> World:
+    """Run the game. Real clock (PC time, saved tank) unless headless or `start_hour` is given;
+    `save_path` forces saving (also headless, e.g. tests)."""
+    real = save_path is not None or (not headless and start_hour is None)
+    save_path = save_path or SAVE_FILE
     if headless:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
         os.environ["SDL_AUDIODRIVER"] = "dummy"
@@ -144,11 +175,35 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     screen = pygame.display.set_mode((C.WIDTH, C.HEIGHT), 0 if headless else flags)
     pygame.display.set_caption(C.TITLE)
 
-    world = World(seed=seed, start_hour=start_hour)
+    world = World(seed=seed, start_hour=C.START_HOUR if start_hour is None else start_hour)
     world.fullscreen = fullscreen and not headless
+    saved = None
+    if real:
+        world.use_real_clock()
+        if new_tank and save_path.exists():
+            os.replace(save_path, save_path.with_suffix(save_path.suffix + ".old"))
+            print(f"[aquarium] new tank; previous save kept as {save_path.name}.old")
+        saved = S.read(save_path)
+        if saved:
+            S.apply_core(world, saved)
     bind_core_events(world, headless)
 
     modules = load_modules(world, strict)
+    if saved:
+        S.apply_modules(world, saved, modules)
+        away = catch_up(world, modules, S.absence_minutes(saved))
+        state = "frozen" if world.frozen else f"{away / 60:.1f} h caught up"
+        print(f"[aquarium] tank loaded (day {world.day + 1}, {state})")
+
+    def save_now() -> None:
+        if real:
+            try:
+                S.save(world, modules, save_path)
+            except OSError as exc:
+                print(f"[aquarium] could not save: {exc}")
+
+    last_save = time.monotonic()
+    world.events.on(E.FREEZE, lambda on=None: save_now())
     systems = [(name, s) for name, m in modules.items() for s in m.systems]
     debug = DebugOverlay()
     layers = [(name, l) for name, m in modules.items() for l in m.layers] + [("core", debug)]
@@ -162,7 +217,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     def step(dt: float, draw: bool) -> None:
         for key in list(timings):
             timings[key] = 0.0
-        sim_dt = 0.0 if world.paused else dt * world.speed
+        sim_dt = 0.0 if world.frozen else dt * world.speed
         world.advance_clock(sim_dt)
         for name, s in systems:
             t0 = time.perf_counter()
@@ -183,7 +238,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     if warmup_minutes > 0:
         speed = world.speed
         world.speed = 10.0
-        n = int(warmup_minutes / C.SIM_MINUTES_PER_SECOND / world.speed / (1 / 30))
+        n = int(warmup_minutes / world.minutes_per_second / world.speed / (1 / 30))
         for _ in range(n):
             step(1 / 30, draw=False)
         world.speed = speed
@@ -225,6 +280,10 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
             _, name, args = pending.pop(0)
             fire_action(world, name, args)
 
+        if real and time.monotonic() - last_save >= C.AUTOSAVE_SECONDS:
+            save_now()
+            last_save = time.monotonic()
+
         t0 = time.perf_counter()
         step(dt, draw=True)
         frame_times.append((time.perf_counter() - t0) * 1e3)
@@ -236,6 +295,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
         elif seconds is not None and not headless and elapsed >= seconds:
             running = False
 
+    save_now()
     if screenshot:
         Path(screenshot).parent.mkdir(parents=True, exist_ok=True)
         pygame.image.save(screen, screenshot)
@@ -260,14 +320,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--seconds", type=float, help="quit after N seconds (headless: simulated)")
     p.add_argument("--headless", action="store_true", help="no window, fixed 60 fps steps")
     p.add_argument("--seed", type=int, default=0)
-    p.add_argument("--hour", type=float, default=C.START_HOUR, help="start time of day (0-24)")
+    p.add_argument("--hour", type=float, default=None,
+                   help="demo clock starting at this hour (0-24); without it the window uses the PC clock")
     p.add_argument("--warmup", type=float, default=0.0, help="simulated minutes before starting")
     p.add_argument("--screenshot", help="save the last frame to this PNG")
     p.add_argument("--actions", default="", help='scripted input, e.g. "1:feed:820,300;3:tap:640,420"')
     p.add_argument("--strict", action="store_true", help="crash if any module fails to load")
     p.add_argument("--report", action="store_true", help="print frame-time report per module")
     p.add_argument("--fullscreen", action="store_true", help="start in full screen (F11 toggles)")
+    p.add_argument("--new", action="store_true", help="start a new tank (the old save is kept as .old)")
     a = p.parse_args(argv)
     run(seconds=a.seconds, headless=a.headless, seed=a.seed, start_hour=a.hour,
         screenshot=a.screenshot, warmup_minutes=a.warmup, actions=a.actions,
-        strict=a.strict, report=a.report, fullscreen=a.fullscreen)
+        strict=a.strict, report=a.report, fullscreen=a.fullscreen, new_tank=a.new)
