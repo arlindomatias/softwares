@@ -113,6 +113,36 @@ def icon(name: str) -> pygame.Surface:
             fwd = pygame.Vector2(math.sin(end), math.cos(end))
             side = pygame.Vector2(-fwd.y, fwd.x)
             pygame.draw.polygon(s, c, _s(tip + fwd * 3.2, tip + side * 2.4, tip - side * 2.4))
+    elif name.startswith("lamp"):
+        on = name == "lamp_on"
+        bulb = _s((12, 9.5))[0]
+        if on:
+            pygame.draw.circle(s, c, bulb, 6.2 * SS)
+            for ang in range(-150, 31, 45):  # rays above and to the sides
+                a = math.radians(ang)
+                _line(s, c, (12 + 8.6 * math.cos(a), 9.5 + 8.6 * math.sin(a)),
+                      (12 + 10.8 * math.cos(a), 9.5 + 10.8 * math.sin(a)), 1.5)
+        else:
+            pygame.draw.circle(s, c, bulb, 6.8 * SS, int(1.7 * SS))
+        if name == "lamp_auto":  # an "A" inside the bulb
+            _line(s, c, (9.3, 12.6), (12, 6.3), 1.6)
+            _line(s, c, (12, 6.3), (14.7, 12.6), 1.6)
+            _line(s, c, (10.4, 10.6), (13.6, 10.6), 1.4)
+        pygame.draw.rect(s, c, (9 * SS, 17 * SS, 6 * SS, 2.2 * SS), border_radius=SS)
+        pygame.draw.rect(s, c, (10 * SS, 20 * SS, 4 * SS, 2 * SS), border_radius=SS)
+    elif name == "freeze":
+        for k in range(3):
+            a = math.radians(90 + 60 * k)
+            dx, dy = math.cos(a), math.sin(a)
+            _line(s, c, (12 - 9.5 * dx, 12 - 9.5 * dy), (12 + 9.5 * dx, 12 + 9.5 * dy), 1.9)
+            for sign in (1, -1):  # little branches near both tips
+                bx, by = 12 + sign * 6.0 * dx, 12 + sign * 6.0 * dy
+                for turn in (60, -60):
+                    b = a + math.radians(turn) + (math.pi if sign < 0 else 0)
+                    _line(s, c, (bx, by), (bx + 3.0 * math.cos(b), by + 3.0 * math.sin(b)), 1.5)
+    elif name == "rest":  # crescent moon: the screen saver
+        pygame.draw.circle(s, c, _s((12, 12))[0], 9 * SS)
+        pygame.draw.circle(s, (0, 0, 0, 0), _s((17, 8.5))[0], 7.6 * SS)
     elif name in ("expand", "collapse"):
         for sx in (1, -1):
             for sy in (1, -1):

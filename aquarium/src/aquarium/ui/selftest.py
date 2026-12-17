@@ -35,6 +35,10 @@ class Rig:
         def on_lights(on=None):  # what core does
             self.world.lights_override = on
         self.world.events.on(E.LIGHTS, on_lights)
+
+        def on_freeze(on=None):  # what core does
+            self.world.frozen = (not self.world.frozen) if on is None else bool(on)
+        self.world.events.on(E.FREEZE, on_freeze)
         self.ui = ui_pkg.build(self.world).systems[0]
         self.got: list[tuple[str, float, dict]] = []
         for name in E.ALL:
@@ -47,7 +51,7 @@ class Rig:
         inp.events = list(events)
         inp.mouse_pos = self.pos
         inp.mouse_buttons = (self.down, False, False)
-        dt = 0.0 if self.world.paused else DT * self.world.speed
+        dt = 0.0 if self.world.frozen else DT * self.world.speed
         self.world.advance_clock(dt)
         self.ui.update(self.world, dt)
 
@@ -185,7 +189,8 @@ def test_water_change() -> None:
     check("water change keeps tool, waits", r.world.tool == "feed" and not r.of(E.WATER_CHANGE))
     r.key(pygame.K_SPACE)
     r.run(5.0)
-    check("water change frozen while paused", not r.of(E.WATER_CHANGE))
+    check("Space emits FREEZE", len(r.of(E.FREEZE)) == 1 and r.of(E.FREEZE)[0][1] == {"on": None})
+    check("water change waits while frozen", r.world.frozen and not r.of(E.WATER_CHANGE))
     r.key(pygame.K_SPACE)
     r.run(2.1)
     ev = r.of(E.WATER_CHANGE)
@@ -202,18 +207,12 @@ def test_keys() -> None:
     check("L cycles schedule/on/off", seq == [True, False, None, True], str(seq))
     check("lights toast", "Lights off" in r.ui.toasts.messages)
 
-    speeds = []
-    for _ in range(5):
-        r.key(pygame.K_EQUALS, "+")
-        speeds.append(r.world.speed)
-    for _ in range(5):
-        r.key(pygame.K_MINUS, "-")
-        speeds.append(r.world.speed)
-    check("speed steps", speeds == [4, 16, 60, 60, 60, 16, 4, 1, 1, 1], str(speeds))
-    r.world.speed = 60.0
     t0 = r.ui.now
+    r.key(pygame.K_PLUS, "+")
+    r.key(pygame.K_MINUS, "-")
+    check("speed keys do nothing", r.world.speed == 1.0)
     r.run(1.0)
-    check("ui clock is independent of speed", abs(r.ui.now - t0 - 1.0) < 1e-6)
+    check("ui clock runs in real seconds", abs(r.ui.now - t0 - 1.0 - 2 * DT) < 1e-6)
 
     r.key(pygame.K_m, "m")
     check("M mutes", r.world.muted)
@@ -258,6 +257,66 @@ def test_keys() -> None:
     check("hidden toolbar does not capture clicks", r.world.tool == "feed" and len(r.of(E.FEED)) == 1)
     r.run(3.0)
     check("toasts expire", not r.ui.toasts.items)
+
+
+def test_freeze_lights_rest() -> None:
+    r = Rig()
+    tb = r.ui.toolbar
+    right = max(c[0] for c in tb.pos.values()) + tb.R
+    check("toolbar clears the filter pipe", tb.rect.right <= 1200 and right <= 1200)
+
+    r.click(tb.pos[tb.FREEZE])
+    check("freeze button freezes", r.world.frozen and r.world.tool == "look")
+    check("freeze toast", any("frozen" in m for m in r.ui.toasts.messages))
+    check("panel shows frozen", ("Tank", "frozen") in hud_rows(r.world)[1])
+    r.run(0.5)
+    r.click(tb.pos[tb.FREEZE])
+    check("freeze button unfreezes", not r.world.frozen and "Tank unfrozen" in r.ui.toasts.messages)
+
+    seq = []
+    for _ in range(3):
+        r.click(tb.pos[tb.LIGHTS])
+        seq.append(r.world.lights_override)
+    check("lights button cycles", seq == [True, False, None], str(seq))
+
+    import datetime as dt
+    r.world.clock_mode = "real"
+    r.world.wall = dt.datetime(2026, 12, 17, 17, 45)
+    r.world.created = dt.date(2026, 12, 15)
+    clock = hud_rows(r.world)[0]
+    check("real clock shows date, time, day", clock == "Thu 17 Dec · 17:45 · Day 3", clock)
+    r.world.clock_mode = "sim"
+
+    r.world.tool = "feed"
+    r.click(tb.pos[tb.REST])
+    check("rest button enters rest mode", r.world.rest_mode and r.ui.toasts.messages[-1]
+          == "Press R to show the controls")
+    r.click((900, 400))
+    r.key(pygame.K_2, "2")
+    r.key(pygame.K_SPACE, " ")
+    check("rest mode ignores clicks and keys", not r.of(E.FEED) and not r.world.frozen
+          and r.world.tool == "feed")
+    r.frame(pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(3, 3), buttons=(0, 0, 0)))
+    check("mouse moves keep rest mode", r.world.rest_mode)
+    screen = pygame.display.get_surface()
+    screen.fill((40, 90, 110))
+    before = pygame.image.tobytes(screen, "RGB")
+    r.ui.toasts.items.clear()
+    r.ui.draw(screen, r.world)
+    check("rest mode draws nothing", pygame.image.tobytes(screen, "RGB") == before)
+    r.key(pygame.K_r, "r")
+    check("R leaves rest mode", not r.world.rest_mode)
+    r.key(pygame.K_r, "r")
+    r.key(pygame.K_ESCAPE)
+    check("Esc leaves rest mode", not r.world.rest_mode)
+    r.key(pygame.K_r, "r")
+    check("R enters rest mode", r.world.rest_mode)
+    r.key(pygame.K_r, "r")
+
+
+def hud_rows(world):
+    from aquarium.ui import hud
+    return hud.panel_rows(world)
 
 
 def test_cursor_and_look() -> None:
@@ -320,11 +379,14 @@ def screenshots() -> None:
     r.run(0.1)
     shot(r, "tooltip")
     r.pos = (700, 450)
-    r.key(pygame.K_EQUALS, "+")
+    r.key(pygame.K_SPACE, " ")
     r.key(pygame.K_l, "l")
     r.key(pygame.K_7, "7")
     r.run(1.6)
     shot(r, "toasts")
+    r.pos = r.ui.toolbar.pos["lights"]
+    r.run(0.1)
+    shot(r, "toolbar-frozen")
     r.key(pygame.K_h, "h")
     shot(r, "help")
 
@@ -360,13 +422,13 @@ def timings() -> None:
     print("timings (update + draw, mean ms over 600 frames):")
     for label, tool, held in (("look", "look", False), ("siphon held", "siphon", True),
                               ("mist held", "mist", True), ("help open", "look", False),
-                              ("x60 speed", "scrub", True)):
+                              ("frozen", "scrub", True)):
         r = Rig()
         r.world.tool = tool
         if label == "help open":
             r.ui.help.visible = True
-        if label == "x60 speed":
-            r.world.speed = 60.0
+        if label == "frozen":
+            r.world.frozen = True
         if held:
             r.press((700, 100) if tool == "mist" else (700, 450))
         total = 0.0
@@ -384,7 +446,7 @@ def main() -> None:
     pygame.init()
     pygame.display.set_mode((C.WIDTH, C.HEIGHT))
     for test in (test_tools, test_feed, test_scrub_siphon_mist, test_tap, test_water_change,
-                 test_keys, test_cursor_and_look):
+                 test_keys, test_freeze_lights_rest, test_cursor_and_look):
         print(test.__name__)
         test()
     timings()

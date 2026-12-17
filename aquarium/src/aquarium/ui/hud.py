@@ -36,38 +36,54 @@ HELP_LINES: list[tuple[str, str] | str] = [
     ("Right click", "back to Look"),
     "Tank",
     ("L", "lights: schedule / on / off"),
-    ("Space", "pause"),
-    ("+  −", "speed ×1, ×4, ×16, ×60"),
+    ("Space", "freeze: the tank stops changing"),
     ("M", "mute"),
     ("[  ]", "volume down / up"),
     "Screen",
     ("Tab", "expand or collapse the info panel"),
     ("F11", "full screen (Esc leaves)"),
     ("H  ?", "this help"),
-    ("U", "hide or show all UI"),
+    ("R", "rest mode: hide all UI (R or Esc leaves)"),
+    ("U", "hide or show the UI"),
     ("F3  F12", "debug overlay / screenshot"),
     ("Esc", "quit"),
 ]
 
 
 class Toolbar:
-    """Seven tool buttons and a full-screen button at the top right, above the water."""
+    """Tool buttons, the lights / freeze / rest buttons and full screen, top right above the water."""
 
     R = 16
     GAP = 6
     PAD = 6
-    SEP = 8  # extra space before the full-screen button
+    SEP = 8  # extra space between the groups
     FS = "fullscreen"
+    LIGHTS, FREEZE, REST = "lights", "freeze", "rest"
     RIGHT = 1200  # right edge: clears the filter pipe at x ~1215-1260
+    EXTRAS: list[tuple[str, str, str]] = [
+        (LIGHTS, "L", "Lights"),
+        (FREEZE, "Space", "Freeze"),
+        (REST, "R", "Rest mode"),
+    ]
+    LAMPS = {None: "lamp_auto", True: "lamp_on", False: "lamp_off"}
 
     def __init__(self) -> None:
         d = self.R * 2
-        n = len(TOOLS) + 1
-        width = n * d + (n - 1) * self.GAP + self.SEP + self.PAD * 2
+        groups = [[t for t, _, _ in TOOLS], [t for t, _, _ in self.EXTRAS], [self.FS]]
+        n = sum(len(g) for g in groups)
+        width = n * d + (n - len(groups)) * self.GAP + (len(groups) - 1) * (self.GAP + self.SEP) \
+            + self.PAD * 2
         self.rect = pygame.Rect(self.RIGHT - width, 12, width, d + self.PAD * 2)
-        self.centers = [(self.rect.x + self.PAD + self.R + i * (d + self.GAP),
-                         self.rect.y + self.PAD + self.R) for i in range(len(TOOLS))]
-        self.fs_center = (self.rect.right - self.PAD - self.R, self.centers[0][1])
+        cy = self.rect.y + self.PAD + self.R
+        x = self.rect.x + self.PAD + self.R
+        self.pos: dict[str, tuple[int, int]] = {}
+        for gi, group in enumerate(groups):
+            for tool in group:
+                self.pos[tool] = (x, cy)
+                x += d + self.GAP
+            x += self.SEP
+        self.centers = [self.pos[t] for t, _, _ in TOOLS]
+        self.fs_center = self.pos[self.FS]
         self.back = S.panel(self.rect.width, self.rect.height, radius=self.rect.height // 2,
                        color=S.DARK, edge=S.DARK_EDGE)
         styles = {
@@ -76,11 +92,13 @@ class Toolbar:
             "active": ((150, 196, 202, 90), (206, 236, 240, 190), 255),
             "disabled": ((255, 255, 255, 6), (200, 222, 226, 20), 80),
         }
-        self.buttons: dict[str, list[pygame.Surface]] = {}
-        icons = [art.icon(tool) for tool, _, _ in TOOLS] + [art.icon("expand"), art.icon("collapse")]
+        self.buttons: dict[str, dict[str, pygame.Surface]] = {}
+        names = [t for t, _, _ in TOOLS] + list(self.LAMPS.values()) + \
+            ["freeze", "rest", "expand", "collapse"]
+        icons = {name: art.icon(name) for name in names}
         for state, (fill, edge, icon_alpha) in styles.items():
-            self.buttons[state] = []
-            for ic in icons:
+            self.buttons[state] = {}
+            for name, ic in icons.items():
                 big = pygame.Surface((d * 4, d * 4), pygame.SRCALPHA)
                 pygame.draw.circle(big, fill, (d * 2, d * 2), d * 2)
                 pygame.draw.circle(big, edge, (d * 2, d * 2), d * 2, 5)
@@ -88,23 +106,21 @@ class Toolbar:
                 faded = ic.copy()
                 faded.fill((255, 255, 255, icon_alpha), special_flags=pygame.BLEND_RGBA_MULT)
                 btn.blit(faded, faded.get_rect(center=(self.R, self.R)))
-                self.buttons[state].append(btn)
+                self.buttons[state][name] = btn
 
     def hit(self, pos) -> str | None:
-        """Tool id of the button under pos (or "fullscreen")."""
-        cx, cy = self.fs_center
-        if (pos[0] - cx) ** 2 + (pos[1] - cy) ** 2 <= (self.R + 2) ** 2:
-            return self.FS
-        for (tool, _, _), (cx, cy) in zip(TOOLS, self.centers):
+        """Id of the button under pos (a tool id, "lights", "freeze", "rest" or "fullscreen")."""
+        for tool, (cx, cy) in self.pos.items():
             if (pos[0] - cx) ** 2 + (pos[1] - cy) ** 2 <= (self.R + 2) ** 2:
                 return tool
         return None
 
     def draw(self, screen: pygame.Surface, active: str, hover: str | None,
-             change: float | None, fullscreen: bool = False) -> None:
-        """change: water change progress 0..1, or None when idle."""
+             change: float | None, fullscreen: bool = False,
+             lights: bool | None = None, frozen: bool = False) -> None:
+        """change: water change progress 0..1, or None when idle; lights: world.lights_override."""
         screen.blit(self.back, self.rect)
-        for i, ((tool, _, _), (cx, cy)) in enumerate(zip(TOOLS, self.centers)):
+        for tool, _, _ in TOOLS:
             if tool == "water_change" and change is not None:
                 state = "disabled"
             elif tool == active:
@@ -113,25 +129,45 @@ class Toolbar:
                 state = "hover"
             else:
                 state = "normal"
-            screen.blit(self.buttons[state][i], (cx - self.R, cy - self.R))
-        fs = len(TOOLS) + (1 if fullscreen else 0)
-        screen.blit(self.buttons["hover" if hover == self.FS else "normal"][fs],
-                    (self.fs_center[0] - self.R, self.fs_center[1] - self.R))
+            self._blit(screen, state, tool, tool)
+        lamp = self.LAMPS[lights]
+        self._blit(screen, "active" if lights is True else self._state(self.LIGHTS, hover),
+                   lamp, self.LIGHTS)
+        self._blit(screen, "active" if frozen else self._state(self.FREEZE, hover),
+                   "freeze", self.FREEZE)
+        self._blit(screen, self._state(self.REST, hover), "rest", self.REST)
+        self._blit(screen, self._state(self.FS, hover), "collapse" if fullscreen else "expand",
+                   self.FS)
         if hover is not None:
-            self._tooltip(screen, hover, change, fullscreen)
+            self._tooltip(screen, hover, change, fullscreen, lights, frozen)
+
+    @staticmethod
+    def _state(button: str, hover: str | None) -> str:
+        return "hover" if button == hover else "normal"
+
+    def _blit(self, screen, state: str, icon: str, button: str) -> None:
+        cx, cy = self.pos[button]
+        screen.blit(self.buttons[state][icon], (cx - self.R, cy - self.R))
 
     def _tooltip(self, screen: pygame.Surface, tool: str, change: float | None,
-                 fullscreen: bool = False) -> None:
+                 fullscreen: bool = False, lights: bool | None = None,
+                 frozen: bool = False) -> None:
         if tool == self.FS:
-            i, key = len(TOOLS), "F11"
+            key = "F11"
             name = "Leave full screen" if fullscreen else "Full screen"
-            center = self.fs_center
+        elif tool == self.LIGHTS:
+            key = "L"
+            name = "Lights: " + {None: "schedule", True: "on", False: "off"}[lights]
+        elif tool == self.FREEZE:
+            key = "Space"
+            name = "Unfreeze the tank" if frozen else "Freeze the tank"
+        elif tool == self.REST:
+            key, name = "R", "Rest mode (hide the controls)"
         else:
-            i = [t for t, _, _ in TOOLS].index(tool)
-            _, key, name = TOOLS[i]
-            center = self.centers[i]
-        if tool == "water_change":
-            name += " 25 %" + (" (running)" if change is not None else "")
+            _, key, name = next(t for t in TOOLS if t[0] == tool)
+            if tool == "water_change":
+                name += " 25 %" + (" (running)" if change is not None else "")
+        center = self.pos[tool]
         label, hint = S.text(name), S.text(key, S.DIM, 13, bold=True)
         w, h = label.get_width() + hint.get_width() + 30, 26
         x = min(center[0] - w // 2, C.WIDTH - w - 8)
@@ -150,6 +186,19 @@ def _pill(w: int, h: int) -> pygame.Surface:
     return _PILLS[w, h]
 
 
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def clock_text(world, minutes: int) -> str:
+    """Real mode: the PC date and time and the tank day; sim mode: the demo clock."""
+    hhmm = f"{minutes // 60:02d}:{minutes % 60:02d}"
+    if world.clock_mode == "real":
+        w = world.wall
+        return f"{WEEKDAYS[w.weekday()]} {w.day} {MONTHS[w.month - 1]} · {hhmm} · Day {world.day + 1}"
+    return f"Day {world.day + 1} · {hhmm}"
+
+
 def panel_rows(world) -> tuple:
     """Everything the info panel shows, as a hashable tuple of display values."""
     hour = world.hour
@@ -158,10 +207,8 @@ def panel_rows(world) -> tuple:
     override = world.lights_override
     lights = f"auto ({lit})" if override is None else ("on" if override else "off")
     head = [("Lights", lights)]
-    if world.paused:
-        head.append(("Speed", "paused"))
-    elif world.speed != 1:
-        head.append(("Speed", f"×{world.speed:g}"))
+    if world.frozen:
+        head.append(("Tank", "frozen"))
 
     w = world.water
     algae = float(w.glass_algae.mean())
@@ -179,7 +226,7 @@ def panel_rows(world) -> tuple:
     alive = [f.hunger for f in world.fish if f.alive]
     hunger = sum(alive) / len(alive) if alive else 0.0
     fed = round(min(max(1.0 - hunger, 0.0), 1.0), 2)
-    clock = f"Day {world.day + 1} · {minutes // 60:02d}:{minutes % 60:02d}"
+    clock = clock_text(world, minutes)
     return (clock, tuple(head), tuple(water), (fed, S.level_color(hunger, 0.55, 0.8)))
 
 
@@ -234,22 +281,39 @@ class InfoPanel:
                         and surf.get_rect(topleft=self.POS).collidepoint(pos))
 
     def _render_compact(self, clock, head, water, fed) -> pygame.Surface:
-        label = clock
-        speed = dict(head).get("Speed")
-        if speed:  # only shown when the game is not at normal speed
-            label += f" · {speed}"
-        text = S.text(label, size=13)
-        w = 12 + text.get_width() + 12 + 3 * 11 + 6
+        text = S.text(clock, size=13)
+        flake = self._flake() if dict(head).get("Tank") == "frozen" else None
+        x0 = 12 + (flake.get_width() + 6 if flake else 0)
+        w = x0 + text.get_width() + 12 + 3 * 11 + 6
         surf = S.panel(w, 26, radius=13, color=self.BACK, edge=S.DARK_EDGE)
-        surf.blit(text, (12, (26 - text.get_height()) // 2))
+        if flake:
+            surf.blit(flake, (12, (26 - flake.get_height()) // 2))
+        surf.blit(text, (x0, (26 - text.get_height()) // 2))
         for i, color in enumerate(summary_colors(water, fed[1])):
-            pygame.draw.circle(surf, color, (12 + text.get_width() + 14 + i * 11, 13), 3)
+            pygame.draw.circle(surf, color, (x0 + text.get_width() + 14 + i * 11, 13), 3)
         return surf
+
+    _FLAKE: pygame.Surface | None = None
+
+    @classmethod
+    def _flake(cls) -> pygame.Surface:
+        """Small ice-blue snowflake that marks the frozen state."""
+        if cls._FLAKE is None:
+            flake = pygame.transform.smoothscale(art.icon("freeze"), (16, 16))
+            flake.fill((150, 215, 245, 255), special_flags=pygame.BLEND_RGBA_MULT)
+            cls._FLAKE = flake.convert_alpha()
+        return cls._FLAKE
 
     def _render(self, clock, head, water, fed) -> pygame.Surface:
         h = 40 + len(head) * self.ROW + 10 + len(water) * self.ROW + 30
+        title = S.text(clock, size=15 if len(clock) < 20 else 13, bold=True)
+        flake = self._flake() if dict(head).get("Tank") == "frozen" else None
+        tx = 12 + (flake.get_width() + 6 if flake else 0)
+        self.W = max(184, tx + title.get_width() + 12)
         surf = S.panel(self.W, h, color=self.BACK, edge=S.DARK_EDGE)
-        surf.blit(S.text(clock, size=15, bold=True), (12, 9))
+        if flake:
+            surf.blit(flake, (12, 10))
+        surf.blit(title, (tx, 9 + (15 - title.get_height()) // 2 + 2))
         y = 33
         for label, value in head:
             self._row(surf, y, label, value)
@@ -336,9 +400,12 @@ class Toasts:
     def update(self, now: float) -> None:
         self.items = [t for t in self.items if now - t.born < self.LIFE]
 
-    def draw(self, screen: pygame.Surface, now: float, bottom: int) -> None:
+    def draw(self, screen: pygame.Surface, now: float, bottom: int, only: str | None = None) -> None:
+        """only: draw just the toasts of this kind (rest mode shows its own hint)."""
         y = bottom
         for toast in reversed(self.items):
+            if only is not None and toast.kind != only:
+                continue
             left = self.LIFE - (now - toast.born)
             toast.surf.set_alpha(int(255 * min(1.0, max(0.0, left / self.FADE))))
             y -= toast.surf.get_height()

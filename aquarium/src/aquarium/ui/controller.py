@@ -1,8 +1,8 @@
 """Turns mouse and keyboard input into events and draws the whole UI.
 
-The UI keeps its own clock in real seconds (independent of the game speed), so
-rate limits, toasts and animations behave the same at any speed and in
-headless runs.
+The UI keeps its own clock in real seconds (it keeps running while the tank is
+frozen), so rate limits, toasts and animations behave the same in every mode and
+in headless runs.
 """
 
 from __future__ import annotations
@@ -15,7 +15,6 @@ from aquarium.core import layers as Z
 
 from . import art, hud, style as S
 
-SPEEDS = (1.0, 4.0, 16.0, 60.0)
 FEED_GAP, SCRUB_GAP, SIPHON_GAP, MIST_GAP = 0.4, 0.05, 0.1, 0.5
 SCRUB_STILL_GAP = 0.2  # a motionless held scraper still reports (keeps the sound loop alive)
 FEED_AMOUNT, SCRUB_RADIUS, SIPHON_RADIUS = 16, 40.0, 30.0
@@ -61,6 +60,8 @@ class UI:
         self.now = 0.0
         self.was_fullscreen = world.fullscreen
         self.hidden = False
+        self.was_frozen = world.frozen
+        self.was_rest = world.rest_mode
         self.pressed = False            # left button gesture that started on the tank
         self.tube_side = 1
         self.change: float | None = None  # seconds into a water change
@@ -97,7 +98,7 @@ class UI:
 
     # ----------------------------------------------------------------- update
     def update(self, world, dt: float) -> None:
-        # ui is the only writer of speed and runs first, so dt / speed is the real frame time.
+        # dt is simulated seconds (0 while frozen): dt / speed is the real frame time, else one frame.
         real = dt / world.speed if dt > 0 and world.speed > 0 else 1.0 / C.FPS
         self.now += min(real, 0.1)
         inp = world.input
@@ -108,6 +109,10 @@ class UI:
         self.mouse = tuple(inp.mouse_pos)
 
         for ev in inp.events:
+            if world.rest_mode:  # rest mode: only R and Esc do anything
+                if ev.type == pygame.KEYDOWN and (ev.key in (pygame.K_r, pygame.K_ESCAPE)):
+                    self._set_rest(world, False)
+                continue
             if ev.type == pygame.KEYDOWN:
                 force |= self._key(world, ev)
             elif ev.type == pygame.MOUSEBUTTONDOWN:
@@ -129,12 +134,19 @@ class UI:
             self.toasts.add("Full screen (Esc or F11 to leave)" if world.fullscreen
                             else "Windowed", self.now, "fullscreen")
 
-        if not inp.mouse_buttons[0]:
+        if world.frozen != self.was_frozen:
+            self.was_frozen = world.frozen
+            self.toasts.add("Tank frozen: nothing changes until you unfreeze it" if world.frozen
+                            else "Tank unfrozen", self.now, "freeze")
+        if world.rest_mode != self.was_rest:  # changed outside ui (e.g. loaded or scripted)
+            self._set_rest(world, world.rest_mode)
+
+        if not inp.mouse_buttons[0] or world.rest_mode:
             self.pressed = False
         if self.pressed and not self.help.visible:
             self._hold(world, self.mouse)
 
-        if self.change is not None and not world.paused:
+        if self.change is not None and not world.frozen:
             self.change += min(real, 0.1)
             if self.change >= CHANGE_SECONDS - 1e-6:
                 self.change = None
@@ -147,14 +159,14 @@ class UI:
 
         self.toasts.update(self.now)
         self.ring_fx = [r for r in self.ring_fx if self.now - r[0] < 0.6]
-        if not self.hidden:
+        if not (self.hidden or world.rest_mode):
             self.panel.refresh(world, self.now, force)
         # Hover opens the panel, but not while a tool is being used over it (misting the land).
         can_hover = (self.mouse_seen and self.mouse_inside and not self.pressed
-                     and not self.hidden and not self.help.visible)
+                     and not self.hidden and not self.help.visible and not world.rest_mode)
         self.panel.hover(self.mouse if can_hover else None)
 
-        visible = not self._custom_cursor(world)
+        visible = not (self._custom_cursor(world) or world.rest_mode)
         if visible != self.cursor_visible:
             self.cursor_visible = visible
             pygame.mouse.set_visible(visible)
@@ -167,15 +179,11 @@ class UI:
                 self._select(world, tool)
                 return False
         if key == pygame.K_l:
-            order = {None: True, True: False, False: None}
-            world.events.emit(E.LIGHTS, on=order[world.lights_override])
+            self._cycle_lights(world)
         elif key == pygame.K_SPACE:
-            world.paused = not world.paused
-            self.toasts.add("Paused" if world.paused else "Resumed", self.now, "speed")
-        elif char in ("+", "=") or key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
-            self._speed(world, 1)
-        elif char == "-" or key in (pygame.K_MINUS, pygame.K_KP_MINUS):
-            self._speed(world, -1)
+            world.events.emit(E.FREEZE, on=None)
+        elif key == pygame.K_r:
+            self._set_rest(world, True)
         elif key == pygame.K_m:
             world.muted = not world.muted
             self.toasts.add("Sound muted" if world.muted else "Sound on", self.now, "volume")
@@ -196,10 +204,20 @@ class UI:
             return False
         return True
 
-    def _speed(self, world, step: int) -> None:
-        nearest = min(range(len(SPEEDS)), key=lambda i: abs(SPEEDS[i] - world.speed))
-        world.speed = SPEEDS[min(max(nearest + step, 0), len(SPEEDS) - 1)]
-        self.toasts.add(f"Speed ×{world.speed:g}", self.now, "speed")
+    def _cycle_lights(self, world) -> None:
+        order = {None: True, True: False, False: None}
+        world.events.emit(E.LIGHTS, on=order[world.lights_override])
+
+    def _set_rest(self, world, on: bool) -> None:
+        """Enter or leave rest mode (every ui element hidden, clicks ignored)."""
+        world.rest_mode = on
+        self.was_rest = on
+        self.pressed = False
+        self.help.visible = False
+        if on:
+            self.toasts.add("Press R to show the controls", self.now, "rest")
+        else:
+            self.toasts.items = [t for t in self.toasts.items if t.kind != "rest"]
 
     def _volume(self, world, step: float) -> None:
         world.volume = round(min(max(world.volume + step, 0.0), 1.0), 2)
@@ -227,6 +245,12 @@ class UI:
             tool = self.toolbar.hit(pos)
             if tool == hud.Toolbar.FS:
                 world.events.emit(E.FULLSCREEN, on=None)
+            elif tool == hud.Toolbar.LIGHTS:
+                self._cycle_lights(world)
+            elif tool == hud.Toolbar.FREEZE:
+                world.events.emit(E.FREEZE, on=None)
+            elif tool == hud.Toolbar.REST:
+                self._set_rest(world, True)
             elif tool is not None:
                 self._select(world, tool)
             return
@@ -279,11 +303,14 @@ class UI:
         """True when a tool cursor replaces the system arrow."""
         if world.tool not in self.cursors and world.tool != "siphon":
             return False
-        if self.help.visible or not self.mouse_inside:
+        if self.help.visible or not self.mouse_inside or world.rest_mode:
             return False
         return not (self.mouse_seen and self._over_toolbar(self.mouse))
 
     def draw(self, screen: pygame.Surface, world) -> None:
+        if world.rest_mode:  # nothing but the entry hint
+            self.toasts.draw(screen, self.now, C.HEIGHT - 16, only="rest")
+            return
         for born, pos, strong in self.ring_fx:
             frames = self.rings[strong]
             i = int((self.now - born) / 0.6 * len(frames))
@@ -307,7 +334,8 @@ class UI:
                 if fish is not None:
                     self.tag.draw(screen, fish)
             self.panel.draw(screen)
-            self.toolbar.draw(screen, tool, hover, change, world.fullscreen)
+            self.toolbar.draw(screen, tool, hover, change, world.fullscreen,
+                              world.lights_override, world.frozen)
             if change is not None:
                 self.pill.draw(screen, change)
             bottom = C.HEIGHT - (66 if change is not None else 16)
