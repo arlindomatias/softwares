@@ -38,22 +38,22 @@ const PRESETS: readonly Preset[] = [
   {
     id: 'summarize',
     label: 'Search and summarize',
-    text: 'esearch -db pubmed -query asthma -retmax 20 | esummary -db pubmed',
+    text: 'esearch -db pubmed -query asthma | efetch -format uid -start 1 -stop 20 | esummary -db pubmed',
   },
   {
     id: 'fasta',
     label: 'Fetch FASTA records',
-    text: 'esearch -db protein -query insulin -retmax 5 | efetch -db protein -format fasta',
+    text: 'esearch -db protein -query insulin | efetch -db protein -format fasta -start 1 -stop 5',
   },
   {
     id: 'titles',
     label: 'Extract article titles',
-    text: 'esearch -db pubmed -query asthma -retmax 10 | esummary -db pubmed | xtract -pattern DocumentSummary -element Title',
+    text: 'esearch -db pubmed -query asthma | efetch -format uid -start 1 -stop 10 | esummary -db pubmed | xtract -pattern DocumentSummary -element Title',
   },
   {
     id: 'links',
     label: 'List available links',
-    text: 'elinks -db pubmed',
+    text: 'einfo -db pubmed',
   },
 ];
 
@@ -211,7 +211,7 @@ export function FreeCommandView(): JSX.Element {
 
       <div className="banner banner-info safety-note" role="note">
         <strong>Safety:</strong> only allowlisted Entrez Direct pipelines are accepted — the seven EDirect
-        tools (<code>esearch esummary efetch elink elinks epost xtract</code>). Shell syntax such as{' '}
+        tools (<code>esearch esummary efetch elink epost einfo xtract</code>). Shell syntax such as{' '}
         <code>&amp;&amp;</code>, <code>||</code>, redirection, substitution, globs, and unquoted
         metacharacters is rejected with a positional error. Commands run as argument arrays without a shell.
       </div>

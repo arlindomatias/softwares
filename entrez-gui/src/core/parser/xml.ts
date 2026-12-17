@@ -158,6 +158,7 @@ export function detectSchema(text: string, hint?: ParserSchema): ParserSchema {
   if (/<PubmedArticleSet[\s>]/.test(t) || /<PubmedArticle[\s>]/.test(t)) return 'efetch-pubmed';
   if (/<eLinkResult[\s>]/.test(t)) return 'elink';
   if (/<ePostResult[\s>]/.test(t)) return 'epost';
+  if (/<eInfoResult[\s>]/.test(t)) return 'einfo';
   if (/<GBSet[\s>]/.test(t) || /<INSDSet[\s>]/.test(t) || /<INSDSeq[\s>]/.test(t) || /<GBSeq[\s>]/.test(t)) return 'efetch-insdseq';
   if (/<TaxaSet[\s>]/.test(t)) return 'efetch-taxonomy';
   if (/<DocSum[\s>]/.test(t)) return 'efetch-docsum';
@@ -339,6 +340,23 @@ function parseEpost(root: XmlNode): { view: ParserView; recordCount: number; war
   return { view: { kind: 'table', table: tableFromRows(rows, LIMITS.DEFAULT_MAX_ROWS, warnings) }, recordCount: webEnv ? 1 : 0, warnings };
 }
 
+function parseEinfo(root: XmlNode, maxRows: number): { view: ParserView; recordCount: number; warnings: string[] } {
+  const warnings: string[] = [];
+  const rows: Array<Record<string, SafeValue>> = [];
+  const dbInfo = child(root, 'DbInfo');
+  const linkList = (dbInfo ? child(dbInfo, 'LinkList') : child(root, 'LinkList'));
+  const links = linkList ? children(linkList, 'Link') : [];
+  for (const link of links) {
+    rows.push({
+      Name: textOf(child(link, 'Name')),
+      Menu: textOf(child(link, 'Menu')),
+      Description: textOf(child(link, 'Description')),
+      DbTo: textOf(child(link, 'DbTo')),
+    });
+  }
+  return { view: { kind: 'table', table: tableFromRows(rows, maxRows, warnings) }, recordCount: rows.length, warnings };
+}
+
 function parseEfetchPubmed(root: XmlNode, maxRows: number): { view: ParserView; recordCount: number; warnings: string[] } {
   const warnings: string[] = [];
   const articles = root.name === 'PubmedArticleSet'
@@ -453,6 +471,9 @@ export function parseEntrezText(text: string, hint?: ParserSchema, maxRows: numb
     case 'elink':
     case 'elinks':
       mapped = parseElink(root, maxRows);
+      break;
+    case 'einfo':
+      mapped = parseEinfo(root, maxRows);
       break;
     case 'epost':
       mapped = parseEpost(root);

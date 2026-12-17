@@ -13,6 +13,7 @@ export type ParserSchema =
   | 'efetch-taxonomy'
   | 'elink'
   | 'elinks'
+  | 'einfo'
   | 'epost'
   | 'generic-xml'
   | 'fasta'

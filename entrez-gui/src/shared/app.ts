@@ -55,7 +55,7 @@ export interface SecretsSetPayload {
   email?: string; // 1..254 chars, no control chars; undefined = unchanged
 }
 
-export type BinaryName = 'esearch' | 'esummary' | 'efetch' | 'elink' | 'elinks' | 'epost' | 'xtract';
+export type BinaryName = 'esearch' | 'esummary' | 'efetch' | 'elink' | 'epost' | 'einfo' | 'xtract';
 export type BinarySource = 'configuredPath' | 'configuredDirectory' | 'edirectHome' | 'path';
 export type BinaryKind = 'exe' | 'script' | 'cmd' | 'bat' | 'unknown';
 

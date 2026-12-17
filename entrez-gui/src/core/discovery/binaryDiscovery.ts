@@ -33,8 +33,8 @@ export const BINARY_TOOLS: readonly BinaryName[] = [
   'esummary',
   'efetch',
   'elink',
-  'elinks',
   'epost',
+  'einfo',
   'xtract',
 ];
 

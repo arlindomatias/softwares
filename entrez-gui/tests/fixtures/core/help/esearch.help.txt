@@ -1,20 +1,123 @@
-esearch - NCBI Entrez Direct
+esearch 27.0
 
-Usage: esearch -db <name> -query <str>
+Query Specification
 
-Options:
-  -db           Database name
-  -query        Search query
-  -retmax       Maximum number of UIDs
-  -retstart     Starting index
-  -sort         Sort order
-  -datetype     Date type
-  -mindate      Minimum date
-  -maxdate      Maximum date
-  -usehistory   Store results on history server
-  -field        Search field
-  -feature      Feature filter
-  -filter       Result filter
-  -reldate      Relative date
-  -WebEnv       History WebEnv
-  -query_key    History query key
+  -db            Database name
+  -query         Query string
+
+Spell Check
+
+  -spell         Correct misspellings in query
+
+Query Translation
+
+  -translate     Show automatic term mapping
+  -component     Individual term mapping items
+
+Document Order
+
+  -sort          Result presentation order
+
+Sort Choices by Database
+
+  gene           Chromosome, Gene Weight, Name, Relevance
+
+  geoprofiles    Default Order, Deviation, Mean Value, Outliers, Subgroup Effect
+
+  pubmed         First Author, Journal, Last Author, Pub Date, Recently Added,
+                 Relevance, Title
+
+  (sequences)    Accession, Date Modified, Date Released, Default Order,
+                 Organism Name, Taxonomy ID
+
+  snp            Chromosome Base Position, Default Order, Heterozygosity,
+                 Organism, SNP_ID, Success Rate
+
+Note
+
+  All efilter shortcuts can also be used with esearch
+
+Examples
+
+  esearch -db pubmed -query "opsin gene conversion OR tetrachromacy"
+
+  esearch -db pubmed -query "Garber ED [AUTH] AND PNAS [JOUR]"
+
+  esearch -db nuccore -query "MatK [GENE] AND NC_0:NC_999999999 [PACC]"
+
+  esearch -db protein -query "amyloid* [PROT]" |
+  elink -target pubmed -label prot_cit |
+  esearch -db gene -query "apo* [GENE]" |
+  elink -target pubmed -label gene_cit |
+  esearch -query "(#prot_cit) AND (#gene_cit)" |
+  efetch -format docsum |
+  xtract -pattern DocumentSummary -element Id Title
+
+
+===== efilter shortcuts (usable with esearch) =====
+efilter 27.0
+
+Query Specification
+
+  -query       Query string
+
+Date Constraint
+
+  -days        Number of days in the past
+  -datetype    Date field abbreviation
+  -mindate     Start of date range
+  -maxdate     End of date range
+
+Overview
+
+  All efilter shortcuts can also be used with esearch
+
+  Each shortcut is only legal for a specific database category
+
+Publication Filters
+
+  -pub         abstract, clinical, english, free, historical,
+               journal, medline, preprint, published, retracted,
+               retraction, review, structured
+  -journal     pnas, "j bacteriol", ...
+  -released    last_week, last_month, last_year, prev_years
+
+Sequence Filters
+
+  -country     usa:minnesota, united_kingdom, "pacific ocean", ...
+  -feature     gene, mrna, cds, mat_peptide, ...
+  -location    mitochondrion, chloroplast, plasmid, plastid
+  -molecule    genomic, mrna, trna, rrna, ncrna
+  -organism    animals, archaea, bacteria, eukaryotes, fungi,
+               human, insects, mammals, plants, prokaryotes,
+               protists, rodents, viruses
+  -source      genbank, insd, pdb, pir, refseq, select, swissprot,
+               tpa
+  -division    bct, con, env, est, gss, htc, htg, inv, mam, pat,
+               phg, pln, pri, rod, sts, syn, una, vrl, vrt
+  -keyword     purpose
+  -purpose     baseline, targeted
+
+Gene Filters
+
+  -status      alive
+  -type        coding, pseudo
+
+SNP Filters
+
+  -class       acceptor, donor, coding, frameshift, indel,
+               intron, missense, nonsense, synonymous
+
+Assembly Filters
+
+  -status      latest, replaced
+
+Examples
+
+  esearch -db pubmed -query "opsin gene conversion" |
+  elink -related |
+  efilter -query "tetrachromacy"
+
+  esearch -db pubmed -query "opsin gene conversion" |
+  efilter -mindate 2015
+

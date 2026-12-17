@@ -1,5 +1,5 @@
 // src/renderer/views/LinksView.tsx
-// Links (elink/elinks) view: dbfrom/dbto, relationship mode, IDs or NCBI
+// Links (elink/einfo) view: dbfrom/dbto, relationship mode, IDs or NCBI
 // history session, grouped linked-ID table with selection, available-target
 // list, and follow-up summary/fetch of selected targets.
 
@@ -27,7 +27,7 @@ const LINK_MODES: readonly { value: LinkMode; label: string }[] = [
   { value: 'target', label: 'Target database' },
   { value: 'cited', label: 'Cited by' },
   { value: 'cites', label: 'Citations' },
-  { value: 'available', label: 'Available link targets (elinks)' },
+  { value: 'available', label: 'Available link targets (einfo)' },
 ];
 
 export function LinksView(): JSX.Element {
@@ -50,7 +50,7 @@ export function LinksView(): JSX.Element {
 
   const dbCheck = checkDb(db);
   const targetCheck = mode === 'target' ? checkDb(targetDb) : { ok: true, message: undefined };
-  // Mode "available" (elinks) needs only the source database: no IDs, no
+  // Mode "available" (einfo) needs only the source database: no IDs, no
   // history session, and no target database. Every other mode requires a
   // resolvable source; target mode additionally requires a valid target db.
   const sourceRequired = mode !== 'available';
@@ -157,7 +157,7 @@ export function LinksView(): JSX.Element {
 
   return (
     <div className="view-content">
-      <h2>Links (elink / elinks)</h2>
+      <h2>Links (elink / einfo)</h2>
 
       <form className="card form-grid" onSubmit={onSubmit} noValidate>
         <div className="form-row">
@@ -253,7 +253,7 @@ export function LinksView(): JSX.Element {
         <LoadingBlock
           message={
             run.progress?.message ||
-            (mode === 'available' ? 'Running elinks…' : 'Running elink…')
+            (mode === 'available' ? 'Running einfo…' : 'Running elink…')
           }
           percent={run.progress?.percent}
         />
@@ -292,7 +292,7 @@ export function LinksView(): JSX.Element {
                     </li>
                   ))}
                 </ul>
-                <p className="muted">Discovered through elinks for this database.</p>
+                <p className="muted">Discovered through einfo for this database.</p>
               </div>
             )
           ) : data.groups.length === 0 ? (
@@ -351,7 +351,7 @@ export function LinksView(): JSX.Element {
                   </li>
                 ))}
               </ul>
-              <p className="muted">Discovered through elinks for this database.</p>
+              <p className="muted">Discovered through einfo for this database.</p>
             </div>
           )}
 

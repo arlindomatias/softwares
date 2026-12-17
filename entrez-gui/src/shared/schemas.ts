@@ -237,6 +237,7 @@ export const ParsePayloadSchema = strictObject({
       'efetch-taxonomy',
       'elink',
       'elinks',
+      'einfo',
       'epost',
       'generic-xml',
       'fasta',

@@ -13,7 +13,7 @@ import type { AppSettings, AppStatus, CommandPreview, CommandProgress, Diagnosti
 import { defaultSettings, applySettingsUpdate, parseSettingsImport, exportSettingsDocument, saveSettings } from './services/settingsService';
 import type { SecretsBackend } from './services/secretsService';
 import { discoverBinary, BINARY_TOOLS, redactDisplayPath } from '../core/discovery/binaryDiscovery';
-import { buildSearchPlan, buildSummaryPlan, buildFetchPlan, buildLinksPlan, buildEpostPlan } from '../core/commands/builders';
+import { buildSearchCountPlan, buildSearchPlan, buildSearchHistoryPlan, buildSummaryPlan, buildFetchPlan, buildLinksPlan, buildEpostPlan } from '../core/commands/builders';
 import { parseFreeCommand } from '../core/freeCommand/parser';
 import { parseEntrezText, detectUpstreamError, parseXmlSafe } from '../core/parser/xml';
 import { createRealRunner } from '../core/runner/realRunner';
@@ -430,15 +430,91 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
     handler: async (payload, request) => {
       const p = payload as SearchPayload;
       const settings = deps.getSettings();
-      const plan = buildSearchPlan(p);
       const started = Date.now();
       emitProgress(request.requestId, 'validating', 'Validating request');
-      const out = await runPlan(request.requestId, plan, p.timeoutMs ?? settings.timeoutMs, p.stdoutLimitBytes ?? settings.stdoutLimitBytes, p.stderrLimitBytes ?? settings.stderrLimitBytes);
-      if ('error' in out) { emitProgress(request.requestId, 'error', 'Command failed'); throw Object.assign(new Error(out.error.message), { normalized: await redactDeep(out.error) }); }
+      const timeoutMs = p.timeoutMs ?? settings.timeoutMs;
+      const stdoutLimit = p.stdoutLimitBytes ?? settings.stdoutLimitBytes;
+      const stderrLimit = p.stderrLimitBytes ?? settings.stderrLimitBytes;
+      const failFromPlan = async (
+        planOut: Awaited<ReturnType<typeof runPlan>>,
+      ): Promise<never> => {
+        if ('error' in planOut) {
+          emitProgress(request.requestId, 'error', 'Command failed');
+          throw Object.assign(new Error(planOut.error.message), { normalized: await redactDeep(planOut.error) });
+        }
+        const failRaw = rawFromRun(planOut.run, stdoutLimit, stderrLimit);
+        const failRedacted = { ...failRaw, stdout: await redactText(failRaw.stdout), stderr: await redactText(failRaw.stderr) };
+        if (!successRun(planOut.run)) await failFromRun(request.requestId, planOut.run, stdoutLimit, stderrLimit);
+        emitProgress(request.requestId, 'parsing', 'Parsing output');
+        const upstream = detectUpstreamError(failRedacted.stdout);
+        if (upstream) {
+          const err: NormalizedError = {
+            code: upstream.code,
+            message: upstream.message,
+            stage: 'parse',
+            retryable: upstream.code === 'NETWORK_ERROR',
+            correlationId: request.requestId,
+            details: { stageOutcomes: stageOutcomesToSafe(planOut.run), stdoutTruncated: failRedacted.stdoutTruncated, stderrTruncated: failRedacted.stderrTruncated, partialStdout: failRedacted.stdout.slice(0, 8192) },
+          };
+          emitProgress(request.requestId, 'error', 'Upstream error');
+          throw Object.assign(new Error(err.message), { normalized: err });
+        }
+        emitProgress(request.requestId, 'error', 'Command failed');
+        throw Object.assign(new Error('Search command failed'), { normalized: { code: 'COMMAND_FAILED', message: 'Search command failed', stage: 'spawn', retryable: true, correlationId: request.requestId } satisfies NormalizedError });
+      };
+
+      // 1) Count query: esearch emits an ENTREZ_DIRECT message (Count, optional
+      // WebEnv/QueryKey for non-SOLR databases) or legacy eSearchResult XML.
+      const countPlan = buildSearchCountPlan(p);
+      const countOut = await runPlan(request.requestId, countPlan, timeoutMs, stdoutLimit, stderrLimit);
+      if ('error' in countOut) await failFromPlan(countOut);
+      if ('error' in countOut) throw new Error('unreachable');
+      const countRaw = rawFromRun(countOut.run, stdoutLimit, stderrLimit);
+      const countRedacted = { ...countRaw, stdout: await redactText(countRaw.stdout), stderr: await redactText(countRaw.stderr) };
+      if (!successRun(countOut.run)) await failFromRun(request.requestId, countOut.run, stdoutLimit, stderrLimit);
+      emitProgress(request.requestId, 'parsing', 'Parsing output');
+      const countUpstream = detectUpstreamError(countRedacted.stdout);
+      if (countUpstream) {
+        const err: NormalizedError = {
+          code: countUpstream.code,
+          message: countUpstream.message,
+          stage: 'parse',
+          retryable: countUpstream.code === 'NETWORK_ERROR',
+          correlationId: request.requestId,
+          details: { stageOutcomes: stageOutcomesToSafe(countOut.run), stdoutTruncated: countRedacted.stdoutTruncated, stderrTruncated: countRedacted.stderrTruncated, partialStdout: countRedacted.stdout.slice(0, 8192) },
+        };
+        emitProgress(request.requestId, 'error', 'Upstream error');
+        throw Object.assign(new Error(err.message), { normalized: err });
+      }
+      let count = 0;
+      let xmlRetmax: number | undefined;
+      let xmlRetstart: number | undefined;
+      let webEnv: string | undefined;
+      let queryKey: number | undefined;
+      let queryTranslation: string | undefined;
+      try {
+        const { root } = parseXmlSafe(countRedacted.stdout);
+        const getText = (name: string) => { const n = root.children.find((c) => c.name === name); return n ? (n.text || '') : ''; };
+        count = Number(getText('Count') || '0') || 0;
+        const rm = Number(getText('RetMax') || '0');
+        if (rm > 0) xmlRetmax = rm;
+        const rs = Number(getText('RetStart') || '-1');
+        if (rs >= 0) xmlRetstart = rs;
+        webEnv = getText('WebEnv') || undefined;
+        const qk = getText('QueryKey');
+        queryKey = qk ? Number(qk) : undefined;
+        queryTranslation = getText('QueryTranslation') || undefined;
+      } catch { /* parser warnings already capture issues */ }
+
+      // 2) Page of UIDs: esearch | efetch -format uid -start/-stop.
+      const plan = buildSearchPlan(p);
+      const out = await runPlan(request.requestId, plan, timeoutMs, stdoutLimit, stderrLimit);
+      if ('error' in out) await failFromPlan(out);
+      if ('error' in out) throw new Error('unreachable');
       const { run, preview } = out;
-      const raw = rawFromRun(run, p.stdoutLimitBytes ?? settings.stdoutLimitBytes, p.stderrLimitBytes ?? settings.stderrLimitBytes);
+      const raw = rawFromRun(run, stdoutLimit, stderrLimit);
       const redactedRaw = { ...raw, stdout: await redactText(raw.stdout), stderr: await redactText(raw.stderr) };
-      if (!successRun(run)) await failFromRun(request.requestId, run, p.stdoutLimitBytes ?? settings.stdoutLimitBytes, p.stderrLimitBytes ?? settings.stderrLimitBytes);
+      if (!successRun(run)) await failFromRun(request.requestId, run, stdoutLimit, stderrLimit);
       emitProgress(request.requestId, 'parsing', 'Parsing output');
       const upstream = detectUpstreamError(redactedRaw.stdout);
       if (upstream) {
@@ -453,21 +529,56 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
         emitProgress(request.requestId, 'error', 'Upstream error');
         throw Object.assign(new Error(err.message), { normalized: err });
       }
-      const parser = parseEntrezText(redactedRaw.stdout, 'esearch', settings.maxRows);
-      let count = 0; let retmax = p.retmax ?? 20; let retstart = p.retstart ?? 0; let ids: string[] = []; let webEnv: string | undefined; let queryKey: number | undefined; let queryTranslation: string | undefined;
-      try {
-        const { root } = parseXmlSafe(redactedRaw.stdout);
-        const getText = (name: string) => { const n = root.children.find((c) => c.name === name); return n ? (n.text || '') : ''; };
-        count = Number(getText('Count') || '0') || 0;
-        retmax = Number(getText('RetMax') || String(retmax)) || retmax;
-        retstart = Number(getText('RetStart') || String(retstart)) || retstart;
-        const idList = root.children.find((c) => c.name === 'IdList');
-        ids = idList ? idList.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean) : [];
-        webEnv = getText('WebEnv') || undefined;
-        const qk = getText('QueryKey');
-        queryKey = qk ? Number(qk) : undefined;
-        queryTranslation = getText('QueryTranslation') || undefined;
-      } catch { /* parser warnings already capture issues */ }
+      const parser = parseEntrezText(redactedRaw.stdout, undefined, settings.maxRows);
+      let retmax = p.retmax ?? 20;
+      let retstart = p.retstart ?? 0;
+      if (xmlRetmax !== undefined) retmax = xmlRetmax;
+      if (xmlRetstart !== undefined) retstart = xmlRetstart;
+      let ids: string[] = [];
+      const trimmedStdout = redactedRaw.stdout.trim();
+      if (trimmedStdout.startsWith('<')) {
+        try {
+          const { root } = parseXmlSafe(trimmedStdout);
+          if (root.name === 'eSearchResult') {
+            const idList = root.children.find((c) => c.name === 'IdList');
+            ids = idList ? idList.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean) : [];
+            const w = root.children.find((c) => c.name === 'WebEnv')?.text;
+            if (w && !webEnv) webEnv = w;
+            const qk = root.children.find((c) => c.name === 'QueryKey')?.text;
+            if (qk && queryKey === undefined) queryKey = Number(qk);
+            const qt = root.children.find((c) => c.name === 'QueryTranslation')?.text;
+            if (qt && !queryTranslation) queryTranslation = qt;
+          } else if (root.name === 'DocumentSummarySet') {
+            ids = root.children.filter((c) => c.name === 'DocumentSummary')
+              .map((ds) => ds.children.find((c) => c.name === 'Id')?.text ?? ds.attributes['uid'] ?? '')
+              .filter(Boolean);
+          } else if (root.name === 'ENTREZ_DIRECT') {
+            ids = root.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean);
+          }
+        } catch { /* fall through to text parsing */ }
+      } else {
+        ids = trimmedStdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      }
+      ids = Array.from(new Set(ids)).slice(0, LIMITS.MAX_IDS);
+
+      // 3) Optional NCBI history session. PubMed/SOLR esearch responses do not
+      // carry WebEnv/QueryKey, so create one by piping the search into epost.
+      if (p.useHistory && !(webEnv && queryKey !== undefined) && count > 0) {
+        const historyPlan = buildSearchHistoryPlan(p);
+        const histOut = await runPlan(request.requestId, historyPlan, timeoutMs, stdoutLimit, stderrLimit);
+        if ('error' in histOut) await failFromPlan(histOut);
+        if ('error' in histOut) throw new Error('unreachable');
+        const histRaw = rawFromRun(histOut.run, stdoutLimit, stderrLimit);
+        const histRedacted = { ...histRaw, stdout: await redactText(histRaw.stdout), stderr: await redactText(histRaw.stderr) };
+        if (!successRun(histOut.run)) await failFromRun(request.requestId, histOut.run, stdoutLimit, stderrLimit);
+        try {
+          const { root } = parseXmlSafe(histRedacted.stdout);
+          const w = root.children.find((c) => c.name === 'WebEnv')?.text;
+          const qk = root.children.find((c) => c.name === 'QueryKey')?.text;
+          if (w) webEnv = w;
+          if (qk) queryKey = Number(qk);
+        } catch { /* history remains unavailable */ }
+      }
 
       const result: SearchResult = {
         requestId: request.requestId,
@@ -484,7 +595,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
         ...(webEnv ? { webEnv } : {}),
         ...(queryKey !== undefined && !Number.isNaN(queryKey) ? { queryKey } : {}),
       };
-      cacheResult(request.requestId, redactedRaw, result, 'xml');
+      cacheResult(request.requestId, redactedRaw, result, 'text');
 
       if (p.useHistory && webEnv && queryKey !== undefined && !Number.isNaN(queryKey)) {
         await ensureHistoryLoaded();
@@ -601,16 +712,38 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
       emitProgress(request.requestId, 'parsing', 'Parsing output');
       const upstream = detectUpstreamError(redactedRaw.stdout);
       if (upstream) { const err: NormalizedError = { code: upstream.code, message: upstream.message, stage: 'parse', retryable: upstream.code === 'NETWORK_ERROR', correlationId: request.requestId, details: { stageOutcomes: stageOutcomesToSafe(run), stdoutTruncated: redactedRaw.stdoutTruncated, stderrTruncated: redactedRaw.stderrTruncated, partialStdout: redactedRaw.stdout.slice(0, 8192) } }; emitProgress(request.requestId, 'error', 'Upstream error'); throw Object.assign(new Error(err.message), { normalized: err }); }
-      const parser = parseEntrezText(redactedRaw.stdout, p.mode === 'available' ? 'elinks' : 'elink', settings.maxRows);
+      const parser = parseEntrezText(redactedRaw.stdout, p.mode === 'available' ? 'einfo' : 'elink', settings.maxRows);
       const groups: Array<{ sourceDb: string; targetDb: string; links: Array<{ sourceUid: string; targetUids: string[] }>; truncated: boolean }> = [];
       const availableTargets: string[] = [];
       try {
         const { root } = parseXmlSafe(redactedRaw.stdout);
+        if (p.mode === 'available' && root.name === 'eInfoResult') {
+          // Current EDirect einfo: DbInfo > LinkList > Link > DbTo.
+          const dbInfo = root.children.find((c) => c.name === 'DbInfo');
+          const linkList = (dbInfo ? dbInfo.children.find((c) => c.name === 'LinkList') : root.children.find((c) => c.name === 'LinkList'));
+          if (linkList) {
+            for (const link of linkList.children.filter((c) => c.name === 'Link')) {
+              const dbTo = link.children.find((c) => c.name === 'DbTo')?.text;
+              if (dbTo) availableTargets.push(dbTo);
+            }
+          }
+        }
+        if (p.mode !== 'available' && root.name === 'ENTREZ_DIRECT') {
+          // EDirect elink prints the target database and a flattened list of
+          // linked UIDs as an ENTREZ_DIRECT message.
+          const targetDb = root.children.find((c) => c.name === 'Db')?.text ?? p.targetDb ?? p.db;
+          const targetUids = root.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean);
+          const sourceIds = p.ids ?? [];
+          const sourceUid = sourceIds.length === 1 ? sourceIds[0] : sourceIds.join(',');
+          if (targetUids.length > 0) {
+            groups.push({ sourceDb: p.db, targetDb, links: [{ sourceUid, targetUids }], truncated: false });
+          }
+        }
         const linkSets = root.children.filter((c) => c.name === 'LinkSet');
         for (const ls of linkSets) {
           const dbFrom = ls.children.find((c) => c.name === 'DbFrom')?.text ?? p.db;
           if (p.mode === 'available') {
-            // elinks discovery: populate availableTargets only; groups remain empty.
+            // Legacy elinks-style LinkInfo output (kept for compatibility).
             for (const info of ls.children.filter((c) => c.name === 'LinkInfo')) {
               const dbTo = info.children.find((c) => c.name === 'DbTo')?.text;
               if (dbTo) availableTargets.push(dbTo);
@@ -910,5 +1043,3 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
     },
   });
 }
-
-

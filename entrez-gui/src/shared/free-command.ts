@@ -64,15 +64,22 @@ export type FreeCommandRunResult = FreeCommandDryRunResult | FreeCommandExecuted
 // Frozen per-executable option allowlist (minimum contents from the contract).
 export const FREE_COMMAND_OPTIONS: Record<FreeCommandExecutable, readonly string[]> = {
   esearch: [
-    '-db', '-query', '-retmax', '-retstart', '-sort', '-datetype', '-mindate',
-    '-maxdate', '-usehistory', '-field', '-feature', '-filter', '-reldate',
-    '-WebEnv', '-query_key',
+    '-db', '-query', '-spell', '-translate', '-component', '-sort', '-days',
+    '-mindate', '-maxdate', '-datetype', '-released', '-pub',
+    '-journal', '-organism', '-source', '-molecule',
+    '-feature', '-country', '-location', '-keyword', '-purpose', '-division',
+    '-status', '-type', '-class',
   ],
-  esummary: ['-db', '-id', '-retmax', '-retstart', '-WebEnv', '-query_key'],
-  efetch: ['-db', '-id', '-format', '-retmax', '-retstart', '-style', '-mode', '-WebEnv', '-query_key'],
-  elink: ['-db', '-id', '-target', '-related', '-cited', '-cites', '-WebEnv', '-query_key'],
-  elinks: ['-db'],
-  epost: ['-db'],
+  esummary: ['-db', '-id', '-mode', '-raw'],
+  efetch: [
+    '-db', '-id', '-format', '-mode', '-style', '-seq_start', '-seq_stop',
+    '-strand', '-forward', '-revcomp', '-chr_start', '-chr_stop', '-complexity',
+    '-extend', '-extrafeat', '-showgaps', '-start', '-stop', '-raw', '-express',
+    '-immediate',
+  ],
+  elink: ['-db', '-id', '-target', '-related', '-cited', '-cites', '-cmd', '-name', '-complete'],
+  epost: ['-db', '-id', '-format'],
+  einfo: ['-db', '-dbs', '-fields', '-links'],
   xtract: [
     '-pattern', '-record', '-element', '-first', '-last', '-sep', '-tab', '-def',
     '-block', '-group', '-subset', '-if', '-unless', '-and', '-or', '-select',

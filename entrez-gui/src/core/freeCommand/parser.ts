@@ -29,12 +29,12 @@ export class FreeCommandValidationError extends Error {
 const ALLOWED_UNQUOTED = /^[A-Za-z0-9_.,:/=+\-@#[\]]+$/;
 
 export const FREE_COMMAND_OPTION_ALLOWLIST: Record<FreeCommandExecutable, readonly string[]> = {
-  esearch: ['-db', '-query', '-retmax', '-retstart', '-sort', '-datetype', '-mindate', '-maxdate', '-usehistory', '-field', '-feature', '-filter', '-reldate', '-WebEnv', '-query_key'],
-  esummary: ['-db', '-id', '-retmax', '-retstart', '-WebEnv', '-query_key'],
-  efetch: ['-db', '-id', '-format', '-retmax', '-retstart', '-style', '-mode', '-WebEnv', '-query_key'],
-  elink: ['-db', '-id', '-target', '-related', '-cited', '-cites', '-WebEnv', '-query_key'],
-  elinks: ['-db'],
-  epost: ['-db'],
+  esearch: ['-db', '-query', '-spell', '-translate', '-component', '-sort', '-days', '-mindate', '-maxdate', '-datetype', '-released', '-pub', '-journal', '-organism', '-source', '-molecule', '-feature', '-country', '-location', '-keyword', '-purpose', '-division', '-status', '-type', '-class'],
+  esummary: ['-db', '-id', '-mode', '-raw'],
+  efetch: ['-db', '-id', '-format', '-mode', '-style', '-seq_start', '-seq_stop', '-strand', '-forward', '-revcomp', '-chr_start', '-chr_stop', '-complexity', '-extend', '-extrafeat', '-showgaps', '-start', '-stop', '-raw', '-express', '-immediate'],
+  elink: ['-db', '-id', '-target', '-related', '-cited', '-cites', '-cmd', '-name', '-complete'],
+  epost: ['-db', '-id', '-format'],
+  einfo: ['-db', '-dbs', '-fields', '-links'],
   xtract: ['-pattern', '-record', '-element', '-first', '-last', '-sep', '-tab', '-def', '-block', '-group', '-subset', '-if', '-unless', '-and', '-or', '-select', '-wrp', '-pkg', '-set', '-rec', '-outline', '-synopsis', '-contour', '-sort-fwd', '-sort-rev', '-num', '-len', '-upper', '-lower', '-title', '-year', '-month', '-date', '-author', '-initials', '-doi', '-trim', '-fasta', '-revcomp'],
 };
 
@@ -213,7 +213,14 @@ function validateOptions(executable: FreeCommandExecutable, tokens: Token[]): vo
     if (!allow.has(optName) && !allow.has(v)) {
       fail('FORBIDDEN_OPTION', tok.start, { token: v, executable, option: optName });
     }
-    const noValue = new Set(['-usehistory', '-related', '-cited', '-cites', '-tab', '-fasta', '-revcomp', '-outline', '-synopsis', '-contour', '-num', '-len', '-upper', '-lower', '-title', '-year', '-month', '-date', '-author', '-initials', '-doi', '-trim']);
+    const noValue = new Set([
+      '-spell', '-translate', '-component', '-dbs', '-fields', '-links',
+      '-raw', '-forward', '-revcomp', '-extend', '-showgaps', '-express', '-immediate',
+      '-related', '-cited', '-cites', '-complete',
+      '-tab', '-fasta', '-revcomp', '-outline', '-synopsis', '-contour', '-num', '-len',
+      '-upper', '-lower', '-title', '-year', '-month', '-date', '-author', '-initials',
+      '-doi', '-trim',
+    ]);
     if (!v.includes('=') && !noValue.has(optName)) {
       const next = tokens[i + 1];
       if (!next || next.value.startsWith('-')) {
@@ -267,8 +274,7 @@ export function parseFreeCommand(text: string, options: ParseFreeCommandOptions 
   }
   const hasHistoryStage = stages.some((s) => {
     if (s.tool === 'epost') return true;
-    if (s.tool === 'esearch') return s.argv.includes('-usehistory');
-    return s.argv.includes('-WebEnv') || s.argv.includes('-query_key');
+    return false;
   });
   if (!hasHistoryStage) {
     warnings.push('pipeline has no history stage');
