@@ -19,8 +19,8 @@ from aquarium.core import layers as Z
 from aquarium.core.cache import cached_surfaces
 from aquarium.core.protocols import Module
 
-from . import (hardscape_back_paint, hardscape_backdrop, hardscape_diver, hardscape_land, hardscape_wood,
-               hardscape_wreck)
+from . import (hardscape_back_paint, hardscape_backdrop, hardscape_caves, hardscape_diver, hardscape_land,
+               hardscape_wood, hardscape_wreck)
 from . import hardscape_paint as P
 
 W, H = C.WIDTH, C.HEIGHT
@@ -117,9 +117,12 @@ class _RowLayer:
 
 
 class _TerrainLayer:
+    """Static tiles plus the wet copy blended by ``world.wetness`` (also used for ``ROCK_FRONT``)."""
+
     z = Z.TERRAIN
 
-    def __init__(self, tiles: list[Blit], wet: list[Blit]) -> None:
+    def __init__(self, tiles: list[Blit], wet: list[Blit], z: int = Z.TERRAIN) -> None:
+        self.z = z
         self.tiles = tiles
         self.wet = wet
         self._level = -1   # wetness in 1/32 steps currently applied
@@ -154,6 +157,7 @@ def _paint(world) -> dict[str, pygame.Surface]:
     hardscape_wood.paint_driftwood(canvas, noise, terrain, palette)
     hardscape_land.paint_substrate(canvas, noise, terrain, palette)
     hardscape_land.paint_rocks(canvas, noise, terrain, palette)
+    front = hardscape_caves.carve(canvas, noise, terrain, palette)
     hardscape_diver.paint_diver(canvas, noise, terrain, palette)
 
     far = hardscape_back_paint.paint_row(noise, palette, "far")
@@ -165,6 +169,7 @@ def _paint(world) -> dict[str, pygame.Surface]:
 
     return {"backdrop": backdrop.convert(), "terrain": full(canvas),
             "wet": _wet_overlay(noise, canvas.color, canvas.alpha).convert_alpha(),
+            "front": full(front), "front_wet": _wet_overlay(noise, front.color, front.alpha).convert_alpha(),
             "far": full(far), "mid": full(mid), "wreck": full(wreck)}
 
 
@@ -176,4 +181,5 @@ def build(world) -> Module:
         _RowLayer(Z.BACK_MID, surfs["mid"]),
         _RowLayer(Z.PROPS, surfs["wreck"]),
         _TerrainLayer(_tiles(surfs["terrain"]), _wet_blocks(surfs["wet"])),
+        _TerrainLayer(_tiles(surfs["front"]), _wet_blocks(surfs["front_wet"]), z=Z.ROCK_FRONT),
     ])

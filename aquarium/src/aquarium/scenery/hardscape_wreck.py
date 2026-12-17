@@ -28,6 +28,7 @@ HAZE = 0.12
 WOOD = P.rgb(128, 88, 58)
 WOOD_GREY = P.rgb(122, 108, 90)
 WOOD_DARK = P.rgb(78, 54, 40)
+LAMP2D = (-0.36, -0.93)   # direction towards the lamp on screen
 ROPE = P.rgb(164, 142, 98)
 CLOTH = P.rgb(128, 126, 96)
 
@@ -74,8 +75,10 @@ def _strip(cv: P.Canvas, noise: P.Noise, control, w0: float, color: np.ndarray,
         hw = half[i] + (half[i + 1] - half[i]) * t
         sel = d - hw < best
         # Unit normal pointing towards the lamp side of this segment.
+        # Pick the side facing the lamp with one fixed rule (the lamp is up and a bit to the left):
+        # a near-vertical mast whose segments lean either way must not flip its lit side.
         nx, ny = -dy / seg, dx / seg
-        if ny > 0 or (abs(ny) < 1e-3 and nx > 0):
+        if nx * LAMP2D[0] + ny * LAMP2D[1] < 0:
             nx, ny = -nx, -ny
         best = np.where(sel, d - hw, best)
         side = np.where(sel, (qx * nx + qy * ny) / hw, side)
@@ -308,8 +311,6 @@ def paint_wreck(noise: P.Noise, terrain: Terrain, pal: Palette) -> P.Canvas:
     _rope(cv, noise, (336, 344), (214, 596), 5.0, 2.0)
     _strip(cv, noise, [(456, 520), (470, 470), (487, 402)], 10.0, WOOD * 0.85, w1=6.0, round_=True,
            jag=(0.0, 9.0))
-    _strip(cv, noise, [(322, 656), (318, 540), (328, 440), (340, 344)], 17.0, WOOD * 0.98, w1=7.0,
-           round_=True, jag=(0.0, 7.0))
 
     # ---- torn sail hanging from the yard
     sail = [(276, 432), (330, 420), (398, 404), (392, 446), (402, 482), (380, 470), (372, 520),
@@ -321,6 +322,11 @@ def paint_wreck(noise: P.Noise, terrain: Terrain, pal: Palette) -> P.Canvas:
     for cx, cy, rr in ((318, 462, 9), (366, 444, 7)):  # holes
         _fill(cv, noise, [(cx - rr, cy), (cx - 2, cy - rr), (cx + rr, cy - 3), (cx + 3, cy + rr * 1.3)],
               P.rgb(22, 30, 26))
+
+    # The main mast is one continuous spar, painted over the sail (the sail hangs from the yard
+    # behind it), so it reads as a single piece of wood from the crow's nest to the deck.
+    _strip(cv, noise, [(322, 656), (318, 540), (328, 440), (340, 344)], 17.0, WOOD * 0.98, w1=7.0,
+           round_=True, jag=(0.0, 7.0))
 
     # ---- yard and crow's nest
     _strip(cv, noise, [(262, 437), (412, 398)], 9.0, WOOD * 1.05, w1=7.0, round_=True, jag=(3.0, 8.0))
