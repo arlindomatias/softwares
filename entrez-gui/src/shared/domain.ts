@@ -83,12 +83,12 @@ export interface FetchResult extends CommandResultBase {
   totalRecords: number;
 }
 
-export type LinkMode = 'neighbors' | 'target' | 'cited' | 'cites';
+export type LinkMode = 'neighbors' | 'target' | 'cited' | 'cites' | 'available';
 
 export interface LinksPayload {
   db: string;
   mode: LinkMode;
-  ids?: string[]; // required unless webEnv+queryKey present
+  ids?: string[]; // required for elink modes unless webEnv+queryKey present; not required for mode='available'
   webEnv?: string;
   queryKey?: number;
   targetDb?: string; // required when mode='target'; validated as DATABASE
@@ -96,6 +96,13 @@ export interface LinksPayload {
   stdoutLimitBytes?: number;
   stderrLimitBytes?: number;
 }
+
+// Normative LinkMode semantics (backward-compatible: 'available' is additive):
+// - mode='available' uses elinks -db <db>; ids, webEnv, and queryKey are not required and are ignored.
+//   It populates availableTargets from the elinks output and leaves groups empty.
+// - modes 'neighbors' | 'target' | 'cited' | 'cites' use elink and require ids or webEnv+queryKey;
+//   they populate groups and leave availableTargets empty.
+// - mode='target' additionally requires targetDb; a missing targetDb fails validation with VALIDATION_ERROR.
 
 export interface LinkPair {
   sourceUid: string;
@@ -112,7 +119,7 @@ export interface LinkGroup {
 export interface LinksResult extends CommandResultBase {
   mode: LinkMode;
   groups: LinkGroup[];
-  availableTargets: string[]; // populated for elinks, otherwise []
+  availableTargets: string[]; // populated for mode='available' (elinks), otherwise []
 }
 
 export interface EpostPayload {

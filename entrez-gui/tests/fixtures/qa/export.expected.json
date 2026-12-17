@@ -1,0 +1,59 @@
+{
+  "requestId": "req_golden_01",
+  "warnings": [],
+  "execution": {
+    "startedAt": "2026-01-01T00:00:00.000Z",
+    "finishedAt": "2026-01-01T00:00:00.000Z",
+    "durationMs": 0,
+    "stageOutcomes": [
+      {
+        "index": 0,
+        "exitCode": 0,
+        "signal": null,
+        "killedBy": "none"
+      }
+    ],
+    "stdoutBytes": 312,
+    "stderrBytes": 0
+  },
+  "raw": {
+    "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<eSearchResult>\n  <Count>2</Count>\n  <RetMax>2</RetMax>\n  <RetStart>0</RetStart>\n  <IdList>\n    <Id>12345</Id>\n    <Id>67890</Id>\n  </IdList>\n  <WebEnv>MCID_abc123</WebEnv>\n  <QueryKey>1</QueryKey>\n  <QueryTranslation>cancer[All Fields]</QueryTranslation>\n</eSearchResult>\n",
+    "stderr": "",
+    "stdoutTruncated": false,
+    "stderrTruncated": false
+  },
+  "preview": {
+    "display": "esearch -db pubmed -query cancer -retmax 20 -retstart 0 -usehistory",
+    "stages": [
+      {
+        "tool": "esearch",
+        "displayPath": "~/edirect/esearch",
+        "source": "configuredDirectory",
+        "argv": [
+          "esearch",
+          "-db",
+          "pubmed",
+          "-query",
+          "cancer",
+          "-retmax",
+          "20",
+          "-retstart",
+          "0",
+          "-usehistory"
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "db": "pubmed",
+  "count": 2,
+  "retstart": 0,
+  "retmax": 2,
+  "ids": [
+    "12345",
+    "67890"
+  ],
+  "queryTranslation": "cancer[All Fields]",
+  "webEnv": "MCID_abc123",
+  "queryKey": 1
+}

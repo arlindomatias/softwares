@@ -126,7 +126,14 @@ export function tokenizeFreeCommand(text: string): Token[] {
     while (i < text.length) {
       const c = text[i];
       if (c === ' ' || c === '\t' || c === '|') break;
-      if (/[&%$!^`;<>(){}?\\*]/.test(c)) {
+      if (c === '\\') {
+        if (/^[A-Za-z]:$/.test(value)) {
+          const token = text.slice(start).split(/[\s|]/)[0].slice(0, LIMITS.MAX_FREE_TOKEN_CHARS);
+          fail('UNKNOWN_EXECUTABLE', start, { token });
+        }
+        fail('SHELL_METACHARACTER', i, { token: c });
+      }
+      if (/[&%$!^`;<>(){}?*]/.test(c)) {
         fail('SHELL_METACHARACTER', i, { token: c });
       }
       if (!ALLOWED_UNQUOTED.test(c)) {

@@ -601,7 +601,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
       emitProgress(request.requestId, 'parsing', 'Parsing output');
       const upstream = detectUpstreamError(redactedRaw.stdout);
       if (upstream) { const err: NormalizedError = { code: upstream.code, message: upstream.message, stage: 'parse', retryable: upstream.code === 'NETWORK_ERROR', correlationId: request.requestId, details: { stageOutcomes: stageOutcomesToSafe(run), stdoutTruncated: redactedRaw.stdoutTruncated, stderrTruncated: redactedRaw.stderrTruncated, partialStdout: redactedRaw.stdout.slice(0, 8192) } }; emitProgress(request.requestId, 'error', 'Upstream error'); throw Object.assign(new Error(err.message), { normalized: err }); }
-      const parser = parseEntrezText(redactedRaw.stdout, 'elink', settings.maxRows);
+      const parser = parseEntrezText(redactedRaw.stdout, p.mode === 'available' ? 'elinks' : 'elink', settings.maxRows);
       const groups: Array<{ sourceDb: string; targetDb: string; links: Array<{ sourceUid: string; targetUids: string[] }>; truncated: boolean }> = [];
       const availableTargets: string[] = [];
       try {
@@ -609,25 +609,30 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
         const linkSets = root.children.filter((c) => c.name === 'LinkSet');
         for (const ls of linkSets) {
           const dbFrom = ls.children.find((c) => c.name === 'DbFrom')?.text ?? p.db;
-          const idList = ls.children.find((c) => c.name === 'IdList');
-          const sourceIds = idList ? idList.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean) : (p.ids ?? []);
-          for (const ldb of ls.children.filter((c) => c.name === 'LinkSetDb')) {
-            const dbTo = ldb.children.find((c) => c.name === 'DbTo')?.text ?? (p.targetDb ?? '');
-            const targetUids = ldb.children.filter((c) => c.name === 'Link').map((l) => l.children.find((c) => c.name === 'Id')?.text ?? l.text).filter(Boolean);
-            const links = sourceIds.length > 0
-              ? [{ sourceUid: sourceIds[0] ?? '', targetUids }, ...sourceIds.slice(1).map((sid) => ({ sourceUid: sid, targetUids: [] as string[] }))]
-              : [{ sourceUid: '', targetUids }];
-            groups.push({ sourceDb: dbFrom, targetDb: dbTo, links, truncated: false });
-          }
-          for (const info of ls.children.filter((c) => c.name === 'LinkInfo')) {
-            const dbTo = info.children.find((c) => c.name === 'DbTo')?.text;
-            if (dbTo) availableTargets.push(dbTo);
-          }
-          if (ls.children.some((c) => c.name === 'DbTo') && !ls.children.some((c) => c.name === 'LinkSetDb')) {
-            for (const n of ls.children.filter((c) => c.name === 'DbTo')) { if (n.text) availableTargets.push(n.text); }
+          if (p.mode === 'available') {
+            // elinks discovery: populate availableTargets only; groups remain empty.
+            for (const info of ls.children.filter((c) => c.name === 'LinkInfo')) {
+              const dbTo = info.children.find((c) => c.name === 'DbTo')?.text;
+              if (dbTo) availableTargets.push(dbTo);
+            }
+            if (ls.children.some((c) => c.name === 'DbTo') && !ls.children.some((c) => c.name === 'LinkInfo')) {
+              for (const n of ls.children.filter((c) => c.name === 'DbTo')) { if (n.text) availableTargets.push(n.text); }
+            }
+          } else {
+            // elink modes: populate groups only; availableTargets remain empty.
+            const idList = ls.children.find((c) => c.name === 'IdList');
+            const sourceIds = idList ? idList.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean) : (p.ids ?? []);
+            for (const ldb of ls.children.filter((c) => c.name === 'LinkSetDb')) {
+              const dbTo = ldb.children.find((c) => c.name === 'DbTo')?.text ?? (p.targetDb ?? '');
+              const targetUids = ldb.children.filter((c) => c.name === 'Link').map((l) => l.children.find((c) => c.name === 'Id')?.text ?? l.text).filter(Boolean);
+              const links = sourceIds.length > 0
+                ? [{ sourceUid: sourceIds[0] ?? '', targetUids }, ...sourceIds.slice(1).map((sid) => ({ sourceUid: sid, targetUids: [] as string[] }))]
+                : [{ sourceUid: '', targetUids }];
+              groups.push({ sourceDb: dbFrom, targetDb: dbTo, links, truncated: false });
+            }
           }
         }
-      } catch { /* leave groups empty */ }
+      } catch { /* leave groups/availableTargets empty */ }
       const result: LinksResult = {
         requestId: request.requestId,
         warnings: parser.warnings,
@@ -636,7 +641,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
         preview,
         mode: p.mode,
         groups,
-        availableTargets: Array.from(new Set(availableTargets)),
+        availableTargets: p.mode === 'available' ? Array.from(new Set(availableTargets)) : [],
       };
       cacheResult(request.requestId, redactedRaw, result, 'xml');
       emitProgress(request.requestId, 'done', 'Done');

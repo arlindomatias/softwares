@@ -1,0 +1,16 @@
+#!/bin/sh
+# Fake esummary script for testing (macOS)
+echo '<?xml version="1.0" encoding="UTF-8" ?>
+<eSummaryResult>
+  <DocumentSummarySet status="OK">
+    <DocumentSummary uid="12345">
+      <Id>12345</Id>
+      <Title>Example cancer study</Title>
+      <AuthorList>
+        <Author>Smith J</Author>
+        <Author>Doe A</Author>
+      </AuthorList>
+      <PubDate>2024</PubDate>
+    </DocumentSummary>
+  </DocumentSummarySet></eSummaryResult>'
+exit 0

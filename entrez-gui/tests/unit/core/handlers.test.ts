@@ -23,7 +23,7 @@ import { ResultCache } from '../../../src/core/cache/resultCache';
 import type { SecretsBackend } from '../../../src/main/services/secretsService';
 import type { ProcessRunner, ProcessRunOptions } from '../../../src/core/runner/types';
 import type { AppSettings } from '../../../src/shared/app';
-import type { SearchResult, FetchResult, LinksResult, EpostResult } from '../../../src/shared/domain';
+import type { SearchResult, SummaryResult, FetchResult, LinksResult, EpostResult } from '../../../src/shared/domain';
 import type { FreeCommandRunResult } from '../../../src/shared/free-command';
 import type { HistoryListResult, HistoryMutationResult, HistoryChangedEvent, HistoryEntry } from '../../../src/shared/history';
 import type { ExportResult } from '../../../src/shared/export';
@@ -326,6 +326,60 @@ describe('handlers (integration-style)', () => {
     expect(err.normalized.code).toBe('UPSTREAM_ERROR');
   });
 
+  it('PLAT-07: maps upstream rate-limit stdout to RATE_LIMITED (parse, not retryable) and emits progress error', async () => {
+    const runner: ProcessRunner = {
+      async run(options) {
+        return {
+          stdout: Buffer.from('API rate limit exceeded'),
+          stderr: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })),
+          timedOut: false,
+          cancelled: false,
+          outputLimited: false,
+        };
+      },
+    };
+    const routes = createRouteTable();
+    registerHandlers(routes, makeDeps(runner));
+    const handler = routes.get(IPC_REQUEST_CHANNELS.SEARCH_RUN)!.handler!;
+    const err = await handler({ db: 'pubmed', term: 'cancer' }, req('req_ratelim01', { db: 'pubmed', term: 'cancer' })).catch((e: unknown) => e) as ThrownNormalized;
+    expect(err.normalized.code).toBe('RATE_LIMITED');
+    expect(err.normalized.stage).toBe('parse');
+    expect(err.normalized.retryable).toBe(false);
+    const phases = sentMessages.filter((m) => m.channel === IPC_EVENT_CHANNELS.COMMAND_PROGRESS).map((m) => (m.payload as { phase: string }).phase);
+    expect(phases).toContain('error');
+    expect(phases).not.toContain('done');
+  });
+
+  it('PLAT-07: maps upstream network-resolution stdout to NETWORK_ERROR (parse, retryable) and emits progress error', async () => {
+    const runner: ProcessRunner = {
+      async run(options) {
+        return {
+          stdout: Buffer.from('curl: (6) Could not resolve host: eutils.ncbi.nlm.nih.gov'),
+          stderr: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })),
+          timedOut: false,
+          cancelled: false,
+          outputLimited: false,
+        };
+      },
+    };
+    const routes = createRouteTable();
+    registerHandlers(routes, makeDeps(runner));
+    const handler = routes.get(IPC_REQUEST_CHANNELS.SEARCH_RUN)!.handler!;
+    const err = await handler({ db: 'pubmed', term: 'cancer' }, req('req_neterr001', { db: 'pubmed', term: 'cancer' })).catch((e: unknown) => e) as ThrownNormalized;
+    expect(err.normalized.code).toBe('NETWORK_ERROR');
+    expect(err.normalized.stage).toBe('parse');
+    expect(err.normalized.retryable).toBe(true);
+    const phases = sentMessages.filter((m) => m.channel === IPC_EVENT_CHANNELS.COMMAND_PROGRESS).map((m) => (m.payload as { phase: string }).phase);
+    expect(phases).toContain('error');
+    expect(phases).not.toContain('done');
+  });
+
   it('FETCH: preserves raw stdout and maps pubmed fixture to flattened rows', async () => {
     const fx = fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/efetch.pubmed.xml'), 'utf8');
     const runner: ProcessRunner = { async run(options) { return { stdout: Buffer.from(fx), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })), timedOut: false, cancelled: false, outputLimited: false }; } };
@@ -390,26 +444,47 @@ describe('handlers (integration-style)', () => {
     expect(real.preview.stages.map((s: CommandPreviewStage) => s.argv)).toEqual(dry.preview.stages.map((s: CommandPreviewStage) => s.argv));
   });
 
-  it('LINKS: elink fixture produces two LinkSetDb groups and elinks produces availableTargets', async () => {
-    const elinkFx = fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/elink.success.xml'), 'utf8');
-    const runner1: ProcessRunner = { async run(options) { return { stdout: Buffer.from(elinkFx), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })), timedOut: false, cancelled: false, outputLimited: false }; } };
-    const routes1 = createRouteTable();
-    registerHandlers(routes1, makeDeps(runner1));
-    const links = routes1.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!.handler!;
-    const res = await links({ db: 'pubmed', ids: ['12345'], mode: 'target', targetDb: 'pmc' }, req('req_links0001', { db: 'pubmed', ids: ['12345'], mode: 'target', targetDb: 'pmc' })) as LinksResult;
-    expect(res.groups).toHaveLength(2);
-    expect(res.groups[0].targetDb).toBe('pubmed');
-    expect(res.groups[0].links[0].targetUids).toEqual(['99999', '88888']);
-    expect(res.groups[1].targetDb).toBe('pmc');
-    expect(res.groups[1].links[0].targetUids).toEqual(['77777']);
-
+  it('LINKS-02: mode=available uses elinks fixture and populates availableTargets only', async () => {
     const elinksFx = fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/elinks.success.xml'), 'utf8');
-    const runner2: ProcessRunner = { async run(options) { return { stdout: Buffer.from(elinksFx), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })), timedOut: false, cancelled: false, outputLimited: false }; } };
-    const routes2 = createRouteTable();
-    registerHandlers(routes2, makeDeps(runner2));
-    const links2 = routes2.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!.handler!;
-    const res2 = await links2({ db: 'pubmed', ids: ['12345'], mode: 'neighbors' }, req('req_links0002', { db: 'pubmed', ids: ['12345'], mode: 'neighbors' })) as LinksResult;
-    expect(res2.availableTargets).toEqual(['pmc', 'protein']);
+    let captured: ProcessRunOptions | undefined;
+    const runner: ProcessRunner = {
+      async run(options) {
+        captured = options;
+        return { stdout: Buffer.from(elinksFx), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })), timedOut: false, cancelled: false, outputLimited: false };
+      },
+    };
+    const routes = createRouteTable();
+    registerHandlers(routes, makeDeps(runner));
+    // IPC route schema accepts mode=available with db only.
+    const linksRoute = routes.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!;
+    expect(linksRoute.schema.safeParse({ db: 'pubmed', mode: 'available' }).success).toBe(true);
+
+    const res = await linksRoute.handler!({ db: 'pubmed', mode: 'available' }, req('req_linksavail', { db: 'pubmed', mode: 'available' })) as LinksResult;
+    expect(captured?.stages[0].command.argv.slice(-2)).toEqual(['-db', 'pubmed']);
+    expect(captured?.stages[0].command.argv[0]).toContain('elinks');
+    expect(res.mode).toBe('available');
+    expect(res.availableTargets).toEqual(['pmc', 'protein']);
+    expect(res.groups).toEqual([]);
+  });
+
+  it('LINKS-02: elink modes populate groups and keep availableTargets empty', async () => {
+    const elinkFx = fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/elink.success.xml'), 'utf8');
+    const runner: ProcessRunner = { async run(options) { return { stdout: Buffer.from(elinkFx), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })), timedOut: false, cancelled: false, outputLimited: false }; } };
+    const routes = createRouteTable();
+    registerHandlers(routes, makeDeps(runner));
+    const links = routes.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!.handler!;
+
+    const targetRes = await links({ db: 'pubmed', ids: ['12345'], mode: 'target', targetDb: 'pmc' }, req('req_linkstgt01', { db: 'pubmed', ids: ['12345'], mode: 'target', targetDb: 'pmc' })) as LinksResult;
+    expect(targetRes.groups).toHaveLength(2);
+    expect(targetRes.groups[0].targetDb).toBe('pubmed');
+    expect(targetRes.groups[0].links[0].targetUids).toEqual(['99999', '88888']);
+    expect(targetRes.groups[1].targetDb).toBe('pmc');
+    expect(targetRes.groups[1].links[0].targetUids).toEqual(['77777']);
+    expect(targetRes.availableTargets).toEqual([]);
+
+    const neighborRes = await links({ db: 'pubmed', ids: ['12345'], mode: 'neighbors' }, req('req_linksnei01', { db: 'pubmed', ids: ['12345'], mode: 'neighbors' })) as LinksResult;
+    expect(neighborRes.groups.length).toBeGreaterThan(0);
+    expect(neighborRes.availableTargets).toEqual([]);
   });
 
   it('HISTORY: delete removes raw snapshot file via fs port', async () => {
@@ -454,5 +529,107 @@ describe('handlers (integration-style)', () => {
     const written = fs.readFileSync(target, 'utf8');
     expect(written).not.toContain(sentinel);
     expect(written).toContain('[REDACTED_SECRET]');
+  });
+
+  it('HISTORY-02: NCBI history round-trip at handler integration level (search -> summary/fetch/links using WebEnv/query_key)', async () => {
+    const calls: ProcessRunOptions[] = [];
+    const fixtures: Record<string, string> = {
+      esearch: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/esearch.history.xml'), 'utf8'),
+      esummary: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/esummary.success.xml'), 'utf8'),
+      efetch: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/efetch.pubmed.xml'), 'utf8'),
+      elink: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/elink.success.xml'), 'utf8'),
+    };
+    const runner: ProcessRunner = {
+      async run(options) {
+        calls.push(options);
+        const argv0 = String(options.stages[0].command.argv[0]);
+        const tool = path.basename(argv0);
+        const stdout = fixtures[tool];
+        if (!stdout) throw new Error(`unexpected tool in test runner: ${argv0}`);
+        return {
+          stdout: Buffer.from(stdout),
+          stderr: Buffer.alloc(0),
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })),
+          timedOut: false,
+          cancelled: false,
+          outputLimited: false,
+        };
+      },
+    };
+
+    const routes = createRouteTable();
+    registerHandlers(routes, makeDeps(runner));
+
+    const searchHandler = routes.get(IPC_REQUEST_CHANNELS.SEARCH_RUN)!.handler!;
+    const searchRes = await searchHandler(
+      { db: 'pubmed', term: 'cancer', useHistory: true },
+      req('req_hist2_srch', { db: 'pubmed', term: 'cancer', useHistory: true }),
+    ) as SearchResult;
+
+    // Fixture esearch.history.xml values.
+    expect(searchRes.webEnv).toBe('MCID_abc123');
+    expect(searchRes.queryKey).toBe(1);
+    expect(searchRes.count).toBe(2);
+
+    const listRes = await routes.get(IPC_REQUEST_CHANNELS.HISTORY_LIST)!.handler!({}, req('req_hist2_list', {})) as HistoryListResult;
+    const ncbiEntries = listRes.entries.filter((e: HistoryEntry) => e.kind === 'ncbi');
+    expect(ncbiEntries).toHaveLength(1);
+    const ncbi = ncbiEntries[0];
+    expect(ncbi?.kind).toBe('ncbi');
+    if (ncbi?.kind === 'ncbi') {
+      expect(ncbi.webEnv).toBe('MCID_abc123');
+      expect(ncbi.queryKey).toBe(1);
+    }
+
+    const webEnv = searchRes.webEnv as string;
+    const queryKey = searchRes.queryKey as number;
+
+    const summaryHandler = routes.get(IPC_REQUEST_CHANNELS.SUMMARY_RUN)!.handler!;
+    const summaryRes = await summaryHandler(
+      { db: 'pubmed', webEnv, queryKey },
+      req('req_hist2_sum1', { db: 'pubmed', webEnv, queryKey }),
+    ) as SummaryResult;
+    expect(summaryRes).toBeDefined();
+    expect(summaryRes.db).toBe('pubmed');
+
+    const fetchHandler = routes.get(IPC_REQUEST_CHANNELS.FETCH_RUN)!.handler!;
+    const fetchRes = await fetchHandler(
+      { db: 'pubmed', webEnv, queryKey, format: 'xml' },
+      req('req_hist2_fet1', { db: 'pubmed', webEnv, queryKey, format: 'xml' }),
+    ) as FetchResult;
+    expect(fetchRes).toBeDefined();
+    expect(fetchRes.format).toBe('xml');
+
+    const linksHandler = routes.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!.handler!;
+    const linksRes = await linksHandler(
+      { db: 'pubmed', mode: 'neighbors', webEnv, queryKey },
+      req('req_hist2_lnk1', { db: 'pubmed', mode: 'neighbors', webEnv, queryKey }),
+    ) as LinksResult;
+    expect(linksRes).toBeDefined();
+    expect(linksRes.mode).toBe('neighbors');
+
+    // 4 calls total: esearch, esummary, efetch, elink (in order).
+    expect(calls).toHaveLength(4);
+    expect(path.basename(String(calls[0].stages[0].command.argv[0]))).toBe('esearch');
+    expect(path.basename(String(calls[1].stages[0].command.argv[0]))).toBe('esummary');
+    expect(path.basename(String(calls[2].stages[0].command.argv[0]))).toBe('efetch');
+    expect(path.basename(String(calls[3].stages[0].command.argv[0]))).toBe('elink');
+
+    const assertHistoryRoundTripArgv = (argv: string[], expectedTool: 'esummary' | 'efetch' | 'elink') => {
+      expect(path.basename(String(argv[0]))).toBe(expectedTool);
+      expect(argv).not.toContain('-id');
+      const webEnvIdx = argv.indexOf('-WebEnv');
+      expect(webEnvIdx).toBeGreaterThan(-1);
+      expect(argv[webEnvIdx + 1]).toBe(webEnv);
+      const queryKeyIdx = argv.indexOf('-query_key');
+      expect(queryKeyIdx).toBeGreaterThan(-1);
+      expect(argv[queryKeyIdx + 1]).toBe(String(queryKey));
+    };
+
+    assertHistoryRoundTripArgv(calls[1].stages[0].command.argv as string[], 'esummary');
+    assertHistoryRoundTripArgv(calls[2].stages[0].command.argv as string[], 'efetch');
+    assertHistoryRoundTripArgv(calls[3].stages[0].command.argv as string[], 'elink');
   });
 });

@@ -1,6 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseFreeCommand, FreeCommandValidationError } from '../../../src/core/freeCommand/parser';
+import { parseFreeCommand, FreeCommandValidationError, assertSafeFreeCommandText } from '../../../src/core/freeCommand/parser';
+
+export function decodeInjectionFixtureLine(line: string): string {
+  return line.replace(/\{\{NL\}\}/g, '\n').replace(/\{\{NUL\}\}/g, '\0');
+}
+
+export function loadInjectionCorpus(): string[] {
+  const raw = readFileSync('tests/fixtures/core/free-command.injection.txt', 'utf8');
+  return raw
+    .split('\n')
+    .map((l) => l.replace(/\r$/, ''))
+    .filter((l) => l.length > 0 && !l.startsWith('#'))
+    .map(decodeInjectionFixtureLine);
+}
 
 describe('parseFreeCommand', () => {
   it('parses a valid multi-stage pipeline', () => {
@@ -43,25 +56,31 @@ describe('parseFreeCommand', () => {
     expect(() => parseFreeCommand('./esearch -db pubmed')).toThrow(FreeCommandValidationError);
   });
 
-  it('rejects every injection corpus vector', () => {
-    // The file contains a literal newline case split across lines; handle it.
-    const vectors: string[] = [];
-    const rawLines = readFileSync('tests/fixtures/core/free-command.injection.txt', 'utf8').split('\n');
-    let i = 0;
-    while (i < rawLines.length) {
-      const line = rawLines[i];
-      if (line === '') { i++; continue; }
-      if (line.includes('"line1') && !line.includes('"line1"') && rawLines[i + 1] === 'line2"') {
-        vectors.push(line + '\n' + rawLines[i + 1]);
-        i += 2;
-        continue;
-      }
-      vectors.push(line);
-      i++;
-    }
-    expect(vectors.length).toBeGreaterThanOrEqual(9);
+  it('rejects every injection corpus vector with positional details', () => {
+    const vectors = loadInjectionCorpus();
+    expect(vectors.length).toBeGreaterThanOrEqual(20);
     for (const v of vectors) {
-      expect(() => parseFreeCommand(v), `should reject: ${JSON.stringify(v)}`).toThrow(FreeCommandValidationError);
+      let caught: unknown;
+      try {
+        parseFreeCommand(v);
+      } catch (e) {
+        caught = e;
+      }
+      expect(caught, `should reject: ${JSON.stringify(v)}`).toBeInstanceOf(FreeCommandValidationError);
+      const err = caught as FreeCommandValidationError;
+      expect(typeof err.reason).toBe('string');
+      expect(typeof err.position).toBe('number');
+      expect(err.position).toBeGreaterThanOrEqual(0);
+      expect(err.details.column).toBe(err.position + 1);
+      expect(err.details.column).toBeGreaterThanOrEqual(1);
+
+      let caught2: unknown;
+      try {
+        assertSafeFreeCommandText(v);
+      } catch (e) {
+        caught2 = e;
+      }
+      expect(caught2, `assertSafeFreeCommandText should reject: ${JSON.stringify(v)}`).toBeInstanceOf(FreeCommandValidationError);
     }
   });
 

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 0,
+  "settings": {
+    "binaryPath": null,
+    "binaryDirectory": null,
+    "allowWindowsScriptWrappers": true,
+    "timeoutMs": 30000,
+    "stdoutLimitBytes": 8388608,
+    "stderrLimitBytes": 1048576,
+    "maxRows": 1000,
+    "defaultFetchFormat": "xml",
+    "theme": "system",
+    "locale": "en"
+  },
+  "updatedAt": "2026-01-10T08:15:00Z"
+}

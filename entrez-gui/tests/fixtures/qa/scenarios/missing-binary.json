@@ -1,0 +1,9 @@
+{
+  "name": "missing-binary",
+  "description": "Binary script not found (empty directory)",
+  "exitCode": 127,
+  "stdout": "",
+  "stderr": "esearch: command not found\n",
+  "delayMs": 0,
+  "sleepMs": 0
+}

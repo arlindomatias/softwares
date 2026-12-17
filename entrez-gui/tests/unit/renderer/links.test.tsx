@@ -111,6 +111,45 @@ describe('LinksView', () => {
     expect(screen.getByRole('textbox', { name: /^IDs/ })).toHaveValue('111');
   });
 
+  it('runs an available-targets query without IDs or history', async () => {
+    api.links.run.mockResolvedValue(
+      ok(linksResult({ mode: 'available', groups: [], availableTargets: ['pmc', 'protein'] })),
+    );
+    render(<LinksView />);
+
+    // Selecting available mode: the default db (pubmed) is valid on its own,
+    // so Run links starts enabled with no IDs and no history session, and
+    // those fields are hidden.
+    fireEvent.change(screen.getByLabelText(/^Relationship/), { target: { value: 'available' } });
+    const submit = screen.getByRole('button', { name: 'Run links' });
+    expect(submit).toBeEnabled();
+    expect(screen.queryByLabelText(/^IDs/)).not.toBeInTheDocument();
+
+    submitFrom(submit);
+
+    expect(await screen.findByText(/available targets · mode available/)).toBeInTheDocument();
+    expect(screen.getByText('pmc')).toBeInTheDocument();
+    expect(screen.getByText('protein')).toBeInTheDocument();
+    expect(screen.queryByText('No linked IDs were returned.')).not.toBeInTheDocument();
+
+    // Payload carries only db and mode: no ids/webEnv/queryKey keys.
+    const payload = api.links.run.mock.calls[0][0].payload;
+    expect(payload).toEqual({ db: 'pubmed', mode: 'available' });
+    expect(Object.keys(payload).sort()).toEqual(['db', 'mode']);
+  });
+
+  it('shows an empty state when available mode returns no targets', async () => {
+    api.links.run.mockResolvedValue(
+      ok(linksResult({ mode: 'available', groups: [], availableTargets: [] })),
+    );
+    render(<LinksView />);
+    fireEvent.change(screen.getByLabelText(/^Relationship/), { target: { value: 'available' } });
+    submitFrom(screen.getByRole('button', { name: 'Run links' }));
+
+    expect(await screen.findByText('No available link targets were returned.')).toBeInTheDocument();
+    expect(screen.queryByText('No linked IDs were returned.')).not.toBeInTheDocument();
+  });
+
   it('reports an empty link result', async () => {
     api.links.run.mockResolvedValue(ok(linksResult({ groups: [], availableTargets: [] })));
     render(<LinksView />);

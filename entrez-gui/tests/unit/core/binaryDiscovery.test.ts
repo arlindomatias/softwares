@@ -113,4 +113,61 @@ describe('discoverBinary', () => {
     expect(out.resolved?.path).toBe('/opt/edirect/esearch');
     expect(out.resolved?.usable).toBe(true);
   });
+
+  it('prefers configuredPath over configuredDirectory, EDIRECT_HOME, and PATH when all have usable candidates', () => {
+    const out = discoverBinary('esearch', {
+      settings: { binaryPath: '/opt/configured/esearch', binaryDirectory: '/opt/dir' },
+      env: { platform: 'linux', edirectHome: '/opt/edirect', pathEntries: ['/usr/bin', '/usr/local/bin'] },
+      fs: fakeFs({
+        '/opt/configured/esearch': { mode: 0o755 },
+        '/opt/dir/esearch': { mode: 0o755 },
+        '/opt/edirect/esearch': { mode: 0o755 },
+        '/usr/bin/esearch': { mode: 0o755 },
+        '/usr/local/bin/esearch': { mode: 0o755 },
+      }),
+    });
+    expect(out.resolved?.source).toBe('configuredPath');
+    expect(out.resolved?.path).toBe('/opt/configured/esearch');
+  });
+
+  it('prefers configuredDirectory over EDIRECT_HOME and PATH when binaryPath is absent', () => {
+    const out = discoverBinary('esearch', {
+      settings: { binaryDirectory: '/opt/dir' },
+      env: { platform: 'linux', edirectHome: '/opt/edirect', pathEntries: ['/usr/bin', '/usr/local/bin'] },
+      fs: fakeFs({
+        '/opt/dir/esearch': { mode: 0o755 },
+        '/opt/edirect/esearch': { mode: 0o755 },
+        '/usr/bin/esearch': { mode: 0o755 },
+        '/usr/local/bin/esearch': { mode: 0o755 },
+      }),
+    });
+    expect(out.resolved?.source).toBe('configuredDirectory');
+    expect(out.resolved?.path).toBe('/opt/dir/esearch');
+  });
+
+  it('prefers EDIRECT_HOME over PATH when binaryPath and binaryDirectory are absent', () => {
+    const out = discoverBinary('esearch', {
+      settings: {},
+      env: { platform: 'linux', edirectHome: '/opt/edirect', pathEntries: ['/usr/bin', '/usr/local/bin'] },
+      fs: fakeFs({
+        '/opt/edirect/esearch': { mode: 0o755 },
+        '/usr/bin/esearch': { mode: 0o755 },
+        '/usr/local/bin/esearch': { mode: 0o755 },
+      }),
+    });
+    expect(out.resolved?.source).toBe('edirectHome');
+    expect(out.resolved?.path).toBe('/opt/edirect/esearch');
+  });
+
+  it('uses PATH when binaryPath, binaryDirectory, and EDIRECT_HOME are absent', () => {
+    const out = discoverBinary('esearch', {
+      settings: {},
+      env: { platform: 'linux', pathEntries: ['/usr/bin', '/usr/local/bin'] },
+      fs: fakeFs({
+        '/usr/local/bin/esearch': { mode: 0o755 },
+      }),
+    });
+    expect(out.resolved?.source).toBe('path');
+    expect(out.resolved?.path).toBe('/usr/local/bin/esearch');
+  });
 });

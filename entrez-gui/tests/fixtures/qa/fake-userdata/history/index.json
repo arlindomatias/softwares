@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "id": "req_hist_0001",
+      "label": "Search for cancer",
+      "db": "pubmed",
+      "createdAt": "2026-01-15T10:30:00Z",
+      "lastUsedAt": "2026-01-15T10:30:00Z",
+      "kind": "ncbi",
+      "webEnv": "MCID_abc123",
+      "queryKey": 1,
+      "count": 2,
+      "query": "cancer[All Fields]"
+    },
+    {
+      "id": "req_hist_0002",
+      "label": "epost experiment",
+      "db": "pubmed",
+      "createdAt": "2026-01-15T10:35:00Z",
+      "lastUsedAt": "2026-01-15T10:35:00Z",
+      "kind": "ncbi",
+      "webEnv": "MCID_epost_123",
+      "queryKey": 1,
+      "count": 1,
+      "query": "BRCA1 mutation"
+    }
+  ],
+  "updatedAt": "2026-01-15T10:40:00Z"
+}

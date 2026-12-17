@@ -3,6 +3,7 @@
 // diagnostics, or renderer-facing payloads.
 
 import type { NormalizedError, SafeValue } from '../shared/errors';
+import { FreeCommandValidationError } from './freeCommand/parser';
 
 const SECRET_KEYS = new Set(['apiKey', 'email', 'authorization', 'token', 'secret', 'password']);
 
@@ -85,6 +86,31 @@ export function normalizeError(
     if (n && typeof n === 'object' && typeof (n as { code?: unknown }).code === 'string') {
       return n as NormalizedError;
     }
+  }
+  if (error instanceof FreeCommandValidationError) {
+    const reason = error.details.reason;
+    const code: NormalizedError['code'] =
+      reason === 'UNKNOWN_EXECUTABLE'
+        ? 'FORBIDDEN_EXECUTABLE'
+        : reason === 'FORBIDDEN_OPTION'
+          ? 'FORBIDDEN_OPTION'
+          : 'INVALID_FREE_COMMAND';
+    const details: Record<string, SafeValue> = {
+      reason,
+      position: error.details.position,
+      column: error.details.column,
+    };
+    if (error.details.token !== undefined) details.token = error.details.token;
+    if (error.details.executable !== undefined) details.executable = error.details.executable;
+    if (error.details.option !== undefined) details.option = error.details.option;
+    return {
+      code,
+      message: reason,
+      stage: 'validation',
+      retryable: false,
+      correlationId: options.correlationId,
+      details,
+    };
   }
   const rawMessage = error instanceof Error ? error.message : String(error ?? 'unknown error');
   // Map known typed error messages to stable codes.

@@ -27,6 +27,7 @@ const LINK_MODES: readonly { value: LinkMode; label: string }[] = [
   { value: 'target', label: 'Target database' },
   { value: 'cited', label: 'Cited by' },
   { value: 'cites', label: 'Citations' },
+  { value: 'available', label: 'Available link targets (elinks)' },
 ];
 
 export function LinksView(): JSX.Element {
@@ -49,7 +50,11 @@ export function LinksView(): JSX.Element {
 
   const dbCheck = checkDb(db);
   const targetCheck = mode === 'target' ? checkDb(targetDb) : { ok: true, message: undefined };
-  const valid = dbCheck.ok && targetCheck.ok && source.sourceValid;
+  // Mode "available" (elinks) needs only the source database: no IDs, no
+  // history session, and no target database. Every other mode requires a
+  // resolvable source; target mode additionally requires a valid target db.
+  const sourceRequired = mode !== 'available';
+  const valid = dbCheck.ok && targetCheck.ok && (!sourceRequired || source.sourceValid);
 
   // Recall a draft (history replay or follow-up from search/summary).
   useEffect(() => {
@@ -107,10 +112,16 @@ export function LinksView(): JSX.Element {
 
   function buildPayload(): LinksPayload | null {
     if (!valid) return null;
-    const resolved = source.resolve();
-    if (!resolved) return null;
-    const payload: LinksPayload = { db: normalizeDb(db), mode, ...resolved };
-    if (mode === 'target') payload.targetDb = normalizeDb(targetDb);
+    let payload: LinksPayload;
+    if (mode === 'available') {
+      // Available-targets discovery takes only db; IDs/history are excluded.
+      payload = { db: normalizeDb(db), mode: 'available' };
+    } else {
+      const resolved = source.resolve();
+      if (!resolved) return null;
+      payload = { db: normalizeDb(db), mode, ...resolved };
+      if (mode === 'target') payload.targetDb = normalizeDb(targetDb);
+    }
     const parsed = LinksPayloadSchema.safeParse(payload);
     if (!parsed.success) {
       setFormError(firstSchemaIssue(parsed.error));
@@ -124,8 +135,10 @@ export function LinksView(): JSX.Element {
     event.preventDefault();
     setDbTouched(true);
     setTargetTouched(true);
-    source.markIdsTouched();
-    source.markHistoryTouched();
+    if (sourceRequired) {
+      source.markIdsTouched();
+      source.markHistoryTouched();
+    }
     const payload = buildPayload();
     if (!payload) return;
     lastPayloadRef.current = payload;
@@ -213,7 +226,7 @@ export function LinksView(): JSX.Element {
           )}
         </div>
 
-        <IdsOrHistoryFields idPrefix="links" form={source} />
+        {mode !== 'available' && <IdsOrHistoryFields idPrefix="links" form={source} />}
 
         {formError && (
           <p className="field-error" role="alert">
@@ -237,7 +250,13 @@ export function LinksView(): JSX.Element {
       </form>
 
       {run.loading && (
-        <LoadingBlock message={run.progress?.message || 'Running elink…'} percent={run.progress?.percent} />
+        <LoadingBlock
+          message={
+            run.progress?.message ||
+            (mode === 'available' ? 'Running elinks…' : 'Running elink…')
+          }
+          percent={run.progress?.percent}
+        />
       )}
       {run.error && <ErrorBanner error={run.error} onRetry={retry} />}
       {showEmpty && <EmptyState message="Run a links query to see linked IDs here." />}
@@ -246,13 +265,37 @@ export function LinksView(): JSX.Element {
         <section className="card result-card" aria-label="Links result">
           <h3>Result</h3>
           <p className="result-count">
-            <strong>{data.groups.length}</strong> link groups · mode {data.mode}
+            {data.mode === 'available' ? (
+              <>
+                <strong>{data.availableTargets.length}</strong> available targets · mode available
+              </>
+            ) : (
+              <>
+                <strong>{data.groups.length}</strong> link groups · mode {data.mode}
+              </>
+            )}
           </p>
 
           <WarningsList warnings={[...data.warnings, ...truncationWarnings(data.raw)]} />
           <CommandMeta execution={data.execution} raw={data.raw} />
 
-          {data.groups.length === 0 ? (
+          {data.mode === 'available' ? (
+            data.availableTargets.length === 0 && data.groups.length === 0 ? (
+              <EmptyState message="No available link targets were returned." />
+            ) : (
+              <div className="available-targets">
+                <h4>Available link targets for {db}</h4>
+                <ul className="chip-list">
+                  {data.availableTargets.map((target) => (
+                    <li key={target} className="chip">
+                      {target}
+                    </li>
+                  ))}
+                </ul>
+                <p className="muted">Discovered through elinks for this database.</p>
+              </div>
+            )
+          ) : data.groups.length === 0 ? (
             <EmptyState message="No linked IDs were returned." />
           ) : (
             data.groups.map((group, groupIndex) => (
@@ -298,7 +341,7 @@ export function LinksView(): JSX.Element {
             </button>
           </div>
 
-          {data.availableTargets.length > 0 && (
+          {data.mode !== 'available' && data.availableTargets.length > 0 && (
             <div className="available-targets">
               <h4>Available link targets for {db}</h4>
               <ul className="chip-list">

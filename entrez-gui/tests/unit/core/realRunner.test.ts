@@ -139,4 +139,48 @@ describe('realRunner pipeline (mocked spawn)', () => {
     expect(result.stageOutcomes[0].spawnErrorCode).toBe('ENOENT');
     expect(result.stderr.toString('utf8')).toContain('ENOENT');
   });
+
+  it('uses fixed-argv cmd.exe adapter for .cmd wrappers on Windows (EXEC-04)', async () => {
+    const originalPlatform = process.platform;
+    const originalComSpec = process.env.ComSpec;
+    const calls: Array<{ command: string; args: string[]; options: Record<string, unknown> }> = [];
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+      process.env.ComSpec = 'C:\\Windows\\System32\\cmd.exe';
+
+      const runner = createRealRunner({
+        spawn: (command, args, options) => {
+          calls.push({ command, args, options });
+          const c = new MockChild();
+          queueMicrotask(() => {
+            c.stdout.write('ok');
+            c.stdout.end();
+            c.stderr.end();
+            c.emit('close', 0, null);
+          });
+          return c as unknown as ChildProcess;
+        },
+      });
+
+      const result = await runner.run({
+        stages: [{ index: 0, command: { argv: ['C:\\tools\\esearch.cmd', '-db', 'pubmed', '-query', 'cancer'] } }],
+        timeoutMs: 1000,
+      });
+
+      expect(result.stageOutcomes[0].exitCode).toBe(0);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].command).toBe('C:\\Windows\\System32\\cmd.exe');
+      expect(calls[0].args[0]).toBe('/d');
+      expect(calls[0].args[1]).toBe('/s');
+      expect(calls[0].args[2]).toBe('/c');
+      expect(calls[0].args[3]).toContain('C:\\tools\\esearch.cmd');
+      expect(calls[0].args[3]).toContain('-db');
+      expect(calls[0].args[3]).toContain('pubmed');
+      expect(calls[0].options.shell).toBe(false);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+      if (originalComSpec === undefined) delete process.env.ComSpec;
+      else process.env.ComSpec = originalComSpec;
+    }
+  });
 });

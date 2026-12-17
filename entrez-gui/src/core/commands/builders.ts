@@ -63,19 +63,17 @@ export function buildFetchPlan(payload: FetchPayload): CommandPlan {
 }
 
 export function buildLinksPlan(payload: LinksPayload): CommandPlan {
-  if (payload.mode === 'neighbors' && !payload.targetDb && (!payload.ids || payload.ids.length === 0) && !payload.webEnv) {
-    // fall through to normal validation elsewhere
+  if (payload.mode === 'available') {
+    // Available-link discovery uses elinks (no ids/WebEnv/query_key required; ignored if supplied).
+    const argv = ['elinks', '-db', normDb(payload.db)];
+    return { stages: [{ tool: 'elinks', argv }], display: argv.join(' ') };
   }
-  if (payload.targetDb === undefined && payload.mode === 'target') {
+
+  if (payload.mode === 'target' && payload.targetDb === undefined) {
     throw new Error('targetDb required for target mode');
   }
-  // elinks for discovery when mode is neighbors and no ids/history but target discovery is intended? 
-  // Contracts: links:run chooses elink for relationships and elinks for available-target discovery.
-  // We'll use elinks when mode is 'neighbors' and no ids/webEnv are provided? No, payload requires ids or history.
-  // Use elinks only when explicitly requested via a separate path; but API has one links:run.
-  // Practical mapping: if mode is 'neighbors' and targetDb not set and caller wants available targets, use elinks.
-  // However schema requires ids or history. So use elink for normal cases.
-  const tool: 'elink' | 'elinks' = 'elink';
+
+  const tool = 'elink';
   const argv = [tool, '-db', normDb(payload.db)];
   if (payload.ids && payload.ids.length > 0) {
     argv.push('-id', payload.ids.join(','));

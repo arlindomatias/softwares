@@ -1,0 +1,9 @@
+{
+  "name": "malformed-xml",
+  "description": "Command produces malformed XML (entity attack test)",
+  "exitCode": 0,
+  "stdout": "<?xml version=\"1.0\"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><eSearchResult><Count>&xxe;</Count></eSearchResult>",
+  "stderr": "",
+  "delayMs": 0,
+  "sleepMs": 0
+}

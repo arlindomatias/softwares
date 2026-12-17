@@ -4,8 +4,9 @@
 
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { IpcResult } from '../../../src/shared/errors';
+import type { CommandProgress } from '../../../src/shared/app';
 import type { SearchResult } from '../../../src/shared/domain';
 import { SearchView } from '../../../src/renderer/views/SearchView';
 import { useUiStore } from '../../../src/renderer/stores/uiStore';
@@ -208,5 +209,46 @@ describe('SearchView', () => {
     expect(document.querySelector('script')).toBeNull();
     expect((window as unknown as Record<string, unknown>).__pwned).toBeUndefined();
     expect(screen.getByText('<script>window.__pwned = true</script>')).toBeInTheDocument();
+  });
+
+  it('renders progress events while the search runs (UI-01)', async () => {
+    let resolveRun: (value: IpcResult<SearchResult>) => void = () => undefined;
+    api.search.run.mockReturnValue(
+      new Promise<IpcResult<SearchResult>>((resolve) => {
+        resolveRun = resolve;
+      }),
+    );
+    render(<SearchView />);
+    fireEvent.change(screen.getByRole('textbox', { name: /Search term/ }), {
+      target: { value: 'asthma' },
+    });
+    submitFrom(screen.getByRole('button', { name: 'Run search' }));
+
+    // Loading state appears while the pending run is in flight.
+    expect(await screen.findByRole('status')).toHaveTextContent('Running esearch…');
+
+    // Emit a progress event through the captured onProgress subscription.
+    const progressCallback = api.events.onProgress.mock.calls[0][0] as (
+      event: CommandProgress,
+    ) => void;
+    act(() => {
+      progressCallback({
+        requestId: api.search.run.mock.calls[0][0].requestId,
+        phase: 'running',
+        percent: 42,
+        message: 'Fetching PubMed records…',
+      });
+    });
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('Fetching PubMed records…');
+    expect(status).toHaveTextContent('42%');
+    expect(document.querySelector('progress')).toHaveAttribute('value', '42');
+
+    // Settle the run inside act so the final render flushes cleanly.
+    await act(async () => {
+      resolveRun({ ok: true, data: searchResult() });
+    });
+    expect(await screen.findByText('1,234')).toBeInTheDocument();
   });
 });

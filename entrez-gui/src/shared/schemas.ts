@@ -127,7 +127,7 @@ export const FetchPayloadSchema = strictObject({
 
 export const LinksPayloadSchema = strictObject({
   db: dbSchema,
-  mode: z.enum(['neighbors', 'target', 'cited', 'cites']),
+  mode: z.enum(['neighbors', 'target', 'cited', 'cites', 'available']),
   ids: idsSchema.optional(),
   webEnv: z.string().min(1).max(512).refine(noControl, 'webEnv has control characters').optional(),
   queryKey: intBetween(1, 999_999).optional(),
@@ -136,7 +136,9 @@ export const LinksPayloadSchema = strictObject({
   stdoutLimitBytes: optInt(LIMITS.MIN_STDOUT_LIMIT_BYTES, LIMITS.MAX_STDOUT_LIMIT_BYTES),
   stderrLimitBytes: optInt(LIMITS.MIN_STDERR_LIMIT_BYTES, LIMITS.MAX_STDERR_LIMIT_BYTES),
 }).superRefine((data, ctx) => {
-  requireIdsOrHistory(ctx, data as unknown as Record<string, unknown>);
+  if (data.mode !== 'available') {
+    requireIdsOrHistory(ctx, data as unknown as Record<string, unknown>);
+  }
   if (data.mode === 'target' && typeof data.targetDb !== 'string') {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

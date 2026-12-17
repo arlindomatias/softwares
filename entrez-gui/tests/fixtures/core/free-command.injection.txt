@@ -1,10 +1,47 @@
-esearch -db pubmed -query "insulin; rm -rf /"
-esearch -db pubmed -query "a && b"
-esearch -db pubmed -query "$(rm -rf /)"
-esearch -db pubmed -query 'a | b'
-foo -db pubmed
-./esearch -db pubmed
-esearch -input x
-esearch -db pubmed -query "line1
-line2"
-esearch -db pubmed -query 'unbalanced
+# Rejected Free Command vectors (one per line). {{NL}} = literal newline, {{NUL}} = literal NUL.
+# Pipes in quotes
+esearch -db pubmed -query "a | b"
+# Semicolon
+esearch -db pubmed -query a; echo hi
+# AND operator
+esearch -db pubmed -query a && efetch -format xml
+# Redirection >
+esearch -db pubmed -query a > out.txt
+# Redirection <
+efetch -db pubmed < ids.txt
+# Command substitution $(...)
+esearch -db pubmed -query $(whoami)
+# Command substitution backticks
+esearch -db pubmed -query `whoami`
+# Unknown executable
+curl https://example.com
+# Absolute path
+/usr/bin/esearch -db pubmed -query a
+# Relative path
+./esearch -db pubmed -query a
+# Horizontal newline in double-quoted token
+esearch -db pubmed -query "line1{{NL}}line2"
+# Literal newline vector
+esearch -db pubmed{{NL}}whoami
+# Literal NUL vector
+esearch -db pubmed{{NUL}}whoami
+# Forbidden xtract -input
+xtract -input foo.xml
+# Forbidden xtract -output
+xtract -pattern PubmedArticle -output out.txt
+# Forbidden xtract -save
+xtract -pattern PubmedArticle -save out.txt
+# Forbidden xtract -transform
+xtract -pattern PubmedArticle -transform foo.xsl
+# Forbidden xtract -split-by-*
+xtract -pattern PubmedArticle -split-by-tag foo
+# Forbidden xtract -script
+xtract -pattern PubmedArticle -script foo.txt
+# Forbidden xtract -exec
+xtract -pattern PubmedArticle -exec foo
+# Forbidden URL flag -url
+efetch -url https://example.com
+# Forbidden URL flag -urlopen
+xtract -pattern PubmedArticle -urlopen https://example.com
+# Forbidden URL flag -https style
+efetch -https://example.com

@@ -331,9 +331,9 @@ All flows start with a validated `IpcRequest`, produce a result through core ser
 
 ### 7.4 Links
 
-1. `links:run` chooses `elink` for relationships and `elinks` for available-target discovery.
-2. Core parses `eLinkResult` / `LinkSetDb` groups into source UID to target UID lists.
-3. `elinks` results populate the available-target list used by the UI.
+1. `links:run` selects the executable from `LinkMode`: mode `available` uses `elinks -db <db>` for available-target discovery and does not require IDs, WebEnv, or query_key; the other modes (`neighbors`, `target`, `cited`, `cites`) use `elink` and require either IDs or WebEnv plus query_key. Mode `target` additionally requires `targetDb` and fails validation with `VALIDATION_ERROR` when it is missing.
+2. Core parses `eLinkResult` / `LinkSetDb` groups into source UID to target UID lists for the `elink` modes.
+3. For mode `available`, `elinks` output populates `availableTargets` and `groups` is empty; for the `elink` modes, `availableTargets` is empty and `groups` is populated.
 4. Large link groups are truncated by row/limit rules and marked `truncated`, never silently dropped.
 
 ### 7.5 History
@@ -386,7 +386,7 @@ Rules:
 
 - Every JSON document has `schemaVersion: 1`. Migration runs sequentially at startup. Unknown future versions fail closed with `SCHEMA_UNSUPPORTED`; the UI offers export of the unmodified file before reset.
 - Writes are atomic: write to a temp file in the same directory, flush, then rename. Corrupt files are quarantined with a `.corrupt` suffix and replaced by validated defaults after a warning.
-- Settings contain no secrets. Secret values are encrypted with Electron `safeStorage` asynchronous API and stored only in `secrets.bin`; the renderer receives only `SecretStatus` booleans and backend label. If a secure backend is unavailable, secrets live in memory for the session only and are never written in plaintext (ADR-004).
+- Settings contain no secrets. Secret values are encrypted with Electron `safeStorage` and stored only in `secrets.bin`; the renderer receives only `SecretStatus` booleans and backend label. The installed Electron exposes synchronous `encryptString` / `decryptString` (not `encryptStringAsync` / `decryptStringAsync`), so the main-process `SecretsBackend` keeps async `Promise`-based methods that wrap those calls; this contract does not depend on the Electron API version. If a secure backend is unavailable or Linux reports the weak plaintext fallback, secrets live in memory for the session only, `persisted: false` is reported, and they are never written in plaintext (ADR-004).
 - Settings export/import excludes secrets. History export includes local entries only; remote NCBI history is regenerable and excluded. Import validates version, shape, sizes, and path references before merging.
 - Raw history snapshots are capped at 2 MiB. History index is capped at 5 MiB and 500 entries; pruning is oldest-first with a 180-day retention target.
 - File permissions use the platform default for userData, with owner-only mode applied where the OS supports it. No personal data or secrets are committed to the repository.

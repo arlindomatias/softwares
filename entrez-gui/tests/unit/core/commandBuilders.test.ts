@@ -46,14 +46,41 @@ describe('command builders', () => {
     expect(buildElinksPlan('pubmed').stages[0].argv).toEqual(['elinks', '-db', 'pubmed']);
   });
 
+  it('buildLinksPlan maps mode=available to elinks argv with no ids/history required', () => {
+    const plan = buildLinksPlan({ db: 'PubMed', mode: 'available' });
+    expect(plan.stages).toHaveLength(1);
+    expect(plan.stages[0].tool).toBe('elinks');
+    expect(plan.stages[0].argv).toEqual(['elinks', '-db', 'pubmed']);
+  });
+
+  it('buildLinksPlan keeps elink modes on elink and requires targetDb for target mode', () => {
+    expect(buildLinksPlan({ db: 'pubmed', mode: 'neighbors', ids: ['1'] }).stages[0].tool).toBe('elink');
+    expect(buildLinksPlan({ db: 'pubmed', mode: 'cited', ids: ['1'] }).stages[0].argv).toContain('-cited');
+    expect(buildLinksPlan({ db: 'pubmed', mode: 'cites', ids: ['1'] }).stages[0].argv).toContain('-cites');
+    expect(() => buildLinksPlan({ db: 'pubmed', mode: 'target', ids: ['1'] } as unknown as Parameters<typeof buildLinksPlan>[0])).toThrow(/targetDb/);
+  });
+
   it('maps every FetchFormat literal to fixed -format argv', () => {
-    const formats = ['xml', 'text', 'fasta', 'gb', 'gbc', 'gp', 'gpc', 'json', 'medline', 'abstract', 'uid', 'acc'] as const;
+    // Exact FetchFormat literals from docs/contracts.md and src/shared/app.ts.
+    const formats = [
+      'abstract',
+      'apa',
+      'docsum',
+      'fasta',
+      'gb',
+      'gbc',
+      'medline',
+      'native',
+      'pubmed',
+      'text',
+      'xml',
+    ] as const;
     for (const format of formats) {
       const plan = buildFetchPlan({ db: 'pubmed', ids: ['1'], format });
-      expect(plan.stages[0].argv).toContain('-format');
-      expect(plan.stages[0].argv).toContain(format);
-      // ensure no shell string / only argv tokens
       expect(plan.stages[0].argv[0]).toBe('efetch');
+      const formatIdx = plan.stages[0].argv.indexOf('-format');
+      expect(formatIdx).toBeGreaterThan(-1);
+      expect(plan.stages[0].argv[formatIdx + 1]).toBe(format);
     }
   });
 });

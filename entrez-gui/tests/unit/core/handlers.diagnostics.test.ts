@@ -110,13 +110,13 @@ describe('diagnostics handler', () => {
     for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'elinks', 'epost', 'xtract']) {
       expect(toolNames).toContain(name);
     }
-    // All resolved
+    // All resolved from EDIRECT_HOME only
+    expect(report.binaries).toHaveLength(7);
     for (const b of report.binaries) {
-      expect(['configuredPath', 'configuredDirectory', 'edirectHome', 'path']).toContain(b.source);
+      expect(b.source).toBe('edirectHome');
       expect(['exe', 'script', 'cmd', 'bat', 'unknown']).toContain(b.kind);
-      expect(typeof b.usable).toBe('boolean');
+      expect(b.usable).toBe(true);
     }
-    expect(report.binaries.every((b) => b.usable === true)).toBe(true);
 
     // Paths redacted to ~ when under HOME
     for (const b of report.binaries) {

@@ -162,4 +162,82 @@ describe('handlers exec invariants', () => {
     expect(partialStderr).not.toContain(secret);
     expect(partialStdout).toContain('[REDACTED_SECRET]');
   });
+
+  it('configured non-executable Unix script yields BINARY_NOT_EXECUTABLE with hint and never invokes runner (EXEC-05/PLAT-05)', async () => {
+    if (process.platform === 'win32') return;
+    let calls = 0;
+    const runner: ProcessRunner = {
+      async run() {
+        calls += 1;
+        throw new Error('runner must not be invoked');
+      },
+    };
+    const routes = createRouteTable();
+    const deps = makeDeps(runner);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-gui-noexec-'));
+    tmpDirs.push(dir);
+    const scriptPath = path.join(dir, 'esearch');
+    fs.writeFileSync(scriptPath, '#!/bin/sh\necho hi\n', 'utf8');
+    fs.chmodSync(scriptPath, 0o644); // readable but not executable
+
+    const settings = makeSettings(dir);
+    settings.binaryPath = scriptPath;
+    deps.getSettings = () => settings;
+    registerHandlers(routes, deps);
+
+    const handler = routes.get(IPC_REQUEST_CHANNELS.FREE_RUN)!.handler!;
+    const err = await handler({ text: 'esearch -db pubmed -query cancer', dryRun: false }, req('req_execnoex1', { text: 'esearch -db pubmed -query cancer', dryRun: false })).catch((e: unknown) => e) as ThrownNormalized;
+
+    expect(err.normalized.code).toBe('BINARY_NOT_EXECUTABLE');
+    expect(err.normalized.stage).toBe('discovery');
+    expect(err.normalized.retryable).toBe(false);
+    expect(String((err.normalized.details as Record<string, unknown>).hint ?? '')).toContain('Settings');
+    expect(calls).toBe(0);
+  });
+
+  it('rejects .cmd wrapper tokens with forbidden chars before spawn (EXEC-04 handler)', async () => {
+    const originalPlatform = process.platform;
+    const originalComSpec = process.env.ComSpec;
+    let calls = 0;
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+      process.env.ComSpec = 'C:\\Windows\\System32\\cmd.exe';
+
+      const runner: ProcessRunner = {
+        async run() {
+          calls += 1;
+          throw new Error('runner must not be invoked');
+        },
+      };
+      const routes = createRouteTable();
+      const deps = makeDeps(runner);
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-gui-cmdwrap-'));
+      tmpDirs.push(dir);
+      const cmdPath = path.join(dir, 'esearch.cmd');
+      fs.writeFileSync(cmdPath, '@echo off\r\nexit /b 0\r\n', 'utf8');
+
+      const settings = makeSettings(dir);
+      settings.binaryPath = cmdPath;
+      deps.getSettings = () => settings;
+      registerHandlers(routes, deps);
+
+      // Use the search route (not free-command parser) so the handler wrapper-token guard is exercised.
+      const handler = routes.get(IPC_REQUEST_CHANNELS.SEARCH_RUN)!.handler!;
+      const err = await handler(
+        { db: 'pubmed', term: 'cancer&whoami' },
+        req('req_execwrap1', { db: 'pubmed', term: 'cancer&whoami' }),
+      ).catch((e: unknown) => e) as ThrownNormalized;
+
+      expect(calls).toBe(0);
+      expect(err.normalized.code).toBe('VALIDATION_ERROR');
+      expect(err.normalized.stage).toBe('validation');
+      expect((err.normalized.details as Record<string, unknown>).token).toBe('cancer&whoami');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true });
+      if (originalComSpec === undefined) delete process.env.ComSpec;
+      else process.env.ComSpec = originalComSpec;
+    }
+  });
 });

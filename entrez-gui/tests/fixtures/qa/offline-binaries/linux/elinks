@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fake elinks script for testing
+echo '<?xml version="1.0" encoding="UTF-8" ?>
+<eLinkResult>
+  <LinkSet>
+    <DbFrom>pubmed</DbFrom>
+    <LinkInfo>
+      <DbTo>pmc</DbTo>
+      <LinkName>pubmed_pmc</LinkName>
+      <Menu>PMC Links</Menu>
+      <Priority>1</Priority>
+    </LinkInfo>
+    <LinkInfo>
+      <DbTo>protein</DbTo>
+      <LinkName>pubmed_protein</LinkName>
+      <Menu>Protein Links</Menu>
+      <Priority>2</Priority>
+    </LinkInfo>
+  </LinkSet></eLinkResult>'
+exit 0
