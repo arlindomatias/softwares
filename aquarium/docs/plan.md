@@ -33,3 +33,61 @@ modules run first.
 - [x] tests: 86 module tests (`--runslow` for the performance test); one xfail: PROPS paints past `WRECK_BOX`
 - [x] orchestrator: cache entries per seed, atomic publish (suite 41 s cold, 22 s warm)
 - [ ] visual QA round 1 (`docs/qa/round-1.md`), then fix rounds by owner module
+
+## Milestone 2: living tank, real time, shop and editing (requested 2026-12-17)
+
+Requested by the user on 2026-12-17. Nothing here is implemented yet. Open decisions are listed at
+the end; specs go to `docs/tasks/m2-<feature>.md` before agents start.
+
+### Features
+
+| # | Feature | What the user asked for | Owners |
+|---|---|---|---|
+| F1 | New species | Nerite snail (eats glass algae), betta, ramirezi (German blue ram), pencilfish, and a crab or a small frog on the land | core (`species.py`), creatures, behavior, ecosystem, audio |
+| F2 | Life cycle | Animals age (juvenile → adult → old); shrimp (and possibly other species) reproduce; fry/shrimplets hide in moss and plants and grow up | core (fields, events), behavior, creatures, ecosystem |
+| F3 | Health | Animals get sick when the water is dirty (clamped fins, faded colour, slow, hiding) and recover after water changes / clean water | ecosystem (water → health), behavior, creatures (visual cues), ui (info) |
+| F4 | Shop | Buy fish, plants and ornaments with coins earned by caring for the tank | core (inventory, coins, events), ui, ecosystem (bioload) |
+| F5 | Real clock | The tank's date and time are the PC's date and time | core (clock), ui, ecosystem (balance re-tuned for 1:1 time) |
+| F6 | Freeze mode ("vacation") | Real time keeps passing but the tank freezes exactly as it is, for when the user cannot care for it; unfreezing resumes from that state | core (clock, save), ui |
+| F7 | Rest mode | No UI at all, just the tank (screen-saver style, pairs with full screen) | ui |
+| F8 | Manual lights | Lights can be switched on/off by hand. **Already exists** (`L`: schedule / on / off); add a visible toolbar button | ui |
+| F9 | Layout editor | Drag and drop rocks, plants and the wreck; the layout is saved | core (data-driven layout + terrain from layout), hardscape, plants, ui |
+| F10 | Left rock with caves | The left rock gets crevices, holes and overhangs that fish swim into and through (real collision and depth: parts of the rock in front of the fish) | core (`terrain.py`, layers), hardscape, behavior |
+| F11 | Camera | Zoom with the mouse wheel and pan; photo mode (hide UI, save a PNG) | core (view transform), render, ui |
+| F12 | Plant growth | Plants grow over time (height, new leaves, runners), and need pruning (new tool) | plants, ecosystem (nutrients/light), ui (prune tool) |
+
+### Implied foundations (core, orchestrator first)
+
+- **Save / load** (`core/save.py`): F2–F6, F9 and F12 need the tank to persist between runs
+  (fish with age/health, plants' growth, water state, coins, inventory, layout, freeze state).
+  JSON in the user data folder (`core/paths.py`), versioned, autosave every few minutes and on quit.
+- **Real-time clock and offline catch-up** (F5): `World.time` from the PC clock; when the game
+  opens after being closed, simulate the elapsed time in coarse steps (unless frozen, F6). The
+  current `SIM_MINUTES_PER_SECOND = 1` and the speed keys (+/−) conflict with this (decision D2).
+- **Re-balance for real time**: hunger 0→1 in 72 h, algae growth, waste, plant growth and ageing
+  must make sense at 1:1 time (a fish lives years, a shrimp ~1–2 years, a betta ~3 years).
+- **Dynamic population**: fish/plants/ornaments can be added and removed at run time (shop,
+  births, deaths): `World` lists + events (`BORN`, `DIED`, `PURCHASED`, `LAYOUT_CHANGED`,
+  `PRUNED`, …); creatures must build sprites for new species/ages lazily (cached).
+- **Data-driven layout** (F9, F10): `terrain.py` built from a layout description (positions of
+  rocks, wreck, diver, driftwood, plants) instead of constants; scenery caches keyed by layout.
+- **View transform** (F11): every layer draws to the 1280×720 world surface; the camera scales
+  and crops it to the screen; mouse positions map back to world coordinates.
+
+### Suggested order
+
+1. Foundations: save/load, real clock + catch-up + freeze mode (F5, F6), re-balance; manual lights
+   button (F8) and rest mode (F7) are small and can go with them.
+2. Living tank: health (F3), life cycle (F2), new species (F1).
+3. Scenery: left rock caves (F10), plant growth + pruning (F12).
+4. Player tools: camera + photo (F11), shop (F4), layout editor (F9, the largest).
+
+### Open decisions (ask the user before writing specs)
+
+- D1: Can animals die (old age, disease, starvation)? Or only get sick and recover?
+- D2: With the real clock, what happens to speed (+/−) and pause (Space)? Remove them, or keep a
+  separate "free time" mode?
+- D3: When the game is closed (and not frozen), does time pass for the tank (catch-up on open)?
+- D4: Coins: earned how (daily care, clean water, healthy fish, births)? Prices? Any starting coins?
+- D5: Frog or crab (or both) on the land; the land is currently decorative (no collision).
+- D6: Layout editor: free placement anywhere, or a set of slots? Can the land/waterfall move?
