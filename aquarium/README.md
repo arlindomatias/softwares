@@ -27,8 +27,10 @@ on / off), `Space` freeze, `R` rest mode (hides every control; `R` or `Esc` brin
 **Real time.** The tank runs on the PC's date and time and is saved (`save/tank.json`; in the
 executable `%LOCALAPPDATA%\Aquarium\save`) every 2 minutes and on quit. Time keeps passing while
 the game is closed: on start the tank catches up (fish get hungry, algae grow, waste builds up).
-**Freeze** (`Space` or the snowflake button) stops the tank exactly as it is while real time goes
-on: use it before a trip. `--new` starts a new tank (the old save is kept as `tank.json.old`);
+**Freeze** (`Space` or the snowflake button) keeps every tank value as it is (hunger, water, algae,
+temperature) while real time goes on and the animals keep swimming: use it before a trip.
+**Heater**: `T` or the thermometer button switches it on/off, `+`/`−` set the thermostat (18–32 °C);
+without it the water drifts to the room temperature. `--new` starts a new tank (the old save is kept as `tank.json.old`);
 `--hour H` runs a fast demo clock instead, without saving.
 
 ## Executables (Windows and Linux)
