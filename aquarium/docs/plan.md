@@ -24,3 +24,12 @@ Wave 1 used free models (stopped by the free-tier limit); since wave 2 every age
 Reserve models if an agent fails: Nemotron 3.5 Super VL, local Ollama (gemma4 12B).
 The OpenCode free tier has an account-level usage limit: plan waves so that the most important
 modules run first.
+
+## Session 4 (2026-12-17): Claude Code subagents (Sonnet, medium)
+
+- [x] orchestrator: full screen (F11 / Alt+Enter, Esc leaves it, `--fullscreen`, `events.FULLSCREEN`)
+- [x] ui: full-screen toolbar button, help line, toast
+- [x] render: diver bubble column reviewed, 4.2–4.6 ms (budget 5), disk cache (warm build ~0.45 s)
+- [x] tests: 86 module tests (`--runslow` for the performance test); one xfail: PROPS paints past `WRECK_BOX`
+- [x] orchestrator: cache entries per seed, atomic publish (suite 41 s cold, 22 s warm)
+- [ ] visual QA round 1 (`docs/qa/round-1.md`), then fix rounds by owner module
