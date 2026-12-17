@@ -19,7 +19,9 @@ LID_H = 13
 class Grime:
     """Turbidity haze and the algae on the front glass, merged into a single film."""
 
-    def __init__(self, seed: int) -> None:
+    @classmethod
+    def make(cls, seed: int) -> dict[str, pygame.Surface]:
+        """Algae texture (blotches and spot colonies) and the turbid-water haze, both full frame."""
         rng = np.random.default_rng(seed)
         blotch = value_noise(rng, H, W, 46, 60) * 0.55 + value_noise(rng, H, W, 13, 16) * 0.45
         grain = value_noise(rng, H, W, 2.5, 2.5)
@@ -27,7 +29,7 @@ class Grime:
         hue = value_noise(rng, H, W, 90, 130)[:, :, None]
         rgb = np.array([76.0, 108, 36]) * (1 - hue) + np.array([112.0, 112, 40]) * hue
         rgb = rgb + (grain[:, :, None] - 0.5) * 36
-        self.detail = surface_rgba(rgb, alpha)
+        detail = surface_rgba(rgb, alpha)
         # Spot algae: small round green dots with a darker centre, in colonies.
         spots = pygame.Surface((W * 2, H * 2), pygame.SRCALPHA)
         for _ in range(520):
@@ -38,9 +40,14 @@ class Grime:
                 g = int(rng.uniform(70, 100))
                 pygame.draw.circle(spots, (g - 34, g, 26, int(rng.uniform(150, 235))), p, r)
                 pygame.draw.circle(spots, (g - 48, g - 24, 18, 235), p, r * 0.45)
-        self.detail.blit(pygame.transform.smoothscale(spots, (W, H)), (0, 0))
-        self.murk = self._murk(rng)
+        detail.blit(pygame.transform.smoothscale(spots, (W, H)), (0, 0))
+        return {"detail": detail, "murk": cls._murk(rng)}
+
+    def __init__(self, assets: dict[str, pygame.Surface]) -> None:
+        self.detail = assets["detail"]
+        self.murk = assets["murk"]
         self.film: pygame.Surface | None = None
+        self.areas: list[pygame.Rect] = []   # where the film has any visible alpha
         self.stamp = -1.0
         self.signature: np.ndarray | None = None
         self.level = 0  # turbidity haze opacity in steps of 4
@@ -71,7 +78,7 @@ class Grime:
                 self.level = level
                 self._rebuild(grid, level)
         if self.film is not None:
-            screen.blit(self.film, (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
+            screen.blits([(self.film, r.topleft, r, pygame.BLEND_PREMULTIPLIED) for r in self.areas], False)
 
     def _rebuild(self, grid: np.ndarray, level: int) -> None:
         film = None
@@ -92,6 +99,26 @@ class Grime:
             else:
                 film.blit(algae, (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
         self.film = film
+        self.areas = self._areas(film, level)
+
+    @staticmethod
+    def _areas(film: pygame.Surface | None, level: int) -> list[pygame.Rect]:
+        """Rectangles holding every visible bit of the film (32 px tiles), so clean glass costs no blit."""
+        if film is None:
+            return []
+        if level:
+            return [pygame.Rect(0, 0, W, H)]
+        tw, th = 32, 16
+        alpha = pygame.surfarray.array_alpha(film)          # (W, H)
+        hit = alpha.reshape(W // tw, tw, H // th, th).max(axis=(1, 3)) >= 6   # (cols, rows)
+        rects = []
+        for ty in range(hit.shape[1]):
+            cols = np.flatnonzero(hit[:, ty])
+            if not len(cols):
+                continue
+            for run in np.split(cols, np.flatnonzero(np.diff(cols) > 1) + 1):
+                rects.append(pygame.Rect(int(run[0]) * tw, ty * th, len(run) * tw, th))
+        return rects
 
 
 class Lighting:
@@ -99,8 +126,8 @@ class Lighting:
 
     z = Z.LIGHTING
 
-    def __init__(self, world) -> None:
-        self.grime = Grime(world.seed + 53)
+    def __init__(self, world, assets: dict[str, pygame.Surface]) -> None:
+        self.grime = Grime(assets)
         sw, sh = W // 4, H // 4
         yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
         x, y = xx / (sw - 1) * W, yy / (sh - 1) * H

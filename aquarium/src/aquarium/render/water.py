@@ -24,12 +24,16 @@ class Room:
 
     z = Z.ROOM
 
-    def __init__(self) -> None:
+    @staticmethod
+    def make() -> dict[str, pygame.Surface]:
         t = np.linspace(0.0, 1.0, H)[:, None, None]
         rgb = np.array([30, 27, 25]) * (1 - t) + np.array([10, 9, 9]) * t
         rgb = np.repeat(rgb, W, axis=1)
         rgb += np.random.default_rng(3).uniform(-0.7, 0.7, (H, W, 1))
-        self.surf = surface_rgb(rgb)
+        return {"room": surface_rgb(rgb)}
+
+    def __init__(self, assets: dict[str, pygame.Surface]) -> None:
+        self.surf = assets["room"]
 
     def draw(self, screen, world) -> None:
         # Below the water line the backdrop and the water cover everything.
@@ -69,10 +73,54 @@ class WaterValues:
         return True
 
 
-def water_volume(tannin: float, turbidity: float, glow: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Colour (WH, W, 3) and opacity (WH, 1) of the water below the surface, lamp glow included."""
-    rgb, a = water_tint(tannin, turbidity, np.linspace(0.0, 1.0, WH))
-    return rgb[:, None, :] + glow[:, :, None] * np.array([30.0, 44, 36]), a[:, None]
+_GLOW_SURF: pygame.Surface | None = None
+
+
+def glow_surface() -> pygame.Surface:
+    """Lamp glow of the water as an opaque RGB surface (with a positive 0..1.2 dither), built once."""
+    global _GLOW_SURF
+    if _GLOW_SURF is None:
+        rng = np.random.default_rng(12)
+        glow = lamp_glow()[:, :, None] * np.array([30.0, 44, 36], np.float32)
+        glow += rng.uniform(0.0, 1.2, (WH, W, 1)).astype(np.float32)
+        _GLOW_SURF = surface_rgb(glow)
+    return _GLOW_SURF
+
+
+def water_rgb_surface(tannin: float, turbidity: float) -> pygame.Surface:
+    """Opaque (W, WH) water colour: a vertical gradient plus the lamp glow, built with blits (~1 ms)."""
+    rgb, _ = water_tint(tannin, turbidity, np.linspace(0.0, 1.0, WH))
+    col = pygame.Surface((1, WH)).convert()
+    pygame.surfarray.blit_array(col, np.clip(np.rint(rgb), 0, 255).astype(np.uint8)[None, :, :])
+    surf = pygame.transform.scale(col, (W, WH)).convert()
+    surf.blit(glow_surface(), (0, 0), special_flags=ADD)
+    return surf
+
+
+def _finish(rgb_surf: pygame.Surface, alpha: np.ndarray) -> pygame.Surface:
+    surf = rgb_surf.convert_alpha()
+    px = pygame.surfarray.pixels_alpha(surf)
+    px[:] = alpha            # float32 (W, WH) 0..255 -> truncating cast
+    del px
+    return surf.premul_alpha()
+
+
+def water_back_surface(tannin: float, turbidity: float, noise_t: np.ndarray) -> pygame.Surface:
+    """Water volume over the backdrop. `noise_t` is (W, WH): soft cloud plus dither, already * 255."""
+    _, a = water_tint(tannin, turbidity, np.linspace(0.0, 1.0, WH))
+    buf = np.multiply(a.astype(np.float32)[None, :], np.float32(255.0))
+    buf = buf + noise_t
+    np.clip(buf, 0.0, 255.0, out=buf)
+    return _finish(water_rgb_surface(tannin, turbidity), buf)
+
+
+def rock_haze_surface(tannin: float, turbidity: float, mask_t: np.ndarray) -> pygame.Surface:
+    """Haze over the rock and wood at the back of the tank. `mask_t` is (W, WH) in 0..1."""
+    _, a = water_tint(tannin, turbidity, np.linspace(0.0, 1.0, WH))
+    row = ((a * 1.05 + 0.04) * 255.0).astype(np.float32)[None, :]
+    buf = np.multiply(mask_t, row)
+    np.clip(buf, 0.0, 255.0, out=buf)
+    return _finish(water_rgb_surface(tannin, turbidity), buf)
 
 
 def lamp_glow() -> np.ndarray:
@@ -92,9 +140,9 @@ class WaterBack:
     def __init__(self, terrain) -> None:
         rng = np.random.default_rng(11)
         # Soft vertical variation (light columns in the volume) plus dithering.
-        self.cloud = (value_noise(rng, WH, W, 260, 150) - 0.5) * 0.05
-        self.dither = rng.uniform(-0.6, 0.6, (WH, W)).astype(np.float32)
-        self.glow = lamp_glow()
+        cloud = (value_noise(rng, WH, W, 260, 150) - 0.5) * 0.05
+        dither = rng.uniform(-0.6, 0.6, (WH, W))
+        self.noise_t = np.ascontiguousarray((cloud * 255.0 + dither).T, dtype=np.float32)  # (W, WH)
         self.values = WaterValues()
         self.surf: pygame.Surface | None = None
         land = pygame.Surface((W, H))
@@ -110,9 +158,7 @@ class WaterBack:
 
     def draw(self, screen, world) -> None:
         if self.values.changed(world) or self.surf is None:
-            rgb, a = water_volume(world.water.tannin, world.water.turbidity, self.glow)
-            alpha = (a + self.cloud) * 255.0 + self.dither
-            self.surf = surface_rgba(rgb + self.dither[:, :, None], alpha).premul_alpha()
+            self.surf = water_back_surface(world.water.tannin, world.water.turbidity, self.noise_t)
         screen.blits([(self.surf, (r.x, TOP + r.y), r, pygame.BLEND_PREMULTIPLIED) for r in self.areas], False)
 
 
@@ -164,7 +210,9 @@ def caustic_frames(seed: int) -> list[pygame.Surface]:
 class RockHaze:
     """Water between the glass and the land mass / driftwood, which stand at the back of the tank."""
 
-    def __init__(self, terrain) -> None:
+    @staticmethod
+    def make(terrain) -> dict[str, pygame.Surface]:
+        """Soft silhouette (0..255 grey) of the land mass and driftwood below the water line."""
         mask = pygame.Surface((W, H))
         white = (255, 255, 255)
         pygame.draw.polygon(mask, white, terrain.land_polygon)
@@ -177,6 +225,10 @@ class RockHaze:
         sub = np.array([terrain.substrate_y(x) for x in range(W)], np.float32)
         m *= 1.0 - smoothstep(np.arange(H, dtype=np.float32)[:, None] - sub[None, :], -14.0, 2.0)
         m = m[TOP:]
+        return {"hazemask": surface_rgb(np.repeat(m[:, :, None] * 255.0, 3, axis=2))}
+
+    def __init__(self, assets: dict[str, pygame.Surface]) -> None:
+        m = pygame.surfarray.array_red(assets["hazemask"]).T.astype(np.float32) / 255.0
         # Blit only the runs that contain rock or wood, band by band.
         self.areas = []
         for y in range(0, m.shape[0], 16):
@@ -186,16 +238,19 @@ class RockHaze:
             for run in np.split(cols, np.flatnonzero(np.diff(cols) > 16) + 1):
                 self.areas.append(pygame.Rect(int(run[0]), y, int(run[-1] - run[0]) + 1,
                                               min(16, m.shape[0] - y)))
-        self.mask = m
-        self.glow = lamp_glow()
+        self.mask_t = np.ascontiguousarray(m.T, dtype=np.float32)   # (W, WH)
         self.values = WaterValues()
         self.surf: pygame.Surface | None = None
+        self.stale = False   # rebuilt one frame after WaterBack, so the two rebuilds do not share a frame
 
     def draw(self, screen, world) -> None:
         if self.values.changed(world) or self.surf is None:
-            rgb, a = water_volume(world.water.tannin, world.water.turbidity, self.glow)
-            alpha = (a * 1.05 + 0.04) * self.mask
-            self.surf = surface_rgba(rgb, alpha * 255.0).premul_alpha()
+            self.stale = self.surf is not None
+            if not self.stale:
+                self.surf = rock_haze_surface(world.water.tannin, world.water.turbidity, self.mask_t)
+        elif self.stale:
+            self.stale = False
+            self.surf = rock_haze_surface(world.water.tannin, world.water.turbidity, self.mask_t)
         screen.blits([(self.surf, (r.x, TOP + r.y), r, pygame.BLEND_PREMULTIPLIED) for r in self.areas], False)
 
 
@@ -207,10 +262,9 @@ class Caustics:
     z = Z.CAUSTICS
     BLOCK = (80, 36)
 
-    def __init__(self, state: RenderState, world) -> None:
-        self.state = state
-        self.haze = RockHaze(world.terrain)
-        self.frames = caustic_frames(world.seed + 5)
+    @staticmethod
+    def make(world) -> dict[str, pygame.Surface]:
+        """Where and how strongly the light net falls (0..255 grey), cached on disk."""
         raw = pygame.surfarray.array_red(world.terrain.solid_surface).T > 0
         solid = raw.copy()
         solid[:TOP + 2] = False
@@ -243,7 +297,16 @@ class Caustics:
         solid &= ~((pygame.surfarray.array_red(diver).T > 0) & (np.arange(H)[:, None] < sub[None, :] - 2))
         weight = np.clip(weight * 1.05 - 0.05, 0.0, 1.0) * solid  # faint tail cut: smaller blits
         soft = surface_rgb(np.repeat(weight[:, :, None] * 255.0, 3, axis=2))
-        self.weight = pygame.transform.box_blur(soft, 1)
+        return {"cweight": pygame.transform.box_blur(soft, 1)}
+
+
+    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
+        self.state = state
+        self.haze = RockHaze(assets)
+        self.frames = [assets[f"caustic{i:02d}"] for i in range(N_FRAMES)]
+        self.weight = assets["cweight"]
+        weight = pygame.surfarray.array_red(self.weight).T / 255.0
+        rng = np.random.default_rng(world.seed + 7)
 
         # Only the blocks that receive light are composed and blitted.
         bw, bh = self.BLOCK
@@ -251,7 +314,7 @@ class Caustics:
         for y in range(0, H, bh):
             run_rect = None
             for x in range(0, W, bw):
-                if (weight[y:y + bh, x:x + bw] > 0.008).any():
+                if (weight[y:y + bh, x:x + bw] > 0.01).any():
                     r = pygame.Rect(x, y, bw, min(bh, H - y))
                     run_rect = r if run_rect is None else run_rect.union(r)
                 elif run_rect is not None:
@@ -371,12 +434,13 @@ class Surface:
         # Boil where the air column from the diver arrives.
         d = np.abs(x - self.state.column_x)
         h += np.exp(-d / 55.0) * (1.5 * np.sin(d * 0.24 - t * 13.0) - 1.1 * np.exp(-(d / 20.0) ** 2))
-        for x0, start, amp in self.state.ripples:
+        if self.state.ripples:
+            x0, start, amp = np.array(self.state.ripples, np.float32).T
             age = t - start
-            d = np.abs(x - x0)
-            front = 75.0 * age
-            env = amp * math.exp(-age * 1.1) * np.exp(-((d - front * 0.7) / (14.0 + front * 0.4)) ** 2)
-            h += env * np.sin((d - front) * 0.32)
+            d = np.abs(x[None, :] - x0[:, None])
+            front = 75.0 * age[:, None]
+            env = (amp * np.exp(-age * 1.1))[:, None] * np.exp(-((d - front * 0.7) / (14.0 + front * 0.4)) ** 2)
+            h += (env * np.sin((d - front) * 0.32)).sum(axis=0)
         return h
 
     def draw(self, screen, world) -> None:

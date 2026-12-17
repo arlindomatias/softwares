@@ -18,6 +18,7 @@ TOP = C.WATER_TOP
 ADD = pygame.BLEND_ADD
 
 RAY_LEVELS = 24
+SLICE = 40
 
 
 class Rays:
@@ -27,10 +28,12 @@ class Rays:
     SPEC = [(512, 24, 300, 0.20, 0.8), (655, 50, 400, 0.19, 1.0), (775, 22, 340, 0.22, 0.75),
             (915, 62, 420, 0.17, 0.85), (1060, 30, 380, 0.21, 1.0)]
 
-    def __init__(self, seed: int) -> None:
+    @classmethod
+    def make(cls, seed: int) -> dict[str, pygame.Surface]:
+        """The full-strength image of every shaft (the dimmer levels are derived from it)."""
         rng = np.random.default_rng(seed)
-        self.rays = []
-        for x, width, length, slant, strength in self.SPEC:
+        out = {}
+        for n, (x, width, length, slant, strength) in enumerate(cls.SPEC):
             sw = int(width * 2.0 + slant * length) + 8
             yy, xx = np.mgrid[0:length, 0:sw].astype(np.float32)
             v = yy / length
@@ -44,12 +47,29 @@ class Rays:
             prof *= 0.55 + 0.9 * streak
             fade = (1 - v) ** 1.5 * smoothstep(v, 0.0, 0.06)
             a = prof * fade * strength
+            rgb = a[:, :, None] * np.array([30.0, 44, 36])
+            rgb += rng.uniform(0, 0.9, a.shape)[:, :, None] * (rgb > 0.4)
+            out[f"ray{n}"] = surface_rgb(rgb)
+        return out
+
+    def __init__(self, seed: int, assets: dict[str, pygame.Surface]) -> None:
+        rng = np.random.default_rng(seed + 1)
+        self.rays = []
+        for n, (x, width, length, slant, strength) in enumerate(self.SPEC):
+            base = assets[f"ray{n}"]
+            # Only the lit part of the box is blitted: slices of SLICE rows cropped to their lit columns.
+            lum = pygame.surfarray.array3d(base).max(axis=2)          # (w, h)
+            cuts = []
+            for y0 in range(0, length, SLICE):
+                lit = np.flatnonzero(lum[:, y0:y0 + SLICE].max(axis=1) > 0)
+                if len(lit):
+                    cuts.append(pygame.Rect(int(lit[0]), y0, int(lit[-1] - lit[0]) + 1, min(SLICE, length - y0)))
             levels = []
             for i in range(RAY_LEVELS):
-                peak = (i + 1) / RAY_LEVELS
-                rgb = a[:, :, None] * peak * np.array([30.0, 44, 36])
-                rgb += rng.uniform(0, 0.9, a.shape)[:, :, None] * (rgb > 0.4)
-                levels.append(surface_rgb(rgb))
+                k = int(255 * (i + 1) / RAY_LEVELS)
+                lvl = base.copy()
+                lvl.fill((k, k, k), special_flags=pygame.BLEND_MULT)
+                levels.append([(lvl.subsurface(r).copy(), r.topleft) for r in cuts])
             self.rays.append((x - (width * 0.95 + 4), levels, float(rng.uniform(0, 6.28)),
                               float(rng.uniform(0.11, 0.23))))
 
@@ -62,8 +82,10 @@ class Rays:
             i = int(pulse * k * RAY_LEVELS) - 1
             if i < 0:
                 continue
-            sway = 14.0 * math.sin(t * speed + phase)
-            screen.blit(levels[min(i, RAY_LEVELS - 1)], (x + sway, TOP + 2), special_flags=ADD)
+            ox = int(x + 14.0 * math.sin(t * speed + phase))
+            oy = TOP + 2
+            screen.blits([(surf, (ox + dx, oy + dy), None, ADD) for surf, (dx, dy) in levels[min(i, RAY_LEVELS - 1)]],
+                         False)
 
 
 def bubble_sprite(radius: float) -> pygame.Surface:
@@ -114,9 +136,9 @@ class Waterfall:
     FRAMES = 24
     TILE = 96          # streak period along the fall (px)
 
-    def __init__(self, state: RenderState, world) -> None:
-        self.state = state
-        rng = np.random.default_rng(world.seed + 17)
+    @staticmethod
+    def _path(world) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+        """Centre line of the cascade (quadratic Bezier), its arc length per point, and the ledge."""
         x0, y0 = world.terrain.waterfall_top
         width = float(world.terrain.waterfall_width)
         p0 = np.array([x0 - 3.0, y0 + 1.0])
@@ -126,7 +148,13 @@ class Waterfall:
         path = (1 - s) ** 2 * p0 + 2 * (1 - s) * s * p1 + s ** 2 * p2
         seg = np.hypot(*np.diff(path, axis=0).T)
         arc = np.concatenate([[0], np.cumsum(seg)])
+        return path, arc, x0, y0, width
 
+    @classmethod
+    def make(cls, world) -> dict[str, pygame.Surface]:
+        """Streak frames of the fall, the film over the ledge and the foam at the impact."""
+        rng = np.random.default_rng(world.seed + 17)
+        path, arc, x0, y0, width = cls._path(world)
         pad = 20
         bx, by = int(path[:, 0].min() - pad), int(path[:, 1].min() - pad)
         bw = int(path[:, 0].max() + pad) - bx
@@ -147,19 +175,18 @@ class Waterfall:
         u = (xx - path[idx, 0]) * nx + (yy - path[idx, 1]) * ny   # signed offset across
         v = arc[idx] / arc[-1]
         half = width * (0.50 + 0.26 * v)
-        ragged = value_noise(rng, self.TILE, 64, 14, 5)
+        ragged = value_noise(rng, cls.TILE, 64, 14, 5)
         # Acceleration: texture coordinate grows like sqrt of the distance fallen.
         tex_s = np.sqrt(arc[idx] + 8.0) * 2.0 * math.sqrt(arc[-1])
-        streak_a = value_noise(rng, self.TILE, 128, 24, 2.2)
-        streak_b = value_noise(rng, self.TILE, 128, 9, 4)
+        streak_a = value_noise(rng, cls.TILE, 128, 24, 2.2)
+        streak_b = value_noise(rng, cls.TILE, 128, 9, 4)
         ui = (u + 64).astype(int) % 128
         ends = smoothstep(arc[idx], 0.0, 10.0)
-        self.pos = (bx, by)
-        self.frames = []
-        for f in range(self.FRAMES):
-            off = f * self.TILE / self.FRAMES
-            si = (tex_s - off).astype(int) % self.TILE
-            si2 = (tex_s - 2 * off).astype(int) % self.TILE
+        out = {}
+        for f in range(cls.FRAMES):
+            off = f * cls.TILE / cls.FRAMES
+            si = (tex_s - off).astype(int) % cls.TILE
+            si2 = (tex_s - 2 * off).astype(int) % cls.TILE
             wob = ragged[si, ui % 64] - 0.5
             edge = 1.0 - smoothstep(np.abs(u) + wob * 7.0, half * 0.62, half * 1.12)
             a_s = smoothstep(streak_a[si, ui], 0.42, 0.82)
@@ -169,16 +196,31 @@ class Waterfall:
             alpha[best > (half + 8) ** 2] = 0
             white = np.clip(a_s + b_s * 0.7, 0, 1)[:, :, None]
             rgb = np.array([150.0, 186, 180]) * (1 - white) + np.array([232.0, 242, 240]) * white
-            self.frames.append(surface_rgba(rgb, np.clip(alpha, 0, 228)))
-        self.sheet = self._sheets(rng, x0, y0)
-        self.foam = self._foam(rng)
+            out[f"fall{f:02d}"] = surface_rgba(rgb, np.clip(alpha, 0, 228))
+        for k, (surf, _) in enumerate(cls._sheets(rng, x0, y0)):
+            out[f"sheet{k}"] = surf
+        for k, surf in enumerate(cls._foam(rng)):
+            out[f"foam{k:02d}"] = surf
+        return out
+
+    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
+        self.state = state
+        rng = np.random.default_rng(world.seed + 18)
+        path, arc, x0, y0, width = self._path(world)
+        pad = 20
+        self.pos = (int(path[:, 0].min() - pad), int(path[:, 1].min() - pad))
+        self.frames = [assets[f"fall{f:02d}"] for f in range(self.FRAMES)]
+        ox, oy = x0 - 70, y0 - 14
+        self.sheet = [(assets[f"sheet{k}"], (ox, oy)) for k in range(8)]
+        self.foam = [assets[f"foam{k:02d}"] for k in range(14)]
         self.drop = [soft_dot(r, (214, 232, 228), a, 0.5) for r, a in ((0.9, 190), (1.4, 140))]
         n = 34
         self.d_phase = rng.uniform(0, 1, n)
         self.d_vx = rng.uniform(-38, 42, n)
         self.d_vy = rng.uniform(25, 85, n)
 
-    def _sheets(self, rng, x0, y0) -> list[tuple[pygame.Surface, tuple[int, int]]]:
+    @staticmethod
+    def _sheets(rng, x0, y0) -> list[tuple[pygame.Surface, tuple[int, int]]]:
         """Shallow film of water running over the ledge towards the drop."""
         pts = [(x0 - 66, y0 - 8), (x0 - 40, y0 - 4), (x0 - 18, y0 - 2), (x0 - 2, y0 + 1)]
         w, h = 76, 26
@@ -199,7 +241,8 @@ class Waterfall:
             out.append((pygame.transform.smoothscale(surf, (w, h)).convert_alpha(), (ox, oy)))
         return out
 
-    def _foam(self, rng) -> list[pygame.Surface]:
+    @staticmethod
+    def _foam(rng) -> list[pygame.Surface]:
         frames = []
         w, h = 74, 26
         for _ in range(14):
@@ -280,11 +323,11 @@ def filter_pipes() -> list[tuple[pygame.Surface, tuple[int, int]]]:
 class WaterFront:
     z = Z.WATER_FRONT
 
-    def __init__(self, state: RenderState, world) -> None:
+    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
         self.state = state
         self.pipes = filter_pipes()
-        self.rays = Rays(world.seed + 13)
-        self.fall = Waterfall(state, world)
+        self.rays = Rays(world.seed + 13, assets)
+        self.fall = Waterfall(state, world, assets)
         # Particle sprites: 0..2 far / blurred, 3..5 in focus.
         self.dots = [soft_dot(2.6, (150, 176, 150), 30, 1.0), soft_dot(3.6, (160, 180, 150), 22, 1.0),
                      soft_dot(1.6, (150, 170, 146), 55, 0.9), soft_dot(1.0, (196, 204, 170), 110, 0.5),

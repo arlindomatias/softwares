@@ -78,23 +78,28 @@ def droplet_layer(rng: np.random.Generator, count: int, h: int, r_scale: float) 
 class Mist:
     z = Z.MIST
 
-    def __init__(self, state: RenderState, world) -> None:
-        self.state = state
+    @staticmethod
+    def make(world) -> dict[str, pygame.Surface]:
+        """Static textures: fog sheets, puffs at the waterfall, condensation (cached on disk)."""
         rng = np.random.default_rng(world.seed + 41)
+        return {"sheet0": fog_sheet(rng, 960, 140, 42), "sheet1": fog_sheet(rng, 800, 72, 50),
+                "puff0": puff(rng, 170, 90, 60), "puff1": puff(rng, 120, 62, 56),
+                "thick": fog_sheet(rng, 960, TOP, 120),
+                "drops": droplet_layer(rng, 950, 118, 1.0), "fresh": droplet_layer(rng, 2200, TOP - 8, 1.25)}
+
+    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
+        self.state = state
         # (sheet, y, speed px/s)
-        self.sheets = [(fog_sheet(rng, 960, 140, 42), 8, 3.5),
-                       (fog_sheet(rng, 800, 72, 50), TOP - 68, -6.5)]
-        self.fall_puffs = [puff(rng, 170, 90, 60), puff(rng, 120, 62, 56)]
-        thick = fog_sheet(rng, 960, TOP, 120)
-        self.thick = [self._faded(thick, k, premultiplied=True) for k in range(1, LEVELS + 1)]
-        self.drops = droplet_layer(rng, 950, 118, 1.0)
+        self.sheets = [(assets["sheet0"], 8, 3.5), (assets["sheet1"], TOP - 68, -6.5)]
+        self.fall_puffs = [assets["puff0"], assets["puff1"]]
+        self.thick = [self._faded(assets["thick"], k, premultiplied=True) for k in range(1, LEVELS + 1)]
+        self.drops = assets["drops"].copy()
         self.drops.fill((255, 255, 255, 200), special_flags=pygame.BLEND_RGBA_MULT)
         self.drops.set_alpha(255, pygame.RLEACCEL)
-        fresh = droplet_layer(rng, 2200, TOP - 8, 1.25)
         # Pre-faded copies: surface alpha on per-pixel alpha is several times slower to blit.
         self.fresh = []
         for k in range(1, LEVELS + 1):
-            faded = self._faded(fresh, k)
+            faded = self._faded(assets["fresh"], k)
             faded.set_alpha(255, pygame.RLEACCEL)
             self.fresh.append(faded)
 

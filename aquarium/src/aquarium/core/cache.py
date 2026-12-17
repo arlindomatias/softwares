@@ -7,7 +7,10 @@ given code version and seed. Wrap the painting in `cached_surfaces`:
 
     surfs = cached_surfaces("hardscape", world.seed, lambda: {"terrain": t, "backdrop": b})
 
-The first run paints and saves PNGs under `cache/<name>-<hash>/`; later runs only load them.
+The first run paints and saves PNGs under `cache/<name>-s<seed>-<hash>/`; later runs only load them.
+Each seed keeps its own entry (tests use seed 1, the game seed 0); a code change drops the stale
+entry of that seed. Entries are written to a temporary folder and renamed, so parallel runs never
+see a half-written entry.
 The hash covers every .py file of the calling package and of `core/`, plus the seed, so any
 code change rebuilds automatically. Values must be plain dicts {key: Surface} (keys are file
 names: letters, digits, `_`, `-`). Set AQUARIUM_NO_CACHE=1 to bypass. `cache/` is git-ignored.
@@ -56,7 +59,7 @@ def cached_surfaces(name: str, seed: int,
         return build()
     caller = Path(inspect.stack()[1].filename).resolve()
     package_dir = caller.parent
-    folder = CACHE_DIR / f"{name}-{_code_hash(package_dir, seed)}"
+    folder = CACHE_DIR / f"{name}-s{seed}-{_code_hash(package_dir, seed)}"
     done = folder / ".complete"
     if done.exists():
         out: dict[str, pygame.Surface] = {}
@@ -67,15 +70,23 @@ def cached_surfaces(name: str, seed: int,
         return out
 
     surfs = build()
-    # Drop stale versions of this cache entry, then save.
-    for old in CACHE_DIR.glob(f"{name}-*"):
-        if old != folder:
-            shutil.rmtree(old, ignore_errors=True)
-    folder.mkdir(parents=True, exist_ok=True)
+    tmp = CACHE_DIR / f".tmp-{folder.name}-{os.getpid()}"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
     for key, s in surfs.items():
         if not _KEY.match(key):
             raise ValueError(f"cache key {key!r} must match {_KEY.pattern}")
         kind = "a" if s.get_flags() & pygame.SRCALPHA else "o"
-        pygame.image.save(s, str(folder / f"{key}.{kind}.png"))
-    done.touch()
+        pygame.image.save(s, str(tmp / f"{key}.{kind}.png"))
+    (tmp / ".complete").touch()
+    # Drop stale versions of this name and seed (and old entries without a seed), then publish.
+    for old in CACHE_DIR.glob(f"{name}-*"):
+        stale_seed = old.name.startswith(f"{name}-s{seed}-")
+        no_seed = not re.match(rf"^{re.escape(name)}-s\d+-", old.name)
+        if old != folder and (stale_seed or no_seed):
+            shutil.rmtree(old, ignore_errors=True)
+    try:
+        tmp.rename(folder)
+    except OSError:  # another process published it first
+        shutil.rmtree(tmp, ignore_errors=True)
     return surfs
