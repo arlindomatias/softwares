@@ -44,6 +44,9 @@ def _cory_move(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, tx: float, sp
         vy = min(vy, 70.0)
     if vy < -20.0 and abs(vx) > 1.0:    # a rock ahead: go up before going on
         vx *= 0.4
+    crowd = sys.flock.space.get(f.id)
+    if crowd is not None:               # keep about a body length from the other corys
+        vx += crowd[0] * m.cruise * 3.2
     away = sys.siphon_away(f)
     if away is not None:
         vx, vy = away.x * m.cruise * 3.0, min(0.0, away.y) * m.cruise * 3.0
@@ -60,11 +63,17 @@ def _cory_neighbour_x(sys: "BehaviorSystem", f: Fish) -> float:
     """Column near another cory: they like company."""
     rng = sys.rng
     others = [o.pos.x for o in sys.fish if o.species.id == f.species.id and o is not f]
-    if others and rng.random() < 0.45:
-        x = rng.choice(others) + rng.uniform(-130.0, 130.0)
-    else:
-        x = f.pos.x + rng.uniform(-450.0, 450.0)
-    return motion.clamp(x, *senses.SAND_X)
+    gap = f.length_px * 1.1
+    x = f.pos.x
+    for _ in range(6):                   # a loose group: near company, never on top of it
+        if others and rng.random() < 0.55:
+            x = rng.choice(others) + rng.choice((-1.0, 1.0)) * rng.uniform(gap, 190.0)
+        else:
+            x = f.pos.x + rng.uniform(-450.0, 450.0)
+        x = motion.clamp(x, *senses.SAND_X)
+        if all(abs(x - ox) > gap for ox in others):
+            break
+    return x
 
 
 def _cory_gulp(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:

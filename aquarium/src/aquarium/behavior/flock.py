@@ -16,11 +16,15 @@ class Flock:
         self.rows: dict[int, tuple] = {}
         #: index pairs that overlap on screen (i < j)
         self.overlaps: list[tuple[int, int]] = []
+        #: fish id -> (x, y) push away from animals that crowd its personal space
+        #: (bottom dwellers keep a body length apart, feeding fish stagger)
+        self.space: dict[int, tuple[float, float]] = {}
 
     def update(self, fish: list[Fish], minds: list[Mind], now: float) -> None:
         n = len(fish)
         self.rows = {}
         self.overlaps = []
+        self.space = {}
         if n < 2:
             return
         data = np.array([
@@ -62,6 +66,25 @@ class Flock:
 
         table = np.column_stack((sx, sy, ax, ay, n_al, cx, cy, n_co)).tolist()
         self.rows = {f.id: row for f, row in zip(fish, table)}
+
+        # Personal space: radius per animal (0 = none), pair radius is the mean.
+        own = length * np.array([
+            m.tune.feed_space if f.state == "feed" else m.tune.space
+            for f, m in zip(fish, minds)])
+        if own.any():
+            pair = 0.5 * (own[:, None] + own[None, :])
+            pair = np.where((own[:, None] > 0) & (own[None, :] > 0), pair, 0.0)
+            dyy = dy * 1.6                       # bodies are long, not tall
+            dd = np.sqrt(dx * dx + dyy * dyy)
+            hit = (dd > 0.01) & (dd < pair)
+            w = np.where(hit, (1.0 - dd / np.maximum(pair, 1.0)) / np.maximum(dd, 0.1), 0.0)
+            px = (dx * w).sum(axis=1)
+            py = (dyy * w).sum(axis=1)
+            # exactly stacked animals: push apart along x by id so they never stay glued
+            glued = (dd <= 0.01) & (own[:, None] > 0) & (own[None, :] > 0)
+            np.fill_diagonal(glued, False)
+            px = px + np.where(glued, np.sign(np.arange(n)[:, None] - np.arange(n)[None, :]), 0.0).sum(axis=1)
+            self.space = {f.id: (a, b) for f, a, b in zip(fish, px.tolist(), py.tolist()) if a or b}
         close = (np.abs(dx) < 26.0) & (np.abs(dy) < 18.0)
         i, j = np.nonzero(np.triu(close, 1))
         self.overlaps = list(zip(i.tolist(), j.tolist()))

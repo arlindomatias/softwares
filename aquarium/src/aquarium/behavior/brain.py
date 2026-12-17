@@ -70,6 +70,8 @@ class BehaviorSystem:
         #: food split by where it is: in the water column / resting on a surface
         self.food_water: list[Food] = []
         self.food_settled: list[Food] = []
+        #: (x, y, id) of the animals feeding last frame
+        self.feeders: list[tuple[float, float, int]] = []
         self._siphon: tuple[pygame.Vector2, float] | None = None
         self._siphon_until = -1.0
 
@@ -135,6 +137,7 @@ class BehaviorSystem:
         self.fish = [f for f in world.fish if f.alive]
         self.minds = [mind_of(f, self.rng, now) for f in self.fish]
         self.flock.update(self.fish, self.minds, now)
+        self.feeders = [(f.pos.x, f.pos.y, f.id) for f in self.fish if f.state == "feed"]
         self.food_water, self.food_settled = [], []
         for food in world.food:
             if not food.eaten:
@@ -230,7 +233,7 @@ class BehaviorSystem:
             return None
         food = m.food
         if food is None or food.eaten or self.now >= m.retarget_at:
-            food = m.food = senses.pick_food(f, foods)
+            food = m.food = senses.pick_food(f, foods, self.feeders)
             m.retarget_at = self.now + self.rng.uniform(0.25, 0.6)
         return food
 

@@ -51,8 +51,13 @@ def notice_delay(f: Fish, target: pygame.Vector2, rng: random.Random) -> float:
     return min(1.5, max(0.2, delay))
 
 
-def pick_food(f: Fish, foods: list[Food]) -> Food | None:
-    """Nearest flake, with a stable per-animal bias so they spread over the food."""
+def pick_food(f: Fish, foods: list[Food],
+              feeders: list[tuple[float, float, int]] = ()) -> Food | None:
+    """Nearest flake, with a stable per-animal bias so they spread over the food.
+
+    ``feeders`` (x, y, id) of the animals already feeding: a flake with someone
+    right next to it is less attractive, so the school fans out over the food.
+    """
     best: Food | None = None
     best_d = 1e18
     px, py = f.pos.x, f.pos.y
@@ -62,6 +67,9 @@ def pick_food(f: Fish, foods: list[Food]) -> Food | None:
         bias = 1.0 + ((f.id * 31 + food.seed) % 11) * 0.09
         dx, dy = food.pos.x - px, food.pos.y - py
         d = (dx * dx + dy * dy) * bias
+        for fx, fy, fid in feeders:
+            if fid != f.id and abs(fx - food.pos.x) < 45.0 and abs(fy - food.pos.y) < 40.0:
+                d = d * 2.2 + 900.0
         if d < best_d:
             best_d = d
             best = food

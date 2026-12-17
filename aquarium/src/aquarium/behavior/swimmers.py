@@ -100,6 +100,10 @@ def _feed(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, food: Food) -> Non
     dist = offset.length()
     excited = m.cruise * (2.0 + 1.4 * f.hunger)
     speed = min(excited, dist * 6.0 + 4.0)
+    crowd = sys.flock.space.get(f.id)
+    if crowd is not None:                # stagger around the food, never stack up
+        offset += V(crowd) * (m.length * 3.0)
+        dist = offset.length()
     if sys.now < m.bite_at:              # just snapped: swing away, then come back
         offset = V(-side, 0.6 if food.pos.y < sys.world.terrain.water_top + 40 else 0.1)
         speed, near, pitch = m.cruise * 1.6, False, None
@@ -244,10 +248,15 @@ def school(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
             want.x += ox / dist * w
             want.y += oy / dist * w
 
+    if sys.now >= m.slot_at:             # irregular, slowly shuffling formation
+        m.slot_at = sys.now + rng.uniform(6.0, 18.0)
+        sp = t.spacing * length
+        m.slot = V(rng.gauss(0.0, 1.1) * sp, rng.gauss(0.0, 0.55) * sp)
+        m.bias = rng.gauss(0.0, t.bias)
     m.wander = motion.clamp(
         m.wander * math.exp(-dt * 0.8) + rng.gauss(0.0, t.wander_rate * math.sqrt(dt)),
         -0.85, 0.85)
-    want.rotate_rad_ip(m.wander * t.wander)
+    want.rotate_rad_ip(m.wander * t.wander + m.bias)
     want.y *= 0.6                      # fish mostly swim level
 
     act = senses.activity(sys.world.light)

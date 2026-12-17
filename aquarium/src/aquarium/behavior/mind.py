@@ -51,6 +51,9 @@ class Mind:
     pulse_left: float = 0.0
     slot: pygame.Vector2 = field(default_factory=V)   # offset inside the school
 
+    slot_at: float = 0.0          # next reshuffle of the formation slot
+    bias: float = 0.0             # heading bias inside the school, rad
+
     explore_at: float = 0.0       # schooling fish: next visit to the shipwreck
 
     # style specific (school excursions, hover, cory, grazer, shrimp)

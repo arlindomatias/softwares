@@ -32,6 +32,10 @@ class Tuning:
     rest_band: tuple[float, float] = (0.5, 0.8)   # rest band, water column fraction
     night_speed: float = 0.25     # speed multiplier when the light is off
     look: float = 0.9             # obstacle look-ahead, body lengths
+    space: float = 0.0            # personal space radius, body lengths (0 = none)
+    feed_space: float = 0.0       # personal space while feeding, body lengths
+    bias: float = 0.0             # per-fish heading bias inside a school, rad
+    spacing: float = 1.0          # scale of the formation slots
 
 
 NEON_TETRA = Tuning(
@@ -39,13 +43,15 @@ NEON_TETRA = Tuning(
     sep_r=1.1, align_r=4.5, cohere_r=5.5, wander=0.55, wander_rate=1.1,
     response=5.5, pulse_gain=2.3, pulse_on=(0.16, 0.34), pulse_off=(0.45, 1.1),
     rest_depth=0.20, rest_band=(0.50, 0.82), look=0.9,
+    feed_space=0.8, bias=0.18,
 )
 
 HARLEQUIN = Tuning(
-    style="burst_glide", school_seek=0.95, align=0.9, cohere=0.75, sep=1.5,
-    sep_r=1.15, align_r=4.0, cohere_r=5.0, wander=0.65, wander_rate=1.3,
+    style="burst_glide", school_seek=0.95, align=0.55, cohere=0.85, sep=1.5,
+    sep_r=0.85, align_r=4.0, cohere_r=4.5, wander=0.65, wander_rate=1.3,
     response=5.0, pulse_gain=2.1, pulse_on=(0.18, 0.40), pulse_off=(0.5, 1.2),
     rest_depth=0.26, rest_band=(0.54, 0.86), look=0.9,
+    feed_space=1.0, bias=0.30, spacing=0.7,
 )
 
 PANDA_CORY = Tuning(
@@ -53,6 +59,7 @@ PANDA_CORY = Tuning(
     sep_r=1.2, align_r=3.0, cohere_r=5.0, wander=0.7, wander_rate=1.0,
     response=6.0, pulse_gain=1.9, pulse_on=(0.30, 0.60), pulse_off=(0.7, 1.6),
     rest_depth=0.35, rest_band=(0.82, 0.97), look=0.8,
+    space=1.2, feed_space=0.7,
 )
 
 OTOCINCLUS = Tuning(
@@ -65,7 +72,7 @@ HONEY_GOURAMI = Tuning(
     style="hover", school_seek=0.22, align=0.18, cohere=0.18, sep=1.0,
     sep_r=1.5, align_r=3.0, cohere_r=3.0, wander=0.5, wander_rate=0.55,
     response=2.0, pulse_gain=1.0, rest_depth=0.20, rest_band=(0.45, 0.75),
-    night_speed=0.3, look=0.8,
+    night_speed=0.3, look=0.8, feed_space=1.3,
 )
 
 CHERRY_SHRIMP = Tuning(
