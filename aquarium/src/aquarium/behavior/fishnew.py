@@ -148,6 +148,14 @@ def _partner_x(sys: "BehaviorSystem", f: Fish) -> float | None:
     return best
 
 
+def _guard_x(sys: "BehaviorSystem", m: Mind) -> float | None:
+    """x in front of the nest cave the pair claims (None if the tank has no nest)."""
+    for c in sys.world.terrain.caves:
+        if c.nest and c.habitat == "water":
+            return c.mouths[0][0] + 60.0
+    return None
+
+
 def ram(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     """Ram cichlid: hovers a hand above the sand beside its mate, picks at the sand,
     chases bottom dwellers out of its spot."""
@@ -183,7 +191,8 @@ def ram(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
             return
     elif now >= m.perch_at and now >= m.act_at:
         m.act_at = now + 0.5
-        home = m.target.x
+        guard = _guard_x(sys, m)
+        home = guard if guard is not None else m.target.x
         for o, om in zip(sys.fish, sys.minds):
             sp = o.species
             if (o is f or sp.id == f.species.id or not sp.bottom_dweller or sp.kind != "fish"
@@ -203,11 +212,14 @@ def ram(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     if now >= m.mode_until:
         roll = rng.random()
         mate = _partner_x(sys, f)
+        guard = _guard_x(sys, m)
         if roll < 0.40 and m.mode != "pick":
             m.mode, m.mode_until = "pick", now + rng.uniform(3.0, 8.0)
         elif roll < 0.85:
             m.mode, m.mode_until = "move", now + rng.uniform(2.0, 6.0)
-            if mate is not None and rng.random() < 0.8:      # stays with its mate
+            if guard is not None and rng.random() < 0.55:    # patrols in front of its nest
+                m.target = V(guard + rng.uniform(-90.0, 160.0), 0.0)
+            elif mate is not None and rng.random() < 0.8:      # stays with its mate
                 m.target = V(mate + rng.choice((-1.0, 1.0)) * rng.uniform(2.0, 4.0) * m.length, 0.0)
             else:
                 m.target = V(f.pos.x + rng.uniform(-260.0, 260.0), 0.0)
@@ -225,7 +237,11 @@ def ram(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         bottom._cory_move(sys, f, m, dt, m.target.x, m.cruise * 1.1, "cruise", lift=12.0,
                           pitch=0.0, beat=0.8)
     else:
-        bottom._cory_move(sys, f, m, dt, f.pos.x, 0.0, "cruise",
+        guard = _guard_x(sys, m)
+        hx = f.pos.x
+        if guard is not None and abs(f.pos.x - guard) > 40.0:     # hovers at the mouth of its nest
+            hx = guard
+        bottom._cory_move(sys, f, m, dt, hx, m.cruise * 0.9 if hx != f.pos.x else 0.0, "cruise",
                           lift=11.0 + 3.0 * math.sin(now * 0.7 + f.id), pitch=0.0, face=side,
                           beat=0.4)
 

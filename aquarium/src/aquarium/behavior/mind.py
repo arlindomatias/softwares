@@ -78,6 +78,21 @@ class Mind:
     mist_seen: float = -1.0       # frog: time stamp of the last mist it reacted to
     pause_state: str = "graze"    # snail: state shown during a pause
 
+    # cave visits (see caves.py)
+    cave: int = -1                # cave booked or occupied (-1 none)
+    cave_phase: str = ""          # "" | go | stay | out | done
+    cave_mode: str = "stay"       # stay | pass (tunnel)
+    cave_route: list = field(default_factory=list)
+    cave_exit: list = field(default_factory=list)
+    cave_i: int = 0
+    cave_stay: float = 0.0
+    cave_until: float = 0.0
+    cave_hold: float = 0.0
+    cave_speed: float = 30.0
+    cave_night: bool = False
+    cave_next: float = 0.0
+    cave_dead: float = 0.0        # a visit that lasts past this is cancelled (safety net)
+
 
 def mind_of(f: Fish, rng, now: float) -> Mind:
     """Return the mind of ``f``, creating it on first use."""

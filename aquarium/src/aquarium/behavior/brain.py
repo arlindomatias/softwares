@@ -14,7 +14,7 @@ import pygame
 from ..core import config as C
 from ..core import events as E
 from ..core.world import Fish, Food, World
-from . import bottom, crawl, fishnew, grazer, motion, senses, swimmers
+from . import bottom, caves, crawl, fishnew, grazer, motion, senses, swimmers
 from .flock import Flock
 from .mind import Mind, mind_of
 
@@ -73,6 +73,8 @@ class BehaviorSystem:
         self.columns = senses.Columns(world.terrain)
         self.spots = senses.cling_spots(world.terrain, world.seed)
         self.geo = crawl.Geometry(world.terrain)
+        self.cave_rng = random.Random(world.seed * 104729 + 31)    # own stream: visits do not shift the rest
+        self.cave_use: dict[int, int] = {}      # cave id -> animals booked / inside
         self.mist_x = 0.0           # where the land was last misted, and when (frogs go there)
         self.mist_at = -1e9
         self.paths: dict[str, senses.SchoolPath] = {}
@@ -139,6 +141,7 @@ class BehaviorSystem:
                 m.hide_until = max(m.hide_until, now + self.rng.uniform(15.0, 45.0))
             elif m.tune.style == "frog":
                 crawl.frog_startle(self, f, m, now)
+            caves.startle(self, f, m, now)
             world.events.emit(E.STARTLED, pos=V(f.pos), fish_id=f.id)
 
     def _on_siphon(self, pos: pygame.Vector2, radius: float) -> None:
@@ -160,6 +163,7 @@ class BehaviorSystem:
                 self.paths[f.species.id] = senses.SchoolPath(world, f.species, self.rng)
         for path in self.paths.values():
             path.update(world, now)
+        self.cave_use = caves.occupancy(self)
         # Crawlers (snail, crab, frog) have no neighbours to school with or avoid in depth.
         swimmers_ = [i for i, m in enumerate(self.minds) if m.tune.style not in CRAWLERS]
         self.flock.update([self.fish[i] for i in swimmers_], [self.minds[i] for i in swimmers_], now)
@@ -181,7 +185,8 @@ class BehaviorSystem:
         for f, m in zip(self.fish, self.minds):
             f.hunger = min(1.0, f.hunger + hunger_step)
             f.mouth_open = max(0.0, f.mouth_open - mouth_step)
-            STYLES[m.tune.style](self, f, m, move_dt)
+            if not caves.step(self, f, m, move_dt):
+                STYLES[m.tune.style](self, f, m, move_dt)
             if (f.species.grazer or m.tune.style == "crab") and f.state in ("graze", "forage"):
                 grazed = min(graze_step, f.hunger)
                 f.hunger -= grazed
@@ -213,8 +218,9 @@ class BehaviorSystem:
                 f.gut += grazed
             else:
                 f.hunger = min(1.0, f.hunger + rise)
+            m = mind_of(f, self.rng, world.time)
+            caves.reset(f, m, world.terrain)        # nobody is in a cave after an absence
             self._make_valid(world, f)
-            m = mind_of(f, self.rng, world.time)    # forget targets of the old session
             m.food = None
             m.notice_at = None
 

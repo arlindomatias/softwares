@@ -26,7 +26,7 @@ import pygame
 from ..core.world import World
 from . import build, crawl
 
-STOCK = [("nerite_snail", 3), ("betta", 1), ("ramirezi", 2), ("pencilfish", 6),
+STOCK = [("panda_cory", 1), ("nerite_snail", 3), ("betta", 1), ("ramirezi", 2), ("pencilfish", 6),
          ("red_devil_crab", 2), ("dart_frog", 2)]
 DT = 0.05
 
@@ -47,20 +47,35 @@ def run(minutes: float, seed: int) -> int:
     series: dict = defaultdict(list)
     cpu = 0.0
     steps = int(minutes * 60 / DT)
+    cave_time: dict = defaultdict(lambda: [0, 0, 0, 0])      # species -> [day in, day n, night in, night n]
+    max_occ: Counter = Counter()
     for i in range(steps):
+        world.lights_override = i < steps // 2                  # first half day, second half night
         world.advance_clock(DT)
         c0 = time.thread_time()
         behavior.update(world, DT)
         cpu += time.thread_time() - c0
         if i % 2:
             continue
+        occ: Counter = Counter()
         for f in world.fish:
             sid, m = f.species.id, f.memory["mind"]
             x, y = f.pos.x, f.pos.y
+            k = 0 if world.lights_override else 2
+            cave_time[sid][k] += f.shelter >= 0
+            cave_time[sid][k + 1] += 1
+            if f.shelter >= 0:
+                occ[f.shelter] += 1
+                bad["sheltered outside its interior"] += not terrain.in_cave(
+                    terrain.caves[f.shelter], x, y)
+            elif m.cave_phase == "stay" and terrain.cave_at(x, y) is not None:
+                bad["inside a hollow but not sheltered"] += 1
             if not (math.isfinite(x) and math.isfinite(y)):
                 bad["not finite: " + sid] += 1
                 continue
             modes[sid][m.mode or "-"] += 1
+            if f.shelter >= 0 or m.cave_phase:
+                continue                                # cave visits have their own checks
             if sid == "dart_frog":
                 ground = crawl.stand_y(geo.land_surface, x, m.half_h)[0]
                 bad["frog in the water"] += y > top - 6.0
@@ -89,7 +104,16 @@ def run(minutes: float, seed: int) -> int:
             elif sid == "pencilfish":
                 series["pencilfish depth"].append((y - top) / (650.0 - top))
             if f.species.habitat == "water" and f.species.kind != "snail":
-                bad["solid: " + sid] += terrain.solid(x, y)
+                if terrain.solid(x, y):
+                    bad["solid: " + sid] += 1
+                    if os.environ.get("DEBUG_SOLID") and bad["solid: " + sid] < 4:
+                        print("solid", sid, round(x), round(y), m.mode, m.cave_phase)
+        for cid, n in occ.items():
+            max_occ[cid] = max(max_occ[cid], n)
+    print("  cave use (fraction of time inside, day / night):")
+    for sid, (di, dn, ni, nn) in sorted(cave_time.items()):
+        print(f"    {sid:18s} {di / max(dn, 1):.3f} / {ni / max(nn, 1):.3f}")
+    print("  max occupancy per cave id:", dict(sorted(max_occ.items())))
     end_x = [f.pos.x for f in world.fish if f.species.id == "red_devil_crab"]
     print(f"{minutes:g} simulated minutes, seed {seed}, {len(world.fish)} animals, "
           f"behaviour {cpu / steps * 1000:.2f} ms/frame (budget 2)")
