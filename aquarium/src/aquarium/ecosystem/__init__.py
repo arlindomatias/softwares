@@ -69,7 +69,7 @@ class Ecosystem:
         clear_turbidity(self.world.water, TURBIDITY_PER_SIPHON)
 
     def _on_water_change(self, fraction: float) -> None:
-        water_change(self.world.water, fraction)
+        water_change(self.world.water, fraction, self.world.room_temperature())
 
     def _on_mist(self, pos) -> None:
         self.world.wetness = min(1.0, self.world.wetness + 0.35)
@@ -80,8 +80,10 @@ class Ecosystem:
             return
         dt_min = dt * world.minutes_per_second   # simulated minutes (real time in real mode)
         self.particles.update(world, dt)
+        self._sync_heater(world)
         self.model.update(world.water, dt_min, world.light, world.hour,
                           fish_biomass(world.fish), world.sim_minutes)
+        world.heater_heating = self.model.heating
         self._update_health(world, dt_min)
         world.wetness = decay_wetness(world.wetness, dt_min)
 
@@ -92,7 +94,9 @@ class Ecosystem:
         if minutes <= 0.0:
             return
         biomass = fish_biomass(world.fish)
+        self._sync_heater(world)
         bad = self.model.fast_forward(world.water, minutes, world.hour, world.sim_minutes, biomass)
+        world.heater_heating = self.model.heating
         self.particles.fast_forward(world, minutes, biomass / FISH_BIOMASS_REF)
         n = len(bad)
         step = minutes / max(1, n)
@@ -105,9 +109,13 @@ class Ecosystem:
             f.health = health
         world.wetness = decay_wetness(world.wetness, minutes)
 
+    def _sync_heater(self, world) -> None:
+        self.model.heater_on = bool(world.heater_on)
+        self.model.setpoint = float(world.heater_setpoint)
+
     def save_state(self, world) -> dict:
         m = self.model
-        return {"digest": m.digest, "mulm": m.mulm, "lit_minutes": m.lit_minutes,
+        return {"digest": m.digest, "mulm": m.mulm, "lit_minutes": m.lit_minutes, "heating": m.heating,
                 "particles": self.particles.save_state()}
 
     def load_state(self, world, state: dict) -> None:
@@ -117,6 +125,8 @@ class Ecosystem:
                 setattr(m, key, max(0.0, float(state.get(key, getattr(m, key)))))
             except (TypeError, ValueError):
                 pass
+        m.heating = bool(state.get("heating", False)) and bool(world.heater_on)
+        world.heater_heating = m.heating
         if isinstance(state.get("particles"), dict):
             self.particles.load_state(state["particles"])
 

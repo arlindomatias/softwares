@@ -27,7 +27,10 @@ TAU_NITRITE = 12.0
 TAU_DIGEST = 30.0          # fish digest eaten food, then excrete ammonia
 TAU_MULM = 1.5 * MIN_PER_DAY   # settled detritus mineralises slowly
 TAU_TURBIDITY = 20.0 / math.log(2.0)   # filter: half-life ~20 min
-TAU_TEMPERATURE = 10.0
+TAU_TEMPERATURE = 300.0    # ~150 L of water relaxes toward the room with tau ~5 h
+HEATER_RATE_PER_MIN = 1.0 / 60.0   # 150 W in ~150 L: ~1 C per hour when far below the setpoint
+HEATER_HYSTERESIS = 0.2    # thermostat switches at setpoint -+ 0.2 C
+LAMP_WARMING_C = 0.5       # equilibrium warming of the water at full lamp light
 TAU_PH = 30.0
 TAU_WETNESS = 45.0         # ~2 h back to the dry baseline
 MAX_STEP_MIN = 5.0         # longer updates are sub-stepped
@@ -168,6 +171,9 @@ class WaterModel:
     digest: float = 0.0        # ppm of nitrogen in the fishes' guts, becoming ammonia
     mulm: float = 0.0          # ppm of nitrogen locked in settled detritus
     lit_minutes: float = 0.0   # how long the lamp has been on (drives the pH swing)
+    heating: bool = False      # thermostat state (element on right now)
+    heater_on: bool = True     # set by the ecosystem module from world.heater_on
+    setpoint: float = C.HEATER_DEFAULT_C
     _buf: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))
 
     def __post_init__(self) -> None:
@@ -200,11 +206,12 @@ class WaterModel:
         step = dt_min / steps
         for i in range(steps):
             self._chemistry(water, step, light, fish_biomass,
-                            minutes - (steps - 1 - i) * step)
+                            minutes - (steps - 1 - i) * step,
+                            (hour - (steps - 1 - i) * step / 60.0) % 24.0)
         self._grow_algae(water, dt_min, light)
 
     def _chemistry(self, water: "WaterState", dt_min: float, light: float,
-                   fish_biomass: float, minutes: float) -> None:
+                   fish_biomass: float, minutes: float, hour: float = 12.0) -> None:
         exp = math.exp
 
         # Nitrogen becomes ammonia: digested food fast, settled mulm slowly.
@@ -239,9 +246,7 @@ class WaterModel:
         excess = water.turbidity - TURBIDITY_BASE
         water.turbidity = min(max(TURBIDITY_BASE + excess * exp(-dt_min / TAU_TURBIDITY), 0.0), 1.0)
 
-        # Temperature: heater at 25 C, slow oscillation, a little colder at night.
-        target = 25.0 + 0.2 * math.sin(minutes * (2.0 * math.pi / 720.0)) - 0.3 * (1.0 - light)
-        water.temperature += (target - water.temperature) * (1.0 - exp(-dt_min / TAU_TEMPERATURE))
+        self._temperature(water, dt_min, light, hour)
 
         # pH: rises while the plants have used CO2 under the lamp, drops at night.
         if light > 0.5:
@@ -250,6 +255,30 @@ class WaterModel:
             self.lit_minutes = max(0.0, self.lit_minutes - 2.0 * dt_min)
         target_ph = 6.8 + 0.15 * min(1.0, self.lit_minutes / 240.0)
         water.ph += (target_ph - water.ph) * (1.0 - exp(-dt_min / TAU_PH))
+
+    def _temperature(self, water: "WaterState", dt_min: float, light: float, hour: float) -> None:
+        """Newton cooling toward the room (+ lamp warming) and a thermostat-driven heater.
+
+        The heater only adds heat (it cannot cool). While it is on the water warms at
+        HEATER_RATE_PER_MIN but never beyond setpoint + hysteresis, which also keeps the
+        coarse steps of a fast-forward stable.
+        """
+        target = room_temperature(hour) + LAMP_WARMING_C * light
+        t0 = water.temperature
+        t1 = target + (t0 - target) * math.exp(-dt_min / TAU_TEMPERATURE)
+        if not self.heater_on:
+            self.heating = False
+        else:
+            if t0 < self.setpoint - HEATER_HYSTERESIS:
+                self.heating = True
+            elif t0 > self.setpoint + HEATER_HYSTERESIS:
+                self.heating = False
+            if self.heating:
+                cap = self.setpoint + HEATER_HYSTERESIS
+                t1 = max(t1, min(t1 + HEATER_RATE_PER_MIN * dt_min, cap))
+                if t1 >= cap:
+                    self.heating = False
+        water.temperature = t1
 
     def fast_forward(self, water: "WaterState", minutes: float, hour_now: float,
                      sim_minutes_now: float, fish_biomass: float, step_min: float = 20.0) -> list[bool]:
@@ -275,7 +304,8 @@ class WaterModel:
         bad: list[bool] = []
         for step in steps:
             light = scheduled_light(((start_h + t + step / 2) / 60.0) % 24.0)
-            self._chemistry(water, step, light, fish_biomass, start_m + t + step / 2)
+            self._chemistry(water, step, light, fish_biomass, start_m + t + step / 2,
+                            ((start_h + t + step / 2) / 60.0) % 24.0)
             t += step
             if light > 0.01:
                 nutrient = 0.6 + water.nitrate / ALGAE_NITRATE_REF
@@ -299,6 +329,11 @@ class WaterModel:
             np.clip(water.glass_algae, 0.0, 1.0, out=water.glass_algae)
 
 
+def room_temperature(hour: float) -> float:
+    """Room air temperature at `hour` (same formula as World.room_temperature)."""
+    return C.ROOM_TEMP_C + C.ROOM_TEMP_SWING_C * math.cos((hour - 15.0) / 24.0 * 2.0 * math.pi)
+
+
 def fish_biomass(fish) -> float:
     """Relative biomass of the tank from the fish lengths (reference ~20)."""
     total = 0.0
@@ -307,8 +342,11 @@ def fish_biomass(fish) -> float:
     return total
 
 
-def water_change(water: "WaterState", fraction: float) -> None:
-    """Dilute the dissolved compounds and shock the water (briefly)."""
+def water_change(water: "WaterState", fraction: float, room_temp: float | None = None) -> None:
+    """Dilute the dissolved compounds and shock the water (briefly).
+
+    New water is at room temperature: the tank mixes toward it in proportion to the fraction.
+    """
     fraction = min(max(fraction, 0.0), 1.0)
     keep = 1.0 - fraction
     water.ammonia *= keep
@@ -317,7 +355,8 @@ def water_change(water: "WaterState", fraction: float) -> None:
     water.tannin *= keep
     water.surface_film *= keep
     water.turbidity = min(1.0, water.turbidity + 0.2 * fraction)
-    water.temperature -= 1.5 * fraction
+    room = C.ROOM_TEMP_C if room_temp is None else room_temp
+    water.temperature += (room - water.temperature) * fraction
 
 
 def add_turbidity(water: "WaterState", amount: float) -> None:
