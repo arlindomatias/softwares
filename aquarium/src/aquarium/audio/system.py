@@ -33,7 +33,14 @@ FADE_S = 0.08           # scrub / siphon fade in and out
 HOLD_S = 0.2            # scrub / siphon stop this long after the last event
 PAN_WIDTH = 0.8         # 1 = a sound at the screen edge is fully on one side
 MAX_PER_SECOND = {"food_eaten": 4, "feed_plop": 4, "feed_rustle": 6, "gulp": 4,
-                  "splash": 5, "tap": 8, "mist": 4, "click": 8}
+                  "splash": 5, "tap": 8, "mist": 4, "click": 8,
+                  "coin_earn": 4, "coin_earn2": 3, "coin_spend": 4, "nope": 3,
+                  "release": 3, "rustle_small": 3, "crab_click": 3}
+LAND_HABITATS = ("land", "amphibious")
+FROG_LIGHT = 0.35        # frogs call only when it is clearly day
+FROG_GAP = (60.0, 180.0)  # seconds between two calls of one frog
+CRAB_GAP = (12.0, 40.0)   # seconds between two scuttles of one crab
+CRAB_SPEED = 6.0          # px/s of real walking before a crab can click
 
 
 def pan(x: float) -> tuple[float, float]:
@@ -93,6 +100,9 @@ class AudioSystem:
         self.next_bubble = 0.0
         self.glug_rng = random.Random(world.seed ^ 0x9106)
         self.next_glug = 0.0
+        self.next_call: dict[int, float] = {}     # fish id -> clock time of the next frog call / crab scuttle
+        self.last_pos: dict[int, tuple[float, float]] = {}
+        self.frog_voice: pygame.mixer.Channel | None = None
 
     # ------------------------------------------------------------------ setup
     def build_sounds(self) -> None:
@@ -117,6 +127,9 @@ class AudioSystem:
         on(E.FOOD_EATEN, self._on_food_eaten)
         on(E.SURFACE_GULP, self._on_surface_gulp)
         on(E.SPLASH, self._on_splash)
+        on(E.COINS, self._on_coins)
+        on(E.SHOP_REFUSED, self._on_refused)
+        on(E.ANIMAL_ADDED, self._on_animal_added)
         # STARTLED makes no sound: fish are silent.
 
     # ------------------------------------------------------------------ handlers
@@ -157,6 +170,24 @@ class AudioSystem:
 
     def _on_splash(self, pos: pygame.Vector2, size: float) -> None:
         self.queue.append(("splash", pos.x, min(max(0.4 + 0.1 * size, 0.4), 1.0)))
+
+    def _on_coins(self, delta: int, balance: int = 0, reason: str = "") -> None:
+        if delta > 0:
+            self.queue.append(("coin_earn2" if delta >= 5 else "coin_earn", C.WIDTH * 0.5, 1.0))
+        elif delta < 0:
+            self.queue.append(("coin_spend", C.WIDTH * 0.5, 1.0))
+
+    def _on_refused(self, item_id: str = "", reason: str = "") -> None:
+        self.queue.append(("nope", C.WIDTH * 0.5, 1.0))
+
+    def _on_animal_added(self, fish_id: int, species_id: str, reason: str = "") -> None:
+        if reason != "shop":
+            return
+        fish = next((f for f in self.world.fish if f.id == fish_id), None)
+        if fish is None:
+            return
+        land = fish.species.habitat in LAND_HABITATS
+        self.queue.append(("rustle_small" if land else "release", fish.pos.x, 1.0))
 
     # ------------------------------------------------------------------ playback
     def _pan_channel(self, channel: pygame.mixer.Channel, left: float, right: float) -> None:
@@ -262,6 +293,8 @@ class AudioSystem:
             self._pan_channel(pour, left * master, right * master)
         self.pour_requested = False
 
+        self._land_animals(now, master, step)
+
         for name, x, gain in self.queue:
             self._one_shot(name, x, gain, now)
         self.queue.clear()
@@ -281,3 +314,47 @@ class AudioSystem:
         left, right = left * gain, right * gain
         self._start(channel, sound, left * self.master, right * self.master)
         self.voices.append((channel, sound, left, right))
+
+    def _land_animals(self, now: float, master: float, step: float) -> None:
+        """Rare dart frog calls (day only, one at a time) and crab scuttles; they go on
+        while the tank is frozen because the animals keep moving."""
+        world = self.world
+        day = world.light >= FROG_LIGHT
+        seen: set[int] = set()
+        for f in world.fish:
+            kind = f.species.kind
+            if kind not in ("frog", "crab") or not f.alive:
+                continue
+            seen.add(f.id)
+            if f.id not in self.next_call:
+                gap = FROG_GAP if kind == "frog" else CRAB_GAP
+                self.next_call[f.id] = now + self.rng.uniform(0.2 * gap[0], gap[1])
+            prev = self.last_pos.get(f.id)
+            self.last_pos[f.id] = (f.pos.x, f.pos.y)
+            if now < self.next_call[f.id] or master <= 0:
+                continue
+            if kind == "frog":
+                busy = self.frog_voice is not None and self.frog_voice.get_busy()
+                if not day or busy or world.terrain.in_water(f.pos.x, f.pos.y):
+                    self.next_call[f.id] = now + 5.0  # try again soon, not every frame
+                    continue
+                self.next_call[f.id] = now + self.rng.uniform(*FROG_GAP)
+                channel = pygame.mixer.find_channel()
+                if channel is None:
+                    continue
+                sound = self.rng.choice(self.sounds["frog_call"])
+                left, right = pan(f.pos.x)
+                left, right = left * self.night, right * self.night
+                self._start(channel, sound, left * master, right * master)
+                self.voices.append((channel, sound, left, right))
+                self.frog_voice = channel
+            else:
+                walking = (prev is not None and step > 0 and
+                           math.hypot(f.pos.x - prev[0], f.pos.y - prev[1]) / step > CRAB_SPEED)
+                if not walking or world.terrain.in_water(f.pos.x, f.pos.y):
+                    continue
+                self.next_call[f.id] = now + self.rng.uniform(*CRAB_GAP)
+                self.queue.append(("crab_click", f.pos.x, 1.0))
+        for table in (self.next_call, self.last_pos):
+            for fid in [k for k in table if k not in seen]:
+                del table[fid]

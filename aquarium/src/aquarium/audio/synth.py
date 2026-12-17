@@ -32,6 +32,14 @@ LEVELS: dict[str, float] = {
     "gulp": 0.09,
     "splash": 0.18,
     "food_eaten": 0.03,
+    "coin_earn": 0.07,
+    "coin_earn2": 0.08,
+    "coin_spend": 0.06,
+    "nope": 0.08,
+    "release": 0.13,
+    "rustle_small": 0.05,
+    "frog_call": 0.05,
+    "crab_click": 0.03,
 }
 
 LOOPS = ("filter", "waterfall", "airstone", "scrub", "siphon")
@@ -255,6 +263,119 @@ def _pour(sr: int, rng: np.random.Generator) -> np.ndarray:
     return _edges(out * env, sr, 0.05, 0.2)
 
 
+def _coin(sr: int, f: float, seconds: float, bright: float) -> np.ndarray:
+    """One small metal coin: inharmonic partials with fast, uneven decays."""
+    t = _times(seconds, sr)
+    out = np.zeros(len(t))
+    for ratio, amp, decay in ((1.0, 1.0, 22.0), (2.76, 0.55 * bright, 38.0),
+                              (5.40, 0.25 * bright, 70.0), (8.93, 0.10 * bright, 110.0)):
+        out += amp * np.sin(2 * np.pi * f * ratio * t) * np.exp(-decay * t)
+    return _edges(out, sr, 0.0012, seconds * 0.3)
+
+
+def _coin_earn(sr: int, rng: np.random.Generator, double: bool) -> np.ndarray:
+    f = rng.uniform(2050, 2350)
+    first = _coin(sr, f, 0.28, 1.0)
+    if not double:
+        return first
+    out = np.zeros(int(0.42 * sr))
+    second = _coin(sr, f * 1.19, 0.30, 1.0)
+    out[:len(first)] += first
+    i = int(0.075 * sr)
+    out[i:i + len(second)] += 0.85 * second
+    return out
+
+
+def _coin_spend(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """Duller: a lower coin and a soft purse thud, no bright overtones."""
+    f = rng.uniform(1250, 1450)
+    out = np.zeros(int(0.3 * sr))
+    coin = _coin(sr, f, 0.22, 0.25)
+    out[:len(coin)] += coin
+    t = _times(0.08, sr)
+    thud = (_noise(len(t), sr, rng, _band(200.0, 900.0)) * np.exp(-55 * t)
+            + 0.5 * np.sin(2 * np.pi * 140 * t) * np.exp(-60 * t))
+    i = int(0.03 * sr)
+    out[i:i + len(t)] += 0.7 * _edges(thud, sr, 0.002, 0.03)
+    return out
+
+
+def _nope(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """A muted low tick, two soft knocks falling in pitch."""
+    out = np.zeros(int(0.2 * sr))
+    for start, f0, gain in ((0.0, 190.0, 1.0), (0.085, 150.0, 0.8)):
+        t = _times(0.09, sr)
+        f = f0 * (1.0 - 0.18 * t / 0.09)
+        tick = np.sin(2 * np.pi * np.cumsum(f) / sr) * np.exp(-42 * t)
+        tick += 0.25 * _noise(len(t), sr, rng, _band(150.0, 700.0)) * np.exp(-120 * t)
+        i = int(start * sr)
+        out[i:i + len(t)] += gain * _edges(tick, sr, 0.002, 0.03)
+    return out
+
+
+def _release(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """A new animal slipping into the water: soft plop and a short swirl."""
+    t = _times(0.55, sr)
+    n = len(t)
+    out = np.zeros(n)
+    f = rng.uniform(380, 460)
+    plop = _chirp(sr, f, f * 1.8, 0.09, 40.0)
+    out[:len(plop)] += plop
+    swirl = _noise(n, sr, rng, _band(250.0, 1400.0))
+    env = np.clip((t - 0.03) / 0.12, 0, 1) * np.exp(-6.0 * np.clip(t - 0.15, 0, None))
+    out += 0.28 * swirl * env
+    for k in range(3):  # tiny trailing bubbles
+        f1 = rng.uniform(500, 900)
+        b = _chirp(sr, f1, f1 * 1.6, 0.03, 60.0, 0.003)
+        i = int((0.12 + 0.07 * k + rng.uniform(0, 0.03)) * sr)
+        out[i:i + len(b)] += 0.18 * b
+    return _edges(out, sr, 0.002, 0.15)
+
+
+def _rustle_small(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """A small animal dropping onto moss and leaves."""
+    n = int(0.22 * sr)
+    bed = _noise(n, sr, rng, _band(1500.0, 6000.0))
+    env = np.zeros(n)
+    grain = np.hanning(int(0.008 * sr))
+    for _ in range(14):
+        pos = int((n - len(grain)) * rng.random() ** 1.4)
+        env[pos:pos + len(grain)] += grain * rng.uniform(0.3, 1.0)
+    return _edges(bed * env, sr, 0.004, 0.06)
+
+
+def _frog_call(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """Dendrobates leucomelas: a soft buzzing trill, a few pulsed notes in a row."""
+    notes = int(rng.integers(4, 7))
+    gap = 0.2
+    out = np.zeros(int((notes * gap + 0.2) * sr))
+    carrier = rng.uniform(2300, 2700)
+    for k in range(notes):
+        t = _times(0.13, sr)
+        f = carrier * (1.0 + 0.04 * np.sin(2 * np.pi * 9 * t))
+        tone = np.sin(2 * np.pi * np.cumsum(f) / sr) + 0.35 * np.sin(4 * np.pi * np.cumsum(f) / sr)
+        pulses = 0.5 + 0.5 * np.sin(2 * np.pi * 58 * t)       # the buzz: about 58 pulses/s
+        env = np.sin(np.pi * t / 0.13) ** 1.5
+        note = _edges(tone * pulses * env, sr, 0.012, 0.04)
+        i = int((k * gap + rng.uniform(0, 0.015)) * sr)
+        out[i:i + len(note)] += note * (0.8 + 0.2 * np.sin(np.pi * (k + 0.5) / notes))
+    return out
+
+
+def _crab_click(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """A few tiny claw ticks of a crab scuttling on the land."""
+    out = np.zeros(int(0.3 * sr))
+    t = _times(0.01, sr)
+    pos = 0.0
+    for _ in range(int(rng.integers(3, 6))):
+        tick = (_noise(len(t), sr, rng, _band(1500.0, 5000.0)) * np.exp(-500 * t)
+                + 0.3 * np.sin(2 * np.pi * rng.uniform(2200, 3200) * t) * np.exp(-400 * t))
+        i = int(pos * sr)
+        out[i:i + len(t)] += rng.uniform(0.5, 1.0) * _edges(tick, sr, 0.0006, 0.004)
+        pos += rng.uniform(0.03, 0.075)
+    return out
+
+
 def build_bank(sr: int, seed: int) -> dict[str, list[np.ndarray]]:
     """Every sound as name -> list of variants (loops have exactly one)."""
     rng = np.random.default_rng([seed, 0xA0D10])
@@ -284,4 +405,12 @@ def build_bank(sr: int, seed: int) -> dict[str, list[np.ndarray]]:
         "gulp": _variants("gulp", drop(300, 1.9, 0.08, 40.0)),
         "splash": _variants("splash", lambda: _splash(sr, rng)),
         "food_eaten": _variants("food_eaten", drop(480, 1.5, 0.035, 90.0)),
+        "coin_earn": _variants("coin_earn", lambda: _coin_earn(sr, rng, False)),
+        "coin_earn2": _variants("coin_earn2", lambda: _coin_earn(sr, rng, True)),
+        "coin_spend": _variants("coin_spend", lambda: _coin_spend(sr, rng)),
+        "nope": _variants("nope", lambda: _nope(sr, rng), 3),
+        "release": _variants("release", lambda: _release(sr, rng)),
+        "rustle_small": _variants("rustle_small", lambda: _rustle_small(sr, rng), 3),
+        "frog_call": _variants("frog_call", lambda: _frog_call(sr, rng), 4),
+        "crab_click": _variants("crab_click", lambda: _crab_click(sr, rng), 4),
     }
