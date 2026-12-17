@@ -152,6 +152,12 @@ def icon(name: str) -> pygame.Surface:
         for k in range(3):  # tick marks / heat waves on the right
             y = 5 + k * 4
             _line(s, c, (14.5, y), (20, y), 1.7)
+    elif name == "shop":  # shopping bag: tapered body, two-sided handle
+        pygame.draw.polygon(s, c, _s((4.5, 8.5), (19.5, 8.5), (21, 22), (3, 22)), int(1.8 * SS))
+        pygame.draw.arc(s, c, (7.5 * SS, 2.5 * SS, 9 * SS, 10 * SS), math.radians(0),
+                        math.radians(180), int(1.8 * SS))
+        _line(s, c, (9, 12.5), (9, 14.5), 1.6)
+        _line(s, c, (15, 12.5), (15, 14.5), 1.6)
     elif name in ("expand", "collapse"):
         for sx in (1, -1):
             for sy in (1, -1):
@@ -335,3 +341,14 @@ def spray_frames(seed: int, count: int = 14) -> list[Sprite]:
             pygame.draw.circle(s, (226, 240, 244, alpha), (x * 2, y * 2), size * 2 * (1 - 0.3 * age))
         frames.append(Sprite(_down(s, 2), apex))
     return frames
+
+
+def coin(size: int = 14) -> pygame.Surface:
+    """Small gold coin used by the HUD and the shop."""
+    big = _canvas(size, size)
+    r = size * SS / 2
+    pygame.draw.circle(big, (150, 108, 34), (r, r), r)
+    pygame.draw.circle(big, (236, 190, 74), (r, r), r * 0.84)
+    pygame.draw.circle(big, (252, 226, 130), (r - r * 0.12, r - r * 0.12), r * 0.5)
+    pygame.draw.circle(big, (196, 146, 50), (r, r), r * 0.84, max(1, int(r * 0.12)))
+    return _down(big)

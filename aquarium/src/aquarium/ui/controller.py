@@ -13,7 +13,7 @@ from aquarium.core import config as C
 from aquarium.core import events as E
 from aquarium.core import layers as Z
 
-from . import art, hud, style as S
+from . import art, hud, shop, style as S
 
 FEED_GAP, SCRUB_GAP, SIPHON_GAP, MIST_GAP = 0.4, 0.05, 0.1, 0.5
 SCRUB_STILL_GAP = 0.2  # a motionless held scraper still reports (keeps the sound loop alive)
@@ -49,6 +49,8 @@ class UI:
         self.toasts = hud.Toasts()
         self.pill = hud.ProgressPill()
         self.tag = hud.FishTag()
+        self.coins = hud.CoinPill(world.coins)
+        self.shop = shop.Shop(world)
         self.cursors = {"feed": art.food_can(), "scrub": art.scraper(), "tap": art.finger(),
                         "mist": art.spray_bottle()}
         self.intake = art.intake()
@@ -80,6 +82,9 @@ class UI:
         world.events.on(E.WATER_CHANGE, self._on_water_change)
         world.events.on(E.MIST, self._on_mist)
         world.events.on(E.TAP_GLASS, self._on_tap)
+        world.events.on(E.COINS, self._on_coins)
+        world.events.on(E.SHOP_REFUSED, self._on_refused)
+        world.ui_modal = False          # core: Esc must not quit while a ui modal is open
 
     # ----------------------------------------------------------------- events
     def _on_lights(self, on=None) -> None:
@@ -95,6 +100,15 @@ class UI:
     def _on_tap(self, pos, strength: float) -> None:
         self.ring_fx.append((self.now, (int(pos[0]), int(pos[1])), int(strength > 0.6)))
         del self.ring_fx[:-6]
+
+    def _on_coins(self, delta: int, balance: int, reason: str) -> None:
+        sign = "+" if delta >= 0 else "\u2212"
+        self.toasts.add(f"{sign}{abs(delta)} \u00b7 {reason}", self.now, "coins")
+        self.coins.pulse(delta, self.now)
+
+    def _on_refused(self, item_id: str, reason: str) -> None:
+        verb = "sell" if reason.startswith("the shop only takes") else "buy"
+        self.toasts.add(f"Can't {verb}: {reason}", self.now, "shop")
 
     # ----------------------------------------------------------------- update
     def update(self, world, dt: float) -> None:
@@ -122,6 +136,8 @@ class UI:
                 elif ev.button == 3:
                     world.tool = "look"
                     self.pressed = False
+            elif ev.type == pygame.MOUSEWHEEL:
+                self.shop.wheel(ev.y)
             elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
                 self.pressed = False
             elif ev.type == pygame.WINDOWLEAVE:
@@ -158,6 +174,8 @@ class UI:
             self.tube_side = 1
 
         self.toasts.update(self.now)
+        self.coins.update(world.coins, self.now)
+        world.ui_modal = self.shop.open
         self.ring_fx = [r for r in self.ring_fx if self.now - r[0] < 0.6]
         if not (self.hidden or world.rest_mode):
             self.panel.refresh(world, self.now, force)
@@ -174,11 +192,19 @@ class UI:
     def _key(self, world, ev) -> bool:
         """Handle a key; True when the info panel should refresh at once."""
         key, char = ev.key, getattr(ev, "unicode", "")
+        if key == pygame.K_ESCAPE:
+            self.shop.escape()
+            return False
+        if self.shop.confirm is not None and key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            self.shop.confirm_sell(world)
+            return False
         for tool, digit, _ in hud.TOOLS:
             if char == digit or key in (getattr(pygame, f"K_{digit}"), getattr(pygame, f"K_KP{digit}")):
                 self._select(world, tool)
                 return False
-        if key == pygame.K_l:
+        if key == pygame.K_b:
+            self.shop.toggle()
+        elif key == pygame.K_l:
             self._cycle_lights(world)
         elif key == pygame.K_SPACE:
             world.events.emit(E.FREEZE, on=None)
@@ -206,6 +232,7 @@ class UI:
         elif key == pygame.K_u:
             self.hidden = not self.hidden
             self.help.visible = False
+            self.shop.close()
         else:
             return False
         return True
@@ -231,6 +258,7 @@ class UI:
         self.pressed = False
         self.help.visible = False
         if on:
+            self.shop.close()
             self.toasts.add("Press R to show the controls", self.now, "rest")
         else:
             self.toasts.items = [t for t in self.toasts.items if t.kind != "rest"]
@@ -241,6 +269,7 @@ class UI:
         self.toasts.add(f"Volume {world.volume * 100:.0f} %{muted}", self.now, "volume")
 
     def _select(self, world, tool: str) -> None:
+        self.shop.close()
         if tool == "water_change":
             if self.change is None:
                 self.change = 0.0
@@ -269,8 +298,14 @@ class UI:
                 self._set_rest(world, True)
             elif tool == hud.Toolbar.HEATER:
                 self._toggle_heater(world)
+            elif tool == hud.Toolbar.SHOP:
+                self.shop.toggle()
+                self.pressed = False
             elif tool is not None:
                 self._select(world, tool)
+            return
+        if self.shop.open:               # clicks belong to the shop (panel, outside, sell pick)
+            self.shop.click(world, pos)
             return
         self.pressed = True
         self.last_scrub = None
@@ -321,7 +356,7 @@ class UI:
         """True when a tool cursor replaces the system arrow."""
         if world.tool not in self.cursors and world.tool != "siphon":
             return False
-        if self.help.visible or not self.mouse_inside or world.rest_mode:
+        if self.help.visible or not self.mouse_inside or world.rest_mode or self.shop.open:
             return False
         return not (self.mouse_seen and self._over_toolbar(self.mouse))
 
@@ -347,14 +382,19 @@ class UI:
         if not self.hidden:
             hover = self.toolbar.hit(self.mouse) if self.mouse_seen and self.mouse_inside else None
             if tool == "look" and self.mouse_seen and self.mouse_inside and hover is None \
-                    and not self.help.visible:
+                    and not self.help.visible and not self.shop.open:
                 fish = self.tag.find(world, pos)
                 if fish is not None:
                     self.tag.draw(screen, fish)
             self.panel.draw(screen)
+            shown = self.panel.shown
+            self.coins.draw(screen, (self.panel.POS[0] + (shown.get_width() if shown else 0) + 8,
+                                     self.panel.POS[1]), self.now)
+            self.shop.draw(screen, world, self.mouse, self.now)
             self.toolbar.draw(screen, tool, hover, change, world.fullscreen,
                               world.lights_override, world.frozen,
-                              (world.heater_on, world.heater_setpoint, world.heater_heating))
+                              (world.heater_on, world.heater_setpoint, world.heater_heating),
+                              self.shop.open)
             if change is not None:
                 self.pill.draw(screen, change)
             bottom = C.HEIGHT - (66 if change is not None else 16)
@@ -387,3 +427,4 @@ def clear_caches() -> None:
     """Forget fonts and surfaces from a previous pygame session."""
     S.clear_caches()
     hud._PILLS.clear()
+    shop.clear_caches()

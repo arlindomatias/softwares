@@ -37,6 +37,8 @@ HELP_LINES: list[tuple[str, str] | str] = [
     "Tank",
     ("L", "lights: schedule / on / off"),
     ("T", "heater on / off (toolbar thermometer)"),
+    ("B", "shop: buy animals, or sell them back"),
+    ("Sell", "Shop > Sell tab, then click an animal"),
     ("+  \u2212", "heater setpoint up / down 0.5 \u00b0C"),
     ("Space", "freeze: the tank stops changing"),
     ("M", "mute"),
@@ -60,13 +62,14 @@ class Toolbar:
     PAD = 6
     SEP = 8  # extra space between the groups
     FS = "fullscreen"
-    LIGHTS, FREEZE, REST, HEATER = "lights", "freeze", "rest", "heater"
+    LIGHTS, FREEZE, REST, HEATER, SHOP = "lights", "freeze", "rest", "heater", "shop"
     RIGHT = 1200  # right edge: clears the filter pipe at x ~1215-1260
     EXTRAS: list[tuple[str, str, str]] = [
         (LIGHTS, "L", "Lights"),
         (FREEZE, "Space", "Freeze"),
         (REST, "R", "Rest mode"),
         (HEATER, "T", "Heater"),
+        (SHOP, "B", "Shop"),
     ]
     LAMPS = {None: "lamp_auto", True: "lamp_on", False: "lamp_off"}
 
@@ -97,7 +100,7 @@ class Toolbar:
         }
         self.buttons: dict[str, dict[str, pygame.Surface]] = {}
         names = [t for t, _, _ in TOOLS] + list(self.LAMPS.values()) + \
-            ["freeze", "rest", "heater", "expand", "collapse"]
+            ["freeze", "rest", "heater", "shop", "expand", "collapse"]
         icons = {name: art.icon(name) for name in names}
         for state, (fill, edge, icon_alpha) in styles.items():
             self.buttons[state] = {}
@@ -121,7 +124,8 @@ class Toolbar:
     def draw(self, screen: pygame.Surface, active: str, hover: str | None,
              change: float | None, fullscreen: bool = False,
              lights: bool | None = None, frozen: bool = False,
-             heater: tuple[bool, float, bool] = (True, 25.0, False)) -> None:
+             heater: tuple[bool, float, bool] = (True, 25.0, False),
+             shop_open: bool = False) -> None:
         """change: water change progress 0..1, or None when idle; lights: world.lights_override;
         heater: (on, setpoint, element heating now)."""
         screen.blit(self.back, self.rect)
@@ -148,6 +152,8 @@ class Toolbar:
             cx, cy = self.pos[self.HEATER]
             pygame.draw.circle(screen, (232, 70, 60), (cx + 10, cy - 10), 4)
             pygame.draw.circle(screen, (255, 170, 150), (cx + 10, cy - 10), 4, 1)
+        self._blit(screen, "active" if shop_open else self._state(self.SHOP, hover), "shop",
+                   self.SHOP)
         self._blit(screen, self._state(self.FS, hover), "collapse" if fullscreen else "expand",
                    self.FS)
         if hover is not None:
@@ -175,6 +181,8 @@ class Toolbar:
             name = "Unfreeze the tank" if frozen else "Freeze the tank"
         elif tool == self.REST:
             key, name = "R", "Rest mode (hide the controls)"
+        elif tool == self.SHOP:
+            key, name = "B", "Shop"
         elif tool == self.HEATER:
             key = "T"
             name = f"Heater on · {heater[1]:.1f} °C (+/−)" if heater[0] else "Heater off"
@@ -366,6 +374,51 @@ class InfoPanel:
     def draw(self, screen: pygame.Surface) -> None:
         if self.shown is not None:
             screen.blit(self.shown, self.POS)
+
+
+class CoinPill:
+    """Coin balance next to the info panel; counts to the new value and flashes on a change."""
+
+    H = 26
+
+    def __init__(self, balance: int) -> None:
+        self.shown = float(balance)
+        self.flash_at = -10.0
+        self.flash_sign = 0
+        self.coin = art.coin(14)
+        self.back: dict[int, pygame.Surface] = {}
+        self.last = 0.0
+
+    def pulse(self, delta: int, now: float) -> None:
+        self.flash_at, self.flash_sign = now, (1 if delta > 0 else -1)
+
+    def update(self, balance: int, now: float) -> None:
+        step = max(1.0, abs(balance - self.shown) * min(1.0, (now - self.last) * 8.0))
+        self.last = now
+        if abs(balance - self.shown) <= step:
+            self.shown = float(balance)
+        else:
+            self.shown += step if balance > self.shown else -step
+
+    def draw(self, screen: pygame.Surface, pos: tuple[int, int], now: float) -> None:
+        age = now - self.flash_at
+        flash = max(0.0, 1.0 - age / 0.8) if self.flash_sign else 0.0
+        color = S.TEXT
+        if flash > 0:
+            tint = (140, 220, 150) if self.flash_sign > 0 else (236, 140, 120)
+            color = tuple(int(a + (b - a) * flash) for a, b in zip(S.TEXT, tint))
+        label = S.text(str(int(round(self.shown))), color, 13, bold=True)
+        w = label.get_width() + 14 + 8 + self.coin.get_width() + 6
+        if w not in self.back:
+            self.back[w] = S.panel(w, self.H, radius=self.H // 2, color=S.DARK, edge=S.DARK_EDGE)
+        x, y = pos
+        screen.blit(self.back[w], (x, y))
+        coin = self.coin
+        if flash > 0.5:
+            size = int(coin.get_width() * (1.0 + 0.3 * (flash - 0.5) * 2))
+            coin = pygame.transform.smoothscale(coin, (size, size))
+        screen.blit(coin, coin.get_rect(center=(x + 8 + self.coin.get_width() // 2, y + self.H // 2)))
+        screen.blit(label, (x + 14 + self.coin.get_width() + 2, y + (self.H - label.get_height()) // 2))
 
 
 class HelpOverlay:

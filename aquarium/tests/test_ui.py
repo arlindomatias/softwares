@@ -411,3 +411,165 @@ def test_ui_draws_full_frame_in_all_states(rig):
     rig.key(pygame.K_h, "h")
     for l in rig.mod.layers:
         l.draw(screen, rig.world)
+
+
+# ------------------------------------------------------------------ shop and coins
+def _shop_rig(world, coins=60):
+    from aquarium.core.economy import Economy
+    world.coins = coins
+    Economy(world)
+    return Rig(world)
+
+
+def _click_shop(rig, rect_in_panel):
+    r = pygame.Rect(rect_in_panel).move(rig.ui.shop.rect.topleft)
+    rig.click(r.center)
+
+
+def test_b_opens_and_closes_the_shop_and_the_button_toggles(world):
+    rig = _shop_rig(world)
+    assert not rig.ui.shop.open
+    rig.key(pygame.K_b, "b")
+    assert rig.ui.shop.open and world.ui_modal
+    rig.key(pygame.K_b, "b")
+    assert not rig.ui.shop.open and not world.ui_modal
+    rig.click(rig.ui.toolbar.pos[hud.Toolbar.SHOP])
+    assert rig.ui.shop.open
+    assert not rig.of(E.FEED)
+    rig.click(rig.ui.toolbar.pos[hud.Toolbar.SHOP])
+    assert not rig.ui.shop.open
+
+
+def test_esc_closes_the_shop_first_then_the_sell_popup_first(world):
+    rig = _shop_rig(world)
+    rig.key(pygame.K_b, "b")
+    rig.key(pygame.K_ESCAPE)
+    assert not rig.ui.shop.open
+    rig.key(pygame.K_b, "b")
+    rig.ui.shop.tab = "sell"
+    fish = world.fish[0]
+    rig.ui.shop.confirm = fish
+    rig.key(pygame.K_ESCAPE)             # first Esc only drops the confirmation
+    assert rig.ui.shop.open and rig.ui.shop.confirm is None
+    rig.key(pygame.K_ESCAPE)
+    assert not rig.ui.shop.open
+
+
+def test_click_outside_the_buy_panel_closes_it_without_acting_on_the_tank(world):
+    rig = _shop_rig(world)
+    rig.key(pygame.K_2, "2")
+    rig.key(pygame.K_b, "b")
+    rig.click((100, 500))
+    assert not rig.ui.shop.open and not rig.of(E.FEED)
+    rig.key(pygame.K_b, "b")
+    rig.click((640, 300))                # inside the panel: nothing happens to the tank
+    assert rig.ui.shop.open and not rig.of(E.FEED)
+
+
+def test_buying_emits_buy_and_the_balance_updates(world):
+    rig = _shop_rig(world, coins=60)
+    n0 = len(world.fish)
+    rig.key(pygame.K_b, "b")
+    shop = rig.ui.shop
+    idx = next(i for i, it in enumerate(shop.items) if it.id == "pencilfish")
+    rects = shop._row_rects(idx)
+    shop.scroll = 0
+    # scroll the pencilfish row into view, then raise the quantity to 3 and buy
+    shop.scroll = min(shop._max_scroll(), idx * 84)
+    rects = shop._row_rects(idx)
+    for _ in range(2):
+        _click_shop(rig, rects["plus"])
+    assert shop.qty["pencilfish"] == 3
+    _click_shop(rig, rects["buy"])
+    assert rig.of(E.BUY) == [{"item_id": "pencilfish", "n": 3}]
+    assert world.coins == 60 - 15 and len(world.fish) == n0 + 3
+    assert rig.of(E.COINS)[-1]["delta"] == -15
+    assert any("bought 3" in m for m in rig.ui.toasts.messages)
+    assert shop.qty["pencilfish"] == 1
+
+
+def test_buy_is_disabled_when_coins_are_short_and_says_why(world):
+    rig = _shop_rig(world, coins=3)
+    rig.key(pygame.K_b, "b")
+    shop = rig.ui.shop
+    item = next(it for it in shop.items if it.id == "neon_tetra")      # 4 coins
+    ok, reason = shop.buy_state(world, item)
+    assert not ok and "4 coins" in reason and "3" in reason
+    _click_shop(rig, shop._row_rects(shop.items.index(item))["buy"])
+    assert not rig.of(E.BUY) and world.coins == 3
+    world.coins = 100                                                  # a limit, not money
+    betta = next(it for it in shop.items if it.id == "betta")
+    world.add_animal("betta")
+    ok, reason = shop.buy_state(world, betta)
+    assert not ok and "at most 1" in reason
+
+
+def test_refusal_and_coin_events_show_toasts_and_pulse_the_hud(world):
+    rig = _shop_rig(world, coins=10)
+    world.events.emit(E.SHOP_REFUSED, item_id="betta", reason="needs 25 coins")
+    assert rig.ui.toasts.messages[-1] == "Can't buy: needs 25 coins"
+    world.events.emit(E.COINS, delta=3, balance=13, reason="water change")
+    assert rig.ui.toasts.messages[-1] == "+3 \u00b7 water change"
+    assert rig.ui.coins.flash_sign == 1
+
+
+def test_sell_flow_asks_for_confirmation_then_emits_sell(world):
+    rig = _shop_rig(world, coins=0)
+    fish = next(f for f in world.fish if f.species.id == "neon_tetra")
+    fish.pos = pygame.Vector2(600, 420)
+    rig.key(pygame.K_b, "b")
+    shop = rig.ui.shop
+    _click_shop(rig, shop._tab_rects()["sell"])
+    assert shop.tab == "sell"
+    rig.click((604, 424))                                  # near the fish
+    assert shop.confirm is fish and not rig.of(E.SELL)
+    rig.click((100, 650))                                  # elsewhere cancels
+    assert shop.confirm is None and not rig.of(E.SELL)
+    rig.click((604, 424))
+    sell, _ = shop._popup_buttons()
+    rig.click(sell.center)
+    assert rig.of(E.SELL) == [{"fish_id": fish.id}]
+    assert fish not in world.fish and world.coins == 2     # half of 4 coins
+    assert shop.confirm is None and shop.open
+
+
+def test_enter_confirms_a_sale_and_far_clicks_find_nothing(world):
+    rig = _shop_rig(world)
+    fish = world.fish[0]
+    fish.pos = pygame.Vector2(700, 500)
+    rig.key(pygame.K_b, "b")
+    rig.ui.shop.tab = "sell"
+    rig.click((900, 650))
+    assert rig.ui.shop.confirm is None
+    rig.click((702, 503))
+    rig.key(pygame.K_RETURN)
+    assert rig.of(E.SELL)[0]["fish_id"] == fish.id
+
+
+def test_shop_scrolls_with_the_wheel_and_rest_mode_hides_it(world):
+    rig = _shop_rig(world)
+    rig.key(pygame.K_b, "b")
+    rig.frame([pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=-2)], mouse=(640, 300))
+    assert rig.ui.shop.scroll > 0
+    rig.frame([pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=50)], mouse=(640, 300))
+    assert rig.ui.shop.scroll == 0
+    rig.key(pygame.K_r, "r")
+    assert not rig.ui.shop.open and world.rest_mode
+    rig.key(pygame.K_b, "b")
+    assert not rig.ui.shop.open
+
+
+def test_shop_draws_in_every_state(world):
+    rig = _shop_rig(world)
+    screen = pygame.display.get_surface()
+    rig.key(pygame.K_b, "b")
+    for scroll in (0, 200, 9999):
+        rig.ui.shop.scroll = scroll
+        rig.frame(mouse=(640, 300))
+        for l in rig.mod.layers:
+            l.draw(screen, world)
+    rig.ui.shop.tab = "sell"
+    rig.ui.shop.confirm = world.fish[0]
+    rig.frame(mouse=(640, 400))
+    for l in rig.mod.layers:
+        l.draw(screen, world)
