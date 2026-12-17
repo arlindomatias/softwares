@@ -222,6 +222,8 @@ class SwayLayer:
         hp: list[float] = []
         hh: list[float] = []
         owner: list[int] = []
+        pw: list[int] = []
+        ph: list[int] = []
         for i, s in enumerate(sprites):
             w, h = s.surf.get_size()
             step = s.slice_h if s.amp or s.current else 64
@@ -241,8 +243,12 @@ class SwayLayer:
                     hh.append(t)
                     hp.append(t ** s.power if s.amp or s.current else 0.0)
                     owner.append(i)
+                    pw.append(r.width)
+                    ph.append(r.height)
         self.xs = np.array(xs, dtype=np.float32)
         self.ys = ys
+        self.pw = np.array(pw, dtype=np.float32)
+        self.ph = np.array(ph, dtype=np.float32)
         self.hp = np.array(hp, dtype=np.float32)
         self.owner = np.array(owner, dtype=np.intp)
         self.lag = np.array(hh, dtype=np.float32) * np.array([sprites[i].wave for i in owner], dtype=np.float32)
@@ -252,17 +258,81 @@ class SwayLayer:
         self.gain = [s.current for s in sprites]
         self.probe = [(s.x + s.surf.get_width() * 0.5, s.base_y - s.span * 0.7) for s in sprites]
         self.cur = np.zeros(len(sprites), dtype=np.float32)
+        # Reactions: damped spring per sprite (px at the free end) kicked by passing fish.
+        self.kd = np.zeros(len(sprites), dtype=np.float32)
+        self.kv = np.zeros(len(sprites), dtype=np.float32)
+        moving = np.flatnonzero(self.hp > 0)
+        self.mv = moving
+        self.mv_owner = self.owner[moving]
+        self.mv_cx = self.xs[moving] + self.pw[moving] * 0.5
+        self.mv_cy = np.array([self.ys[j] for j in moving], dtype=np.float32) + self.ph[moving] * 0.5
+        self.mv_hw = self.pw[moving] * 0.5
+        self.mv_hh = self.ph[moving] * 0.5
+        self.taps: list[tuple[float, float, float]] = []
+        self.last_t = 0.0
+        self.tick = 0
+        self.world = None
+
+    def bind(self, world) -> None:
+        """Subscribe to glass taps (global wave) and remember the world for timing."""
+        from aquarium.core import events
+        self.world = world
+        self.last_t = world.time
+        world.events.on(events.TAP_GLASS, self.on_tap)
+
+    def on_tap(self, pos=None, strength: float = 0.6, **_) -> None:
+        if self.world is not None and self.mv.size:
+            x = float(pos[0]) if pos is not None else 640.0
+            self.taps.append((self.world.time, x, float(strength)))
+
+    def _kick(self, world, dt: float) -> None:
+        """Fish swimming close to a stem or blade give it a small damped impulse."""
+        if not self.mv.size:
+            return
+        fish = [f for f in world.fish if f.alive]
+        if fish:
+            fx = np.fromiter((f.pos.x for f in fish), np.float32, len(fish))
+            fy = np.fromiter((f.pos.y for f in fish), np.float32, len(fish))
+            sp = np.fromiter((f.vel.length() for f in fish), np.float32, len(fish))
+            ok = sp > 12.0
+            if ok.any():
+                fx, fy, sp = fx[ok], fy[ok], sp[ok]
+                dx = np.abs(fx[None, :] - self.mv_cx[:, None]) - self.mv_hw[:, None]
+                dy = np.abs(fy[None, :] - self.mv_cy[:, None]) - self.mv_hh[:, None]
+                d = np.hypot(np.maximum(dx, 0), np.maximum(dy, 0))
+                near = d < 22.0
+                if near.any():
+                    side = np.sign(self.mv_cx[:, None] - fx[None, :])
+                    w = near * (1.0 - d / 22.0) * np.minimum(1.0, sp / 70.0)[None, :] * side
+                    imp = np.bincount(self.mv_owner, weights=w.sum(axis=1), minlength=self.kv.size)
+                    self.kv += np.clip(imp, -1.5, 1.5).astype(np.float32) * 9.0
+        # spring: period about 0.9 s, e-fold decay about 0.6 s
+        self.kv += (-48.7 * self.kd - 3.4 * self.kv) * dt
+        self.kd += self.kv * dt
+        np.clip(self.kd, -5.0, 5.0, out=self.kd)
 
     def draw(self, screen: pygame.Surface, world) -> None:
         if not self.surfs:
             return
         t = world.time
+        self.tick += 1
+        if self.tick % 3 == 0:  # reactions run at third rate: cheap and still smooth
+            dt = min(0.1, max(0.0, t - self.last_t))
+            self.last_t = t
+            self._kick(world, dt)
         for i, gain in enumerate(self.gain):
             if gain:
                 self.cur[i] = world.current(*self.probe[i]).x * gain / 45.0
         o = self.owner
         a = self.phase[o] + self.speed[o] * t - self.lag
         sway = np.sin(a) + 0.35 * np.sin(a * 1.93 + 1.7)
-        dx = self.hp * (self.amp[o] * sway + self.cur[o])
+        push = self.kd[o]
+        if self.taps:
+            self.taps = [k for k in self.taps if t - k[0] < 2.6]
+            for t0, tx, st in self.taps:
+                arg = t - t0 - np.abs(self.xs - tx) / 520.0
+                env = np.where(arg > 0, np.exp(-2.2 * np.maximum(arg, 0)), 0.0)
+                push = push + st * 3.2 * env * np.sin(9.0 * arg)
+        dx = self.hp * (self.amp[o] * sway + self.cur[o] + push)
         xs = np.rint(self.xs + dx).astype(np.int32).tolist()
         screen.fblits(list(zip(self.surfs, zip(xs, self.ys))))

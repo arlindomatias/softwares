@@ -20,6 +20,7 @@ from aquarium.core.protocols import Module
 from . import plants_background as BG
 from . import plants_species as P
 from .plants_draw import Canvas, Sprite, SwayLayer, jitter, mix, shade
+from .plants_draw import leaf as _leaf
 
 WATER = (30, 78, 72)  # haze colour that distant underwater plants fade into
 SURF = C.WATER_TOP
@@ -49,48 +50,41 @@ class _Builder:
 
 
 # ------------------------------------------------------------------ underwater
-def _paint_stems(b: _Builder, cv: Canvas, x: float, height: float, kind: str, count: int,
-                 haze: float, spread: float) -> None:
+def _stem_group(b: _Builder, x: float, height: float, kind: str, count: int, haze: float,
+                spread: float = 16.0) -> None:
+    """Each stem is its own sprite: independent sway, individual height, lean and leaf rhythm."""
     rng = b.rng
     floor = b.terrain.substrate_y(x) + 6
     paint = P.rotala if kind == "rotala" else P.limnophila
     for i in range(count):
-        dx = (i - (count - 1) / 2) * spread + rng.uniform(-5, 5)
-        h = height * rng.uniform(0.68, 1.0)
-        paint(cv, rng, x + dx, floor + rng.uniform(-4, 4), h, rng.uniform(-0.12, 0.1) + dx * 0.002,
-              (WATER, haze + rng.uniform(0.0, 0.08)))
+        dx = (i - (count - 1) / 2) * spread * rng.uniform(0.8, 1.25) + rng.uniform(-6, 6)
+        h = height * rng.uniform(0.62, 1.0)
+        lean = rng.uniform(-0.1, 0.08) + dx * 0.002
+        if i % 3 == 1:  # a couple of stems lean clearly (5 to 10 degrees)
+            lean = rng.choice((-1, 1)) * rng.uniform(0.09, 0.17)
+        sx = x + dx
+        cv = Canvas(sx - 70, floor - h - 40, 140, h + 52, (90, 130, 60))
+        paint(cv, rng, sx, floor + rng.uniform(-4, 4), h, lean, (WATER, haze + rng.uniform(0.0, 0.08)))
+        b.add(b.back, cv, base_y=floor, span=h, amp=rng.uniform(4.5, 8), speed=rng.uniform(0.5, 0.85),
+              wave=1.8, current=8.0, power=1.7, slice_h=26)
 
 
-def _stem_group(b: _Builder, x: float, height: float, kind: str, count: int, haze: float,
-                spread: float = 16.0) -> None:
-    rng = b.rng
-    floor = b.terrain.substrate_y(x) + 6
-    cv = Canvas(x - 90, floor - height - 40, 180, height + 52, (90, 130, 60))
-    _paint_stems(b, cv, x, height, kind, count, haze, spread)
-    b.add(b.back, cv, base_y=floor, span=height, amp=rng.uniform(5, 8), speed=rng.uniform(0.55, 0.8),
-          wave=1.8, current=8.0, power=1.7, slice_h=18)
-
-
-def _paint_vals(b: _Builder, cv: Canvas, x: float, count: int, haze: float,
-                lie: tuple[float, float]) -> None:
+def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float, float]) -> None:
+    """Vallisneria: every ribbon is a separate sprite with its own phase, speed and amplitude."""
     rng = b.rng
     floor = b.terrain.substrate_y(x) + 6
     for i in range(count):
         side = (i + rng.uniform(0.1, 0.9)) / count - 0.5
         col = mix(jitter((92, 138, 50), rng, 0.16), WATER, haze + rng.uniform(-0.04, 0.16))
         young = i % 3 != 1  # most leaves end in mid water, a few reach the surface
-        P.vallisneria(cv, rng, x + side * 20 + rng.uniform(-6, 6), floor + rng.uniform(-3, 3),
-                      SURF + (i % 3) * 4, rng.uniform(5.0, 8.5), col,
-                      0.0 if young else rng.uniform(*lie), side * 90 + rng.uniform(-14, 14))
-
-
-def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float, float]) -> None:
-    rng = b.rng
-    floor = b.terrain.substrate_y(x) + 6
-    cv = Canvas(x - 300, SURF - 4, 360, floor - SURF + 16, (70, 120, 50))
-    _paint_vals(b, cv, x, count, haze, lie)
-    b.add(b.back, cv, base_y=floor, span=floor - SURF, amp=rng.uniform(7, 11),
-          speed=rng.uniform(0.6, 0.85), wave=2.6, current=12.0, power=1.5, slice_h=22)
+        ln = 0.0 if young else rng.uniform(*lie)
+        bx = x + side * 20 + rng.uniform(-6, 6)
+        left = 170 + ln
+        cv = Canvas(bx - left, SURF - 4, left + 90, floor - SURF + 16, (70, 120, 50))
+        P.vallisneria(cv, rng, bx, floor + rng.uniform(-3, 3), SURF + (i % 3) * 4, rng.uniform(5.0, 8.5),
+                      col, ln, side * 90 + rng.uniform(-14, 14))
+        b.add(b.back, cv, base_y=floor, span=floor - SURF, amp=rng.uniform(5, 11),
+              speed=rng.uniform(0.5, 0.95), wave=rng.uniform(2.0, 3.2), current=12.0, power=1.5, slice_h=30)
 
 
 def _rosette(b: _Builder, layer: list[Sprite], paint, x: float, y: float, size: float,
@@ -200,19 +194,49 @@ def _plant_carpet(b: _Builder) -> None:
 
 
 def _plant_floating(b: _Builder) -> None:
-    """Frogbit patches on the surface with sheared, dangling roots."""
+    """Frogbit and Salvinia mats on the surface; the dangling roots hang from the same mats."""
     rng = b.rng
-    for x, radius, root_len in ((868, 26, 46), (990, 36, 60), (1104, 22, 38), (1152, 16, 30)):
+    # (x, leaf radius, root length, kind): Salvinia mats fill the gaps between the frogbit pads.
+    for x, radius, root_len, kind in ((868, 26, 46, "frog"), (922, 17, 30, "salv"), (990, 36, 60, "frog"),
+                                      (1050, 20, 34, "salv"), (1104, 22, 38, "frog"), (1152, 16, 30, "frog"),
+                                      (1192, 15, 24, "salv")):
         cv = Canvas(x - radius - 14, SURF, radius * 2 + 28, root_len + 8, (150, 140, 110))
         P.roots(cv, rng, x, SURF + 2, radius * 0.9, root_len)
         phase = rng.uniform(0, 6.283)
         b.add(b.front, cv, base_y=SURF, span=root_len, amp=3.5, speed=0.9, current=6.0, power=1.2,
               slice_h=10, phase=phase)
-        cv = Canvas(x - radius - 14, SURF - 12, radius * 2 + 28, 22, (90, 130, 56))
-        P.frogbit_leaves(cv, rng, x, SURF + 1, radius)
+        cv = Canvas(x - radius - 14, SURF - 12, radius * 2 + 28, 24, (90, 130, 56))
+        if kind == "frog":
+            P.frogbit_leaves(cv, rng, x, SURF + 1, radius)
+        else:
+            P.salvinia_leaves(cv, rng, x, SURF, radius)
         # The pads drift as one piece: a single slice with a very slow sway.
-        b.add(b.front, cv, base_y=SURF + 60, span=60, amp=2.0, speed=0.23, wave=0.0, power=1.0,
-              slice_h=40, phase=phase)
+        b.add(b.front, cv, base_y=SURF + 60, span=60, amp=2.0, speed=rng.uniform(0.2, 0.32), wave=0.0,
+              power=1.0, slice_h=40, phase=phase)
+
+
+def _plant_foreground(b: _Builder) -> None:
+    """Sparse leaves in front of the fish on the left (rock slope and left sand): fish pass behind."""
+    rng, terrain = b.rng, b.terrain
+    # Broad leaves leaning out of the rock slope.
+    for y, ang, size in ((470, -0.35, 62), (366, -0.7, 54)):
+        x = _land_edge_x(terrain, y) + 2
+        cv = Canvas(x - 20, y - size - 20, size + 70, size + 50, (70, 110, 50))
+        for k in range(3):
+            col = mix(jitter((70, 124, 52), rng, 0.12), WATER, 0.1)
+            _leaf(cv, x + k * 2, y, ang - 0.55 + k * 0.5, size * rng.uniform(0.8, 1.05), size * 0.34, col,
+                   profile=P.ovate, droop=0.35, wave=0.1, alpha=235, midrib=mix(col, (190, 210, 130), 0.4),
+                   veins=5, vein_col=shade(col, 0.8), n=16)
+        b.add(b.front, cv, base_y=y, span=size, amp=2.6, speed=rng.uniform(0.5, 0.8), wave=1.2,
+              current=5.0, power=1.3, slice_h=10)
+    # A few tall ribbons in the left front corner of the sand.
+    for bx, h in ((668, 300), (690, 220)):
+        floor = terrain.substrate_y(bx) + 8
+        col = mix(jitter((96, 142, 54), rng, 0.1), WATER, 0.1)
+        cv = Canvas(bx - 60, floor - h - 10, 130, h + 24, (70, 120, 50))
+        P.vallisneria(cv, rng, bx, floor, floor - h, 6.5, col, 0.0, rng.uniform(-8, 8))
+        b.add(b.front, cv, base_y=floor, span=h, amp=rng.uniform(5, 8), speed=rng.uniform(0.55, 0.9),
+              wave=2.4, current=10.0, power=1.5, slice_h=30)
 
 
 # --------------------------------------------------------------------- emersed
@@ -409,6 +433,7 @@ def _paint_all(world) -> dict[str, pygame.Surface]:
     _plant_underwater(b)
     _plant_carpet(b)
     _plant_floating(b)
+    _plant_foreground(b)
     _plant_emersed(b)
     _plant_vines(b)
     visible = [p for p in b.wet_points if 2 < p[0] < 560 and 2 < p[1] < SURF - 4]
@@ -450,6 +475,8 @@ def build(world) -> Module:
     layers: list = []
     for name, z in _LAYERS:
         sprites = [Sprite(surfs[f"{name}_{i}"], *row) for i, row in enumerate(meta[name])]
-        layers.append(SwayLayer(z, sprites))
+        layer = SwayLayer(z, sprites)
+        layer.bind(world)
+        layers.append(layer)
     layers.append(_Droplets([tuple(p) for p in meta["wet"]], random.Random(world.seed + 4244)))
     return Module(layers=layers)

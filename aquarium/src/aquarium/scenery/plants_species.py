@@ -21,19 +21,28 @@ def rotala(cv: Canvas, rng: random.Random, x: float, y: float, height: float, le
     water, haze = tint
     pts = spine(x, y, UP + lean, height, -lean * 1.6 + rng.uniform(-0.15, 0.15), 40)
     cv.stroke([p[:2] for p in pts], (*mix((112, 92, 62), water, haze), 255), 2.4, 1.2)
-    nodes = int(height / 8.5)
-    for k in range(2, nodes + 1):
-        t = k / nodes
+    # Irregular node spacing, leaves shrinking toward the tip, per-stem crown tone.
+    tone = rng.random()
+    crown = mix((206, 94, 98), (230, 150, 90), tone)
+    ts: list[float] = []
+    t = 0.2
+    while t < 1.0:
+        ts.append(t)
+        t += (8.5 / height) * rng.uniform(0.78, 1.25)
+    for k, t in enumerate(ts):
         px, py, a = pts[min(40, int(t * 40))]
         col = mix((74, 120, 58), (134, 150, 62), (t - 0.35) * 2.2)
         col = mix(col, (196, 96, 86), (t - 0.66) * 3.4)
-        col = mix(col, (208, 92, 104), (t - 0.86) * 7.0)
+        col = mix(col, crown, (t - 0.84) * 6.0)
         col = mix(col, water, haze + 0.16 * (1.0 - t))
-        size = 15.0 - 5.0 * t + rng.uniform(-2, 2)
+        size = (15.0 - 3.0 * t) * (1.0 - 0.45 * max(0.0, (t - 0.7) / 0.3)) * rng.uniform(0.82, 1.18)
         sides = (-1, 1) if t < 0.96 else (-0.35, 0.35)
         for side in sides:
-            leaf(cv, px, py, a + side * rng.uniform(0.8, 1.25), size, size * 0.46,
-                 jitter(col, rng, 0.11), profile=ovate, curve=-side * 0.35, alpha=240, n=7,
+            if t < 0.9 and rng.random() < 0.12:
+                continue  # a missing or lost leaf
+            sz = size * rng.uniform(0.85, 1.12)
+            leaf(cv, px, py, a + side * rng.uniform(0.7, 1.35), sz, sz * 0.46,
+                 jitter(col, rng, 0.14), profile=ovate, curve=-side * 0.35, alpha=240, n=7,
                  midrib=mix(col, (220, 210, 160), 0.3), base_dark=0.8)
 
 
@@ -107,13 +116,16 @@ def vallisneria(cv: Canvas, rng: random.Random, x: float, y: float, surface_y: f
         half = width * 0.5 * ribbon(t) * twist
         left.append((px + nx * half, py + ny * half))
         right.append((px - nx * half, py - ny * half))
+    base = mix(shade(col, 0.78), (60, 120, 50), 0.45)
+    tip = mix(col, (150, 205, 95), 0.5)
     for i in range(n):
         t = i / n
-        g = 0.72 + 0.45 * t + 0.14 * math.cos(t * 17 + wig + 1.2)
-        cv.poly([mid[i], left[i], left[i + 1], mid[i + 1]], (*shade(col, g * 1.1), 225))
-        cv.poly([mid[i], right[i], right[i + 1], mid[i + 1]], (*shade(col, g * 0.86), 225))
-    cv.line(mid[:-3], (*mix(col, (186, 214, 130), 0.45), 190), 0.6)
-    cv.line(left[:-2], (*shade(col, 0.7), 200), 0.5)
+        c = mix(base, tip, t ** 0.8)
+        g = 0.9 + 0.14 * math.cos(t * 17 + wig + 1.2)
+        cv.poly([mid[i], left[i], left[i + 1], mid[i + 1]], (*shade(c, g * 1.1), 215))
+        cv.poly([mid[i], right[i], right[i + 1], mid[i + 1]], (*shade(c, g * 0.86), 215))
+    cv.line(mid[:-3], (*mix(tip, (200, 226, 150), 0.5), 185), 0.7)
+    cv.line(left[:-2], (*shade(base, 0.75), 190), 0.5)
 
 
 def crypt(cv: Canvas, rng: random.Random, x: float, y: float, size: float,
@@ -283,6 +295,27 @@ def frogbit_leaves(cv: Canvas, rng: random.Random, x: float, y: float, radius: f
                 (*shade(col, 1.16), 255))
         cv.line([(cx - w * 0.35, cy - w * 0.35 * tilt), (cx + w * 0.3, cy + w * 0.3 * tilt)],
                 (*shade(col, 0.85), 255), 0.6)
+
+
+def salvinia_leaves(cv: Canvas, rng: random.Random, x: float, y: float, radius: float) -> None:
+    """Salvinia mat: paired round leaves, folded along the midline, crowded on the surface."""
+    pairs = sorted(((rng.uniform(-radius, radius), rng.uniform(-6.0, 0.5)) for _ in range(int(radius / 1.5) + 3)),
+                   key=lambda p: p[1])
+    for dx, dy in pairs:
+        w = rng.uniform(10, 15)
+        h = w * rng.uniform(0.6, 0.8)
+        col = mix((94, 150, 58), (132, 186, 82), rng.random())
+        tilt = rng.uniform(-0.25, 0.25)
+        for side in (-1, 1):
+            cx, cy = x + dx + side * w * 0.46, y + dy - side * tilt * 2
+            ring = [(cx + math.cos(a * 0.349) * w * 0.5, cy + math.sin(a * 0.349) * h * 0.5) for a in range(18)]
+            cv.poly([(px, py + 1.2) for px, py in ring], (*shade(col, 0.5), 255))
+            cv.poly(ring, (*shade(col, 0.92 if side < 0 else 1.05), 255))
+            cv.poly([(cx + (px - cx) * 0.6, cy - 0.5 + (py - cy) * 0.5) for px, py in ring],
+                    (*shade(col, 1.2), 255))
+            for _ in range(3):  # water-repellent hairs
+                cv.dot(cx + rng.uniform(-w, w) * 0.3, cy + rng.uniform(-h, h) * 0.25, 0.5, (*shade(col, 1.45), 255))
+        cv.line([(x + dx, y + dy - h * 0.4), (x + dx, y + dy + h * 0.4)], (*shade(col, 0.6), 255), 0.6)
 
 
 def roots(cv: Canvas, rng: random.Random, x: float, y: float, spread: float, length: float) -> None:
