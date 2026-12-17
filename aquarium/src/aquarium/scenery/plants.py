@@ -19,6 +19,7 @@ from aquarium.core.protocols import Module
 
 from . import plants_background as BG
 from . import plants_species as P
+from .plants_draw import SS as SS_
 from .plants_draw import Canvas, Sprite, SwayLayer, jitter, mix, shade
 from .plants_draw import leaf as _leaf
 
@@ -241,6 +242,29 @@ def _plant_foreground(b: _Builder) -> None:
 
 
 # --------------------------------------------------------------------- emersed
+def _clear_burrows(b: _Builder, cv: Canvas) -> None:
+    """Keep ~25 px around each land burrow mouth free of cover (the crab and the frog sit there).
+
+    The planting is also arranged around the holes; this feathered erase only trims what still
+    reaches them (leaves may arch over the top edge, so the clear zone starts just above it).
+    """
+    pa = pygame.surfarray.pixels_alpha(cv.surf)
+    xs = (np.arange(cv.surf.get_width(), dtype=np.float32) / SS_ + cv.x0)[:, None]
+    ys = (np.arange(cv.surf.get_height(), dtype=np.float32) / SS_ + cv.y0)[None, :]
+    keep = np.ones(pa.shape, dtype=np.float32)
+    for cave in b.terrain.caves:
+        if getattr(cave, "habitat", "water") != "land":
+            continue
+        mx, my, mr = cave.mouths[0]
+        cy = my + 7
+        d = np.hypot((xs - mx) / (mr + 27.0), (ys - cy) / (mr + 24.0))
+        # fully clear inside 0.72, back to full cover at 1.0
+        keep = np.minimum(keep, np.clip((d - 0.72) / 0.28, 0.0, 1.0))
+    if keep.min() < 1.0:
+        pa[:] = (pa * keep).astype(np.uint8)
+    del pa
+
+
 def _plant_emersed(b: _Builder) -> None:
     rng, terrain = b.rng, b.terrain
     cv = Canvas(0, 0, 560, 214, (72, 108, 52))
@@ -280,8 +304,8 @@ def _plant_emersed(b: _Builder) -> None:
     wet += P.maidenhair(cv, rng, 16, 100, 46, (108, 148, 72), stems=10)
 
     # Boston fern fountains on the face.
-    for fx, fy, angles, length in ((150, 104, (-3.0, -2.45, -1.9, -1.25, -0.6, -0.1, 0.4), 76),
-                                   (366, 138, (-3.1, -2.5, -1.9, -1.2), 60)):
+    for fx, fy, angles, length in ((136, 108, (-3.0, -2.45, -1.9, -1.25, -0.6), 72),
+                                   (372, 138, (-2.1, -1.6, -1.1, -0.5), 56)):
         for a in angles:
             wet += P.fern_frond(cv, rng, fx, fy, a + rng.uniform(-0.15, 0.15),
                                 length * rng.uniform(0.75, 1.1), mix((82, 128, 50), (116, 150, 58), rng.random()),
@@ -290,14 +314,14 @@ def _plant_emersed(b: _Builder) -> None:
     # Bromeliads: two pink-red, two green.
     wet += P.bromeliad(cv, rng, 74, 90, 46, (118, 110, 58), (198, 58, 84))
     wet += P.bromeliad(cv, rng, 250, 136, 40, (100, 132, 58), (164, 170, 76))
-    wet += P.bromeliad(cv, rng, 328, 106, 30, (150, 86, 62), (206, 78, 98))
+    wet += P.bromeliad(cv, rng, 308, 100, 30, (150, 86, 62), (206, 78, 98))
     wet += P.bromeliad(cv, rng, 36, 158, 30, (78, 122, 62), (140, 160, 80))
 
     # Foreground: nerve plants and pilea low on the face.
     wet += P.fittonia(cv, rng, 108, 162, 34, (224, 222, 206))
     wet += P.fittonia(cv, rng, 204, 160, 30, (212, 118, 138))
     wet += P.fittonia(cv, rng, 318, 170, 24, (220, 134, 150))
-    wet += P.fittonia(cv, rng, 190, 92, 20, (218, 216, 196))
+    wet += P.fittonia(cv, rng, 210, 84, 20, (218, 216, 196))
     wet += P.pilea(cv, rng, 158, 178, 28)
     wet += P.pilea(cv, rng, 290, 164, 26)
     wet += P.pilea(cv, rng, 58, 184, 22)
@@ -307,6 +331,7 @@ def _plant_emersed(b: _Builder) -> None:
                       (262, 130, 3.3), (280, 140, 2.2), (298, 148, 1.4), (442, 150, 0.2),
                       (436, 160, 2.1), (448, 168, 1.1)):
         P.heart_leaf(cv, rng, x0, y0, a, rng.uniform(17, 24), jitter((92, 134, 54), rng, 0.12))
+    _clear_burrows(b, cv)
     b.add(b.front, cv, grain=0.16)
 
     cv = Canvas(0, 140, 440, 90, (80, 118, 50))
@@ -323,13 +348,15 @@ def _plant_emersed(b: _Builder) -> None:
             P.marcgravia(cv, rng, path)
         P.moss(cv, rng, x + rng.uniform(-6, 14), 180, rng.uniform(14, 28), rng.uniform(5, 8),
                (82, 112, 46), density=0.7)
+    _clear_burrows(b, cv)
     b.add(b.front, cv)
 
     # A few separate fronds that move very slightly in the draught.
-    for fx, fy, a, length in ((140, 110, -2.1, 66), (162, 108, -0.8, 62), (82, 160, -2.6, 46),
+    for fx, fy, a, length in ((140, 110, -2.1, 66), (224, 108, -1.0, 54), (82, 160, -2.6, 46),
                               (240, 100, -1.1, 52), (356, 142, -2.0, 46)):
         cv = Canvas(fx - 80, fy - 74, 160, 120, (90, 134, 56))
         wet += P.fern_frond(cv, rng, fx, fy, a, length, (104, 146, 60), droop=1.5, pinna=12)
+        _clear_burrows(b, cv)
         b.add(b.front, cv, base_y=fy, span=50, amp=1.2, speed=rng.uniform(0.35, 0.6), wave=1.0,
               power=1.0, slice_h=8)
 
@@ -368,8 +395,9 @@ def _plant_vines(b: _Builder) -> None:
     """Pothos trailing over the ledge into the pool, and short emersed vines."""
     rng = b.rng
     cv = Canvas(0, 0, 640, 200, (84, 122, 52))
-    _vine(b, cv, [(300, 128), (330, 150), (352, 174), (368, 184)], 17, (15, 21))
+    _vine(b, cv, [(292, 128), (300, 160), (326, 180), (356, 188)], 17, (15, 21))
     _vine(b, cv, [(108, 100), (84, 132), (90, 160), (76, 186)], 18, (13, 19))
+    _clear_burrows(b, cv)
     b.add(b.front, cv)
 
     # Hanging vines: a static crown above water and a swaying part below.
@@ -380,6 +408,7 @@ def _plant_vines(b: _Builder) -> None:
     ):
         cv = Canvas(300, 40, 260, 164, (84, 122, 52))
         _vine(b, cv, upper, 16, size)
+        _clear_burrows(b, cv)
         b.add(b.front, cv)
         if lower:
             cv = Canvas(410, 178, 180, 240, (66, 110, 60))
