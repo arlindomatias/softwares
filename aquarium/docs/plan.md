@@ -82,12 +82,18 @@ the end; specs go to `docs/tasks/m2-<feature>.md` before agents start.
 3. Scenery: left rock caves (F10), plant growth + pruning (F12).
 4. Player tools: camera + photo (F11), shop (F4), layout editor (F9, the largest).
 
-### Open decisions (ask the user before writing specs)
+### User decisions (2026-12-17)
 
-- D1: Can animals die (old age, disease, starvation)? Or only get sick and recover?
-- D2: With the real clock, what happens to speed (+/−) and pause (Space)? Remove them, or keep a
-  separate "free time" mode?
-- D3: When the game is closed (and not frozen), does time pass for the tank (catch-up on open)?
-- D4: Coins: earned how (daily care, clean water, healthy fish, births)? Prices? Any starting coins?
-- D5: Frog or crab (or both) on the land; the land is currently decorative (no collision).
-- D6: Layout editor: free placement anywhere, or a set of slots? Can the land/waterfall move?
+- D1: Animals **can die** (old age, long illness, starvation). The body sinks and stays until the
+  user removes it with the siphon.
+- D2: The real clock is the only clock: the speed keys (+/−) are **removed**; pause (Space)
+  becomes the freeze mode (F6).
+- D3: While the game is closed (and not frozen) **time passes**: on start the game simulates the
+  elapsed time (catch-up). Freeze mode is the way to stop time for trips.
+- D4: Coins come from **all of**: daily care (feeding on time, cleaning, water changes), a daily
+  bonus for clean water and healthy animals, selling grown fry/shrimplets back to the shop, and a
+  **starting amount** to stock the first tank.
+- D5: **Both** a crab and a small frog on the land (the land needs walkable surfaces/collision for
+  them; the crab may also enter the water).
+- D6: Layout editor: **free placement inside the water area** (rocks, plants, wreck, diver,
+  driftwood on the sand/floor); the land and the waterfall stay fixed.
