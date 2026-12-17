@@ -21,9 +21,11 @@ from .mind import Mind, mind_of
 V = pygame.Vector2
 
 FULL = 0.05                 # hunger below this: food is ignored
-HUNGER_PER_SECOND = C.SIM_MINUTES_PER_SECOND / (72.0 * 60.0)    # 0 -> 1 in ~3 days (orchestrator 2026-12-13)
+HUNGER_PER_MINUTE = 1.0 / (72.0 * 60.0)     # per simulated minute: 0 -> 1 in 72 h (orchestrator 2026-12-13)
 FLAKE_HUNGER = 0.35         # hunger removed (and gut added) by one flake
-GRAZE_PER_SECOND = 0.05 * C.SIM_MINUTES_PER_SECOND / 60.0       # shrimp, otocinclus
+GRAZE_PER_MINUTE = 0.05 / 60.0              # per simulated minute spent grazing (shrimp, otocinclus)
+GRAZE_SHARE_MIN = 0.10      # fast_forward: share of the absence a grazer spends eating
+GRAZE_SHARE_MAX = 0.50
 MOTION_DT = 0.1             # s, longest movement step (time-lapse moves at most this)
 TIMELAPSE_DT = 0.2          # s, above this feeding is resolved statistically
 TIMELAPSE_BITE = 6.0        # s, mean time for a flake to be found in time-lapse
@@ -143,8 +145,10 @@ class BehaviorSystem:
             if not food.eaten:
                 (self.food_settled if food.settled else self.food_water).append(food)
 
-        hunger_step = dt * HUNGER_PER_SECOND
-        graze_step = dt * GRAZE_PER_SECOND
+        # Slow processes run in simulated minutes (0 while frozen); motion stays in real seconds.
+        minutes = world.sim_dt_minutes
+        hunger_step = minutes * HUNGER_PER_MINUTE
+        graze_step = minutes * GRAZE_PER_MINUTE
         timelapse = dt > TIMELAPSE_DT
         move_dt = min(dt, MOTION_DT)
         mouth_step = move_dt * 5.0
@@ -159,6 +163,49 @@ class BehaviorSystem:
         if timelapse and (self.food_water or self.food_settled):
             self._timelapse_feeding(dt)
         self._spread_depth(move_dt)
+
+    # ------------------------------------------------------------ catch-up
+    def fast_forward(self, world: World, minutes: float) -> None:
+        """The game was closed for ``minutes`` simulated minutes: nobody was fed.
+
+        Hunger rises for the whole absence. Grazers also eat algae part of the time
+        (more when the glass is green), so their hunger rises more slowly. Positions are
+        left as saved, but any animal in a solid or out of the water is put back in water.
+        """
+        if minutes <= 0.0:
+            return
+        algae = float(world.water.glass_algae.mean()) if world.water.glass_algae.size else 0.0
+        share = min(GRAZE_SHARE_MAX, GRAZE_SHARE_MIN + 2.0 * algae)
+        rise = minutes * HUNGER_PER_MINUTE
+        grazed_total = minutes * share * GRAZE_PER_MINUTE
+        for f in world.fish:
+            if not f.alive:
+                continue
+            if f.species.grazer:
+                grazed = min(grazed_total, f.hunger + rise)
+                f.hunger = min(1.0, max(0.0, f.hunger + rise - grazed))
+                f.gut += grazed
+            else:
+                f.hunger = min(1.0, f.hunger + rise)
+            self._make_valid(world, f)
+            m = mind_of(f, self.rng, world.time)    # forget targets of the old session
+            m.food = None
+            m.notice_at = None
+
+    def _make_valid(self, world: World, f: Fish) -> None:
+        terrain = world.terrain
+        x, y = f.pos.x, f.pos.y
+        if f.species.bottom_dweller:
+            if terrain.in_water(x, y) and terrain.clearance(x, y) >= 1.0:
+                return
+            x = min(max(x, 40.0), C.WIDTH - 40.0)
+            f.pos = V(x, terrain.floor_y(x) - 6.0)
+        else:
+            if terrain.in_water(x, y) and terrain.clearance(x, y) >= 4.0 and y > terrain.water_top + 6.0:
+                return
+            f.pos = terrain.random_water_point(self.rng, terrain.water_top + 20.0)
+        f.vel = V()
+        f.pitch = 0.0
 
     def _spread_depth(self, dt: float) -> None:
         """Animals that overlap on screen separate in depth, then depth is applied."""
