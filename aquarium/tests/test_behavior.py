@@ -146,3 +146,102 @@ def test_deterministic_for_same_seed():
         return [(round(f.pos.x, 3), round(f.pos.y, 3)) for f in w.fish]
 
     assert final(3) == final(3)
+
+
+# ------------------------------------------------------------------ catch-up
+HUNGER_FULL_MIN = 72 * 60.0
+
+
+def _inside_water(world):
+    t = world.terrain
+    for f in world.fish:
+        assert math.isfinite(f.pos.x) and math.isfinite(f.pos.y), f.id
+        assert 0 <= f.pos.x <= 1280 and t.in_water(f.pos.x, f.pos.y), (f.species.id, f.pos)
+        assert not t.solid(f.pos.x, f.pos.y), (f.species.id, f.pos)
+
+
+def test_fast_forward_raises_hunger_about_minutes_over_72_hours(world):
+    mod = build(world)
+    brain = mod.systems[0]
+    for f in world.fish:
+        f.hunger = 0.0
+    minutes = 24 * 60
+    brain.fast_forward(world, minutes)
+    for f in world.fish:
+        if f.species.grazer:
+            assert 0.0 <= f.hunger <= minutes / HUNGER_FULL_MIN + 1e-6   # grazers eat algae
+        else:
+            assert f.hunger == pytest.approx(minutes / HUNGER_FULL_MIN, abs=0.02)
+    mean_h = sum(f.hunger for f in world.fish if not f.species.grazer) / \
+        max(1, sum(1 for f in world.fish if not f.species.grazer))
+    assert mean_h == pytest.approx(1 / 3, abs=0.02)
+
+
+def test_fast_forward_hunger_saturates_and_stays_finite(world):
+    mod = build(world)
+    mod.systems[0].fast_forward(world, 60 * 24 * 60)
+    for f in world.fish:
+        assert math.isfinite(f.hunger) and 0.0 <= f.hunger <= 1.0
+        assert math.isfinite(f.gut)
+    assert any(f.hunger == 1.0 for f in world.fish)
+
+
+def test_fast_forward_keeps_animals_in_valid_places_even_from_bad_ones(world):
+    mod = build(world)
+    run(world, mod, 60)
+    for i, f in enumerate(world.fish):      # put some in solids / out of the water
+        if i % 3 == 0:
+            f.pos = V(120, 20)               # air
+        elif i % 3 == 1:
+            f.pos = V(f.pos.x, 5000)         # far below the floor
+    mod.systems[0].fast_forward(world, 5 * 24 * 60)
+    for f in world.fish:
+        assert math.isfinite(f.pos.x) and math.isfinite(f.pos.y)
+        assert world.terrain.in_water(f.pos.x, f.pos.y), (f.species.id, f.pos)
+    run(world, mod, 120)                     # and the simulation continues fine
+    _inside_water(world)
+
+
+def test_fast_forward_60_days_is_fast_and_clean(world):
+    import time
+    mod = build(world)
+    t0 = time.perf_counter()
+    mod.systems[0].fast_forward(world, 60 * 24 * 60)
+    assert time.perf_counter() - t0 < 2.0
+    run(world, mod, 60)
+    for f in world.fish:
+        assert all(math.isfinite(v) for v in (f.pos.x, f.pos.y, f.vel.x, f.vel.y, f.depth, f.hunger))
+
+
+def test_fast_forward_zero_minutes_changes_nothing(world):
+    mod = build(world)
+    run(world, mod, 30)
+    before = snapshot(world)
+    mod.systems[0].fast_forward(world, 0.0)
+    mod.systems[0].fast_forward(world, -10.0)
+    assert snapshot(world) == before
+
+
+def test_frozen_time_does_not_raise_hunger(world):
+    mod = build(world)
+    run(world, mod, 30)
+    world.frozen = True
+    hunger = [f.hunger for f in world.fish]
+    for _ in range(300):
+        world.advance_clock(0.0)
+        for s in mod.systems:
+            s.update(world, 0.0)
+    assert [f.hunger for f in world.fish] == hunger
+    assert all(math.isfinite(f.pos.x) and math.isfinite(f.pos.y) for f in world.fish)
+
+
+def test_simulated_time_drives_hunger_not_real_dt(world):
+    """Hunger follows world.sim_dt_minutes (clock mode), not dt * a constant."""
+    mod = build(world)
+    for f in world.fish:
+        f.hunger = 0.0
+    world.minutes_per_second = 1 / 60            # real-clock rate
+    n = 600
+    run(world, mod, n)                           # 10 real seconds
+    slow = max(f.hunger for f in world.fish if not f.species.grazer)
+    assert slow == pytest.approx(10 / 60 / HUNGER_FULL_MIN, abs=1e-4)   # ~4e-5, not 10 min's worth

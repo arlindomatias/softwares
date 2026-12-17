@@ -1,4 +1,6 @@
-"""UI module: keys and clicks become tools, events, speed, pause and lights."""
+"""UI module: keys and clicks become tools, events, freeze, rest mode, clock and lights."""
+
+import datetime as dt
 
 import pygame
 import pytest
@@ -6,8 +8,9 @@ import pytest
 from aquarium.core import config as C
 from aquarium.core import events as E
 from aquarium.core import layers as Z
+from aquarium.core.app import bind_core_events
 from aquarium.core.protocols import Module
-from aquarium.ui import build
+from aquarium.ui import build, hud
 
 
 @pytest.fixture(autouse=True, scope="module")
@@ -73,17 +76,17 @@ def test_build_and_layer(world):
 def test_draw_does_not_change_world(rig):
     w = rig.world
     rig.frame(mouse=(500, 400), n=3)
-    before = (w.tool, w.speed, w.paused, w.volume, w.muted, w.lights_override, len(w.food),
+    before = (w.tool, w.frozen, w.rest_mode, w.volume, w.muted, w.lights_override, len(w.food),
               [(f.pos.x, f.pos.y) for f in w.fish], w.water.temperature)
     for l in rig.mod.layers:
         l.draw(pygame.display.get_surface(), w)
-    after = (w.tool, w.speed, w.paused, w.volume, w.muted, w.lights_override, len(w.food),
+    after = (w.tool, w.frozen, w.rest_mode, w.volume, w.muted, w.lights_override, len(w.food),
              [(f.pos.x, f.pos.y) for f in w.fish], w.water.temperature)
     assert before == after
 
 
 def test_zero_dt_emits_nothing(rig):
-    rig.world.paused = True
+    rig.world.frozen = True
     rig.ui.update(rig.world, 0.0)
     assert not rig.log
 
@@ -199,23 +202,165 @@ def test_lights_key_cycles_on_off_schedule(rig):
     assert seen == [True, False, None]
 
 
-def test_space_toggles_pause(rig):
-    rig.key(pygame.K_SPACE, " ")
-    assert rig.world.paused
-    rig.key(pygame.K_SPACE, " ")
-    assert not rig.world.paused
-
-
-def test_speed_steps_and_clamps(rig):
+def test_space_emits_freeze_and_core_handler_toggles_frozen(rig):
     w = rig.world
-    seq = []
-    for _ in range(5):
-        rig.key(pygame.K_PLUS, "+")
-        seq.append(w.speed)
-    assert seq == [4.0, 16.0, 60.0, 60.0, 60.0]
-    for _ in range(6):
-        rig.key(pygame.K_MINUS, "-")
-    assert w.speed == 1.0
+    bind_core_events(w, headless=True)
+    rig.key(pygame.K_SPACE, " ")
+    assert rig.of(E.FREEZE) == [{"on": None}]
+    assert w.frozen
+    rig.key(pygame.K_SPACE, " ")
+    assert len(rig.of(E.FREEZE)) == 2
+    assert not w.frozen
+
+
+def test_speed_keys_do_nothing(rig):
+    w = rig.world
+    before = (w.speed, w.minutes_per_second, w.frozen)
+    for key, char in ((pygame.K_PLUS, "+"), (pygame.K_EQUALS, "="), (pygame.K_MINUS, "-"),
+                      (pygame.K_KP_PLUS, "+"), (pygame.K_KP_MINUS, "-")):
+        rig.key(key, char)
+    assert (w.speed, w.minutes_per_second, w.frozen) == before
+    assert not rig.of(E.FREEZE)
+
+
+def test_frozen_state_shows_in_panel_and_toast(rig):
+    w = rig.world
+    bind_core_events(w, headless=True)
+    assert ("Tank", "frozen") not in hud.panel_rows(w)[1]
+    rig.key(pygame.K_SPACE, " ")
+    rig.frame()
+    assert ("Tank", "frozen") in hud.panel_rows(w)[1]
+    assert any("frozen" in m.lower() for m in rig.ui.toasts.messages)
+
+
+def test_clock_text_real_mode_shows_pc_date_time_and_day(world):
+    world.use_real_clock()
+    world.created = dt.date(2026, 12, 15)
+    world.wall = dt.datetime(2026, 12, 17, 17, 45, 30)   # a Thursday
+    assert world.clock_mode == "real"
+    text = hud.clock_text(world, int(world.hour * 60))
+    assert text == "Thu 17 Dec · 17:45 · Day 3"
+    assert hud.panel_rows(world)[0] == text
+
+
+def test_clock_text_sim_mode_is_demo_clock(world):
+    world.sim_minutes = 24 * 60 + 9 * 60 + 5
+    assert hud.clock_text(world, int(world.hour * 60)) == "Day 2 · 09:05"
+
+
+def test_lights_button_cycles_like_the_key(rig):
+    w = rig.world
+    bind_core_events(w, headless=True)
+    pos = rig.ui.toolbar.pos[hud.Toolbar.LIGHTS]
+    seen = []
+    for _ in range(3):
+        rig.click(pos)
+        seen.append(rig.of(E.LIGHTS)[-1]["on"])
+    assert seen == [True, False, None]
+    assert w.lights_override is None
+    assert not rig.of(E.FEED)
+
+
+def test_freeze_button_emits_freeze_and_keeps_tool(rig):
+    w = rig.world
+    bind_core_events(w, headless=True)
+    rig.key(pygame.K_3, "3")
+    rig.click(rig.ui.toolbar.pos[hud.Toolbar.FREEZE])
+    assert len(rig.of(E.FREEZE)) == 1 and w.frozen
+    assert w.tool == "scrub" and not rig.of(E.SCRUB)
+    rig.click(rig.ui.toolbar.pos[hud.Toolbar.FREEZE])
+    assert not w.frozen
+
+
+def test_rest_button_enters_rest_mode(rig):
+    rig.click(rig.ui.toolbar.pos[hud.Toolbar.REST])
+    assert rig.world.rest_mode
+
+
+def test_toolbar_buttons_do_not_overlap_and_hit_test(rig):
+    tb = rig.ui.toolbar
+    for name, pos in tb.pos.items():
+        assert tb.hit(pos) == name
+        assert tb.rect.collidepoint(pos)
+    assert {"lights", "freeze", "rest", "fullscreen"} <= set(tb.pos)
+
+
+def test_r_toggles_rest_mode_and_shows_hint(rig):
+    w = rig.world
+    rig.key(pygame.K_r, "r")
+    assert w.rest_mode
+    assert any(t.kind == "rest" for t in rig.ui.toasts.items)
+    rig.key(pygame.K_r, "r")
+    assert not w.rest_mode
+    assert not any(t.kind == "rest" for t in rig.ui.toasts.items)
+
+
+def test_rest_mode_survives_mouse_moves_and_clicks_and_ignores_keys(rig):
+    w = rig.world
+    rig.key(pygame.K_r, "r")
+    moves = [pygame.event.Event(pygame.MOUSEMOTION, pos=(100 + i, 300), rel=(1, 0), buttons=(0, 0, 0))
+             for i in range(10)]
+    rig.frame(moves, mouse=(110, 300))
+    assert w.rest_mode
+    rig.key(pygame.K_2, "2")          # tool keys are ignored in rest mode
+    rig.key(pygame.K_SPACE, " ")
+    rig.key(pygame.K_l, "l")
+    rig.click((900, 400))
+    assert w.rest_mode and w.tool == "look"
+    assert not rig.log or all(n not in (E.FEED, E.FREEZE, E.LIGHTS) for n, _ in rig.log)
+
+
+def test_esc_leaves_rest_mode_only(rig):
+    w = rig.world
+    rig.key(pygame.K_r, "r")
+    rig.key(pygame.K_ESCAPE)
+    assert not w.rest_mode
+
+
+def test_rest_mode_draws_nothing_but_the_hint(rig):
+    w = rig.world
+    rig.key(pygame.K_2, "2")
+    rig.key(pygame.K_h, "h")
+    rig.key(pygame.K_h, "h")
+    base = pygame.Surface((C.WIDTH, C.HEIGHT))
+    base.fill((20, 60, 90))
+
+    def render():
+        s = base.copy()
+        for l in rig.mod.layers:
+            l.draw(s, w)
+        return pygame.image.tobytes(s, "RGB")
+
+    rig.frame(mouse=(700, 400), n=2)
+    normal = render()
+    assert normal != pygame.image.tobytes(base, "RGB")        # the ui does draw something
+    rig.key(pygame.K_r, "r")
+    rig.frame(mouse=(700, 400), n=2)
+    with_hint = render()
+    assert with_hint != normal
+    rig.frame(mouse=(710, 400), n=int(10 / DT))               # hint toast expires
+    rest = render()
+    assert rest == pygame.image.tobytes(base, "RGB")          # nothing is drawn at all
+    rig.key(pygame.K_r, "r")
+    rig.frame(mouse=(700, 400), n=2)
+    assert render() != pygame.image.tobytes(base, "RGB")
+
+
+def test_leaving_rest_mode_restores_the_same_frame(rig):
+    w = rig.world
+    rig.frame(mouse=(700, 400), n=2)
+    s1 = pygame.Surface((C.WIDTH, C.HEIGHT)); s1.fill((20, 60, 90))
+    for l in rig.mod.layers:
+        l.draw(s1, w)
+    rig.key(pygame.K_r, "r")
+    rig.key(pygame.K_ESCAPE)
+    rig.frame(mouse=(700, 400), n=2)
+    s2 = pygame.Surface((C.WIDTH, C.HEIGHT)); s2.fill((20, 60, 90))
+    for l in rig.mod.layers:
+        l.draw(s2, w)
+    # same ui except possibly a fading toast; compare the toolbar and panel region
+    area = rig.ui.toolbar.rect
+    assert pygame.image.tobytes(s1.subsurface(area), "RGB") == pygame.image.tobytes(s2.subsurface(area), "RGB")
 
 
 def test_mute_and_volume(rig):

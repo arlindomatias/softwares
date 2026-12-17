@@ -165,11 +165,10 @@ def test_algae_grows_with_light_not_in_dark():
 
 
 def test_seven_days_stay_in_realistic_ranges(world):
-    world.speed = 60.0
     mod = build(world)
     world.events.emit(E.FEED, pos=V(900, C.WATER_TOP), amount=16)
-    dt = DT * world.speed
-    steps = int(7 * 24 * 60 / (dt * C.SIM_MINUTES_PER_SECOND))
+    dt = 1.0 / world.minutes_per_second            # one simulated minute per step
+    steps = 7 * 24 * 60
     for i in range(steps):
         world.advance_clock(dt)
         for s in mod.systems:
@@ -190,3 +189,112 @@ def test_seven_days_stay_in_realistic_ranges(world):
     assert w.glass_algae.min() >= 0.0 and w.glass_algae.max() <= 1.0
     assert 0.0 <= world.wetness <= 1.0
     assert all(0.0 <= f.health <= 1.0 for f in world.fish)
+
+
+# ------------------------------------------------------------ catch-up and saves
+def _ff_world(seed=1):
+    w = World(seed=seed)
+    w.water.glass_algae[:] = 0.0
+    return w, build(w)
+
+
+def _ecosystem(mod):
+    return mod.systems[0]
+
+
+def test_fast_forward_grows_algae_and_makes_waste_and_stays_finite():
+    w, mod = _ff_world()
+    eco = _ecosystem(mod)
+    algae0 = float(w.water.glass_algae.mean())
+    nitrate0 = w.water.nitrate
+    eco.fast_forward(w, 5 * 24 * 60)
+    wa = w.water
+    assert wa.glass_algae.mean() > algae0 + 0.01
+    assert wa.glass_algae.min() >= 0.0 and wa.glass_algae.max() <= 1.0
+    assert wa.nitrate > nitrate0 or len(w.waste) > 0
+    assert len(w.waste) > 0
+    for name in ("temperature", "ph", "ammonia", "nitrite", "nitrate", "turbidity", "tannin",
+                 "surface_film"):
+        assert math.isfinite(getattr(wa, name)), name
+    assert np.isfinite(wa.glass_algae).all()
+    assert 0.0 <= w.wetness <= 1.0
+    assert all(math.isfinite(f.health) and 0.0 <= f.health <= 1.0 for f in w.fish)
+
+
+def test_fast_forward_dries_the_land_and_longer_means_more_algae():
+    short, m1 = _ff_world()
+    long_, m2 = _ff_world()
+    short.wetness = long_.wetness = 1.0
+    _ecosystem(m1).fast_forward(short, 24 * 60)
+    _ecosystem(m2).fast_forward(long_, 6 * 24 * 60)
+    assert long_.wetness <= short.wetness < 1.0
+    assert long_.water.glass_algae.mean() > short.water.glass_algae.mean()
+
+
+def test_fast_forward_60_days_is_fast_and_valid():
+    import time
+    w, mod = _ff_world()
+    t0 = time.perf_counter()
+    _ecosystem(mod).fast_forward(w, 60 * 24 * 60)
+    assert time.perf_counter() - t0 < 2.0
+    assert np.isfinite(w.water.glass_algae).all()
+    assert all(math.isfinite(f.health) for f in w.fish)
+    assert 0.0 <= w.wetness <= 1.0
+
+
+def test_fast_forward_zero_or_negative_changes_nothing():
+    w, mod = _ff_world()
+    before = snap(w)
+    _ecosystem(mod).fast_forward(w, 0.0)
+    _ecosystem(mod).fast_forward(w, -30.0)
+    assert snap(w) == before
+
+
+def test_frozen_time_changes_no_simulated_quantity(world):
+    mod = build(world)
+    world.events.emit(E.FEED, pos=V(900, C.WATER_TOP), amount=8)
+    step(world, mod, 120)                       # let some state build up
+    world.frozen = True
+    world.advance_clock(0.0)
+    before = snap(world)
+    hunger = [f.hunger for f in world.fish]
+    water = (world.water.temperature, world.water.ph, world.water.surface_film, world.water.tannin)
+    for _ in range(300):
+        world.advance_clock(0.0)
+        assert world.sim_dt_minutes == 0.0
+        for s in mod.systems:
+            s.update(world, 0.0)
+    assert snap(world) == before
+    assert [f.hunger for f in world.fish] == hunger
+    assert (world.water.temperature, world.water.ph, world.water.surface_film,
+            world.water.tannin) == water
+
+
+def test_save_state_load_state_round_trip():
+    w1, m1 = _ff_world(seed=3)
+    e1 = _ecosystem(m1)
+    w1.events.emit(E.FEED, pos=V(900, C.WATER_TOP), amount=16)
+    step(w1, m1, 600)
+    e1.fast_forward(w1, 3 * 24 * 60)
+    state = e1.save_state(w1)
+    assert isinstance(state, dict) and state
+    import json
+    state = json.loads(json.dumps(state))       # must be JSON-serialisable (save file)
+    w2, m2 = _ff_world(seed=3)
+    e2 = _ecosystem(m2)
+    e2.load_state(w2, state)
+    assert json.loads(json.dumps(e2.save_state(w2))) == state
+
+
+def test_load_state_is_robust_to_empty_and_garbage():
+    w, mod = _ff_world()
+    eco = _ecosystem(mod)
+    before = eco.save_state(w)
+    eco.load_state(w, {})
+    assert eco.save_state(w) == before
+    eco.load_state(w, {"digest": "x", "mulm": None, "lit_minutes": [], "particles": 5, "extra": 1})
+    step(w, mod, 30)                            # still runs
+    eco.load_state(w, {"particles": {}})
+    eco.load_state(w, {"digest": -5.0})
+    assert eco.model.digest >= 0.0
+    step(w, mod, 30)
