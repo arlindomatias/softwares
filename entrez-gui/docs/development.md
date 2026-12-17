@@ -1,0 +1,209 @@
+# entrez-gui — Development Guide
+
+## Setup
+
+### Prerequisites
+
+- Node.js (>= 20 recommended)
+- pnpm or npm
+- Git
+
+### Installing
+
+```bash
+# Clone the repository
+git clone <repository-url>
+cd entrez-gui
+
+# Install dependencies
+npm install
+
+# Or using pnpm
+pnpm install
+```
+
+### Development Mode
+
+```bash
+# Start the app in development mode with hot reload
+npm run dev
+```
+
+This uses `electron-vite` to start the Electron app with Vite HMR for the renderer process.
+
+### Building
+
+```bash
+# Build the Electron app
+npm run build
+```
+
+This produces:
+- `out/main/index.js` — Main process bundle
+- `out/preload/index.js` — Preload script bundle
+- `out/renderer/index.html` — Renderer bundle
+
+### Type Checking
+
+```bash
+npm run typecheck
+```
+
+Checks TypeScript configurations for both node and web targets. Exit 0 on success.
+
+### Linting
+
+```bash
+npm run lint
+```
+
+Runs ESLint. Exit 0 on success (1 pre-existing Node MODULE_TYPELESS warning).
+
+### Testing
+
+```bash
+# Run all tests (vitest, no network required)
+npm test
+```
+
+Runs vitest across 36 test files with 276 tests. All tests pass offline with no network access.
+
+```bash
+# Integration tests
+npx vitest run --config tests/integration/vitest.config.ts
+```
+
+4 integration test files with 36 tests.
+
+```bash
+# E2E tests
+npm run test:e2e
+```
+
+Playwright tests with 17/17 passed in the test harness.
+
+```bash
+# Specific test suites
+npx vitest run tests/unit/core/<filename>.test.ts
+```
+
+## Project Structure
+
+```
+entrez-gui/
+├── docs/              # Documentation
+├── src/
+│   ├── core/          # Core backend modules
+│   │   ├── commands/  # Command builders (esearch, esummary, efetch, elink, epost, xtract)
+│   │   ├── discovery/ # Binary discovery and resolution
+│   │   ├── export/    # Export format handlers
+│   │   ├── freeCommand/ # Free Command parser and validator
+│   │   ├── history/   # History management (epost, WebEnv)
+│   │   ├── ipc/       # IPC message types and validation
+│   │   ├── parser/    # XML/HTML parsers
+│   │   └── runner/    # ProcessRunner and pipeline orchestration
+│   ├── main/          # Electron main process
+│   │   ├── adapters/  # EDirect adapters (Windows, macOS, Linux)
+│   │   ├── handlers.ts # IPC message handlers
+│   │   ├── ipc.ts     # IPC communication setup
+│   │   ├── routes.ts  # Route definitions
+│   │   └── window.ts  # BrowserWindow configuration
+│   ├── preload/       # Preload script (typed bridge)
+│   │   └── index.ts   # Preload API definition
+│   ├── shared/        # Shared types and utilities
+│   │   ├── api.ts     # API client types
+│   │   ├── errors.ts  # Error types
+│   │   ├── ipc.ts     # IPC payload schemas (Zod)
+│   │   ├── limits.ts  # Validation limits
+│   │   ├── parser.ts  # Parser utilities
+│   │   ├── domain.ts  # Domain types
+│   │   ├── persistence.ts # Persistence layer
+│   │   └── index.ts   # Barrel exports
+│   └── renderer/      # React frontend
+│       ├── components/ # UI components
+│       ├── hooks/      # Custom React hooks
+│       ├── lib/        # Utility functions
+│       ├── stores/     # Zustand stores
+│       ├── views/      # Page-level components
+│       ├── App.tsx     # Root component
+│       ├── index.html  # HTML entry point
+│       └── main.tsx    # JS entry point
+├── tests/             # Test suites
+│   ├── unit/          # Unit tests (vitest, no network)
+│   ├── integration/   # Integration tests (fake ProcessRunner)
+│   └── e2e/           # End-to-end (playwright)
+├── scripts/           # Build and CI scripts
+├── electron-builder.yml  # Packaging configuration
+└── package.json       # Project metadata and scripts
+```
+
+## Adding New Features
+
+### Core Backend
+
+1. Add command builder in `src/core/commands/builders.ts`
+2. Add parser in `src/core/parser.ts` if XML/HTML parsing is needed
+3. Add handler in `src/main/handlers.ts` for IPC
+4. Add preload API in `src/preload/index.ts` if renderer access is needed
+5. Add renderer components in `src/renderer/components/`
+
+### IPC Design
+
+All IPC messages go through Zod schemas validation in `src/shared/ipc/`. The flow is:
+
+1. Renderer sends message with payload
+2. Main process validates schema
+3. Main process dispatches to core handler
+4. Handler returns result or error
+5. Response sent back to renderer with normalized format
+
+### Testing Guidelines
+
+- All tests must run offline (no network access)
+- Use fixtures under `tests/fixtures/` for mock data
+- Integration tests use fake `ProcessRunner`
+- E2E tests use `tests/fixtures/qa/offline-binaries/`
+- Never use `ENTREZ_LIVE_TEST` in CI
+
+## Available Scripts
+
+| Script | Description |
+|---|---|
+| `npm run dev` | Start app in development mode |
+| `npm run build` | Build Electron app |
+| `npm run typecheck` | Type-check TypeScript configs |
+| `npm run lint` | Lint with ESLint |
+| `npm test` | Run vitest unit + integration tests |
+| `npm run test:e2e` | Run Playwright E2E tests |
+| `npm run package` | Package app for all platforms |
+| `npm run package:linux` | Package Linux (AppImage + Debian) |
+| `npm run package:mac` | Package macOS (DMG + ZIP) |
+| `npm run package:win` | Package Windows (NSIS + portable) |
+
+## Packaging
+
+### Linux
+
+```bash
+npm run build && npx electron-builder --linux dir --config electron-builder.yml
+```
+
+Produces AppImage and Debian packages. Set `electronDist` to local Electron if download is blocked.
+
+### macOS
+
+```bash
+npm run build && npx electron-builder --mac app --config electron-builder.yml
+```
+
+Produces DMG and ZIP archives. Notarization requires `NOTARIZE=1` with `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
+
+### Windows
+
+```bash
+npm run build && npx electron-builder --win nsis --config electron-builder.yml
+```
+
+Produces NSIS installer and portable ZIP. Code signing requires `CSC_LINK` / `CSC_KEY_PASSWORD` env vars.
+
+See `electron-builder.yml` for detailed platform configuration.
