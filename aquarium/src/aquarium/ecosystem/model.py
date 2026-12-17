@@ -74,25 +74,35 @@ def _value_noise(rng: np.random.Generator, rows: int, cols: int, cell: int) -> n
 
 
 def build_algae_maps(seed: int) -> np.ndarray:
-    """Fixed patchiness map (row, col), mean noise 1, zero above the water.
+    """Fixed growth-rate map (row, col), zero above the water.
 
-    Rows are weighted by the light reaching the glass: x2 near the surface,
-    x0.5 near the substrate.
+    Algae colonises the glass in patches: a thresholded noise field gives clear
+    gaps and dense colonies (with small speckles), weighted by the light that
+    reaches the glass (x2 near the surface, x0.5 at the substrate, a bright spot
+    under the lamp) and by the corners and side edges, where the film grows
+    first. The mean rate over the whole grid stays at 0.9 so the balance holds.
     """
     rows = C.HEIGHT // C.ALGAE_CELL
     cols = C.WIDTH // C.ALGAE_CELL
     rng = np.random.default_rng([seed & 0x7FFFFFFF, 0x5EED])
-    noise = (0.55 * _value_noise(rng, rows, cols, 14)
-             + 0.30 * _value_noise(rng, rows, cols, 5)
-             + 0.15 * _value_noise(rng, rows, cols, 2))
-    noise = np.clip((noise - noise.mean()) / (noise.std() + 1e-6), -1.8, 2.2)
-    noise = np.clip(1.0 + 0.45 * noise, 0.15, 2.0)
+    noise = (0.50 * _value_noise(rng, rows, cols, 12)
+             + 0.30 * _value_noise(rng, rows, cols, 4)
+             + 0.20 * _value_noise(rng, rows, cols, 2))
+    noise = (noise - noise.mean()) / (noise.std() + 1e-6)
+    patch = 0.12 + 1.9 * np.clip((noise + 0.5) / 1.8, 0.0, 1.0) ** 1.8   # gaps and colonies
 
     y = (np.arange(rows, dtype=np.float32) + 0.5) * C.ALGAE_CELL
+    x = (np.arange(cols, dtype=np.float32) + 0.5) * C.ALGAE_CELL
     depth = np.clip((y - C.WATER_TOP) / (C.HEIGHT - C.WATER_TOP), 0.0, 1.0)
     row_factor = 2.0 - 1.5 * depth          # 2 at the surface .. 0.5 at the bottom
-    row_factor[y <= C.WATER_TOP] = 0.0      # no algae on the dry glass
-    return (noise * row_factor[:, None]).astype(np.float32)
+    lamp = np.exp(-(((x - 700.0) / 380.0) ** 2))       # light-facing side
+    edge = np.clip(np.abs(x - C.WIDTH / 2) / (C.WIDTH / 2), 0.0, 1.0) ** 3
+    col_factor = 0.75 + 0.5 * lamp + 0.9 * edge
+    corner = 1.0 + 0.7 * np.exp(-(C.HEIGHT - y)[:, None] / 60.0) * edge[None, :]
+    out = patch * row_factor[:, None] * col_factor[None, :] * corner
+    out[y <= C.WATER_TOP] = 0.0             # no algae on the dry glass
+    out *= 0.9 / float(out.mean())
+    return out.astype(np.float32)
 
 
 def scrub_algae(water: "WaterState", x: float, y: float, radius: float) -> float:

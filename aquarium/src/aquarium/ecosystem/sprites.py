@@ -14,8 +14,8 @@ FOOD_VARIANTS = 24
 FOOD_FRAMES = 8
 FOOD_SIZES = (3.6, 4.5, 5.5)      # sprite scale for Food.size 3..5
 WASTE_VARIANTS = 12
-WASTE_SIZES = (4, 5, 6, 7, 8)     # sprite px, soft edge included
-WASTE_SCALE = 1.9                 # sprite px per unit of Waste.size
+WASTE_SIZES = (5, 6, 7, 8, 9)     # sprite px, soft edge and shadow included
+WASTE_SCALE = 2.4                 # sprite px per unit of Waste.size
 FILM_BIN = 32                     # px of sand per film patch
 FILM_LEVELS = 6
 _SS = 5                           # supersampling factor
@@ -31,7 +31,7 @@ _FOOD_COLOURS = [
 
 
 _WASTE_COLOURS = {                 # by Waste.kind
-    "mulm": (50, 36, 23),
+    "mulm": (68, 47, 28),
     "algae": (68, 96, 40),
     "plant": (82, 70, 30),
 }
@@ -100,13 +100,20 @@ def _speck(seed: int, variant: int, size: int, colour: tuple[int, int, int]) -> 
     surf = pygame.Surface((big, big), pygame.SRCALPHA)
     j = r.randint(-7, 9)
     shade = (colour[0] + j, colour[1] + j, colour[2] + j // 2)
+    shadow = pygame.Surface((big, big), pygame.SRCALPHA)
+    dark = (colour[0] // 3, colour[1] // 3, colour[2] // 3)
     for _ in range(4):
-        w = big * r.uniform(0.45, 0.72)
+        w = big * r.uniform(0.40, 0.62)
         h = w * r.uniform(0.55, 0.9)
         rect = pygame.Rect(0, 0, w, h)
-        rect.center = (big * r.uniform(0.32, 0.68), big * r.uniform(0.35, 0.65))
-        pygame.draw.ellipse(surf, (*shade, 250), rect)
-    surf = pygame.transform.gaussian_blur(surf, 2)
+        rect.center = (big * r.uniform(0.34, 0.64), big * r.uniform(0.33, 0.60))
+        pygame.draw.ellipse(shadow, (*dark, 120), rect.move(_SS, _SS))   # soft shadow, down-right
+        pygame.draw.ellipse(surf, (*shade, 255), rect)
+    base = pygame.Surface((big, big), pygame.SRCALPHA)
+    base.blit(pygame.transform.gaussian_blur(shadow, 3), (0, 0))
+    base.blit(surf, (0, 0))
+    surf = base
+    surf = pygame.transform.gaussian_blur(surf, 1)
     return pygame.transform.smoothscale(surf, (size, size))
 
 

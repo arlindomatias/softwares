@@ -24,6 +24,7 @@ MAX_FOOD = 300
 MAX_WASTE = 600
 WASTE_MERGE_BATCH = 20
 MAX_WASTE_SIZE = 4.5
+CLUMP_CHANCE = 0.4            # share of fish waste dropped beside the previous speck
 
 ROT_MINUTES = 120.0           # settled food turns into waste
 DARKEN_MINUTES = 70.0         # ... and looks darker from here on
@@ -77,6 +78,7 @@ class ParticleField:
         self.sucking: dict[int, tuple[float, float, float]] = {}
         self._gut = 0.0
         self._background = 0.0
+        self._last_spot: tuple[float, float] | None = None
         self._debris = 0.0
         self._algae = 0.0
         self.moving: list[Waste] = []   # waste in motion, redrawn every frame
@@ -331,9 +333,16 @@ class ParticleField:
             extra = int(self._background)
             self._background -= extra
             for _ in range(min(count + extra, MAX_WASTE)):
-                f = fish[self.rng.randrange(len(fish))]
-                x = f.pos.x - f.facing * f.length_px * 0.35
-                y = f.pos.y + f.length_px * 0.1
+                if self._last_spot is not None and self.rng.random() < CLUMP_CHANCE:
+                    # Fish gather in the same spots: part of the waste lands in a clump.
+                    x, y = self._last_spot
+                    x += self.rng.uniform(-7.0, 7.0)
+                    y += self.rng.uniform(-6.0, 6.0)
+                else:
+                    f = fish[self.rng.randrange(len(fish))]
+                    x = f.pos.x - f.facing * f.length_px * 0.35
+                    y = f.pos.y + f.length_px * 0.1
+                    self._last_spot = (x, y)
                 self.spawn_waste(world, x + self.rng.uniform(-3.0, 3.0), y)
 
         self._debris += minutes
