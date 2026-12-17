@@ -30,7 +30,14 @@ the game is closed: on start the tank catches up (fish get hungry, algae grow, w
 **Freeze** (`Space` or the snowflake button) keeps every tank value as it is (hunger, water, algae,
 temperature) while real time goes on and the animals keep swimming: use it before a trip.
 **Heater**: `T` or the thermometer button switches it on/off, `+`/`−` set the thermostat (18–32 °C);
-without it the water drifts to the room temperature. `--new` starts a new tank (the old save is kept as `tank.json.old`);
+without it the water drifts to the room temperature.
+**Shop** (`B` or the bag button): buy animals with coins, or sell them back at half price (Sell
+tab, then click an animal). A new tank starts with 60 coins; you earn more by caring for it:
+feeding hungry fish, cleaning real dirt, water changes (capped per day) and a daily bonus at 20:00
+for clean water and healthy animals. Besides the starting six species the shop sells a zebra
+nerite snail, a male betta, ram cichlids, golden pencilfish, and for the land a red devil crab and
+a yellow-banded dart frog. Each species shows its preferred temperature: set the heater to suit
+your stock. Limits keep the tank realistic (one male betta, one ram pair, 90 animals). `--new` starts a new tank (the old save is kept as `tank.json.old`);
 `--hour H` runs a fast demo clock instead, without saving.
 
 ## Executables (Windows and Linux)
