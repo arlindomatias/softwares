@@ -141,13 +141,14 @@ def _plant_underwater(b: _Builder) -> None:
     cv = Canvas(410, SURF + 4, 320, 690 - SURF, (60, 96, 46))
     y = 196.0
     while y < 640:
-        x = _land_edge_x(terrain, y) - rng.uniform(3, 16)
+        x = _land_edge_x(terrain, y) - rng.uniform(3, 9)
         depth = (y - SURF) / 480
         col = mix((82, 116, 52), WATER, 0.18 + 0.28 * depth + rng.uniform(-0.1, 0.1))
-        P.moss(cv, rng, x, y, rng.uniform(10, 24), rng.uniform(9, 18), col, density=0.75, fuzz=4.5)
+        P.moss(cv, rng, x, y, rng.uniform(10, 20), rng.uniform(9, 16), col, density=0.95, fuzz=4.0)
+        # Second cushion hugs the first one: no detached specks drifting out over the wreck.
         if rng.random() < 0.45:
-            P.moss(cv, rng, x - rng.uniform(20, 55), y + rng.uniform(-10, 20), rng.uniform(14, 30),
-                   rng.uniform(8, 15), shade(col, 0.85), density=0.32)
+            P.moss(cv, rng, x - rng.uniform(5, 12), y + rng.uniform(-6, 10), rng.uniform(9, 16),
+                   rng.uniform(7, 12), shade(col, 0.88), density=0.9)
         y += rng.uniform(9, 24)
     b.add(b.back, cv)
     for y, size in ((318, 30), (452, 36), (574, 30)):
