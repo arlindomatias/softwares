@@ -112,13 +112,13 @@ class World:
 
         # Clock (written by core). See core/config.py for the two clock modes.
         self.clock_mode = "sim"               # "real" (PC clock, saved) | "sim" (demo/test clock)
-        self.minutes_per_second = C.SIM_MINUTES_PER_SECOND  # simulated minutes per real second
-        self.time = 0.0                       # real seconds the simulation has run (0 while frozen)
+        self._rate = C.SIM_MINUTES_PER_SECOND # see the `minutes_per_second` property
+        self.time = 0.0                       # real seconds of animation since start (runs while frozen too)
         self.sim_minutes = start_hour * 60.0  # simulated minutes since the tank started (day 0 midnight in sim mode)
         self.sim_dt_minutes = 0.0             # simulated minutes advanced in the current frame (0 while frozen)
         self.wall = dt.datetime.now()         # real mode: the PC's local date and time, updated every frame
         self.created = self.wall.date()       # real mode: date the tank was set up ("Day 1")
-        self.frozen = False                   # freeze ("vacation") mode: the tank does not change; real time passes
+        self.frozen = False                   # freeze ("vacation") mode: animals keep moving, tank parameters stop changing
         self.speed = 1.0                      # internal time multiplier (warm-up only); not a player control
         self.lights_override: bool | None = None  # None = follow the schedule
         self.light = 1.0                      # 0 dark .. 1 tank lamp fully on
@@ -158,6 +158,18 @@ class World:
         return int(self.sim_minutes // (24 * 60))
 
     @property
+    def minutes_per_second(self) -> float:
+        """Simulated minutes per real second: 1/60 in real mode, 1 in sim mode, 0 while frozen.
+        Slow processes (hunger, chemistry, algae, temperature, growth, ageing) multiply by this,
+        so they stop while frozen; animation uses real seconds and keeps going."""
+        return 0.0 if self.frozen else self._rate
+
+    @minutes_per_second.setter
+    def minutes_per_second(self, value: float) -> None:
+        """Set the base rate (tests, clock modes); freezing still forces 0."""
+        self._rate = float(value)
+
+    @property
     def paused(self) -> bool:
         """Deprecated alias of `frozen` (the old pause became the freeze mode, 2026-12-17)."""
         return self.frozen
@@ -169,7 +181,7 @@ class World:
     def use_real_clock(self) -> None:
         """Switch to the PC clock (normal play). Called by core before modules are built."""
         self.clock_mode = "real"
-        self.minutes_per_second = C.REAL_MINUTES_PER_SECOND
+        self._rate = C.REAL_MINUTES_PER_SECOND
         self.wall = dt.datetime.now()
 
     def scheduled_light(self) -> float:
@@ -185,7 +197,8 @@ class World:
         return 1.0
 
     def advance_clock(self, dt: float) -> None:
-        """Advance by dt real seconds already scaled by `speed` and 0 while frozen."""
+        """Advance by dt real seconds (already scaled by the internal `speed`). While frozen the
+        animation clock runs but simulated time does not (`sim_dt_minutes` = 0)."""
         if self.clock_mode == "real":
             self.wall = dt_now()
         self.time += dt

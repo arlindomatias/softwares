@@ -72,7 +72,7 @@ def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
     """Scripted input for headless runs, e.g. "1:feed:820,300;3:tap:640,420;5:scrub:900,400".
 
     Actions: feed x,y | tap x,y | scrub x,y | siphon x,y | mist x,y | water_change f |
-             lights 0/1 | fullscreen [0/1] (no value = toggle) | tool name
+             lights 0/1 | freeze [0/1] | fullscreen [0/1] (no value = toggle) | tool name
     """
     out = []
     for part in filter(None, (p.strip() for p in spec.split(";"))):
@@ -100,6 +100,8 @@ def fire_action(world: World, name: str, args) -> None:
         world.events.emit(E.WATER_CHANGE, fraction=args[0])
     elif name == "lights":
         world.events.emit(E.LIGHTS, on=bool(args[0]))
+    elif name == "freeze":
+        world.events.emit(E.FREEZE, on=None if not args else bool(args[0]))
     elif name == "fullscreen":
         world.events.emit(E.FULLSCREEN, on=None if not args else bool(args[0]))
     elif name == "tool":
@@ -217,7 +219,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     def step(dt: float, draw: bool) -> None:
         for key in list(timings):
             timings[key] = 0.0
-        sim_dt = 0.0 if world.frozen else dt * world.speed
+        sim_dt = dt * world.speed   # frozen: animation goes on, world.minutes_per_second is 0
         world.advance_clock(sim_dt)
         for name, s in systems:
             t0 = time.perf_counter()
@@ -238,7 +240,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     if warmup_minutes > 0:
         speed = world.speed
         world.speed = 10.0
-        n = int(warmup_minutes / world.minutes_per_second / world.speed / (1 / 30))
+        n = int(warmup_minutes / max(world.minutes_per_second, 1e-9) / world.speed / (1 / 30))
         for _ in range(n):
             step(1 / 30, draw=False)
         world.speed = speed

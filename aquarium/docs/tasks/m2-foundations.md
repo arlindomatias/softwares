@@ -16,7 +16,10 @@ the game is closed and is caught up on start, unless the tank was frozen; animal
   - `world.frozen` (core writes it on the `FREEZE` event). `world.paused` is a deprecated alias of
     `frozen`, to be removed once ui stops using it. `world.speed` is internal (warm-up only): ui
     must not change it anymore.
-  - While frozen, systems get `dt = 0`; the lamp still follows the schedule / switches.
+  - While frozen (user decision 2026-12-17, revised): animals, plants, bubbles and water keep
+    moving (systems get the real `dt`), but every tank parameter stops changing:
+    `world.minutes_per_second` and `world.sim_dt_minutes` are 0, so hunger, chemistry, algae,
+    temperature, growth and ageing stand still. The lamp still follows the schedule / switches.
 - `events.py`: `FREEZE` (on: bool | None = toggle), ui → core.
 - `protocols.py`: optional System methods `fast_forward(world, minutes)`, `save_state(world) -> dict`,
   `load_state(world, state)`. Core calls them only if they exist.

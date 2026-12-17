@@ -157,3 +157,19 @@ def test_damaged_save_starts_a_new_tank(tmp_path):
     path.write_text("{not json")
     assert S.read(path) is None
     assert (tmp_path / "tank.json.bad").exists()
+
+
+def test_frozen_tank_moves_but_parameters_stand_still():
+    """Freeze: animals keep swimming (real dt), hunger/water/algae/clock do not change."""
+    from aquarium.core.app import run
+    from aquarium.core.world import World
+    start = World(seed=0, start_hour=12)
+    w = run(seconds=6, headless=True, start_hour=12, actions="0.0:freeze:1")
+    assert w.frozen
+    assert w.sim_dt_minutes == 0.0 and w.minutes_per_second == 0.0
+    assert abs(w.sim_minutes - 12 * 60) < 1e-6          # tank time stood still
+    assert w.time > 5.0                                  # the animation clock ran
+    moved = [f for f in w.fish if f.vel.length() > 0.5]
+    assert len(moved) > len(w.fish) // 2                 # most animals are swimming
+    assert all(abs(a.hunger - b.hunger) < 1e-9 for a, b in zip(w.fish, start.fish))
+    assert w.water.ammonia == start.water.ammonia and w.water.temperature == start.water.temperature

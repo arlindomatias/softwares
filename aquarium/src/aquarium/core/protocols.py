@@ -26,8 +26,8 @@ if TYPE_CHECKING:
 
 class System(Protocol):
     def update(self, world: "World", dt: float) -> None:
-        """Advance by dt real seconds (0 while frozen). For slow processes (hunger, chemistry,
-        growth, ageing) use simulated minutes: `world.sim_dt_minutes` (= dt * world.minutes_per_second)."""
+        """Advance by dt real seconds (animation; it keeps running while frozen). For slow processes (hunger, chemistry,
+        growth, ageing) use simulated minutes: `world.sim_dt_minutes` (= dt * world.minutes_per_second, both 0 while frozen)."""
 
 
 class OptionalSystem(Protocol):
