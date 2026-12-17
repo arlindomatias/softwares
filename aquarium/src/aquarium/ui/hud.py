@@ -42,6 +42,7 @@ HELP_LINES: list[tuple[str, str] | str] = [
     ("[  ]", "volume down / up"),
     "Screen",
     ("Tab", "expand or collapse the info panel"),
+    ("F11", "full screen (Esc leaves)"),
     ("H  ?", "this help"),
     ("U", "hide or show all UI"),
     ("F3  F12", "debug overlay / screenshot"),
@@ -50,18 +51,22 @@ HELP_LINES: list[tuple[str, str] | str] = [
 
 
 class Toolbar:
-    """Seven round buttons at the top right, above the water."""
+    """Seven tool buttons and a full-screen button at the top right, above the water."""
 
     R = 16
     GAP = 6
     PAD = 6
+    SEP = 8  # extra space before the full-screen button
+    FS = "fullscreen"
 
     def __init__(self) -> None:
         d = self.R * 2
-        width = 7 * d + 6 * self.GAP + self.PAD * 2
+        n = len(TOOLS) + 1
+        width = n * d + (n - 1) * self.GAP + self.SEP + self.PAD * 2
         self.rect = pygame.Rect(C.WIDTH - width - 12, 12, width, d + self.PAD * 2)
         self.centers = [(self.rect.x + self.PAD + self.R + i * (d + self.GAP),
                          self.rect.y + self.PAD + self.R) for i in range(len(TOOLS))]
+        self.fs_center = (self.rect.right - self.PAD - self.R, self.centers[0][1])
         self.back = S.panel(self.rect.width, self.rect.height, radius=self.rect.height // 2)
         styles = {
             "normal": ((255, 255, 255, 12), (200, 222, 226, 40), 215),
@@ -70,7 +75,7 @@ class Toolbar:
             "disabled": ((255, 255, 255, 6), (200, 222, 226, 20), 80),
         }
         self.buttons: dict[str, list[pygame.Surface]] = {}
-        icons = [art.icon(tool) for tool, _, _ in TOOLS]
+        icons = [art.icon(tool) for tool, _, _ in TOOLS] + [art.icon("expand"), art.icon("collapse")]
         for state, (fill, edge, icon_alpha) in styles.items():
             self.buttons[state] = []
             for ic in icons:
@@ -84,14 +89,17 @@ class Toolbar:
                 self.buttons[state].append(btn)
 
     def hit(self, pos) -> str | None:
-        """Tool id of the button under pos."""
+        """Tool id of the button under pos (or "fullscreen")."""
+        cx, cy = self.fs_center
+        if (pos[0] - cx) ** 2 + (pos[1] - cy) ** 2 <= (self.R + 2) ** 2:
+            return self.FS
         for (tool, _, _), (cx, cy) in zip(TOOLS, self.centers):
             if (pos[0] - cx) ** 2 + (pos[1] - cy) ** 2 <= (self.R + 2) ** 2:
                 return tool
         return None
 
     def draw(self, screen: pygame.Surface, active: str, hover: str | None,
-             change: float | None) -> None:
+             change: float | None, fullscreen: bool = False) -> None:
         """change: water change progress 0..1, or None when idle."""
         screen.blit(self.back, self.rect)
         for i, ((tool, _, _), (cx, cy)) in enumerate(zip(TOOLS, self.centers)):
@@ -104,17 +112,27 @@ class Toolbar:
             else:
                 state = "normal"
             screen.blit(self.buttons[state][i], (cx - self.R, cy - self.R))
+        fs = len(TOOLS) + (1 if fullscreen else 0)
+        screen.blit(self.buttons["hover" if hover == self.FS else "normal"][fs],
+                    (self.fs_center[0] - self.R, self.fs_center[1] - self.R))
         if hover is not None:
-            self._tooltip(screen, hover, change)
+            self._tooltip(screen, hover, change, fullscreen)
 
-    def _tooltip(self, screen: pygame.Surface, tool: str, change: float | None) -> None:
-        i = [t for t, _, _ in TOOLS].index(tool)
-        _, key, name = TOOLS[i]
+    def _tooltip(self, screen: pygame.Surface, tool: str, change: float | None,
+                 fullscreen: bool = False) -> None:
+        if tool == self.FS:
+            i, key = len(TOOLS), "F11"
+            name = "Leave full screen" if fullscreen else "Full screen"
+            center = self.fs_center
+        else:
+            i = [t for t, _, _ in TOOLS].index(tool)
+            _, key, name = TOOLS[i]
+            center = self.centers[i]
         if tool == "water_change":
             name += " 25 %" + (" (running)" if change is not None else "")
         label, hint = S.text(name), S.text(key, S.DIM, 13, bold=True)
         w, h = label.get_width() + hint.get_width() + 30, 26
-        x = min(self.centers[i][0] - w // 2, C.WIDTH - w - 8)
+        x = min(center[0] - w // 2, C.WIDTH - w - 8)
         y = self.rect.bottom + 8
         screen.blit(_pill(w, h), (x, y))
         screen.blit(label, (x + 10, y + (h - label.get_height()) // 2))

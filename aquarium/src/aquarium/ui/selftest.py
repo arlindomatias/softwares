@@ -95,6 +95,9 @@ def test_tools() -> None:
     check("right click returns to look", r.world.tool == "look")
     r.click(r.ui.toolbar.centers[1])
     check("toolbar button selects feed", r.world.tool == "feed" and not r.of(E.FEED))
+    r.click(r.ui.toolbar.fs_center)
+    check("full-screen button emits FULLSCREEN, keeps tool",
+          len(r.of(E.FULLSCREEN)) == 1 and r.world.tool == "feed" and not r.of(E.FEED))
 
 
 def test_feed() -> None:

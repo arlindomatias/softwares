@@ -53,3 +53,15 @@ Toasts: short messages bottom-centre that fade after 2.5 s ("Water change 25 % d
 help and toasts look clean; ui ≤ 1 ms in `--report`. Also make `--actions "0:tool:siphon"` show
 the corresponding cursor where possible (core sets `world.tool`; read it every frame instead of
 keeping a private copy).
+
+## Full screen (added 2026-12-17)
+
+Core owns the switch: `F11` / `Alt+Enter` toggle, `Esc` leaves full screen before it quits, and
+`world.fullscreen` tells the current state (read only for ui). Ui adds:
+
+- A small full-screen button at the end of the toolbar (or next to it), drawn in the same style:
+  "expand" icon (four outward corners) when windowed, "collapse" icon when `world.fullscreen` is
+  true; tooltip "Full screen (F11)" / "Leave full screen (F11 / Esc)". A click emits
+  `events.FULLSCREEN` with `on=None` (toggle). It must not change the active tool.
+- A line in the help overlay: `F11` full screen (Esc leaves). A toast when the state changes
+  is optional (short, not on start-up).

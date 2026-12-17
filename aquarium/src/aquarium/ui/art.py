@@ -113,6 +113,17 @@ def icon(name: str) -> pygame.Surface:
             fwd = pygame.Vector2(math.sin(end), math.cos(end))
             side = pygame.Vector2(-fwd.y, fwd.x)
             pygame.draw.polygon(s, c, _s(tip + fwd * 3.2, tip + side * 2.4, tip - side * 2.4))
+    elif name in ("expand", "collapse"):
+        for sx in (1, -1):
+            for sy in (1, -1):
+                cx, cy = (12 - 9 * sx, 12 - 9 * sy)       # outer corner of the bracket
+                ix, iy = (12 - 3 * sx, 12 - 3 * sy)       # inner corner (collapse)
+                if name == "expand":
+                    a, b, c2 = (cx + 6 * sx, cy), (cx, cy), (cx, cy + 6 * sy)
+                else:
+                    a, b, c2 = (ix - 6 * sx, iy), (ix, iy), (ix, iy - 6 * sy)
+                _line(s, c, a, b, 2.2)
+                _line(s, c, b, c2, 2.2)
     return _down(s)
 
 

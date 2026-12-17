@@ -59,6 +59,7 @@ class UI:
         self.water_left = _surface_left(world.terrain)
 
         self.now = 0.0
+        self.was_fullscreen = world.fullscreen
         self.hidden = False
         self.pressed = False            # left button gesture that started on the tank
         self.tube_side = 1
@@ -122,6 +123,11 @@ class UI:
                 self.mouse_inside = False
             elif ev.type in (pygame.WINDOWENTER, pygame.MOUSEMOTION):
                 self.mouse_inside = True
+
+        if world.fullscreen != self.was_fullscreen:
+            self.was_fullscreen = world.fullscreen
+            self.toasts.add("Full screen (Esc or F11 to leave)" if world.fullscreen
+                            else "Windowed", self.now, "fullscreen")
 
         if not inp.mouse_buttons[0]:
             self.pressed = False
@@ -219,7 +225,9 @@ class UI:
             return
         if self._over_toolbar(pos):
             tool = self.toolbar.hit(pos)
-            if tool is not None:
+            if tool == hud.Toolbar.FS:
+                world.events.emit(E.FULLSCREEN, on=None)
+            elif tool is not None:
                 self._select(world, tool)
             return
         self.pressed = True
@@ -299,7 +307,7 @@ class UI:
                 if fish is not None:
                     self.tag.draw(screen, fish)
             self.panel.draw(screen)
-            self.toolbar.draw(screen, tool, hover, change)
+            self.toolbar.draw(screen, tool, hover, change, world.fullscreen)
             if change is not None:
                 self.pill.draw(screen, change)
             bottom = C.HEIGHT - (66 if change is not None else 16)
