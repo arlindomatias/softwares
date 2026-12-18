@@ -31,7 +31,7 @@ def _choose_spot(sys: "BehaviorSystem", f: Fish, m: Mind, hide: bool) -> None:
     options = [i for i, s in enumerate(sys.spots) if i not in taken and i != m.spot]
     if f.depth < C.PROP_DEPTH:
         # Behind the wreck it cannot reach the front glass inside the wreck's box.
-        x0, y0, x1, y1 = C.WRECK_BOX
+        x0, y0, x1, y1 = sys.world.terrain.wreck_box
         options = [i for i in options
                    if not (sys.spots[i].kind == "glass"
                            and x0 - 30.0 < sys.spots[i].pos[0] < x1 + 30.0

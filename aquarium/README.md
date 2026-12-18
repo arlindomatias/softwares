@@ -31,6 +31,11 @@ the game is closed: on start the tank catches up (fish get hungry, algae grow, w
 temperature) while real time goes on and the animals keep swimming: use it before a trip.
 **Heater**: `T` or the thermometer button switches it on/off, `+`/`−` set the thermostat (18–32 °C);
 without it the water drifts to the room temperature.
+**Layout editor** (`E` or the last toolbar button before full screen): drag the stones, the diver, the
+shipwreck and the plant groups along the sand; `F` or right click flips an item; "Reset layout" restores
+the original. Stones and the diver may not overlap or block the cave by the sand. The layout is saved
+with the tank. The land, the waterfall and the driftwood are fixed.
+
 **Shop** (`B` or the bag button): buy animals with coins, or sell them back at half price (Sell
 tab, then click an animal). A new tank starts with 60 coins; you earn more by caring for it:
 feeding hungry fish, cleaning real dirt, water changes (capped per day) and a daily bonus at 20:00

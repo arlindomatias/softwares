@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
 import pygame
 
 from aquarium.core import config as C
+from aquarium.core import events as E
 from aquarium.core import layers as Z
+from aquarium.core.layout import Layout
+from aquarium.core.terrain import Terrain
 
 from .state import FALL_HIT_X, RenderState
 from .util import smoothstep, surface_rgb, surface_rgba, value_noise
@@ -239,10 +243,20 @@ class RockHaze:
             for run in np.split(cols, np.flatnonzero(np.diff(cols) > 16) + 1):
                 self.areas.append(pygame.Rect(int(run[0]), y, int(run[-1] - run[0]) + 1,
                                               min(16, m.shape[0] - y)))
-        self.mask_t = np.ascontiguousarray(m.T, dtype=np.float32)   # (W, WH)
+        self.base_t = np.ascontiguousarray(m.T, dtype=np.float32)   # (W, WH)
+        self.mask_t = self.base_t
         self.values = WaterValues()
         self.surf: pygame.Surface | None = None
         self.stale = False   # rebuilt one frame after WaterBack, so the two rebuilds do not share a frame
+
+    def set_layout(self, terrain) -> None:
+        """Stones and the diver stand in front of the water haze, wherever they were moved."""
+        items = pygame.Surface((W, H))
+        for rock in terrain.rocks:
+            pygame.draw.polygon(items, (255, 255, 255), rock)
+        _draw_capsule(items, *terrain.diver)
+        self.mask_t = np.where(pygame.surfarray.array_red(items)[:, TOP:] > 0, 0.0, self.base_t).astype(np.float32)
+        self.surf = None
 
     def draw(self, screen, world) -> None:
         if self.values.changed(world) or self.surf is None:
@@ -255,6 +269,20 @@ class RockHaze:
         screen.blits([(self.surf, (r.x, TOP + r.y), r, pygame.BLEND_PREMULTIPLIED) for r in self.areas], False)
 
 
+def _draw_capsule(surf: pygame.Surface, a, b, radius: int) -> None:
+    pygame.draw.line(surf, (255, 255, 255), a, b, radius * 2)
+    for end in (a, b):
+        pygame.draw.circle(surf, (255, 255, 255), end, radius)
+
+
+@lru_cache(maxsize=2)
+def _net_noise(seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """(patchiness, broad areas where the net dies out): fixed per seed, reused on layout changes."""
+    rng = np.random.default_rng(seed + 6)
+    patch = 0.55 + 0.9 * value_noise(rng, H, W, 90, 120)
+    return patch, 0.6 + 0.9 * smoothstep(value_noise(rng, H, W, 55, 170), 0.1, 0.7)
+
+
 class Caustics:
     """Moving light net on submerged terrain (land, wood, rocks, substrate).
 
@@ -265,8 +293,13 @@ class Caustics:
 
     @staticmethod
     def make(world) -> dict[str, pygame.Surface]:
-        """Where and how strongly the light net falls (0..255 grey), cached on disk."""
-        raw = pygame.surfarray.array_red(world.terrain.solid_surface).T > 0
+        """The light net of the original layout, cached on disk (never the current layout)."""
+        return {"cweight": Caustics.weight_surface(Terrain(Layout()), world.seed)}
+
+    @staticmethod
+    def weight_surface(terrain, seed: int) -> pygame.Surface:
+        """Where and how strongly the light net falls (0..255 grey) on this terrain."""
+        raw = pygame.surfarray.array_red(terrain.solid_surface).T > 0
         solid = raw.copy()
         solid[:TOP + 2] = False
         # Distance below the closest upper face: light hits tops, much less the cut faces.
@@ -276,11 +309,10 @@ class Caustics:
             run = np.where(raw[y], run + 1.0, 0.0)
             since[y] = run
         depth = np.clip((np.arange(H) - TOP) / (H - TOP), 0.0, 1.0)[:, None]
-        rng = np.random.default_rng(world.seed + 6)
-        patch = 0.55 + 0.9 * value_noise(rng, H, W, 90, 120)
+        patch, broad = _net_noise(seed)
         face = 0.24 * np.clip(1.0 - depth / 0.38, 0.0, 1.0)
         weight = (face + 0.9 * np.exp(-since / 34.0)) * (1.0 - 0.4 * depth) * patch
-        sub = np.array([world.terrain.substrate_y(x) for x in range(W)], np.float32)
+        sub = np.array([terrain.substrate_y(x) for x in range(W)], np.float32)
         on_sand = np.arange(H)[:, None] >= sub[None, :] - 2
         sand = 1.1 * patch * np.clip(1.1 - (np.arange(H)[:, None] - sub[None, :]) / 75.0, 0.0, 1.0)
         weight = np.where(on_sand, np.maximum(weight, sand) * 0.75, weight)
@@ -288,41 +320,21 @@ class Caustics:
         lamp = np.exp(-(((xx - 760.0) / 640.0) ** 2 + ((yy - TOP) / 760.0) ** 2))
         weight *= (0.65 + 0.55 * lamp) * (1.0 - 0.25 * depth)
         # Broad low-frequency patches where the net dies out.
-        weight *= 0.6 + 0.9 * smoothstep(value_noise(rng, H, W, 55, 170), 0.1, 0.7)
+        weight *= broad
         # The diver's capsule is wider than its silhouette: no light net there.
-        (ax, ay), (bx, by), radius = world.terrain.diver
         diver = pygame.Surface((W, H))
-        pygame.draw.line(diver, (255, 255, 255), (ax, ay), (bx, by), radius * 2)
-        for end in ((ax, ay), (bx, by)):
-            pygame.draw.circle(diver, (255, 255, 255), end, radius)
+        _draw_capsule(diver, *terrain.diver)
         solid &= ~((pygame.surfarray.array_red(diver).T > 0) & (np.arange(H)[:, None] < sub[None, :] - 2))
         weight = np.clip(weight * 1.05 - 0.05, 0.0, 1.0) * solid  # faint tail cut: smaller blits
         soft = surface_rgb(np.repeat(weight[:, :, None] * 255.0, 3, axis=2))
-        return {"cweight": pygame.transform.box_blur(soft, 1)}
-
+        return pygame.transform.box_blur(soft, 1)
 
     def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
         self.state = state
         self.haze = RockHaze(assets)
         self.frames = [assets[f"caustic{i:02d}"] for i in range(N_FRAMES)]
-        self.weight = assets["cweight"]
-        weight = pygame.surfarray.array_red(self.weight).T / 255.0
+        self._set_weight(assets["cweight"])
         rng = np.random.default_rng(world.seed + 7)
-
-        # Only the blocks that receive light are composed and blitted.
-        bw, bh = self.BLOCK
-        self.rects: list[pygame.Rect] = []
-        for y in range(0, H, bh):
-            run_rect = None
-            for x in range(0, W, bw):
-                if (weight[y:y + bh, x:x + bw] > 0.01).any():
-                    r = pygame.Rect(x, y, bw, min(bh, H - y))
-                    run_rect = r if run_rect is None else run_rect.union(r)
-                elif run_rect is not None:
-                    self.rects.append(run_rect)
-                    run_rect = None
-            if run_rect is not None:
-                self.rects.append(run_rect)
         self.work = pygame.Surface((W, H)).convert()
         self.layers = []
         for scale, loop, drift, gain, shift in NET_LAYERS:
@@ -337,6 +349,37 @@ class Caustics:
         # Low-frequency horizontal distortion, one smooth random offset per strip.
         self.warp = (value_noise(rng, H // STRIP + 1, len(NET_LAYERS), 12, 1) - 0.5) * 18.0
         self.tick = -1
+        if any(p.dx or p.flip for p in world.layout.items.values() if p.solid):
+            self._on_layout(world)
+        world.events.on(E.LAYOUT_CHANGED, lambda item_id: self._layout_changed(world, item_id))
+
+    def _layout_changed(self, world, item_id: str) -> None:
+        if item_id == "*" or world.layout.get(item_id).solid:   # plants and the wreck cast no net
+            self._on_layout(world)
+
+    def _on_layout(self, world) -> None:
+        """Stones or the diver moved: the light net follows them."""
+        self._set_weight(self.weight_surface(world.terrain, world.seed))
+        self.haze.set_layout(world.terrain)
+        self.tick = -1
+
+    def _set_weight(self, surf: pygame.Surface) -> None:
+        self.weight = surf
+        weight = pygame.surfarray.array_red(surf).T / 255.0
+        # Only the blocks that receive light are composed and blitted.
+        bw, bh = self.BLOCK
+        self.rects: list[pygame.Rect] = []
+        for y in range(0, H, bh):
+            run_rect = None
+            for x in range(0, W, bw):
+                if (weight[y:y + bh, x:x + bw] > 0.01).any():
+                    r = pygame.Rect(x, y, bw, min(bh, H - y))
+                    run_rect = r if run_rect is None else run_rect.union(r)
+                elif run_rect is not None:
+                    self.rects.append(run_rect)
+                    run_rect = None
+            if run_rect is not None:
+                self.rects.append(run_rect)
 
     def _compose(self, world) -> None:
         t = self.state.t

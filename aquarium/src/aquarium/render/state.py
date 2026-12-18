@@ -34,7 +34,8 @@ class RenderState:
         self.stir = 0.0            # 0..1, temporary extra particles
         self.ripples: list[tuple[float, float, float]] = []  # (x, start time, amplitude px)
         self.pops: list[tuple[float, float, float]] = []     # (x, start time, bubble radius)
-        self.column_x = float(C.AIR_OUTLET[0])  # where the air column reaches the surface
+        self.column_x = float(world.terrain.air_outlet[0])  # where the air column reaches the surface
+        self.air = world.terrain.air_outlet     # top of the diver's helmet
         self._bend = None
         self.frame = 0
         self._glug_in = 1.0                     # seconds until the next glug
@@ -70,6 +71,7 @@ class RenderState:
         self.pearl_spots = self._pearl_spots(world)
 
         ev = world.events
+        ev.on(E.LAYOUT_CHANGED, lambda item_id: self._on_layout(world))
         ev.on(E.FEED, self._on_feed)
         ev.on(E.SURFACE_GULP, self._on_gulp)
         ev.on(E.SPLASH, self._on_splash)
@@ -169,7 +171,7 @@ class RenderState:
 
     def _air_bubble(self, r: float, spread: float) -> None:
         rng = self.rng
-        x, y = C.AIR_OUTLET
+        x, y = self.air
         self._spawn(AIR, x + rng.normal(0, spread), y - rng.uniform(0, 4),
                     rng.normal(0, 8), -rng.uniform(30, 70), r)
 
@@ -188,10 +190,21 @@ class RenderState:
             big = self._glug_left % 5 == 0
             self._air_bubble(rng.uniform(3.6, 4.4) if big else rng.uniform(1.4, 3.0), 3.0)
 
+    def _on_layout(self, world) -> None:
+        """The diver or a plant moved: its bubbles start at the new place."""
+        self.pearl_spots = self._pearl_spots(world)
+        if self.air != world.terrain.air_outlet:
+            self.air = world.terrain.air_outlet
+            self.column_x = float(self.air[0])
+            self._bend = None
+
     def _pearl_spots(self, world) -> list[tuple[float, float]]:
         terr = world.terrain
-        spots = [(x, terr.substrate_y(x) - self.rng.uniform(12, 70))
-                 for x in (690.0, 828.0, 1046.0, 1082.0, 1210.0)]
+        spots = []
+        for gid, off in (("val_a", -38), ("crypt_b", -24), ("rotala_a", -30), ("rotala_a", 6), ("crypt_c", 20)):
+            p = world.layout.get(gid)
+            x = min(max(p.x + (-off if p.flip else off), 8.0), C.WIDTH - 8.0)
+            spots.append((x, terr.substrate_y(x) - self.rng.uniform(12, 70)))
         spots += [(563.0, 224.0), (712.0, 372.0)]  # moss on the driftwood
         return spots
 
@@ -226,7 +239,7 @@ class RenderState:
         vx *= np.where(air, 1.0, keep).astype(np.float32)
         # The air column bends with the water current; each bubble also keeps a little spread.
         if self._bend is None or self.frame % 6 == 0:
-            self._bend = [world.current(C.AIR_OUTLET[0], max(y, self.water_top + 30)).x for y in COLUMN_Y]
+            self._bend = [world.current(self.air[0], max(y, self.water_top + 30)).x for y in COLUMN_Y]
         self.frame += 1
         bend = np.interp(self.b_pos[:, 1], COLUMN_Y, self._bend)
         spread = np.sin(self.b_phase * 5.0) * 7.0

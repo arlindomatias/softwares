@@ -254,7 +254,7 @@ class AudioSystem:
         ambient = master * self.night
         for name, x in (("filter", 1000.0),
                         ("waterfall", world.terrain.waterfall_top[0] + world.terrain.waterfall_width),
-                        ("airstone", C.AIR_OUTLET[0])):
+                        ("airstone", world.terrain.air_outlet[0])):
             left, right = pan(x)
             self._loop(name, left * ambient, right * ambient)
 
@@ -309,7 +309,7 @@ class AudioSystem:
         if channel is None:
             return
         sound = rng.choice(self.sounds[name])
-        left, right = pan(C.AIR_OUTLET[0])
+        left, right = pan(self.world.terrain.air_outlet[0])
         gain = rng.uniform(0.6 if name == "glug" else 0.4, 1.0) * self.night
         left, right = left * gain, right * gain
         self._start(channel, sound, left * self.master, right * self.master)

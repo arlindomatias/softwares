@@ -20,6 +20,7 @@ from aquarium.core import config as C
 from aquarium.core import layers as Z
 from aquarium.core import terrain as T
 from aquarium.core.cache import cached_surfaces
+from aquarium.core.layout import Layout
 from aquarium.core.protocols import Module
 
 from . import (hardscape_back_paint, hardscape_backdrop, hardscape_caves, hardscape_diver, hardscape_land,
@@ -204,7 +205,7 @@ def _paint(world) -> dict[str, pygame.Surface]:
     noise = P.Noise(np.random.default_rng(world.seed + 1009))
     backdrop, palette = hardscape_backdrop.build_backdrop(noise)
 
-    terrain = world.terrain
+    terrain = T.Terrain(Layout())   # the cached art never depends on the current layout
     canvas = P.Canvas()
     hardscape_land.paint_land(canvas, noise, terrain, palette)
     hardscape_land.paint_boulders(canvas, noise, terrain, palette)

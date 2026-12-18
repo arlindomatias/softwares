@@ -37,7 +37,7 @@ CRAB_SAND_X = (460.0, 725.0)  # where it forages after walking down the slope (n
 
 
 class Geometry:
-    """Surface profiles that never change (built once per behaviour system)."""
+    """Surface profiles (rebuilt when the layout changes)."""
 
     def __init__(self, terrain: Terrain) -> None:
         width = C.WIDTH
@@ -136,15 +136,15 @@ def walk(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, speed: float, surf,
                    face, pitch, HALF_PI)
 
 
-def _snap_depth(f: Fish, m: Mind, depth: float) -> None:
+def _snap_depth(sys: "BehaviorSystem", f: Fish, m: Mind, depth: float) -> None:
     """Put a freshly placed animal at its depth (unless that would swap sides of the wreck)."""
     m.depth_target = depth
-    if not (m.half_h and over_wreck_box(f, m)):
+    if not (m.half_h and over_wreck_box(sys.world.terrain.wreck_box, f, m)):
         f.depth = depth
 
 
-def over_wreck_box(f: Fish, m: Mind) -> bool:
-    x0, y0, x1, y1 = C.WRECK_BOX
+def over_wreck_box(box: tuple[int, int, int, int], f: Fish, m: Mind) -> bool:
+    x0, y0, x1, y1 = box
     return (f.pos.x + m.length * 0.5 > x0 and f.pos.x - m.length * 0.5 < x1
             and f.pos.y + m.half_h > y0 and f.pos.y - m.half_h < y1)
 
@@ -226,7 +226,7 @@ def _snail_init(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
         m.mode = "floor"
         m.mode_until = now + rng.uniform(20.0, 90.0)
     f.vel.update(0.0, 0.0)
-    _snap_depth(f, m, SNAIL_DEPTH[m.mode])
+    _snap_depth(sys, f, m, SNAIL_DEPTH[m.mode])
 
 
 def snail(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
@@ -313,7 +313,7 @@ def _crab_init(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
     f.vel.update(0.0, 0.0)
     m.direction = 1.0 if rng.random() < 0.5 else -1.0
     m.mode, m.mode_until = "hide", now + rng.uniform(4.0, 40.0)
-    _snap_depth(f, m, rng.uniform(0.62, 0.9))
+    _snap_depth(sys, f, m, rng.uniform(0.62, 0.9))
 
 
 def _crab_decide(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
@@ -454,7 +454,7 @@ def _frog_init(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
     f.vel.update(0.0, 0.0)
     m.mode, m.mode_until = "sit", now + rng.uniform(1.0, 8.0)
     m.direction = 1.0 if rng.random() < 0.5 else -1.0
-    _snap_depth(f, m, rng.uniform(0.6, 0.9))
+    _snap_depth(sys, f, m, rng.uniform(0.6, 0.9))
 
 
 def _frog_start_hop(sys: "BehaviorSystem", f: Fish, m: Mind, dist: float, quick: bool) -> None:

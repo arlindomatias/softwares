@@ -156,7 +156,7 @@ def _wreck_point(sys: "BehaviorSystem", f: Fish, m: Mind) -> pygame.Vector2:
         y = sys.rng.uniform(terrain.water_top + 40.0, top_y - 25.0)
         if terrain.in_water(x, y):
             return V(x, y)
-    x0, y0, x1, y1 = C.WRECK_BOX
+    x0, y0, x1, y1 = terrain.wreck_box
     lo, hi = f.species.depth_band
     col, top = senses.column(terrain), terrain.water_top
     y_lo = min(max(y0 + 20.0, top + lo * col), y1 - 120.0)

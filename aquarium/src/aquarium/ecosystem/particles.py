@@ -46,8 +46,12 @@ MAX_SUBSTEPS = 400
 PULL_SECONDS = 0.3            # siphon tube pull before removal
 PULL_SPEED = 320.0            # px/s toward the tube
 
-# Low-flow spots on the sand where mulm collects: land foot, rock flanks, plants.
-SINKS_X = (712.0, 832.0, 868.0, 1018.0, 1070.0, 1182.0, 1258.0)
+
+def sinks_x(layout) -> tuple[float, ...]:
+    """Low-flow spots on the sand where mulm collects: land foot, plants, flanks of the stones."""
+    big, small = layout.get("stone_big").x, layout.get("stone_small").x
+    spots = (712.0, 832.0, big - 75.0, big + 75.0, small - 64.0, small + 48.0, 1258.0)
+    return tuple(min(max(x, 24.0), C.WIDTH - 22.0) for x in spots)
 
 
 def flake_nitrogen(f: Food) -> float:
@@ -73,6 +77,7 @@ class ParticleField:
 
     def __init__(self, world, model: WaterModel) -> None:
         self.model = model
+        self.sinks = sinks_x(world.layout)
         self.rng = random.Random(world.seed * 7919 + 131)
         self.flakes: dict[int, Flake] = {}
         self.sucking: dict[int, tuple[float, float, float]] = {}
@@ -160,6 +165,31 @@ class ParticleField:
         self._excrete(world, dt * world.minutes_per_second)
         if len(world.waste) > MAX_WASTE:
             self._merge_old(world)
+
+    def relayout(self, world) -> None:
+        """An item moved: what a stone now covers is swept beside it, what lay on it falls."""
+        terrain = world.terrain
+        self.sinks = sinks_x(world.layout)
+        solids = [(min(p[0] for p in r), max(p[0] for p in r)) for r in terrain.rocks]
+        (ax, _), _, radius = terrain.diver
+        solids.append((ax - radius, ax + radius))
+        for p in world.food + world.waste:
+            if not p.settled:
+                continue
+            x, y = p.pos
+            sand = terrain.substrate_y(x)
+            hit = next(((a, b) for a, b in solids if a <= x <= b), None)
+            if hit is not None:
+                a, b = hit
+                gap = self.rng.uniform(3.0, 16.0)
+                side = a - gap if (x - a < b - x and a - gap > 6.0) or b + gap > C.WIDTH - 6.0 else b + gap
+                p.pos.update(side, terrain.substrate_y(side) - 6.0)
+            elif y >= sand - 2.0 or terrain.solid(x, y + 2.0):
+                continue
+            p.settled = False
+            p.vel.xy = (0.0, 0.0)
+        self.moving = [w for w in world.waste if not w.settled or id(w) in self.sucking]
+        self.version += 1
 
     # -------------------------------------------------------------------- food
     def _update_food(self, world, dt: float) -> None:
@@ -286,7 +316,7 @@ class ParticleField:
 
     def _move_waste(self, world, w: Waste, h: float, steps: int) -> None:
         terrain = world.terrain
-        sink_x = SINKS_X[(w.seed >> 5) % len(SINKS_X)] + (w.seed >> 9) % 49 - 24
+        sink_x = self.sinks[(w.seed >> 5) % len(self.sinks)] + (w.seed >> 9) % 49 - 24
         for _ in range(steps):
             w.vel.y = min(w.vel.y + 18.0 * h, WASTE_SINK)
             cur = world.current(w.pos.x, w.pos.y)
@@ -437,7 +467,7 @@ class ParticleField:
     def _settle_waste(self, world, x: float, size: float, seed: int | None, kind: str) -> None:
         """Add a speck already at rest on the sand, favouring the low-flow spots."""
         if self.rng.random() < 0.6:
-            x = SINKS_X[self.rng.randrange(len(SINKS_X))] + self.rng.uniform(-24.0, 24.0)
+            x = self.sinks[self.rng.randrange(len(self.sinks))] + self.rng.uniform(-24.0, 24.0)
         w = Waste(pos=pygame.Vector2(x, 0.0), vel=pygame.Vector2(), size=size,
                   age=self.rng.uniform(0.0, 3600.0),
                   seed=self.rng.randrange(1 << 20) if seed is None else seed, kind=kind)

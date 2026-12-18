@@ -82,7 +82,8 @@ The user put new species, the shop and the left rock first; health and the life 
 2. New species + dynamic population (F1; spec `docs/tasks/m2-species.md`).
 3. Shop + coins (F4).
 4. Left rock caves (F10).
-5. Layout editor (F9), camera + photo (F11), plant growth + pruning (F12).
+5. Layout editor (F9): DONE 2026-12-18, version 1 (items move along the sand and flip; the driftwood
+   stays attached to the land). Next: camera + photo (F11), plant growth + pruning (F12).
 6. Health (F3, incl. temperature ranges per species), life cycle (F2), death (D1).
 
 Freeze (user decision 2026-12-17): animals keep moving, only tank parameters stop.

@@ -54,7 +54,19 @@ class Sprites:
                              for size in WASTE_SIZES]
                       for kind, colour in _WASTE_COLOURS.items()}
         # film[bin] = (position, [surface per level]) along the sand.
+        self.seed = seed
         self.film = {i: _film_patch(seed, terrain, i) for i in range(C.WIDTH // FILM_BIN)}
+        self._rocks = [list(r) for r in terrain.rocks]
+
+    def relayout(self, terrain) -> None:
+        """A stone moved: repaint only the film patches it left or now covers."""
+        rocks = [list(r) for r in terrain.rocks]
+        if rocks == self._rocks:
+            return
+        moved = [r for pair in zip(self._rocks, rocks) if pair[0] != pair[1] for r in pair]
+        for i in _rock_bins(moved) & self.film.keys():
+            self.film[i] = _film_patch(self.seed, terrain, i)
+        self._rocks = rocks
 
 
 def _flake(seed: int, variant: int, size: float) -> FlakeSprite:
@@ -91,6 +103,15 @@ def _flake(seed: int, variant: int, size: float) -> FlakeSprite:
         tumble.append(pose(math.degrees(a), 0.4 + 0.6 * abs(math.cos(a))))
     rest = r.uniform(0.0, 360.0)
     return FlakeSprite(pose(rest, 0.55), tumble, pose(rest, 0.65), pose(rest, 0.65, 0.5))
+
+
+def _rock_bins(rocks) -> set[int]:
+    """Film patches (each is two bins wide, centred on its bin) that a stone touches."""
+    out: set[int] = set()
+    for rock in rocks:
+        xs = [p[0] for p in rock]
+        out.update(range(int(min(xs)) // FILM_BIN - 1, int(max(xs)) // FILM_BIN + 2))
+    return out
 
 
 def _speck(seed: int, variant: int, size: int, colour: tuple[int, int, int]) -> pygame.Surface:

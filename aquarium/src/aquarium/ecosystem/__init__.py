@@ -54,6 +54,7 @@ class Ecosystem:
         events.on(E.SIPHON, self._on_siphon)
         events.on(E.WATER_CHANGE, self._on_water_change)
         events.on(E.MIST, self._on_mist)
+        events.on(E.LAYOUT_CHANGED, self._on_layout)
 
     def _on_feed(self, pos, amount: int) -> None:
         self.particles.spawn_food(self.world, pos, amount)
@@ -70,6 +71,10 @@ class Ecosystem:
 
     def _on_water_change(self, fraction: float) -> None:
         water_change(self.world.water, fraction, self.world.room_temperature())
+
+    def _on_layout(self, item_id: str) -> None:
+        self.sprites.relayout(self.world.terrain)
+        self.particles.relayout(self.world)
 
     def _on_mist(self, pos) -> None:
         self.world.wetness = min(1.0, self.world.wetness + 0.35)

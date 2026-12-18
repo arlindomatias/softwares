@@ -434,8 +434,11 @@ def _finish(cv: P.Canvas, noise: P.Noise, terrain: Terrain) -> None:
     y = np.arange(H, dtype=np.float32)[:, None]
     # Sand line: the lowest parts sink into the bed, unevenly.
     sand = np.array([terrain.substrate_y(i) for i in range(W)], np.float32)[None, :]
-    line = sand + 13.0 + (noise.fbm(x, x * 0.0, 30.0, 3, offset=421.0) - 0.5) * 10.0
-    cv.alpha *= P.clip01(np.minimum(line, float(y1)) - y + 0.5)
+    # The foot thins out towards both ends, so the moved wreck never ends in a straight cut.
+    ends = np.sqrt(P.clip01(np.minimum(x - x0, x1 - x) / 60.0))
+    uneven = (noise.fbm(x, x * 0.0, 22.0, 3, offset=421.0) - 0.5) * 22.0
+    line = sand - 3.0 + (13.0 + uneven) * ends
+    cv.alpha *= P.clip01((np.minimum(line, float(y1)) - y) / 3.0 + 0.5)
     cv.alpha[:, :x0] = 0.0
     cv.alpha[:, x1 + 1:] = 0.0
     cv.alpha[:y0, :] = 0.0

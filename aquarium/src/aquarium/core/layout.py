@@ -16,6 +16,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import config as C
+from .terrain import CAVES
+
+NAMES = {"stone_big": "big stone", "stone_small": "small stone"}   # for messages
 
 
 @dataclass
@@ -60,11 +63,14 @@ class Layout:
 
     def limits(self, item_id: str) -> tuple[float, float]:
         """Allowed anchor x range: the whole sand, keeping the footprint inside the glass."""
-        hw = self.items[item_id].half_width
-        return hw + 2.0, C.WIDTH - hw - 2.0
+        p = self.items[item_id]
+        hw = p.half_width
+        # The original spot is always allowed (rotala_c stands closer to the glass than its width).
+        return min(hw + 2.0, p.default_x), max(C.WIDTH - hw - 2.0, p.default_x)
 
     def problem(self, item_id: str, x: float) -> str | None:
-        """Why the item cannot go to x (None = fine). Solid items may not overlap each other."""
+        """Why the item cannot go to x (None = fine). Solid items may not overlap each other
+        nor block a cave mouth by the sand."""
         p = self.items.get(item_id)
         if p is None:
             return "unknown item"
@@ -72,9 +78,12 @@ class Layout:
         if not lo <= x <= hi:
             return "outside the tank"
         if p.solid:
+            for cave in CAVES:  # a cave mouth at sand level must stay open
+                if any(my > 560 and abs(mx - x) < p.half_width * 0.85 + r for mx, my, r in cave.mouths):
+                    return f"it would block the {cave.kind} cave"
             for other in self.items.values():
                 if other.id != item_id and other.solid and abs(other.x - x) < (other.half_width + p.half_width) * 0.85:
-                    return f"too close to the {other.id.replace('_', ' ')}"
+                    return f"too close to the {NAMES.get(other.id, other.id)}"
         return None
 
     def move(self, item_id: str, x: float, flip: bool | None = None) -> str | None:

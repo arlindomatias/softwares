@@ -33,7 +33,7 @@ def activity(light: float) -> float:
 
 
 class Columns:
-    """Per-column table of the sand and rock tops (the terrain never changes)."""
+    """Per-column table of the sand and rock tops (rebuilt when the layout changes)."""
 
     def __init__(self, terrain: Terrain) -> None:
         self.floor = [terrain.floor_y(x) for x in range(C.WIDTH)]

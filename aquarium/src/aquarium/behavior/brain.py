@@ -56,9 +56,10 @@ SCHOOL_STYLES = ("burst_glide", "pencil")     # follow a shared school path
 SELF_FEEDING = ("frog", "crab")               # find their own tiny prey (not fed from the tank)
 
 
-def over_wreck(x: float, y: float, half_w: float, half_h: float) -> bool:
-    """True if a body centred at (x, y) overlaps the shipwreck ornament's box."""
-    x0, y0, x1, y1 = C.WRECK_BOX
+def over_wreck(box: tuple[int, int, int, int], x: float, y: float, half_w: float, half_h: float) -> bool:
+    """True if a body centred at (x, y) overlaps the shipwreck's box
+    (``terrain.wreck_box``)."""
+    x0, y0, x1, y1 = box
     return x + half_w > x0 and x - half_w < x1 and y + half_h > y0 and y - half_h < y1
 
 
@@ -95,6 +96,7 @@ class BehaviorSystem:
         world.events.on(E.FEED, self._on_feed)
         world.events.on(E.TAP_GLASS, self._on_tap)
         world.events.on(E.SIPHON, self._on_siphon)
+        world.events.on(E.LAYOUT_CHANGED, self._on_layout)
 
     # ----------------------------------------------------------------- events
     def _on_mist(self, pos: pygame.Vector2) -> None:
@@ -147,6 +149,26 @@ class BehaviorSystem:
     def _on_siphon(self, pos: pygame.Vector2, radius: float) -> None:
         self._siphon = (V(pos), max(SIPHON_RADIUS, float(radius)))
         self._siphon_until = self.world.time + SIPHON_LIFE
+
+    def _on_layout(self, item_id: str) -> None:
+        """A stone, the diver, the wreck or a plant moved: new surfaces, nobody stays inside."""
+        world = self.world
+        terrain = world.terrain
+        self.columns = senses.Columns(terrain)
+        self.spots = senses.cling_spots(terrain, world.seed)
+        self.geo = crawl.Geometry(terrain)
+        for f in world.fish:
+            if not f.alive or f.species.habitat == "land":
+                continue
+            m = mind_of(f, self.rng, world.time)
+            if m.tune.style == "grazer":
+                grazer.disturb(m)                  # spots are numbered: choose again
+            if m.target is not None and terrain.solid(m.target.x, m.target.y):
+                m.target, m.mode = None, ""
+            if f.pos.y > terrain.water_top and terrain.solid(f.pos.x, f.pos.y):
+                motion.unstick(terrain, f, terrain.water_top + m.half_h + 1.5)
+                f.vel = V()
+                m.target, m.mode = None, ""
 
     # ----------------------------------------------------------------- update
     def update(self, world: World, dt: float) -> None:
@@ -263,6 +285,7 @@ class BehaviorSystem:
                 mb.depth_bias = motion.clamp(mb.depth_bias - push * sign, -0.25, 0.25)
         keep = math.exp(-dt * 0.08)
         ease = min(1.0, dt * 0.7)
+        box = self.world.terrain.wreck_box
         for f, m in zip(self.fish, self.minds):
             m.depth_bias *= keep
             if m.depth_target >= 0.99:      # stuck on the front glass
@@ -272,7 +295,7 @@ class BehaviorSystem:
             front = f.depth >= C.PROP_DEPTH     # side of the wreck it was drawn on
             f.depth += (goal - f.depth) * ease
             # The wreck has no collision, so never swap sides while overlapping it.
-            if over_wreck(f.pos.x, f.pos.y, m.length * 0.5, m.half_h):
+            if over_wreck(box, f.pos.x, f.pos.y, m.length * 0.5, m.half_h):
                 if front:
                     f.depth = max(f.depth, C.PROP_DEPTH + PROP_MARGIN)
                 else:

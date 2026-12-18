@@ -58,7 +58,7 @@ class Probe:
         for f, before in zip(self.world.fish, depths):
             half_w = f.length_px * 0.5
             half_h = half_w * f.species.body_ratio
-            if (over_wreck(f.pos.x, f.pos.y, half_w, half_h)
+            if (over_wreck(self.world.terrain.wreck_box, f.pos.x, f.pos.y, half_w, half_h)
                     and (before >= C.PROP_DEPTH) != (f.depth >= C.PROP_DEPTH)):
                 self.violations["wreck crossing:" + f.species.id] += 1
 
@@ -170,7 +170,7 @@ def main() -> None:
             half_w = f.length_px * 0.5
             if abs(f.pos.x - 760.0) < 40.0 and f.pos.y < 560.0 and f.species.kind == "fish":
                 wreck[sid]["bubbles"] += 1
-            if over_wreck(f.pos.x, f.pos.y, half_w, half_w * f.species.body_ratio):
+            if over_wreck(world.terrain.wreck_box, f.pos.x, f.pos.y, half_w, half_w * f.species.body_ratio):
                 wreck[sid]["front" if f.depth >= C.PROP_DEPTH else "behind"] += 1
                 visitors[sid].add(f.id)
         for sid in ("neon_tetra", "harlequin_rasbora"):
