@@ -75,5 +75,7 @@ HEATER_RANGE_C = (18.0, 32.0) # thermostat limits
 HEATER_DEFAULT_C = 25.0
 HEATER_WATTS = 150            # enough for ~150 L
 
+HUNGER_FULL_MINUTES = 72 * 60.0  # hunger goes 0 -> 1 in this many simulated minutes
+
 # Shop (milestone 2, decision D4): a new tank starts with enough coins for a first purchase.
 START_COINS = 60

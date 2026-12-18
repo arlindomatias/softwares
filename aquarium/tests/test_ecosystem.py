@@ -298,3 +298,136 @@ def test_load_state_is_robust_to_empty_and_garbage():
     eco.load_state(w, {"digest": -5.0})
     assert eco.model.digest >= 0.0
     step(w, mod, 30)
+
+
+# ------------------------------------------------------------------ plant growth (F12)
+def _grow_days(kind, target, start=0.35, dt_min=2.0, max_days=120):
+    from aquarium.ecosystem import growth
+    w = World(seed=1)
+    mod = build(w)
+    for p in w.flora.plants.values():
+        p.growth = start
+    pid = next(p.id for p in w.flora.plants.values() if p.kind == kind)
+    dt = dt_min / w.minutes_per_second
+    for i in range(int(max_days * 1440 / dt_min)):
+        w.advance_clock(dt)
+        mod.systems[0].update(w, dt)
+        if w.flora.plants[pid].growth >= target:
+            return (i + 1) * dt_min / 1440.0
+    return None
+
+
+@pytest.mark.parametrize("kind,days", [("rotala", 14), ("vallisneria", 18), ("crypt", 40)])
+def test_growth_takes_about_the_documented_days(kind, days):
+    t1 = _grow_days(kind, 1.0)
+    assert t1 is not None and 0.85 * days <= t1 <= 1.15 * days
+    t2 = _grow_days(kind, 1.25, start=1.0)
+    assert t2 is not None and 0.7 * days <= t2 <= 1.6 * days
+
+
+def test_growth_needs_light_and_never_decreases():
+    w, mod = _ff_world()
+    for p in w.flora.plants.values():
+        p.growth = 0.5
+    w.lights_override = 0.0
+    w.light = 0.0
+    step(w, mod, 600, dt=1.0)
+    assert all(p.growth == 0.5 for p in w.flora.plants.values())
+    w.lights_override = None
+    before = {k: p.growth for k, p in w.flora.plants.items()}
+    for _ in range(5):
+        _ecosystem(mod).fast_forward(w, 300.0)
+        for k, p in w.flora.plants.items():
+            assert p.growth >= before[k]
+            before[k] = p.growth
+
+
+def test_growth_stops_when_cold_and_is_capped():
+    from aquarium.ecosystem.growth import temperature_factor, nitrate_factor, grow
+    from aquarium.core.flora import GROWTH_MAX, Flora
+    assert temperature_factor(25.0) == 1.0 and temperature_factor(12.0) == 0.0
+    assert temperature_factor(18.0) < temperature_factor(22.0)
+    assert nitrate_factor(3.0) == pytest.approx(0.5 + 0.5 * 0.05, abs=0.01)
+    f = Flora()
+    grow(f, 10 * 1440.0, 1.0, 20.0, 12.0)
+    assert all(p.growth == 1.0 for p in f.plants.values())
+    for _ in range(50):
+        grow(f, 1440.0, 1.0, 20.0, 25.0)
+    assert all(p.growth <= GROWTH_MAX + 1e-9 for p in f.plants.values())
+
+
+def test_leaf_mass_is_one_for_a_default_tank_and_scales_nitrate_uptake():
+    from aquarium.ecosystem.growth import leaf_mass
+    w = World(seed=1)
+    assert leaf_mass(w.flora) == pytest.approx(1.0)
+
+    def uptake(growth):
+        w2, mod = _ff_world()
+        for p in w2.flora.plants.values():
+            p.growth = growth
+        eco = _ecosystem(mod)
+        eco.model.plant_mass = leaf_mass(w2.flora)
+        w2.water.nitrate = 10.0
+        eco.model.update(w2.water, 60.0, 1.0, 12.0, 0.0, 720.0)
+        return 10.0 - w2.water.nitrate
+
+    assert uptake(1.3) > uptake(1.0) > uptake(0.35) > 0.0
+
+
+def test_prune_leaves_debris_nitrogen_and_respects_waste_cap():
+    w, mod = _ff_world()
+    eco = _ecosystem(mod)
+    m0, n0 = eco.model.mulm, len(w.waste)
+    w.events.emit(E.PRUNED, plant_id="rotala_b", pos=V(800.0, 400.0), amount=0.6)
+    new = w.waste[n0:]
+    assert 1 <= len(new) <= 3 and all(x.kind == "plant" for x in new)
+    assert eco.model.mulm > m0
+    w.waste.extend(Waste(V(10, 600), V(), kind="mulm") for _ in range(600))
+    n = len(w.waste)
+    w.events.emit(E.PRUNED, plant_id="rotala_b", pos=V(800.0, 400.0), amount=0.6)
+    assert len(w.waste) == n
+
+
+def test_fast_forward_matches_step_by_step_growth():
+    for days in (1, 10, 60):
+        a, ma = _ff_world()
+        b, mb = _ff_world()
+        for w in (a, b):
+            for p in w.flora.plants.values():
+                p.growth = 0.35
+        step(a, ma, int(days * 1440 / 5.0), dt=5.0)
+        _ecosystem(mb).fast_forward(b, days * 1440.0)
+        for pid, p in a.flora.plants.items():
+            assert b.flora.plants[pid].growth == pytest.approx(p.growth, rel=0.05)
+
+
+def test_frozen_time_does_not_grow_plants(world):
+    mod = build(world)
+    for p in world.flora.plants.values():
+        p.growth = 0.5
+    world.frozen = True
+    for _ in range(300):
+        world.advance_clock(0.0)
+        for s in mod.systems:
+            s.update(world, 1 / 60)
+    assert all(p.growth == 0.5 for p in world.flora.plants.values())
+
+
+def test_a_dead_body_releases_nitrogen_once_and_stops_breathing():
+    from aquarium.ecosystem.model import BODY_DAYS, decompose, fish_biomass
+    w = World(seed=1, start_hour=12)
+    before = fish_biomass(w.fish)
+    f = w.fish[0]
+    f.alive = False
+    assert fish_biomass(w.fish) < before
+    total = sum(decompose(w.fish, 60.0) for _ in range(int(BODY_DAYS * 24) + 10))
+    assert 0.01 < total < 0.15 and f.decay == pytest.approx(1.0)
+    assert decompose(w.fish, 600.0) == 0.0
+
+
+def test_fast_forward_logs_the_water_for_the_life_system():
+    w = World(seed=1, start_hour=12)
+    eco = build(w).systems[0]
+    eco.fast_forward(w, 2 * 1440.0)
+    assert sum(m for m, _, _ in w.water_log) == pytest.approx(2 * 1440.0)
+    assert all(tox >= 0.0 and 10.0 < temp < 35.0 for _, tox, temp in w.water_log)

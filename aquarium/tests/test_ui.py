@@ -728,3 +728,545 @@ def test_layout_refused_shows_a_toast(rig):
 def test_toolbar_still_clears_the_pipe_with_the_edit_button(rig):
     tb = rig.ui.toolbar
     assert tb.rect.right <= 1200 and tb.rect.x > 330
+
+
+# ------------------------------------------------------------------ camera, photo mode, prune (F11, F12)
+def _zoomed(world, zoom=2.5, x=900.0, y=300.0):
+    world.camera.look_at(zoom, x, y, snap=True)
+    return world.camera
+
+
+def _wheel(rig, dy, mouse=(640, 360)):
+    rig.frame([pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=dy)], mouse=mouse)
+
+
+def test_wheel_zooms_at_the_mouse_and_keeps_the_point_under_it(rig):
+    cam = rig.world.camera
+    mouse = (900, 400)
+    before = cam.to_world(mouse)
+    _wheel(rig, 3, mouse)
+    assert cam.target_zoom == pytest.approx(1.15 ** 3)
+    cam.look_at(cam.target_zoom, *cam._target[1:], snap=True)   # core would ease; jump to the target
+    assert cam.to_world(mouse) == pytest.approx(before, abs=1.0)
+    _wheel(rig, -10, mouse)
+    assert cam.target_zoom == 1.0
+
+
+def test_zero_and_home_reset_the_view(rig):
+    cam = _zoomed(rig.world)
+    rig.key(pygame.K_0, "0")
+    assert cam.target_zoom == 1.0
+    cam = _zoomed(rig.world)
+    rig.key(pygame.K_HOME)
+    assert cam.target_zoom == 1.0
+
+
+def test_zoom_pill_click_resets_and_does_not_act_on_the_tank(rig):
+    w = rig.world
+    _zoomed(w)
+    rig.key(pygame.K_2, "2")
+    screen = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
+    rig.frame(mouse=(300, 300))
+    rig.ui.draw(screen, w)
+    assert rig.ui.zoom_pill.rect.w > 0
+    rig.click(rig.ui.zoom_pill.rect.center)
+    assert w.camera.target_zoom == 1.0 and not rig.of(E.FEED)
+
+
+def test_pill_is_only_drawn_while_zoomed(rig):
+    w = rig.world
+    screen = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
+    rig.frame(mouse=(300, 300))
+    rig.ui.draw(screen, w)
+    assert rig.ui.zoom_pill.rect.w == 0
+    _zoomed(w)
+    rig.ui.draw(screen, w)
+    assert rig.ui.zoom_pill.rect.w > 0
+
+
+def test_every_tool_acts_on_the_tank_position_when_zoomed(rig):
+    w = rig.world
+    cam = _zoomed(w, 2.5, 900, 300)
+    s = (500, 300)                                  # screen point
+    t = cam.to_world(s)
+    assert t != s and t[1] > w.terrain.water_top
+    rig.key(pygame.K_5, "5")
+    rig.click(s)
+    assert rig.of(E.TAP_GLASS)[-1]["pos"] == pygame.Vector2(t)
+    rig.key(pygame.K_2, "2")
+    rig.click(s)
+    feed = rig.of(E.FEED)[-1]["pos"]
+    assert feed.x == pytest.approx(t[0]) and feed.y == w.terrain.water_top
+    rig.key(pygame.K_3, "3")
+    rig.click(s)
+    assert rig.of(E.SCRUB)[-1]["pos"] == pygame.Vector2(t)
+    rig.key(pygame.K_4, "4")
+    rig.click(s)
+    assert rig.of(E.SIPHON)[-1]["pos"] == pygame.Vector2(t)
+    rig.key(pygame.K_8, "8")
+    rig.click(s)
+    assert rig.of(E.PRUNE)[-1]["pos"] == pygame.Vector2(t)
+    # mist works on the land: a screen point near the top is above the water line in the tank
+    cam = _zoomed(w, 2.5, 500, 150)
+    s2 = (300, 20)
+    t2 = cam.to_world(s2)
+    assert t2[1] < w.terrain.water_top
+    rig.key(pygame.K_6, "6")
+    rig.click(s2)
+    assert rig.of(E.MIST)[-1]["pos"] == pygame.Vector2(t2)
+
+
+def test_water_test_uses_the_tank_not_the_screen_when_zoomed(rig):
+    """A screen point in the top half is water in the tank only if the tank point is below the line."""
+    w = rig.world
+    cam = _zoomed(w, 2.5, 900, 300)
+    s = (500, 40)                                    # screen y 40 -> tank y ~ 156+16 = 172 < 180
+    assert cam.to_world(s)[1] < w.terrain.water_top < s[1] + 200
+    rig.key(pygame.K_3, "3")
+    rig.click(s)
+    assert not rig.of(E.SCRUB)                       # above the water line in the tank
+
+
+def test_prune_is_one_event_per_click_not_repeated_while_held(rig):
+    rig.key(pygame.K_8, "8")
+    rig.click((700, 400), hold=20)
+    assert len(rig.of(E.PRUNE)) == 1
+
+
+def test_prune_key_and_toolbar_button(rig):
+    rig.key(pygame.K_8, "8")
+    assert rig.world.tool == "prune"
+    rig.key(pygame.K_1, "1")
+    rig.click(rig.ui.toolbar.pos["prune"])
+    assert rig.world.tool == "prune" and not rig.of(E.PRUNE)
+
+
+def test_pruned_event_shows_a_toast(rig):
+    rig.world.events.emit(E.PRUNED, plant_id="rotala_a", pos=pygame.Vector2(100, 300), amount=0.3)
+    assert any("Pruned" in m for m in rig.ui.toasts.messages)
+
+
+def test_cut_line_follows_the_mouse_over_a_plant_and_draws(rig):
+    w = rig.world
+    p = w.flora.plants["rotala_b"]
+    item = w.layout.get("rotala_b")
+    floor = w.terrain.substrate_y(item.x)
+    pos = (int(item.x), int(floor - p.height_now / 2))
+    rig.key(pygame.K_8, "8")
+    rig.frame(mouse=pos, n=2)
+    assert w.flora.plant_at(pos[0], pos[1], w) is not None
+    screen = pygame.Surface((C.WIDTH, C.HEIGHT))
+    screen.fill((0, 0, 0))
+    rig.ui.draw(screen, w)
+    row = [screen.get_at((x, pos[1]))[:3] for x in range(int(item.x - item.half_width), int(item.x + item.half_width))]
+    assert any(c == (244, 246, 238) for c in row)
+    # zoomed: the same tank point is drawn at its screen position
+    w.camera.look_at(2.0, item.x, pos[1], snap=True)
+    sp = tuple(int(v) for v in w.camera.to_screen(pos))
+    rig.frame(mouse=sp, n=2)
+    screen.fill((0, 0, 0))
+    rig.ui.draw(screen, w)
+    assert any(screen.get_at((x, sp[1]))[:3] == (244, 246, 238) for x in range(sp[0] - 30, sp[0] + 30))
+
+
+def test_right_click_without_a_drag_goes_back_to_look_on_release(rig):
+    rig.key(pygame.K_2, "2")
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(600, 400), button=3)], mouse=(600, 400),
+              buttons=(False, False, True))
+    assert rig.world.tool == "feed"                  # acts on release
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(600, 400), button=3)], mouse=(600, 400))
+    assert rig.world.tool == "look"
+
+
+def test_right_drag_pans_and_keeps_the_tool(rig):
+    w = rig.world
+    cam = _zoomed(w, 2.0, 640, 360)
+    rig.key(pygame.K_2, "2")
+    x0 = cam.cx
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(600, 400), button=3)], mouse=(600, 400),
+              buttons=(False, False, True))
+    for dx in range(20, 141, 20):
+        rig.frame(mouse=(600 - dx, 400), buttons=(False, False, True))
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(460, 400), button=3)], mouse=(460, 400))
+    assert cam.cx == pytest.approx(x0 + 140 / 2.0)   # the picture follows the mouse 1:1
+    assert w.tool == "feed"
+
+
+def test_middle_drag_pans_and_a_middle_click_does_nothing(rig):
+    w = rig.world
+    cam = _zoomed(w, 2.0, 640, 360)
+    y0 = cam.cy
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(600, 400), button=2)], mouse=(600, 400),
+              buttons=(False, True, False))
+    rig.frame(mouse=(600, 340), buttons=(False, True, False))
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(600, 340), button=2)], mouse=(600, 340))
+    assert cam.cy == pytest.approx(y0 + 30)
+    rig.click((600, 400), button=2)
+    assert w.tool == "look" and not rig.log
+
+
+def test_a_small_wobble_is_still_a_right_click(rig):
+    rig.key(pygame.K_2, "2")
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(600, 400), button=3)], mouse=(600, 400),
+              buttons=(False, False, True))
+    rig.frame(mouse=(602, 401), buttons=(False, False, True))
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(602, 401), button=3)], mouse=(602, 401))
+    assert rig.world.tool == "look"
+
+
+def test_editor_drag_works_in_tank_coordinates_when_zoomed(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    item = w.layout.get("stone_big")
+    cam = _zoomed(w, 2.0, item.x, 540)
+    target = (item.x, w.terrain.substrate_y(item.x) - 20)
+    start = tuple(int(v) for v in cam.to_screen(target))
+    end = (start[0] + 120, start[1])                 # 120 screen px = 60 tank px
+    _drag(rig, start, end)
+    ev = rig.of(E.MOVE_ITEM)
+    assert len(ev) == 1 and ev[0]["item_id"] == "stone_big"
+    assert ev[0]["x"] == pytest.approx(item.x + 60, abs=1.5)
+
+
+def test_editor_hover_and_outline_follow_the_zoom(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    item = w.layout.get("stone_small")
+    cam = _zoomed(w, 2.0, item.x, 540)
+    target = (item.x - 20, w.terrain.substrate_y(item.x) - 20)
+    sp = tuple(int(v) for v in cam.to_screen(target))
+    rig.frame(mouse=sp, n=2)
+    assert rig.ui.editor.hover == "stone_small"
+    screen = pygame.Surface((C.WIDTH, C.HEIGHT))
+    screen.fill((0, 0, 0))
+    rig.ui.draw(screen, w)
+    # the outline's left edge sits at the item's screen x
+    left = int(cam.to_screen((item.x - item.half_width, 0))[0])
+    col = [screen.get_at((x, sp[1]))[:3] for x in range(left - 6, left + 6)]
+    assert 0 < left < C.WIDTH - 12 and any(c[1] > 150 for c in col)
+
+
+def test_sell_pick_uses_the_tank_position_when_zoomed(world):
+    rig = _shop_rig(world)
+    fish = world.fish[0]
+    fish.pos.update(900, 520)
+    for other in world.fish[1:]:
+        other.pos.update(200, 600)
+    cam = _zoomed(world, 2.0, 900, 400)
+    rig.key(pygame.K_b, "b")
+    rig.ui.shop.tab = "sell"
+    rig.ui.shop._refresh(world)
+    s = tuple(int(v) for v in cam.to_screen(fish.pos))
+    assert s == (640, 600) and not rig.ui.shop.rect.collidepoint(s)
+    rig.click(s)
+    assert rig.ui.shop.confirm is fish
+    # the screen position equal to the tank position does NOT pick the fish
+    rig.ui.shop.confirm = None
+    rig.click((900, 520))                # the tank position used as a screen position
+    assert rig.ui.shop.confirm is not fish
+
+
+def test_wheel_over_the_open_shop_scrolls_and_does_not_zoom(world):
+    rig = _shop_rig(world)
+    rig.key(pygame.K_b, "b")
+    rig.ui.shop._refresh(world)
+    _wheel(rig, -3, rig.ui.shop.rect.center)
+    assert world.camera.target_zoom == 1.0
+    assert rig.ui.shop.scroll >= 0
+    rig.ui.shop.close()
+    _wheel(rig, 2)
+    assert world.camera.target_zoom > 1.0
+
+
+def test_wheel_does_not_zoom_while_help_is_visible(rig):
+    rig.key(pygame.K_h, "h")
+    _wheel(rig, 3)
+    assert rig.world.camera.target_zoom == 1.0
+
+
+def test_wheel_and_pan_still_work_in_rest_mode(rig):
+    w = rig.world
+    rig.key(pygame.K_r, "r")
+    assert w.rest_mode
+    _wheel(rig, 2)
+    assert w.camera.target_zoom > 1.0
+    w.camera.look_at(2.0, 640, 360, snap=True)
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(600, 400), button=3)], mouse=(600, 400),
+              buttons=(False, False, True))
+    rig.frame(mouse=(500, 400), buttons=(False, False, True))
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(500, 400), button=3)], mouse=(500, 400))
+    assert w.camera.cx > 640 and w.rest_mode
+
+
+def test_p_enters_photo_mode_and_esc_leaves_it_without_quitting(rig):
+    w = rig.world
+    rig.key(pygame.K_p, "p")
+    assert w.photo_mode and w.ui_modal
+    rig.key(pygame.K_ESCAPE)
+    assert not w.photo_mode and not w.ui_modal
+    rig.key(pygame.K_p, "p")
+    rig.key(pygame.K_p, "p")
+    assert not w.photo_mode
+
+
+def test_photo_button_enters_photo_mode_and_closes_panels(world):
+    rig = _shop_rig(world)
+    rig.key(pygame.K_b, "b")
+    rig.click(rig.ui.toolbar.pos[hud.Toolbar.PHOTO])
+    assert world.photo_mode and not rig.ui.shop.open and not rig.of(E.PHOTO)
+    rig.key(pygame.K_ESCAPE)
+    rig.key(pygame.K_e, "e")
+    assert world.edit_mode
+    rig.key(pygame.K_p, "p")
+    assert world.photo_mode and not world.edit_mode and not rig.ui.editor.active
+
+
+def test_enter_and_click_take_a_photo_but_a_drag_does_not(rig):
+    w = rig.world
+    rig.key(pygame.K_p, "p")
+    rig.key(pygame.K_RETURN)
+    assert len(rig.of(E.PHOTO)) == 1
+    rig.click((500, 300))
+    assert len(rig.of(E.PHOTO)) == 2
+    _zoomed(w, 2.0, 640, 360)
+    _drag(rig, (500, 300), (400, 300))
+    assert len(rig.of(E.PHOTO)) == 2
+    assert w.camera.cx > 640                          # the left drag panned instead
+
+
+def test_tank_tools_do_nothing_in_photo_mode(rig):
+    rig.key(pygame.K_2, "2")
+    rig.key(pygame.K_p, "p")
+    rig.key(pygame.K_5, "5")
+    rig.key(pygame.K_SPACE, " ")
+    assert rig.world.tool == "feed" and not rig.world.frozen
+    rig.click((700, 400), button=3)
+    assert rig.world.tool == "feed"
+    assert not [n for n, _ in rig.log if n in (E.FEED, E.TAP_GLASS, E.FREEZE)]
+
+
+def test_photo_mode_hides_the_ui_and_shows_one_hint_line(rig):
+    w = rig.world
+    screen = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
+    rig.frame(mouse=(300, 300))
+    rig.ui.draw(screen, w)
+    normal = pygame.mask.from_surface(screen, 1).count()
+    assert normal > 500
+    rig.key(pygame.K_p, "p")
+    screen.fill((0, 0, 0, 0))
+    rig.ui.draw(screen, w)
+    box = pygame.mask.from_surface(screen, 1).get_bounding_rects()
+    assert box and min(r.y for r in box) > C.HEIGHT - 60      # nothing but the bottom hint
+
+
+def test_photo_flash_and_saved_toast(rig):
+    w = rig.world
+    rig.key(pygame.K_p, "p")
+    rig.key(pygame.K_RETURN)
+    screen = pygame.Surface((C.WIDTH, C.HEIGHT))
+    screen.fill((0, 0, 0))
+    rig.ui.draw(screen, w)
+    assert screen.get_at((640, 300))[:3] != (0, 0, 0)         # flashing
+    rig.frame(n=30)
+    screen.fill((0, 0, 0))
+    rig.ui.draw(screen, w)
+    assert screen.get_at((640, 300))[:3] == (0, 0, 0)         # flash is over
+    w.events.emit(E.PHOTO_SAVED, path="/tmp/x.png")
+    assert rig.ui.toasts.messages[-1] == "Photo saved"
+    w.events.emit(E.PHOTO_SAVED, path="")
+    assert rig.ui.toasts.messages[-1] == "Could not save the photo"
+
+
+def test_rest_mode_leaves_photo_mode(rig):
+    w = rig.world
+    rig.key(pygame.K_p, "p")
+    rig.ui._set_rest(w, True)
+    assert not w.photo_mode and w.rest_mode
+
+
+def test_toolbar_with_prune_and_photo_still_fits(rig):
+    tb = rig.ui.toolbar
+    assert tb.rect.right <= 1200 and tb.rect.x > 330
+    for name in ("prune", "photo"):
+        assert tb.hit(tb.pos[name]) == name
+
+
+def test_help_lists_the_camera_and_prune_controls_and_fits(rig):
+    text = " ".join(f"{k} {v}" if not isinstance(k, str) or True else "" for line in hud.HELP_LINES
+                    if not isinstance(line, str) for k, v in [line])
+    for word in ("Prune", "zoom", "pan", "photo mode", "reset the view"):
+        assert word in text
+    assert rig.ui.help.rect.top >= 0 and rig.ui.help.rect.bottom <= C.HEIGHT
+
+
+def test_tap_ring_follows_the_glass_when_zoomed(rig):
+    w = rig.world
+    cam = _zoomed(w, 2.0, 640, 360)
+    rig.key(pygame.K_5, "5")
+    rig.click((300, 300))
+    tank = cam.to_world((300, 300))
+    assert rig.ui.ring_fx and rig.ui.ring_fx[-1][1] == pytest.approx(tank)
+
+
+# ---------------------------------------------------------------- life, scissors, shop icons (M2)
+from aquarium.ui import art, news, shop as shop_mod  # noqa: E402
+
+
+def test_scissor_frames_close_and_reopen():
+    frames = art.scissor_frames()
+    assert len(frames) >= 6 and len({f.hot for f in frames}) == 1
+    n = len(frames)
+    assert art.scissor_frame_at(-1.0, n) == 0 and art.scissor_frame_at(art.CUT_SECONDS + 0.1, n) == 0
+    seq = [art.scissor_frame_at(i * 0.01, n) for i in range(int(art.CUT_SECONDS * 100))]
+    assert seq[0] == 0 and max(seq) == n - 1
+    peak = seq.index(n - 1)
+    assert seq[:peak + 1] == sorted(seq[:peak + 1]) and seq[-1] <= 1     # closes, then opens again
+
+
+def test_prune_click_starts_the_snip_even_without_a_plant(rig):
+    rig.key(pygame.K_8, "8")
+    before = rig.ui.cut_at
+    rig.click((900, 400))
+    assert rig.ui.cut_at > before and len(rig.of(E.PRUNE)) == 1
+
+
+def test_life_news_groups_broods_and_deaths(rig):
+    w, ui = rig.world, rig.ui
+    ui.news.now = 100.0                       # well after the start: not "while you were away"
+    for i in range(3):
+        w.events.emit(E.ANIMAL_ADDED, fish_id=900 + i, species_id="neon_tetra", reason="born")
+    w.events.emit(E.ANIMAL_DIED, fish_id=1, species_id="neon_tetra", cause="water")
+    w.events.emit(E.ANIMAL_DIED, fish_id=2, species_id="panda_cory", cause="old age")
+    w.events.emit(E.EGGS, fish_id=3, species_id="cherry_shrimp", n=3)
+    ui.now = 100.0
+    ui.news.update(100.0)
+    ui.news.update(100.5)
+    msgs = ui.toasts.messages
+    assert any("carrying eggs" in m for m in msgs)
+    assert sum("brood" in m.lower() for m in msgs) == 1 and any("3 Neon tetra" in m for m in msgs)
+    assert sum("died" in m for m in msgs) == 1 and any("2 animals died" in m for m in msgs)
+
+
+def test_fish_tag_cards_for_every_state(rig):
+    w = rig.world
+    f = w.fish[0]
+    tag = hud.FishTag()
+    for kw in ({}, {"eggs": 2}, {"health": 0.2}, {"age": 0.0}, {"alive": False, "state": "dead"}):
+        for k, v in kw.items():
+            setattr(f, k, v)
+        assert tag._card(f, w).get_width() > 60
+    assert tag.find(w, (f.pos.x, f.pos.y)) is not None          # dead bodies can be looked at
+    assert hud.cause_text(w.fish[1], w) in {"recovering", "poor water quality", "water too cold",
+                                            "water too hot", "starving", "old age"}
+
+
+def test_shop_icons_build_one_per_frame_with_a_portrait(rig):
+    w = rig.world
+    w.portrait = lambda sid, pw, ph: pygame.Surface((pw, ph), pygame.SRCALPHA)
+    s = rig.ui.shop
+    s.open = True
+    screen = pygame.display.get_surface()
+    s.draw(screen, w, (0, 0), 0.0)
+    queued = len(s._missing)
+    assert queued > 1 and not s.icons
+    s.draw(screen, w, (0, 0), 0.0)
+    assert len(s.icons) == 1
+    s.draw(screen, w, (0, 0), 0.0)
+    assert len(s.icons) == 2
+
+
+def test_shop_survives_without_portrait_and_sell_note(rig):
+    w = rig.world
+    w.portrait = None
+    s = rig.ui.shop
+    s.open, s.tab = True, "sell"
+    s.draw(pygame.display.get_surface(), w, (0, 0), 0.0)
+    f = w.fish[0]
+    f.age = 0.0
+    assert "young" in s.sell_note(f)
+    f.alive = False
+    assert "dead" in s.sell_note(f)
+    f.alive, f.age, f.health = True, 5000.0, 1.0
+    f.health = 0.1
+    assert "sick" in s.sell_note(f)
+    f.health = 1.0
+    assert s.sell_note(f) == ""
+
+
+# ---------------------------------------------------------------- live stream (fake streamer)
+class FakeStream:
+    def __init__(self, available=True):
+        self.status, self.error, self.notice, self.seconds, self.dropped = "off", "", "", 0.0, 0
+        self._available = available
+
+    @property
+    def active(self):
+        return self.status in ("connecting", "live")
+
+    def available(self):
+        return self._available
+
+
+def test_stream_button_and_v_ask_first_and_only_start_goes_live(rig):
+    w = rig.world
+    w.stream = FakeStream()
+    rig.key(pygame.K_v, "v")
+    assert rig.ui.stream_ask
+    rig.frame()
+    assert w.ui_modal and not rig.of(E.STREAM)
+    rig.key(pygame.K_ESCAPE)                                   # Esc closes the popup, nothing is emitted
+    assert not rig.ui.stream_ask and not rig.of(E.STREAM)
+    rig.click(rig.ui.toolbar.pos["stream"])                    # the toolbar button asks too
+    assert rig.ui.stream_ask and not rig.of(E.STREAM)
+    start, cancel = rig.ui._stream_buttons()
+    rig.click(cancel.center)
+    assert not rig.ui.stream_ask and not rig.of(E.STREAM)
+    rig.key(pygame.K_v, "v")
+    rig.key(pygame.K_RETURN)
+    assert [kw["on"] for kw in rig.of(E.STREAM)] == [True]
+    rig.key(pygame.K_v, "v")
+    rig.click(rig.ui._stream_buttons()[0].center)
+    assert [kw["on"] for kw in rig.of(E.STREAM)] == [True, True]
+
+
+def test_stream_stop_needs_no_popup_and_toasts_follow_state(rig):
+    w, ui = rig.world, rig.ui
+    w.stream = fake = FakeStream()
+    fake.status = "live"
+    rig.frame()
+    rig.key(pygame.K_v, "v")
+    assert not ui.stream_ask and [kw["on"] for kw in rig.of(E.STREAM)] == [False]
+    fake.status = "off"
+    rig.frame(n=3)
+    fake.status, fake.error = "error", "no stream key"
+    rig.frame(n=3)
+    msgs = ui.toasts.messages
+    assert msgs.count("Live stream started") == 1 and msgs.count("Live stream stopped") == 1
+    assert any("no stream key" in m and "--stream-setup" in m for m in msgs)
+    fake.notice = "Sound is silent: own audio not found"
+    rig.frame(n=3)
+    assert ui.toasts.messages[-1] == fake.notice
+
+
+def test_stream_unavailable_explains_and_never_asks(rig):
+    w = rig.world
+    w.stream = None
+    rig.key(pygame.K_v, "v")
+    assert not rig.ui.stream_ask and rig.ui.toasts.messages[-1].startswith("Live stream is off")
+    w.stream = FakeStream(available=False)
+    rig.key(pygame.K_v, "v")
+    assert "ffmpeg" in rig.ui.toasts.messages[-1] and not rig.of(E.STREAM)
+
+
+def test_stream_pill_draws_in_every_mode_and_toolbar_fits(rig):
+    w = rig.world
+    w.stream = fake = FakeStream()
+    fake.status, fake.seconds = "live", 754.0
+    screen = pygame.display.get_surface()
+    for mode in ("normal", "rest", "photo", "hidden"):
+        w.rest_mode, w.photo_mode, rig.ui.hidden = mode == "rest", mode == "photo", mode == "hidden"
+        screen.fill((0, 0, 0))
+        rig.ui.draw(screen, w)
+        assert screen.get_at((28, C.HEIGHT - 27))[:3] != (0, 0, 0), mode        # red dot / badge
+    tb = rig.ui.toolbar
+    assert tb.rect.left > 330 and tb.rect.right <= 1200

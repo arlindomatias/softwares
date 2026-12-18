@@ -16,16 +16,19 @@ import numpy as np
 import pygame
 
 from . import config as C
+from .camera import Camera
+from .flora import Flora
 from . import events as E
 from .events import EventBus
 from .species import SPECIES, SPECIES_BY_ID, Species
+from . import life
 from .layout import Layout
 from .terrain import Terrain, current_at
 
 
 @dataclass
 class Fish:
-    """One fish or shrimp. Written by `behavior`, except `health` (written by `ecosystem`)
+    """One animal. Written by `behavior`, except the life fields (written by core/life.py)
     and `gut` (behavior adds what the fish eats, ecosystem drains it as waste)."""
     id: int
     species: Species
@@ -34,7 +37,13 @@ class Fish:
     depth: float              # 0 = near the back glass .. 1 = near the front glass
     size: float               # individual scale factor (~0.85..1.15) on species length
     hunger: float = 0.3       # 0 full .. 1 starving
-    health: float = 1.0       # 0 dead .. 1 healthy
+    health: float = 1.0       # 0 dead .. 1 healthy (life.py)
+    age: float = 0.0          # biological days (life.py)
+    sex: str = "f"            # "f" | "m"
+    energy: float = 1.0       # food reserves: 1 well fed .. 0 starved (life.py)
+    breed: float = 0.0        # progress to the next brood, or of the incubation while eggs > 0 (life.py)
+    eggs: int = 0             # young on the way (life.py)
+    decay: float = 0.0        # dead animals: 0 fresh .. 1 decomposed (ecosystem)
     state: str = "cruise"     # cruise | school | feed | flee | rest | graze | forage | gulp
     swim_phase: float = 0.0   # radians; tail beat phase, advanced faster when swimming fast
     facing: float = 1.0       # -1 facing left .. +1 facing right (smooth during turns)
@@ -47,7 +56,27 @@ class Fish:
 
     @property
     def length_px(self) -> float:
-        return self.species.length_cm * C.PX_PER_CM * self.size
+        """Body length now: a young animal is smaller than its species' adult length."""
+        return self.species.length_cm * C.PX_PER_CM * self.scale
+
+    @property
+    def growth(self) -> float:
+        """Length relative to the adult: life.BIRTH_SIZE .. 1."""
+        return life.growth(self.species.id, self.age)
+
+    @property
+    def scale(self) -> float:
+        """Drawn size relative to the species length: individual size x growth."""
+        return self.size * self.growth
+
+    @property
+    def stage(self) -> str:
+        """"young" | "adult" | "old"."""
+        return life.stage(self)
+
+    @property
+    def sick(self) -> bool:
+        return self.alive and self.health < life.SICK
 
 
 @dataclass
@@ -95,7 +124,8 @@ class WaterState:
 class InputState:
     """Filled by core every frame; only `ui` should act on it."""
     events: list = field(default_factory=list)   # pygame events of this frame
-    mouse_pos: tuple[int, int] = (0, 0)
+    mouse_pos: tuple[int, int] = (0, 0)          # screen pixels (toolbar, panels)
+    world_pos: tuple[float, float] = (0.0, 0.0)  # the same point in tank coordinates (see core/camera.py)
     mouse_buttons: tuple[bool, bool, bool] = (False, False, False)
 
 
@@ -113,7 +143,9 @@ class World:
         self.events.clock = lambda: self.time
         self.layout = Layout()                # written by core (MOVE_ITEM / LAYOUT_RESET)
         self.terrain = Terrain(self.layout)   # rebuilt in place by core when the layout changes
+        self.flora = Flora()                  # growth of the plant groups (ecosystem grows, core prunes)
         self.input = InputState()
+        self.camera = Camera()                # zoom / pan; commands from ui, eased by core
 
         # Clock (written by core). See core/config.py for the two clock modes.
         self.clock_mode = "sim"               # "real" (PC clock, saved) | "sim" (demo/test clock)
@@ -129,6 +161,7 @@ class World:
         self.light = 1.0                      # 0 dark .. 1 tank lamp fully on
         self.frame = 0
 
+        self.water_log: list[tuple[float, float, float]] = []  # ecosystem.fast_forward: (minutes, life.toxicity, deg C) per step
         self.water = WaterState()             # written by ecosystem
         self.fish: list[Fish] = []            # all animals (fish, shrimp, snails, crabs, frogs); positions
                                               # written by behavior; the list itself only via add/remove_animal
@@ -145,6 +178,10 @@ class World:
         self.edit_mode = False                # written by ui: layout editor active
         self.drag_preview: dict[str, tuple[float, bool]] = {}  # written by ui: item id -> (x, flip) while dragging
         self.ui_modal = False                 # written by ui: a panel (shop) is open; Esc closes it, does not quit
+        # Set by creatures.build: portrait(species_id, width, height) -> Surface (alpha, animal centred).
+        self.portrait = None
+        self.stream = None        # core/stream.py Streamer (None in headless runs): status, error, seconds, ... (ui reads)
+        self.photo_mode = False               # written by ui: ui hidden, framing a photo (PHOTO event saves it)
         self.rest_mode = False                # written by ui: every ui element hidden (core leaves Esc to ui then)
         self.fullscreen = False               # written by core (F11, Alt+Enter, FULLSCREEN event); read by ui
         self.wetness = 0.5                    # 0 dry .. 1 freshly misted land, written by ecosystem
@@ -246,9 +283,9 @@ class World:
         return t.random_water_point(self.rng, top + lo * (bottom - top), top + hi * (bottom - top))
 
     def add_animal(self, species_id: str, pos: pygame.Vector2 | None = None,
-                   reason: str = "shop", emit: bool = True) -> Fish:
+                   reason: str = "shop", emit: bool = True, age: float | None = None) -> Fish:
         """Add one animal (shop, --stock, births). Emits ANIMAL_ADDED. Raises KeyError for an
-        unknown species."""
+        unknown species. `age` in biological days (None: a young adult)."""
         sp = SPECIES_BY_ID[species_id]
         if pos is None:
             pos = self.spawn_point(sp)
@@ -260,6 +297,11 @@ class World:
             hunger=self.rng.uniform(0.2, 0.5), swim_phase=self.rng.uniform(0, 6.283),
             facing=1.0 if math.cos(ang) >= 0 else -1.0,
         )
+        fish.age, fish.sex = life.start_traits(sp.id, self.seed, fish.id)
+        if age is not None:
+            fish.age = age
+        # Females are at different points of the breeding cycle.
+        fish.breed = life.individual(self.seed, fish.id + 100003).uniform(0.0, 0.8) if age is None else 0.0
         self.next_animal_id += 1
         self.fish.append(fish)
         if emit:

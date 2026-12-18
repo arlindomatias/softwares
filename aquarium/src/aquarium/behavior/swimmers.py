@@ -237,19 +237,19 @@ def school_move(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         dist = math.hypot(tx, ty)
         far = dist / length
         if dist > 1.0:
-            w = t.school_seek * motion.clamp((far - 1.0) / 4.0, 0.05, 1.6)
+            w = t.school_seek * m.social * motion.clamp((far - 1.0) / 4.0, 0.05, 1.6)
             want.x += tx / dist * w
             want.y += ty / dist * w
     want.x += sx * t.sep * 1.8
     want.y += sy * t.sep * 1.8
     if n_al:
-        want.x += hx * t.align
-        want.y += hy * t.align
+        want.x += hx * t.align * m.social
+        want.y += hy * t.align * m.social
     if n_co:
         ox, oy = cx - px, cy - py
         dist = math.hypot(ox, oy)
         if dist > length:
-            w = t.cohere * min(1.5, (dist - length) / (length * 3.0)) * (2.5 if alarm else 1.0)
+            w = t.cohere * m.social * min(1.5, (dist - length) / (length * 3.0)) * (2.5 if alarm else 1.0)
             want.x += ox / dist * w
             want.y += oy / dist * w
 
@@ -263,6 +263,9 @@ def school_move(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         -0.85, 0.85)
     want.rotate_rad_ip(m.wander * t.wander + m.bias)
     want.y *= 0.6                      # fish mostly swim level
+    if m.shy > 0.05:                   # fry and sick animals keep low, among the plants
+        low = sys.columns.y(px) - 40.0
+        want.y += motion.clamp((low - py) / 90.0, -1.0, 1.0) * m.shy * 1.1
 
     act = senses.activity(sys.world.light)
     cruise = m.cruise * (t.night_speed + (1.0 - t.night_speed) * act)

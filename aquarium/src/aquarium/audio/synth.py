@@ -40,6 +40,8 @@ LEVELS: dict[str, float] = {
     "rustle_small": 0.05,
     "frog_call": 0.05,
     "crab_click": 0.03,
+    "shutter": 0.17,
+    "snip": 0.14,
 }
 
 LOOPS = ("filter", "waterfall", "airstone", "scrub", "siphon")
@@ -376,6 +378,29 @@ def _crab_click(sr: int, rng: np.random.Generator) -> np.ndarray:
     return out
 
 
+def _shutter(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """Soft camera shutter: a firm open tick, then a lighter close tick, both rounded."""
+    out = np.zeros(int(0.22 * sr))
+    t = _times(0.03, sr)
+    for start, gain, centre in ((0.0, 1.0, 1900.0), (0.075, 0.6, 1400.0)):
+        tick = (_noise(len(t), sr, rng, _band(350.0, 1500.0)) * np.exp(-170 * t)
+                + 0.45 * np.sin(2 * np.pi * centre * 0.25 * t) * np.exp(-120 * t)
+                + 0.25 * np.sin(2 * np.pi * centre * t) * np.exp(-260 * t))
+        i = int(start * sr)
+        out[i:i + len(t)] += gain * _edges(tick, sr, 0.0012, 0.012)
+    return _edges(out, sr, 0.001, 0.03)
+
+
+def _snip(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """Scissors heard through water: a muffled metal 'shk' with a faint short ring."""
+    t = _times(0.16, sr)
+    slide = _noise(len(t), sr, rng, _band(450.0, 1300.0)) * np.exp(-34 * t)
+    slide *= np.clip(t / 0.012, 0, 1)            # blades slide in, then part
+    ring = (np.sin(2 * np.pi * 1100 * t) + 0.5 * np.sin(2 * np.pi * 1750 * t)) * np.exp(-60 * t)
+    ring *= np.clip((t - 0.035) / 0.004, 0, 1)   # the ring sounds when the blades close
+    return _edges(slide + 0.16 * ring, sr, 0.004, 0.05)
+
+
 def build_bank(sr: int, seed: int) -> dict[str, list[np.ndarray]]:
     """Every sound as name -> list of variants (loops have exactly one)."""
     rng = np.random.default_rng([seed, 0xA0D10])
@@ -413,4 +438,6 @@ def build_bank(sr: int, seed: int) -> dict[str, list[np.ndarray]]:
         "rustle_small": _variants("rustle_small", lambda: _rustle_small(sr, rng), 3),
         "frog_call": _variants("frog_call", lambda: _frog_call(sr, rng), 4),
         "crab_click": _variants("crab_click", lambda: _crab_click(sr, rng), 4),
+        "shutter": _variants("shutter", lambda: _shutter(sr, rng), 3),
+        "snip": _variants("snip", lambda: _snip(sr, rng)),
     }

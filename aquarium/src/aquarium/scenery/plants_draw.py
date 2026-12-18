@@ -217,53 +217,10 @@ class SwayLayer:
 
     def __init__(self, z: int, sprites: list[Sprite]) -> None:
         self.z = z
-        self.surfs: list[pygame.Surface] = []
+        self.sprites = list(sprites)
         self.group_ids: list[str] = sorted({s.group for s in sprites if s.group})
-        gindex = {g: i + 1 for i, g in enumerate(self.group_ids)}
-        xs: list[int] = []
-        ys: list[int] = []
-        hp: list[float] = []
-        hh: list[float] = []
-        owner: list[int] = []
-        pgrp: list[int] = []
-        pw: list[int] = []
-        ph: list[int] = []
-        for i, s in enumerate(sprites):
-            w, h = s.surf.get_size()
-            step = s.slice_h if s.amp or s.current else 64
-            for top in range(0, h, step):
-                band = s.surf.subsurface((0, top, w, min(step, h - top)))
-                for part in _segments(band):
-                    r = band.subsurface(part).get_bounding_rect(min_alpha=4).move(part.topleft)
-                    if not r.width or not r.height:
-                        continue
-                    y = s.y + top + r.y
-                    t = min(1.2, abs(s.base_y - (s.y + top + band.get_height() / 2)) / max(1.0, s.span))
-                    piece = band.subsurface(r).convert_alpha()
-                    piece.set_alpha(255, pygame.RLEACCEL)  # skip transparent runs when blitting
-                    self.surfs.append(piece)
-                    xs.append(s.x + r.x)
-                    ys.append(y)
-                    hh.append(t)
-                    hp.append(t ** s.power if s.amp or s.current else 0.0)
-                    owner.append(i)
-                    pgrp.append(gindex.get(s.group, 0))
-                    pw.append(r.width)
-                    ph.append(r.height)
-        self.xs0 = np.array(xs, dtype=np.float32)      # positions at the default layout
-        self.xs = self.xs0.copy()
-        self.ys0 = np.array(ys, dtype=np.int32)
-        self.ys = ys
-        self.pg = np.array(pgrp, dtype=np.intp)
-        self.base_surfs = list(self.surfs)
-        self.flip_surfs: dict[int, pygame.Surface] = {}
-        self.gstate: tuple = ()
-        self.gpieces = {g: np.flatnonzero(self.pg == gindex[g]) for g in self.group_ids}
-        self.pw = np.array(pw, dtype=np.float32)
-        self.ph = np.array(ph, dtype=np.float32)
-        self.hp = np.array(hp, dtype=np.float32)
-        self.owner = np.array(owner, dtype=np.intp)
-        self.lag = np.array(hh, dtype=np.float32) * np.array([sprites[i].wave for i in owner], dtype=np.float32)
+        self.gindex = {g: i + 1 for i, g in enumerate(self.group_ids)}
+        self.pieces = [self.slice_sprite(s) for s in self.sprites]
         self.amp = np.array([s.amp for s in sprites], dtype=np.float32)
         self.speed = np.array([s.speed for s in sprites], dtype=np.float32)
         self.phase = np.array([s.phase for s in sprites], dtype=np.float32)
@@ -273,6 +230,63 @@ class SwayLayer:
         # Reactions: damped spring per sprite (px at the free end) kicked by passing fish.
         self.kd = np.zeros(len(sprites), dtype=np.float32)
         self.kv = np.zeros(len(sprites), dtype=np.float32)
+        self.taps: list[tuple[float, float, float]] = []
+        self.last_t = 0.0
+        self.tick = 0
+        self.world = None
+        self.assemble()
+
+    @staticmethod
+    def slice_sprite(s: Sprite) -> list[tuple]:
+        """Cut one sprite into row slices (the unit that is sheared): (surf, x, y, t, hp, w, h) each."""
+        out = []
+        w, h = s.surf.get_size()
+        step = s.slice_h if s.amp or s.current else 64
+        for top in range(0, h, step):
+            band = s.surf.subsurface((0, top, w, min(step, h - top)))
+            for part in _segments(band):
+                r = band.subsurface(part).get_bounding_rect(min_alpha=4).move(part.topleft)
+                if not r.width or not r.height:
+                    continue
+                y = s.y + top + r.y
+                t = min(1.2, abs(s.base_y - (s.y + top + band.get_height() / 2)) / max(1.0, s.span))
+                piece = band.subsurface(r).convert_alpha()
+                piece.set_alpha(255, pygame.RLEACCEL)  # skip transparent runs when blitting
+                out.append((piece, s.x + r.x, y, t, t ** s.power if s.amp or s.current else 0.0,
+                            r.width, r.height))
+        return out
+
+    def assemble(self) -> None:
+        """(Re)build the per-piece arrays from the per-sprite slices (start-up and growth changes)."""
+        sprites = self.sprites
+        surfs, xs, ys, hp, hh, owner, pgrp, pw, ph = [], [], [], [], [], [], [], [], []
+        for i, (s, pieces) in enumerate(zip(sprites, self.pieces)):
+            g = self.gindex.get(s.group, 0)
+            for piece, x, y, t, h, w, hgt in pieces:
+                surfs.append(piece)
+                xs.append(x)
+                ys.append(y)
+                hh.append(t)
+                hp.append(h)
+                owner.append(i)
+                pgrp.append(g)
+                pw.append(w)
+                ph.append(hgt)
+        self.surfs = surfs
+        self.xs0 = np.array(xs, dtype=np.float32)      # positions at the default layout
+        self.xs = self.xs0.copy()
+        self.ys0 = np.array(ys, dtype=np.int32)
+        self.ys = ys
+        self.pg = np.array(pgrp, dtype=np.intp)
+        self.base_surfs = list(self.surfs)
+        self.flip_surfs: dict[int, pygame.Surface] = {}
+        self.gstate: tuple = ()
+        self.gpieces = {g: np.flatnonzero(self.pg == self.gindex[g]) for g in self.group_ids}
+        self.pw = np.array(pw, dtype=np.float32)
+        self.ph = np.array(ph, dtype=np.float32)
+        self.hp = np.array(hp, dtype=np.float32)
+        self.owner = np.array(owner, dtype=np.intp)
+        self.lag = np.array(hh, dtype=np.float32) * np.array([sprites[i].wave for i in owner], dtype=np.float32)
         moving = np.flatnonzero(self.hp > 0)
         self.mv = moving
         self.mv_owner = self.owner[moving]
@@ -282,10 +296,14 @@ class SwayLayer:
         self.mv_hh = self.ph[moving] * 0.5
         self.mv_cx0 = self.mv_cx.copy()
         self.mv_cy0 = self.mv_cy.copy()
-        self.taps: list[tuple[float, float, float]] = []
-        self.last_t = 0.0
-        self.tick = 0
-        self.world = None
+
+    def replace(self, new: dict[int, tuple[Sprite, list[tuple]]]) -> None:
+        """Swap sprites (same slots, new art) with their pre-cut slices, then rebuild the arrays."""
+        for i, (sprite, pieces) in new.items():
+            self.sprites[i] = sprite
+            self.pieces[i] = pieces
+            self.probe[i] = (sprite.x + sprite.surf.get_width() * 0.5, sprite.base_y - sprite.span * 0.7)
+        self.assemble()
 
     def bind(self, world) -> None:
         """Subscribe to glass taps (global wave) and remember the world for timing."""

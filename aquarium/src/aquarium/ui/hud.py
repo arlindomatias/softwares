@@ -5,11 +5,13 @@ Widgets cache their surfaces and only re-render when what they show changes.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import pygame
 
 from aquarium.core import config as C
+from aquarium.core import life
 
 from . import art, style as S
 
@@ -22,37 +24,50 @@ TOOLS: list[tuple[str, str, str]] = [
     ("tap", "5", "Tap the glass"),
     ("mist", "6", "Mist"),
     ("water_change", "7", "Water change"),
+    ("prune", "8", "Prune plants"),
 ]
 
-HELP_LINES: list[tuple[str, str] | str] = [
-    "Tools",
-    ("1", "Look: hover a fish to identify it"),
-    ("2", "Feed: click to drop a pinch of flakes"),
-    ("3", "Scrub: drag over the glass to remove algae"),
-    ("4", "Siphon: hold in the water to vacuum waste"),
-    ("5", "Tap the glass (faster clicks, stronger tap)"),
-    ("6", "Mist: click or hold above the water"),
-    ("7", "Change 25 % of the water"),
-    ("Right click", "back to Look"),
-    "Tank",
-    ("L", "lights: schedule / on / off"),
-    ("T", "heater on / off (toolbar thermometer)"),
-    ("B", "shop: buy animals, or sell them back"),
-    ("E", "edit the layout: drag stones, plants, wreck; F flips"),
-    ("Sell", "Shop > Sell tab, then click an animal"),
-    ("+  \u2212", "heater setpoint up / down 0.5 \u00b0C"),
-    ("Space", "freeze: the tank stops changing"),
-    ("M", "mute"),
-    ("[  ]", "volume down / up"),
-    "Screen",
-    ("Tab", "expand or collapse the info panel"),
-    ("F11", "full screen (Esc leaves)"),
-    ("H  ?", "this help"),
-    ("R", "rest mode: hide all UI (R or Esc leaves)"),
-    ("U", "hide or show the UI"),
-    ("F3  F12", "debug overlay / screenshot"),
-    ("Esc", "quit"),
+HELP_COLUMNS: list[list[tuple[str, str] | str]] = [
+    [
+        "Tools",
+        ("1", "Look: hover an animal for sex, age, health, eggs, illness"),
+        ("2", "Feed: click to drop a pinch of flakes"),
+        ("3", "Scrub: drag over the glass to remove algae"),
+        ("4", "Siphon: hold in the water to vacuum waste"),
+        ("5", "Tap the glass (faster clicks, stronger tap)"),
+        ("6", "Mist: click or hold above the water"),
+        ("7", "Change 25 % of the water"),
+        ("8", "Prune: click a plant, the scissors snip it at that height"),
+        ("Right click", "back to Look"),
+        "Camera",
+        ("Wheel", "zoom at the mouse"),
+        ("Right drag", "pan (middle button works too)"),
+        ("0  Home", "reset the view (or click the zoom pill)"),
+        ("P", "photo mode: frame the tank and save a picture"),
+        ("V", "go live: broadcast the tank (asks first)"),
+    ],
+    [
+        "Tank",
+        ("L", "lights: schedule / on / off"),
+        ("T", "heater on / off (toolbar thermometer)"),
+        ("B", "shop: buy animals, or sell them back"),
+        ("E", "edit the layout: drag stones, plants, wreck; F flips"),
+        ("Sell", "Shop > Sell tab, then click an animal"),
+        ("+  \u2212", "heater setpoint up / down 0.5 \u00b0C"),
+        ("Space", "freeze: the tank stops changing"),
+        ("M", "mute"),
+        ("[  ]", "volume down / up"),
+        "Screen",
+        ("Tab", "expand or collapse the info panel"),
+        ("F11", "full screen (Esc leaves)"),
+        ("H  ?", "this help"),
+        ("R", "rest mode: hide all UI (R or Esc leaves)"),
+        ("U", "hide or show the UI"),
+        ("F3  F12", "debug overlay / screenshot"),
+        ("Esc", "quit"),
+    ],
 ]
+HELP_LINES: list[tuple[str, str] | str] = [line for col in HELP_COLUMNS for line in col]
 
 
 class Toolbar:
@@ -64,6 +79,8 @@ class Toolbar:
     SEP = 8  # extra space between the groups
     FS = "fullscreen"
     LIGHTS, FREEZE, REST, HEATER, SHOP, EDIT = "lights", "freeze", "rest", "heater", "shop", "edit"
+    PHOTO = "photo"
+    STREAM = "stream"
     RIGHT = 1200  # right edge: clears the filter pipe at x ~1215-1260
     EXTRAS: list[tuple[str, str, str]] = [
         (LIGHTS, "L", "Lights"),
@@ -72,6 +89,8 @@ class Toolbar:
         (HEATER, "T", "Heater"),
         (SHOP, "B", "Shop"),
         (EDIT, "E", "Edit layout"),
+        (PHOTO, "P", "Photo mode"),
+        (STREAM, "V", "Go live"),
     ]
     LAMPS = {None: "lamp_auto", True: "lamp_on", False: "lamp_off"}
 
@@ -102,7 +121,7 @@ class Toolbar:
         }
         self.buttons: dict[str, dict[str, pygame.Surface]] = {}
         names = [t for t, _, _ in TOOLS] + list(self.LAMPS.values()) + \
-            ["freeze", "rest", "heater", "shop", "edit", "expand", "collapse"]
+            ["freeze", "rest", "heater", "shop", "edit", "photo", "stream", "expand", "collapse"]
         icons = {name: art.icon(name) for name in names}
         for state, (fill, edge, icon_alpha) in styles.items():
             self.buttons[state] = {}
@@ -127,7 +146,8 @@ class Toolbar:
              change: float | None, fullscreen: bool = False,
              lights: bool | None = None, frozen: bool = False,
              heater: tuple[bool, float, bool] = (True, 25.0, False),
-             shop_open: bool = False, editing: bool = False) -> None:
+             shop_open: bool = False, editing: bool = False,
+             stream: str = "off") -> None:
         """change: water change progress 0..1, or None when idle; lights: world.lights_override;
         heater: (on, setpoint, element heating now)."""
         screen.blit(self.back, self.rect)
@@ -158,10 +178,17 @@ class Toolbar:
                    self.SHOP)
         self._blit(screen, "active" if editing else self._state(self.EDIT, hover), "edit",
                    self.EDIT)
+        self._blit(screen, self._state(self.PHOTO, hover), "photo", self.PHOTO)
+        self._blit(screen, {"live": "active", "unavailable": "disabled"}.get(stream, self._state(self.STREAM, hover)),
+                   "stream", self.STREAM)
+        if stream == "live":
+            cx, cy = self.pos[self.STREAM]
+            pygame.draw.circle(screen, (232, 56, 50), (cx + 10, cy - 10), 4)
+            pygame.draw.circle(screen, (255, 170, 150), (cx + 10, cy - 10), 4, 1)
         self._blit(screen, self._state(self.FS, hover), "collapse" if fullscreen else "expand",
                    self.FS)
         if hover is not None:
-            self._tooltip(screen, hover, change, fullscreen, lights, frozen, heater)
+            self._tooltip(screen, hover, change, fullscreen, lights, frozen, heater, stream)
 
     @staticmethod
     def _state(button: str, hover: str | None) -> str:
@@ -173,7 +200,8 @@ class Toolbar:
 
     def _tooltip(self, screen: pygame.Surface, tool: str, change: float | None,
                  fullscreen: bool = False, lights: bool | None = None,
-                 frozen: bool = False, heater: tuple[bool, float, bool] = (True, 25.0, False)) -> None:
+                 frozen: bool = False, heater: tuple[bool, float, bool] = (True, 25.0, False),
+                 stream: str = "off") -> None:
         if tool == self.FS:
             key = "F11"
             name = "Leave full screen" if fullscreen else "Full screen"
@@ -189,6 +217,11 @@ class Toolbar:
             key, name = "B", "Shop"
         elif tool == self.EDIT:
             key, name = "E", "Edit layout"
+        elif tool == self.PHOTO:
+            key, name = "P", "Photo mode"
+        elif tool == self.STREAM:
+            key = "V"
+            name = {"live": "Stop the live stream", "unavailable": "Live stream unavailable"}.get(stream, "Go live")
         elif tool == self.HEATER:
             key = "T"
             name = f"Heater on · {heater[1]:.1f} °C (+/−)" if heater[0] else "Heater off"
@@ -196,6 +229,8 @@ class Toolbar:
             _, key, name = next(t for t in TOOLS if t[0] == tool)
             if tool == "water_change":
                 name += " 25 %" + (" (running)" if change is not None else "")
+            elif tool == "prune":
+                name += " (click to cut)"
         center = self.pos[tool]
         label, hint = S.text(name), S.text(key, S.DIM, 13, bold=True)
         w, h = label.get_width() + hint.get_width() + 30, 26
@@ -428,32 +463,71 @@ class CoinPill:
 
 
 class HelpOverlay:
-    """Centred list of every control."""
+    """Centred list of every control, in two columns."""
+
+    COL_W = 420
 
     def __init__(self) -> None:
         self.visible = False
         row, head = 20, 28
-        h = 56 + sum(head if isinstance(line, str) else row for line in HELP_LINES) + 16
-        surf = S.panel(430, h, radius=14, color=(10, 16, 20, 205))
+        heights = [sum(head if isinstance(line, str) else row for line in col) for col in HELP_COLUMNS]
+        h = 56 + max(heights) + 16
+        w = self.COL_W * len(HELP_COLUMNS)
+        surf = S.panel(w, h, radius=14, color=(10, 16, 20, 205))
         surf.blit(S.text("Controls", size=18, bold=True), (24, 16))
         hint = S.text("H to close", S.DIM, 12)
-        surf.blit(hint, (430 - 24 - hint.get_width(), 22))
-        y = 48
-        for line in HELP_LINES:
-            if isinstance(line, str):
-                surf.blit(S.text(line.upper(), (140, 186, 190), 12, bold=True), (24, y + 9))
-                y += head
-            else:
-                keys, what = line
-                surf.blit(S.text(keys, size=13, bold=True), (24, y))
-                surf.blit(S.text(what, S.DIM, 13), (122, y))
-                y += row
+        surf.blit(hint, (w - 24 - hint.get_width(), 22))
+        for ci, col in enumerate(HELP_COLUMNS):
+            x0, y = ci * self.COL_W, 48
+            for line in col:
+                if isinstance(line, str):
+                    surf.blit(S.text(line.upper(), (140, 186, 190), 12, bold=True), (x0 + 24, y + 9))
+                    y += head
+                else:
+                    keys, what = line
+                    surf.blit(S.text(keys, size=13, bold=True), (x0 + 24, y))
+                    surf.blit(S.text(what, S.DIM, 13), (x0 + 112, y))
+                    y += row
         self.surf = surf
         self.rect = surf.get_rect(center=(C.WIDTH // 2, C.HEIGHT // 2))
 
     def draw(self, screen: pygame.Surface) -> None:
         if self.visible:
             screen.blit(self.surf, self.rect)
+
+
+class ZoomPill:
+    """Small "2.3x" pill at the bottom right while the view is zoomed; a click resets the view."""
+
+    H = 26
+    MARGIN = 16
+
+    def __init__(self) -> None:
+        self.rect = pygame.Rect(0, 0, 0, 0)
+        self._cache: dict[tuple[str, bool], pygame.Surface] = {}
+
+    def hit(self, pos) -> bool:
+        return self.rect.collidepoint(pos)
+
+    def draw(self, screen: pygame.Surface, zoom: float, hover_pos=None) -> None:
+        hovered = hover_pos is not None and self.rect.collidepoint(hover_pos)
+        label = f"{zoom:.1f}x"
+        key = (label, hovered)
+        if key not in self._cache:
+            a = S.text(label, S.TEXT, 13, bold=True)
+            b = S.text("reset", S.DIM, 12) if hovered else None
+            w = a.get_width() + (b.get_width() + 10 if b else 0) + 24
+            surf = S.panel(w, self.H, radius=13, color=(12, 19, 23, 215 if hovered else 175),
+                           edge=S.DARK_EDGE)
+            surf.blit(a, (12, (self.H - a.get_height()) // 2))
+            if b:
+                surf.blit(b, (12 + a.get_width() + 10, (self.H - b.get_height()) // 2))
+            if len(self._cache) > 200:
+                self._cache.clear()
+            self._cache[key] = surf
+        surf = self._cache[key]
+        self.rect = surf.get_rect(bottomright=(C.WIDTH - self.MARGIN, C.HEIGHT - self.MARGIN))
+        screen.blit(surf, self.rect)
 
 
 @dataclass
@@ -498,6 +572,37 @@ class Toasts:
             y -= 6
 
 
+class StreamPill:
+    """Small LIVE badge (red dot, elapsed time) or "Connecting..."; always visible while streaming."""
+
+    def __init__(self) -> None:
+        self.cache: dict[tuple, pygame.Surface] = {}
+
+    def draw(self, screen: pygame.Surface, status: str, seconds: float, now: float, discreet: bool = False) -> None:
+        if status not in ("live", "connecting"):
+            return
+        if status == "live":
+            t = int(seconds)
+            label, dot = f"LIVE {t // 3600:02d}:{t // 60 % 60:02d}:{t % 60:02d}", (232, 56, 50)
+        else:
+            label, dot = "Connecting...", (226, 176, 80)
+        key = (label, discreet)
+        surf = self.cache.get(key)
+        if surf is None:
+            if len(self.cache) > 60:
+                self.cache.clear()
+            text = S.text(label, S.TEXT, 12 if discreet else 13, bold=True)
+            surf = S.panel(text.get_width() + 34, 26, radius=13, color=(12, 19, 23, 150 if discreet else 205),
+                           edge=S.DARK_EDGE)
+            surf.blit(text, (26, (26 - text.get_height()) // 2))
+            self.cache[key] = surf
+        pulse = 0.65 + 0.35 * (0.5 + 0.5 * math.sin(now * 4.0)) if status == "live" else 1.0
+        x, y = 14, C.HEIGHT - 14 - surf.get_height()
+        screen.blit(surf, (x, y))
+        r, g, b = dot
+        pygame.draw.circle(screen, (int(r * pulse), int(g * pulse), int(b * pulse)), (x + 14, y + 13), 5)
+
+
 class ProgressPill:
     """Water change progress at the bottom centre."""
 
@@ -516,50 +621,124 @@ class ProgressPill:
         S.bar(screen, pygame.Rect(x + 16, y + 28, self.W - 32, 4), value, (140, 190, 200))
 
 
+def sex_icon(sex: str, color, size: int = 15) -> pygame.Surface:
+    """Drawn male / female sign (circle with an arrow or a cross); fonts often lack the glyphs."""
+    k = 4
+    big = pygame.Surface((size * k, size * k), pygame.SRCALPHA)
+    r = size * 0.27 * k
+    lw = max(1, int(size * 0.11 * k))
+    if sex == "m":
+        c = (size * 0.40 * k, size * 0.62 * k)
+        pygame.draw.circle(big, color, c, r, lw)
+        tip = (size * 0.86 * k, size * 0.14 * k)
+        a = (c[0] + r * 0.72, c[1] - r * 0.72)
+        pygame.draw.line(big, color, a, tip, lw)
+        pygame.draw.line(big, color, tip, (tip[0] - size * 0.30 * k, tip[1]), lw)
+        pygame.draw.line(big, color, tip, (tip[0], tip[1] + size * 0.30 * k), lw)
+    else:
+        c = (size * 0.5 * k, size * 0.36 * k)
+        pygame.draw.circle(big, color, c, r, lw)
+        pygame.draw.line(big, color, (c[0], c[1] + r), (c[0], size * 0.94 * k), lw)
+        pygame.draw.line(big, color, (size * 0.30 * k, size * 0.73 * k), (size * 0.70 * k, size * 0.73 * k), lw)
+    return pygame.transform.smoothscale(big, (size, size)).convert_alpha()
+
+
+SEX_COLOR = {"m": (128, 178, 226), "f": (232, 150, 178)}
+STAGE_COLOR = {"young": (150, 206, 150), "adult": S.TEXT, "old": (206, 178, 130)}
+EGG_COLOR = (226, 204, 120)
+
+
+def cause_text(fish, world) -> str:
+    """Main reason an animal is sick, in plain words."""
+    causes = life.stress_of(fish, life.toxicity(world.water), world.water.temperature)
+    main = max(causes, key=causes.get)
+    if causes[main] <= 0.02:
+        return "recovering"
+    if main == "water":
+        return "poor water quality"
+    if main == "temperature":
+        return "water too cold" if world.water.temperature < fish.species.temp_range[0] else "water too hot"
+    if main == "hunger":
+        return "starving"
+    return "old age"
+
+
 class FishTag:
-    """Name tag and hunger bar of the fish under the mouse (Look tool)."""
+    """Tag of the animal under the mouse (Look tool): name, sex, stage and age, health, hunger, eggs, illness."""
 
     RADIUS = 30.0
 
     def __init__(self) -> None:
-        self.cards: dict[tuple[str, int], pygame.Surface] = {}
+        self.cards: dict[tuple, pygame.Surface] = {}
 
     def find(self, world, pos):
-        """Nearest living fish within RADIUS px of pos, or None."""
+        """Nearest animal (living, or a dead body) within RADIUS px of pos, or None."""
         best, best_d = None, self.RADIUS ** 2
         for fish in world.fish:
-            if not fish.alive:
-                continue
             d = (fish.pos.x - pos[0]) ** 2 + (fish.pos.y - pos[1]) ** 2
             if d <= best_d:
                 best, best_d = fish, d
         return best
 
-    def _card(self, species, hunger: float) -> pygame.Surface:
-        level = int(round(min(max(hunger, 0.0), 1.0) * 20))
-        key = (species.id, level)
-        if key not in self.cards:
-            name = S.text(species.common_name, size=14, bold=True)
-            latin = S.text(species.scientific_name, S.DIM, 12, italic=True)
-            label = S.text("Hunger", S.DIM, 12)
-            w = max(name.get_width(), latin.get_width(), label.get_width() + 70) + 24
-            surf = S.panel(w, 64, radius=9, color=(12, 19, 23, 180))
-            surf.blit(name, (12, 7))
-            surf.blit(latin, (12, 25))
-            surf.blit(label, (12, 42))
-            x = 12 + label.get_width() + 8
-            value = level / 20
-            S.bar(surf, pygame.Rect(x, 48, w - x - 12, 5), value,
-                  S.level_color(value, 0.55, 0.8))
-            self.cards[key] = surf
-        return self.cards[key]
+    def _card(self, fish, world) -> pygame.Surface:
+        sp = fish.species
+        level = lambda v: int(round(min(max(v, 0.0), 1.0) * 20))
+        age = life.age_text(fish)
+        cause = cause_text(fish, world) if fish.sick and world is not None else ""
+        key = (sp.id, fish.sex, fish.alive, fish.stage, age, level(fish.health), level(fish.hunger),
+               fish.eggs > 0, cause)
+        card = self.cards.get(key)
+        if card is not None:
+            return card
+        if len(self.cards) > 300:
+            self.cards.clear()
+        name = S.text(sp.common_name, size=14, bold=True)
+        latin = S.text(sp.scientific_name, S.DIM, 12, italic=True)
+        lines: list[tuple[str, object]] = []
+        if not fish.alive:
+            lines.append(("text", S.text("Dead", S.BAD, 13, bold=True)))
+            lines.append(("text", S.text("Remove it with the siphon", S.DIM, 12)))
+        else:
+            lines.append(("text", S.text(f"{fish.stage.capitalize()} \u00b7 {age}",
+                                         STAGE_COLOR[fish.stage], 12)))
+            lines.append(("bar", ("Health", fish.health, S.level_color(1.0 - level(fish.health) / 20, 0.25, 0.5))))
+            lines.append(("bar", ("Hunger", fish.hunger, S.level_color(level(fish.hunger) / 20, 0.55, 0.8))))
+            if fish.eggs > 0:
+                lines.append(("text", S.text("Carrying eggs", EGG_COLOR, 12)))
+            if cause:
+                lines.append(("text", S.text(f"Sick: {cause}", S.BAD, 12)))
+        label_w = S.text("Health", S.DIM, 12).get_width()
+        w = max(name.get_width() + 24, latin.get_width(), label_w + 90,
+                *(l.get_width() for t, l in lines if t == "text")) + 24
+        h = 8 + 18 + 17 + sum(16 if t == "bar" else 15 for t, _ in lines) + 12
+        surf = S.panel(w, h, radius=9, color=(12, 19, 23, 190))
+        surf.blit(name, (12, 7))
+        if fish.alive:
+            surf.blit(sex_icon(fish.sex, SEX_COLOR[fish.sex]), (12 + name.get_width() + 6, 8))
+        surf.blit(latin, (12, 25))
+        y = 8 + 18 + 17 + 1
+        for n, (kind, item) in enumerate(lines):
+            first = n == 0
+            if kind == "text":
+                surf.blit(item, (12, y))
+                y += 18 if first else 15
+            else:
+                title, value, color = item
+                surf.blit(S.text(title, S.DIM, 12), (12, y - 2))
+                x = 12 + label_w + 8
+                S.bar(surf, pygame.Rect(x, y + 4, w - x - 12, 5), value, color)
+                y += 16
+        self.cards[key] = surf
+        return surf
 
-    def draw(self, screen: pygame.Surface, fish) -> None:
-        card = self._card(fish.species, fish.hunger)
-        x = int(fish.pos.x) + 16
-        y = int(fish.pos.y) - card.get_height() - 14
+    def draw(self, screen: pygame.Surface, fish, at=None, world=None) -> None:
+        """at: screen position of the fish (default: its tank position, i.e. no zoom)."""
+        card = self._card(fish, world)
+        fx, fy = (fish.pos.x, fish.pos.y) if at is None else at
+        x = int(fx) + 16
+        y = int(fy) - card.get_height() - 14
         if x + card.get_width() > C.WIDTH - 8:
-            x = int(fish.pos.x) - 16 - card.get_width()
+            x = int(fx) - 16 - card.get_width()
         if y < 8:
-            y = int(fish.pos.y) + 18
+            y = int(fy) + 18
         screen.blit(card, (x, y))

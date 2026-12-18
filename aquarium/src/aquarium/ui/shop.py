@@ -13,6 +13,7 @@ import pygame
 from aquarium.core import config as C
 from aquarium.core import economy as Ec
 from aquarium.core import events as E
+from aquarium.core import life
 
 from . import art, style as S
 
@@ -23,7 +24,10 @@ TOP = 64
 BUY_H = 536
 MAX_QTY = 20
 SELL_RADIUS = 30.0
-TEXT_W = 382                      # width of the text column of a shop row
+TILE = (78, 56)                   # icon tile of a shop row
+CELL_H = 46                       # one species cell of the sell tab
+CELL_COLS = 3
+TEXT_W = 366                      # width of the text column of a shop row
 NOTE = (170, 184, 186)
 BLUE = (126, 176, 214)
 BTN_ON = ((86, 150, 160, 170), (176, 220, 224, 210), (240, 248, 248))
@@ -43,6 +47,7 @@ def fit(value: str, width: int, size: int = 12, italic: bool = False) -> str:
 
 # ------------------------------------------------------------------ silhouettes
 _CHIPS: dict[tuple[str, float], pygame.Surface] = {}
+_TILES: dict[tuple[int, int], pygame.Surface] = {}
 
 
 def silhouette(sp, scale: float = 1.0) -> pygame.Surface:
@@ -122,8 +127,24 @@ def box(surf: pygame.Surface, rect, fill, edge=None, radius: int = 8) -> None:
     surf.blit(tmp, rect)
 
 
+def tile_background(w: int, h: int) -> pygame.Surface:
+    """Rounded water-coloured tile behind an animal portrait."""
+    surf = pygame.Surface((w, h), pygame.SRCALPHA)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        col = (int(44 - 16 * t), int(86 - 30 * t), int(100 - 34 * t), 214)
+        pygame.draw.line(surf, col, (0, y), (w, y))
+    mask = pygame.Surface((w, h), pygame.SRCALPHA)
+    pygame.draw.rect(mask, (255, 255, 255, 255), mask.get_rect(), border_radius=10)
+    surf.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+    pygame.draw.rect(surf, (190, 224, 232, 70), surf.get_rect(), 1, border_radius=10)
+    pygame.draw.line(surf, (220, 242, 246, 38), (8, 2), (w - 9, 2))
+    return surf
+
+
 def clear_caches() -> None:
     _CHIPS.clear()
+    _TILES.clear()
     Shop.COIN = None
 
 
@@ -144,6 +165,11 @@ class Shop:
         self._key: tuple | None = None
         self._surf: pygame.Surface | None = None
         self.counts: dict[str, int] = {}
+        self.stats: dict[str, dict[str, int]] = {}   # per species: total, sellable, young, sick, dead
+        self.icons: dict[tuple[str, int, int], pygame.Surface] = {}   # finished tiles (portrait on a tile)
+        self._missing: list[tuple[str, int, int]] = []                 # tiles still to build, one per frame
+        longest = max((it.species.length_cm for it in self.items), default=1.0) or 1.0
+        self.rel_size = {it.id: it.species.length_cm / longest for it in self.items}
         self.tip: tuple[str, tuple[int, int]] | None = None  # (reason, button centre) of a disabled button
         if Shop.COIN is None:
             Shop.COIN = art.coin(13)
@@ -176,6 +202,19 @@ class Shop:
             if f.alive:
                 counts[f.species.id] = counts.get(f.species.id, 0) + 1
         self.counts = counts
+        stats: dict[str, dict[str, int]] = {}
+        for f in world.fish:
+            st = stats.setdefault(f.species.id, {"total": 0, "sellable": 0, "young": 0, "sick": 0, "dead": 0})
+            st["total"] += 1
+            if not f.alive:
+                st["dead"] += 1
+            elif f.stage == "young":
+                st["young"] += 1
+            elif f.sick:
+                st["sick"] += 1
+            else:
+                st["sellable"] += 1
+        self.stats = stats
         for it in self.items:
             self.qty[it.id] = min(max(1, self.qty[it.id]), self._max_qty(it))
         h = BUY_H if self.tab == "buy" else self._sell_height()
@@ -192,11 +231,11 @@ class Shop:
         return max(0.0, len(self.items) * ROW + 8 - (BUY_H - HEAD - 6))
 
     def _sell_species(self) -> list:
-        return [it for it in self.items if self.counts.get(it.id, 0) > 0]
+        return [it for it in self.items if self.stats.get(it.id, {}).get("total", 0) > 0]
 
     def _sell_height(self) -> int:
-        rows = max(1, math.ceil(len(self._sell_species()) / 6))
-        return HEAD + 34 + rows * 36 + 14
+        rows = max(1, math.ceil(len(self._sell_species()) / CELL_COLS))
+        return HEAD + 34 + rows * CELL_H + 14
 
     def buy_state(self, world, item) -> tuple[bool, str]:
         """(can buy the chosen quantity, reason when not)."""
@@ -209,23 +248,74 @@ class Shop:
             return False, problem
         return True, ""
 
+    # ------------------------------------------------------------------- icons
+    def _icon_size(self, item, tile: tuple[int, int]) -> tuple[int, int]:
+        """Portrait size inside a tile: bigger species look bigger, the smallest never under ~60 %."""
+        f = 0.62 + 0.38 * min(1.0, self.rel_size.get(item.id, 1.0) ** 0.7)
+        return max(8, int((tile[0] - 4) * f)), max(8, int((tile[1] - 4) * f))
+
+    def icon(self, world, item, tile: tuple[int, int] = TILE) -> pygame.Surface:
+        """Icon of a species on its tile. Until the portrait is built (one per frame) a plain chip stands in."""
+        size = self._icon_size(item, tile)
+        key = (item.id, *size, *tile)
+        got = self.icons.get(key)
+        if got is not None:
+            return got
+        if world.portrait is not None and key not in self._missing:
+            self._missing.append(key)
+        return self._tile(silhouette(item.species), tile)
+
+    @staticmethod
+    def _tile(art_surf: pygame.Surface, tile: tuple[int, int]) -> pygame.Surface:
+        bg = _TILES.get(tile)
+        if bg is None:
+            bg = _TILES[tile] = tile_background(*tile)
+        out = bg.copy()
+        out.blit(art_surf, art_surf.get_rect(center=(tile[0] // 2, tile[1] // 2)))
+        return out
+
+    def _build_one(self, world) -> None:
+        """Build at most one pending portrait tile (opening the shop never stalls)."""
+        while self._missing:
+            key = self._missing.pop(0)
+            if key in self.icons or world.portrait is None:
+                continue
+            sid, pw, ph, tw, th = key
+            try:
+                portrait = world.portrait(sid, pw, ph)
+                self.icons[key] = self._tile(portrait, (tw, th))
+            except Exception:                      # a broken portrait must not break the shop
+                self.icons[key] = self._tile(silhouette(next(i for i in self.items if i.id == sid).species), (tw, th))
+            return
+
     # ------------------------------------------------------------------- input
     def wheel(self, dy: float) -> None:
         if self.open and self.tab == "buy":
             self.scroll = min(max(0.0, self.scroll - dy * 48.0), self._max_scroll())
 
     def find(self, world, pos):
-        """Nearest live animal within SELL_RADIUS px of pos."""
+        """Nearest animal (alive or dead) within SELL_RADIUS px of pos."""
         best, best_d = None, SELL_RADIUS ** 2
         for f in world.fish:
-            if f.alive:
-                d = (f.pos.x - pos[0]) ** 2 + (f.pos.y - pos[1]) ** 2
-                if d <= best_d:
-                    best, best_d = f, d
+            d = (f.pos.x - pos[0]) ** 2 + (f.pos.y - pos[1]) ** 2
+            if d <= best_d:
+                best, best_d = f, d
         return best
 
-    def sell_value(self, fish) -> int:
-        return int(fish.species.price * Ec.SELL_FRACTION)
+    @staticmethod
+    def sell_value(fish) -> int:
+        return Ec.sell_value(fish)
+
+    @staticmethod
+    def sell_note(fish) -> str:
+        """"" when the shop takes the animal, else why not, in words."""
+        if not fish.alive:
+            return "dead: the shop only takes live animals"
+        problem = Ec.sell_problem(fish)
+        if problem is None:
+            return ""
+        what = "young" if fish.stage == "young" else "sick"
+        return f"{what}: the shop only takes {problem}"
 
     def confirm_sell(self, world) -> None:
         fish, self.confirm = self.confirm, None
@@ -233,15 +323,18 @@ class Shop:
             world.events.emit(E.SELL, fish_id=fish.id)
 
     def _popup_rect(self) -> pygame.Rect:
-        return pygame.Rect(0, 0, 330, 96).move((C.WIDTH - 330) // 2, 250)
+        return pygame.Rect(0, 0, 330, 110).move((C.WIDTH - 330) // 2, 250)
 
     def _popup_buttons(self) -> tuple[pygame.Rect, pygame.Rect]:
         r = self._popup_rect()
         return (pygame.Rect(r.x + 24, r.bottom - 40, 134, 28),
                 pygame.Rect(r.right - 24 - 134, r.bottom - 40, 134, 28))
 
-    def click(self, world, pos) -> None:
-        """A left click while the shop is open (the controller already ruled out the toolbar)."""
+    def click(self, world, pos, tank_pos=None) -> None:
+        """A left click while the shop is open (the controller already ruled out the toolbar).
+        pos is in screen pixels (panel, popup); tank_pos is the same point in tank coordinates
+        (sell pick), default pos (view not zoomed)."""
+        tank_pos = pos if tank_pos is None else tank_pos
         self._refresh(world)
         if self.confirm is not None:
             sell, _ = self._popup_buttons()
@@ -255,8 +348,12 @@ class Shop:
         elif self.tab == "buy":
             self.close()
         else:
-            fish = self.find(world, pos)
-            if fish is not None:
+            fish = self.find(world, tank_pos)
+            if fish is None:
+                return
+            if self.sell_note(fish):         # the economy refuses it with a toast that says why
+                world.events.emit(E.SELL, fish_id=fish.id)
+            else:
                 self.confirm = fish
 
     def _tab_rects(self) -> dict[str, pygame.Rect]:
@@ -296,11 +393,13 @@ class Shop:
         if not self.open:
             return
         self._refresh(world)
+        self._build_one(world)
         p = (mouse[0] - self.rect.x, mouse[1] - self.rect.y)
         over = self.rect.collidepoint(mouse) and self.confirm is None
         hover = self._hover(world, p) if over else None
         key = (self.tab, int(self.scroll), tuple(self.qty.values()), world.coins,
-               tuple(sorted(self.counts.items())), hover, round(world.water.temperature, 1),
+               tuple(sorted(self.counts.items())), tuple(sorted((k, tuple(v.values())) for k, v in self.stats.items())),
+               len(self.icons), hover, round(world.water.temperature, 1),
                world.heater_on, world.heater_setpoint, len(world.fish), self.rect.h)
         if key != self._key or self._surf is None:
             self._key = key
@@ -372,8 +471,8 @@ class Shop:
         r = rects["row"]
         row_hover = hover is not None and hover[0] == item.id
         box(surf, r, (255, 255, 255, 20 if row_hover else 9))
-        surf.blit(silhouette(sp), (r.x + 8, r.y + (r.h - 40) // 2))
-        x, y = r.x + 78, r.y
+        surf.blit(self.icon(world, item), (r.x + 8, r.y + (r.h - TILE[1]) // 2))
+        x, y = r.x + 94, r.y
         name = S.text(sp.common_name, size=14, bold=True)
         surf.blit(name, (x, y + 7))
         bx = x + name.get_width() + 8
@@ -427,22 +526,37 @@ class Shop:
     # -- sell tab
     def _render_sell(self, surf, world) -> None:
         w = surf.get_width()
-        surf.blit(S.text("Click an animal in the tank to sell it. The shop pays half the price.",
+        surf.blit(S.text("Click an adult, healthy animal in the tank to sell it. The shop pays half the price.",
                          S.TEXT, 13), (20, HEAD + 10))
         mine = self._sell_species()
         if not mine:
             surf.blit(S.text("Nothing to sell yet.", S.DIM, 13), (20, HEAD + 40))
             return
-        cell = (w - 32) // 6
+        cell = (w - 32) // CELL_COLS
+        tile = (44, 36)
         for i, item in enumerate(mine):
-            x, y = 16 + (i % 6) * cell, HEAD + 34 + (i // 6) * 36
-            box(surf, (x, y, cell - 6, 32), (255, 255, 255, 10))
-            surf.blit(silhouette(item.species, 0.7), (x + 3, y + 2))
-            label = S.text(f"\u00d7{self.counts[item.id]}", S.TEXT, 13, bold=True)
-            surf.blit(label, (x + 44, y + 3))
-            value = S.text(f"{int(item.price * Ec.SELL_FRACTION)}", (244, 214, 120), 12)
-            surf.blit(value, (x + 44, y + 17))
-            surf.blit(Shop.COIN, (x + 46 + value.get_width(), y + 18))
+            x, y = 16 + (i % CELL_COLS) * cell, HEAD + 34 + (i // CELL_COLS) * CELL_H
+            st = self.stats[item.id]
+            box(surf, (x, y, cell - 6, CELL_H - 4), (255, 255, 255, 10))
+            surf.blit(self.icon(world, item, tile), (x + 4, y + 3))
+            x2 = x + 54
+            name = S.text(fit(item.name, cell - 54 - 12 - 40, 13), S.TEXT, 13, bold=True)
+            surf.blit(name, (x2, y + 3))
+            surf.blit(S.text(f"\u00d7{st['total']}", S.DIM, 12), (x2 + name.get_width() + 6, y + 4))
+            if st["sellable"]:
+                value = S.text(f"{Ec.sell_value(next(f for f in world.fish if f.species.id == item.id))}",
+                               (244, 214, 120), 12)
+                surf.blit(Shop.COIN, (x + cell - 6 - 8 - Shop.COIN.get_width(), y + 5))
+                surf.blit(value, (x + cell - 6 - 12 - Shop.COIN.get_width() - value.get_width(), y + 4))
+            parts = [(f"{st['sellable']} to sell", S.TEXT if st["sellable"] else S.DIM)]
+            for key, color in (("young", (150, 206, 150)), ("sick", S.BAD), ("dead", S.DIM)):
+                if st[key]:
+                    parts.append((f"{st[key]} {key}", color))
+            px = x2
+            for k, (text, color) in enumerate(parts):
+                label = S.text(text, color, 12)
+                surf.blit(label, (px, y + 22))
+                px += label.get_width() + 8
 
     # -- overlays drawn every frame (not cached)
     def _draw_extras(self, screen, world, mouse, hover) -> None:
@@ -459,33 +573,40 @@ class Shop:
                 screen.blit(pill, (x, y))
                 screen.blit(label, (x + 10, y + (th - label.get_height()) // 2))
         if self.tab == "sell" and self.confirm is None and not self.rect.collidepoint(mouse):
-            fish = self.find(world, mouse)
+            fish = self.find(world, world.camera.to_world(mouse))
             if fish is not None:
-                self._ring(screen, fish, 1)
-                label = S.text(f"{fish.species.common_name} \u00b7 sell for {self.sell_value(fish)}",
-                               S.TEXT, 12)
+                self._ring(screen, world, fish, 1)
+                note = self.sell_note(fish)
+                label = S.text(f"{fish.species.common_name} \u00b7 {note}" if note else
+                               f"{fish.species.common_name} \u00b7 {fish.stage} \u00b7 sell for {self.sell_value(fish)}",
+                               S.WARN if note else S.TEXT, 12)
                 tw, th = label.get_width() + 20, 24
-                x = min(max(int(fish.pos.x) - tw // 2, 8), C.WIDTH - tw - 8)
-                y = max(int(fish.pos.y) - 40, 8)
+                fx, fy = world.camera.to_screen(fish.pos)
+                x = min(max(int(fx) - tw // 2, 8), C.WIDTH - tw - 8)
+                y = max(int(fy) - 40, 8)
                 screen.blit(S.panel(tw, th, radius=8, color=(12, 19, 23, 215), edge=S.DARK_EDGE), (x, y))
                 screen.blit(label, (x + 10, y + (th - label.get_height()) // 2))
         if self.confirm is not None:
-            self._draw_confirm(screen, mouse)
+            self._draw_confirm(screen, world, mouse)
 
     @staticmethod
-    def _ring(screen, fish, width) -> None:
-        pos = (int(fish.pos.x), int(fish.pos.y))
-        pygame.draw.circle(screen, (244, 214, 120), pos, 20, width)
+    def _ring(screen, world, fish, width) -> None:
+        pos = tuple(int(v) for v in world.camera.to_screen(fish.pos))
+        color = (170, 178, 180) if Shop.sell_note(fish) else (244, 214, 120)
+        pygame.draw.circle(screen, color, pos, 20, width)
 
-    def _draw_confirm(self, screen, mouse) -> None:
+    def _draw_confirm(self, screen, world, mouse) -> None:
         fish = self.confirm
-        self._ring(screen, fish, 2)
+        self._ring(screen, world, fish, 2)
         r = self._popup_rect()
         screen.blit(S.panel(r.w, r.h, radius=12, color=(10, 16, 20, 235), edge=(190, 215, 220, 90)), r)
         value = self.sell_value(fish)
         coins = "coin" if value == 1 else "coins"
         text = S.text(f"Sell {fish.species.common_name} for {value} {coins}?", S.TEXT, 14, bold=True)
         screen.blit(text, text.get_rect(center=(r.centerx, r.y + 24)))
+        info = S.text(f"{fish.stage.capitalize()}, {life.age_text(fish)} old, "
+                      f"health {int(round(fish.health * 100))} %", S.DIM, 12)
+        screen.blit(info, info.get_rect(center=(r.centerx, r.y + 46)))
         sell, keep = self._popup_buttons()
         for rect, label, on in ((sell, "Sell (Enter)", True), (keep, "Keep (Esc)", False)):
             hovered = rect.collidepoint(mouse)

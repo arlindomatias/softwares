@@ -20,6 +20,7 @@ from aquarium.core.terrain import Terrain
 from aquarium.core.protocols import Module
 
 from . import plants_background as BG
+from . import plants_growth as G
 from . import plants_species as P
 from .plants_draw import SS as SS_
 from .plants_draw import Canvas, Sprite, SwayLayer, jitter, mix, shade
@@ -44,6 +45,7 @@ class _Builder:
         self.back: list[Sprite] = []
         self.front: list[Sprite] = []
         self.wet_points: list[tuple[float, float]] = []
+        self.growth: dict[str, dict] = {}  # planting record of the placeable groups (growth stages)
 
     def add(self, layer: list[Sprite], cv: Canvas, *, grain: float = 0.12,
             haze: tuple | None = None, dark: float = 1.0, blur: int = 0, **motion) -> Sprite:
@@ -70,7 +72,13 @@ def _stem_group(b: _Builder, x: float, height: float, kind: str, count: int, haz
             lean = rng.choice((-1, 1)) * rng.uniform(0.09, 0.17)
         sx = x + dx
         cv = Canvas(sx - 70, floor - h - 40, 140, h + 52, (90, 130, 60))
-        paint(cv, rng, sx, floor + rng.uniform(-4, 4), h, lean, (WATER, haze + rng.uniform(0.0, 0.08)))
+        y0 = floor + rng.uniform(-4, 4)
+        hz = haze + rng.uniform(0.0, 0.08)
+        if group:
+            rec = b.growth.setdefault(group, {"kind": kind, "items": []})
+            rec["items"].append({"idx": i, "x": sx, "floor": floor, "y": y0, "h": h, "lean": lean, "haze": hz,
+                                 "curve": -lean * 1.6 + G.peek(rng, (-0.15, 0.15))[0]})
+        paint(cv, rng, sx, y0, h, lean, (WATER, hz))
         b.add(b.back, cv, base_y=floor, span=h, amp=rng.uniform(4.5, 8), speed=rng.uniform(0.5, 0.85),
               wave=1.8, current=8.0, power=1.7, slice_h=26)
 
@@ -89,8 +97,18 @@ def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float,
         bx = x + side * 20 + rng.uniform(-6, 6)
         left = 170 + ln
         cv = Canvas(bx - left, SURF - 4, left + 90, floor - SURF + 16, (70, 120, 50))
-        P.vallisneria(cv, rng, bx, floor + rng.uniform(-3, 3), SURF + (i % 3) * 4, rng.uniform(5.0, 8.5),
-                      col, ln, side * 90 + rng.uniform(-14, 14))
+        y0 = floor + rng.uniform(-3, 3)
+        width = rng.uniform(5.0, 8.5)
+        fan = side * 90 + rng.uniform(-14, 14)
+        if group:
+            top_u, frac, bend, freq, wig, turn = G.peek(
+                rng, (5, 26), (0.3, 0.93) if ln <= 0 else (1, 1), (-24, 20), (1.6, 4.6), (0, 6.28), (40.0, 95.0))
+            rec = b.growth.setdefault(group, {"kind": "vallisneria", "items": []})
+            rec["items"].append({"idx": i, "bx": bx, "floor": floor, "y": y0, "surf": SURF + (i % 3) * 4,
+                                 "w": width, "col": list(col), "lie": ln, "fan": fan, "top_u": top_u,
+                                 "frac": frac if ln <= 0 else 1.0, "bend": bend, "freq": freq, "wig": wig,
+                                 "turn": turn})
+        P.vallisneria(cv, rng, bx, y0, SURF + (i % 3) * 4, width, col, ln, fan)
         b.add(b.back, cv, base_y=floor, span=floor - SURF, amp=rng.uniform(5, 11),
               speed=rng.uniform(0.5, 0.95), wave=rng.uniform(2.0, 3.2), current=12.0, power=1.5, slice_h=30)
 
@@ -169,7 +187,10 @@ def _plant_underwater(b: _Builder) -> None:
     for x, size, haze, gid in ((662, 48, 0.2, "crypt_a"), (852, 54, 0.14, "crypt_b"),
                                (1190, 58, 0.08, "crypt_c"), (1240, 44, 0.12, "crypt_d")):
         b.group = gid
-        _rosette(b, b.back, P.crypt, x, terrain.substrate_y(x) + 7, size, 1.8, (WATER, haze))
+        cy = terrain.substrate_y(x) + 7
+        b.growth[gid] = {"kind": "crypt", "items": [dict(G.peek_crypt(b.rng), idx=0, x=x, y=cy, size=size,
+                                                           haze=haze)]}
+        _rosette(b, b.back, P.crypt, x, cy, size, 1.8, (WATER, haze))
     b.group = ""
 
     # Anubias and moss on the stones (they follow the stones) and on the wood (fixed, in front of the fish).
@@ -439,6 +460,7 @@ class _Droplets:
     """Glints on emersed leaves while the land is freshly misted."""
 
     z = Z.PLANTS_FRONT
+    extra = None
 
     def __init__(self, points: list[tuple[float, float]], rng: random.Random) -> None:
         big = pygame.Surface((24, 24), pygame.SRCALPHA)
@@ -455,6 +477,8 @@ class _Droplets:
                       for x, y in points]
 
     def draw(self, screen: pygame.Surface, world) -> None:
+        if self.extra is not None:
+            self.extra.draw(screen, world)
         amount = (world.wetness - 0.5) * 2.0
         if amount <= 0.02:
             return
@@ -484,7 +508,9 @@ def _paint_all(world) -> dict[str, pygame.Surface]:
     _plant_emersed(b)
     _plant_vines(b)
     visible = [p for p in b.wet_points if 2 < p[0] < 560 and 2 < p[1] < SURF - 4]
-    meta: dict = {"wet": b.rng.sample(visible, min(80, len(visible)))}
+    lay = Layout()
+    meta: dict = {"wet": b.rng.sample(visible, min(80, len(visible))), "growth": b.growth,
+                  "ground": {gid: b.terrain.substrate_y(lay.get(gid).default_x) for gid in b.growth}}
     out: dict[str, pygame.Surface] = {}
     for name, _z in _LAYERS:
         rows = []
@@ -525,5 +551,9 @@ def build(world) -> Module:
         layer = SwayLayer(z, sprites)
         layer.bind(world)
         layers.append(layer)
-    layers.append(_Droplets([tuple(p) for p in meta["wet"]], random.Random(world.seed + 4244)))
-    return Module(layers=layers)
+    droplets = _Droplets([tuple(p) for p in meta["wet"]], random.Random(world.seed + 4244))
+    growth = G.Growth(world, layers[2], meta, cached_surfaces(
+        "plantsg", world.seed, lambda: G.paint_all(world.seed, meta["growth"])))
+    droplets.extra = growth.debris          # cut pieces drift in the same (top) plant layer
+    layers.append(droplets)
+    return Module(systems=[growth], layers=layers)

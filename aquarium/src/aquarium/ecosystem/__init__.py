@@ -1,7 +1,8 @@
 """Food, waste, algae and water chemistry. Owner: ecosystem agent.
 
 Handles the FEED, SCRUB, SIPHON, WATER_CHANGE and MIST events, writes
-`world.food`, `world.waste`, `world.water`, `world.wetness` and `Fish.health`,
+`world.food`, `world.waste`, `world.water`, `world.wetness` and `Fish.decay`
+(health and life are core/life.py; this module logs the water of an absence for it),
 and draws the food and bottom-particle layers.
 """
 
@@ -18,26 +19,24 @@ from .model import (
     WaterModel,
     add_turbidity,
     clear_turbidity,
+    decompose,
     decay_wetness,
     fish_biomass,
-    health_step,
     scrub_algae,
     water_change,
-    water_is_bad,
 )
-from .particles import ParticleField
+from .growth import PRUNE_NITROGEN, grow, leaf_mass
+from .particles import MAX_WASTE, ParticleField
 from .sprites import Sprites
 
 TURBIDITY_PER_FEED = 0.003   # a pinch (16) clouds by ~0.012 (was 0.01: demo-clock tuning, 2026-12-17)
 TURBIDITY_PER_ALGAE = 0.0006   # per unit of scraped algae
 TURBIDITY_PER_SCRUB = 0.001    # glass stirred, even when already clean
 TURBIDITY_PER_SIPHON = 0.008
-HUNGER_STRESS = 0.9
-HUNGER_FULL_MIN = 72.0 * 60.0   # behavior: hunger 0 -> 1 in 72 simulated hours
 
 
 class Ecosystem:
-    """Update system: particles, water model, fish health and land wetness."""
+    """Update system: particles, water model, dead bodies and land wetness."""
 
     def __init__(self, world) -> None:
         self.world = world
@@ -55,6 +54,7 @@ class Ecosystem:
         events.on(E.WATER_CHANGE, self._on_water_change)
         events.on(E.MIST, self._on_mist)
         events.on(E.LAYOUT_CHANGED, self._on_layout)
+        events.on(E.PRUNED, self._on_pruned)
 
     def _on_feed(self, pos, amount: int) -> None:
         self.particles.spawn_food(self.world, pos, amount)
@@ -76,6 +76,22 @@ class Ecosystem:
         self.sprites.relayout(self.world.terrain)
         self.particles.relayout(self.world)
 
+    def _on_pruned(self, plant_id: str, pos, amount: float) -> None:
+        """Cut leaves float away (1-3 pieces) and rot like other plant waste."""
+        world = self.world
+        plant = world.flora.plants.get(plant_id)
+        total = sum(p.height for p in world.flora.plants.values()) or 1.0
+        height = plant.height if plant else 100.0
+        share = min(1.0, max(0.0, amount) * height / total)   # share of all leaf mass that was cut
+        pieces = max(1, min(3, 1 + int(amount * 3.0)))
+        pieces = min(pieces, max(0, MAX_WASTE - len(world.waste)))
+        for _ in range(pieces):
+            self.particles.spawn_waste(world, pos.x + self.particles.rng.uniform(-10.0, 10.0),
+                                       pos.y + self.particles.rng.uniform(-4.0, 4.0),
+                                       size=self.particles.rng.uniform(2.5, 3.5), kind="plant")
+        if pieces:
+            self.model.add_rotted_food(PRUNE_NITROGEN * share)
+
     def _on_mist(self, pos) -> None:
         self.world.wetness = min(1.0, self.world.wetness + 0.35)
 
@@ -86,10 +102,12 @@ class Ecosystem:
         dt_min = dt * world.minutes_per_second   # simulated minutes (real time in real mode)
         self.particles.update(world, dt)
         self._sync_heater(world)
+        grow(world.flora, dt_min, world.light, world.water.nitrate, world.water.temperature)
+        self.model.plant_mass = leaf_mass(world.flora)
         self.model.update(world.water, dt_min, world.light, world.hour,
                           fish_biomass(world.fish), world.sim_minutes)
         world.heater_heating = self.model.heating
-        self._update_health(world, dt_min)
+        self.model.add_eaten_food(decompose(world.fish, dt_min))
         world.wetness = decay_wetness(world.wetness, dt_min)
 
     # -------------------------------------------------------- catch-up and saves
@@ -100,18 +118,12 @@ class Ecosystem:
             return
         biomass = fish_biomass(world.fish)
         self._sync_heater(world)
-        bad = self.model.fast_forward(world.water, minutes, world.hour, world.sim_minutes, biomass)
+        self.model.plant_mass = leaf_mass(world.flora)
+        self.model.mulm += decompose(world.fish, minutes)
+        world.water_log[:] = self.model.fast_forward(world.water, minutes, world.hour, world.sim_minutes, biomass,
+                                      flora=world.flora)
         world.heater_heating = self.model.heating
         self.particles.fast_forward(world, minutes, biomass / FISH_BIOMASS_REF)
-        n = len(bad)
-        step = minutes / max(1, n)
-        for f in world.fish:     # hunger grows as in `behavior` (1 per 72 h) while the tank is closed
-            h0 = f.hunger
-            health = f.health
-            for i, b in enumerate(bad):
-                hungry = h0 + (i + 1) * step / HUNGER_FULL_MIN > HUNGER_STRESS
-                health = health_step(health, b or hungry, step)
-            f.health = health
         world.wetness = decay_wetness(world.wetness, minutes)
 
     def _sync_heater(self, world) -> None:
@@ -134,12 +146,6 @@ class Ecosystem:
         world.heater_heating = m.heating
         if isinstance(state.get("particles"), dict):
             self.particles.load_state(state["particles"])
-
-    @staticmethod
-    def _update_health(world, dt_min: float) -> None:
-        bad = water_is_bad(world.water)
-        for fish in world.fish:
-            fish.health = health_step(fish.health, bad or fish.hunger > HUNGER_STRESS, dt_min)
 
 
 def build(world) -> Module:

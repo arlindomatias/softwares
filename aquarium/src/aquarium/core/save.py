@@ -23,6 +23,7 @@ import numpy as np
 import pygame
 
 from . import config as C
+from . import life
 from .paths import SAVE_FILE
 from .species import SPECIES_BY_ID
 from .world import Fish, Waste, WaterState, World
@@ -57,7 +58,8 @@ def world_to_dict(world: World, modules: dict[str, Any] | None = None) -> dict:
         "id": f.id, "species": f.species.id, "pos": _vec(f.pos), "vel": _vec(f.vel),
         "depth": round(f.depth, 4), "size": round(f.size, 4), "hunger": round(f.hunger, 5),
         "health": round(f.health, 5), "alive": f.alive, "facing": f.facing,
-        "gut": round(f.gut, 5),
+        "gut": round(f.gut, 5), "age": round(f.age, 4), "sex": f.sex, "energy": round(f.energy, 5),
+        "breed": round(f.breed, 5), "eggs": f.eggs, "decay": round(f.decay, 4),
     } for f in world.fish]
     waste = [{
         "pos": _vec(p.pos), "size": round(p.size, 2), "age": round(p.age, 1),
@@ -83,6 +85,7 @@ def world_to_dict(world: World, modules: dict[str, Any] | None = None) -> dict:
         "muted": world.muted,
         "coins": world.coins,
         "layout": world.layout.to_dict(),
+        "flora": world.flora.to_dict(),
         "heater_on": world.heater_on,
         "heater_setpoint": world.heater_setpoint,
         "water": water,
@@ -143,6 +146,8 @@ def apply_core(world: World, data: dict) -> None:
     if isinstance(data.get("layout"), dict):
         world.layout.load(data["layout"])
         world.terrain.rebuild(world.layout)
+    if isinstance(data.get("flora"), dict):
+        world.flora.load(data["flora"])
     world.heater_on = bool(data.get("heater_on", world.heater_on))
     lo_c, hi_c = C.HEATER_RANGE_C
     world.heater_setpoint = min(hi_c, max(lo_c, float(data.get("heater_setpoint", world.heater_setpoint))))
@@ -167,13 +172,18 @@ def apply_core(world: World, data: dict) -> None:
             if sp is None:
                 continue
             try:
+                age, sex = life.start_traits(sp.id, world.seed, int(d["id"]))    # saves older than life.py
                 fish.append(Fish(
                     id=int(d["id"]), species=sp, pos=pygame.Vector2(d["pos"]),
                     vel=pygame.Vector2(d.get("vel", (0.0, 0.0))),
                     depth=float(d.get("depth", 0.5)), size=float(d.get("size", 1.0)),
                     hunger=float(d.get("hunger", 0.3)), health=float(d.get("health", 1.0)),
                     alive=bool(d.get("alive", True)), facing=float(d.get("facing", 1.0)),
-                    gut=float(d.get("gut", 0.0)),
+                    gut=float(d.get("gut", 0.0)), age=float(d.get("age", age)),
+                    sex="m" if d.get("sex", sex) == "m" else "f", energy=float(d.get("energy", 1.0)),
+                    breed=float(d.get("breed", 0.0)), eggs=max(0, int(d.get("eggs", 0))),
+                    decay=float(d.get("decay", 0.0)),
+                    state="cruise" if d.get("alive", True) else "dead",
                 ))
             except (KeyError, TypeError, ValueError):
                 continue

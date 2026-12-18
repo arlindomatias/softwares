@@ -15,6 +15,7 @@ from aquarium.core import layers as Z
 from aquarium.core.protocols import Module
 from aquarium.core.world import World
 
+from .portrait import Portraits
 from .sprites import CAVE_STEPS, SpriteBook
 
 _MOUTH = (78, 46, 42)
@@ -77,6 +78,7 @@ class CreatureLayer:
 
 def build(world: World) -> Module:
     book = SpriteBook(world)  # one sprite cache for both layers
+    world.portrait = Portraits()
     return Module(layers=[CreatureLayer(book, Z.CREATURES_BACK, "back"),
                           CreatureLayer(book, Z.CREATURES, "front"),
                           CreatureLayer(book, Z.CREATURES_CAVE, "cave")])

@@ -73,8 +73,23 @@ def stock_problems(world, item: ShopItem, n: int) -> str | None:
     return None
 
 
+def sell_value(fish) -> int:
+    return max(1, int(fish.species.price * SELL_FRACTION))
+
+
+def sell_problem(fish) -> str | None:
+    """Why the shop does not take this animal, as "the shop only takes ..." (None = it does)."""
+    if not fish.alive:
+        return "live animals"
+    if fish.stage == "young":
+        return "grown animals"
+    if fish.sick:
+        return "healthy animals"
+    return None
+
+
 def temperature_warning(world, sp: Species) -> str | None:
-    """Advice shown in the shop when the thermostat does not suit the species (no effect yet)."""
+    """Advice shown in the shop when the thermostat does not suit the species (outside it they weaken)."""
     lo, hi = sp.temp_range
     t = world.heater_setpoint if world.heater_on else world.room_temperature()
     if t < lo:
@@ -146,7 +161,11 @@ class Economy:
         if not fish.alive:
             w.events.emit(E.SHOP_REFUSED, item_id=fish.species.id, reason="the shop only takes live animals")
             return
-        value = int(fish.species.price * SELL_FRACTION)
+        problem = sell_problem(fish)
+        if problem:
+            w.events.emit(E.SHOP_REFUSED, item_id=fish.species.id, reason=f"the shop only takes {problem}")
+            return
+        value = sell_value(fish)
         w.remove_animal(fish, reason="sold")
         self.pay(value, f"sold a {fish.species.common_name}")
 
@@ -160,6 +179,8 @@ class Economy:
         w = self.world
         r2 = (max(radius, 20.0) * 1.5) ** 2
         dirty = any((p.pos - pos).length_squared() <= r2 for p in w.waste) if pos is not None else False
+        if not dirty and pos is not None:                  # a dead animal (core/life.py removes it after this)
+            dirty = any(not f.alive and (f.pos - pos).length_squared() <= r2 for f in w.fish)
         if not dirty and pos is not None:
             cs = C.ALGAE_CELL
             row, col = int(pos.y // cs), int(pos.x // cs)

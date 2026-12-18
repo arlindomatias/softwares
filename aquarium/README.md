@@ -19,9 +19,9 @@ conda run -n aquarium python run.py          # play
 conda run -n aquarium python run.py --help   # headless runs, screenshots, scripted actions
 ```
 
-Keys: `1`–`7` tools (look, feed, scrub, siphon, tap, mist, water change), `L` lights (schedule /
+Keys: `1`–`8` tools (look, feed, scrub, siphon, tap, mist, water change, prune), `L` lights (schedule /
 on / off), `Space` freeze, `R` rest mode (hides every control; `R` or `Esc` brings them back),
-`Tab` info panel, `H` help, `M` mute, `[` `]` volume, `F11` or `Alt+Enter` full screen,
+`Tab` info panel, `P` photo mode, `0` or `Home` whole view, `H` help, `M` mute, `[` `]` volume, `F11` or `Alt+Enter` full screen,
 `F3` performance overlay, `F12` screenshot, `Esc` quit.
 
 **Real time.** The tank runs on the PC's date and time and is saved (`save/tank.json`; in the
@@ -31,10 +31,33 @@ the game is closed: on start the tank catches up (fish get hungry, algae grow, w
 temperature) while real time goes on and the animals keep swimming: use it before a trip.
 **Heater**: `T` or the thermometer button switches it on/off, `+`/`−` set the thermostat (18–32 °C);
 without it the water drifts to the room temperature.
-**Layout editor** (`E` or the last toolbar button before full screen): drag the stones, the diver, the
+**Layout editor** (`E` or its toolbar button): drag the stones, the diver, the
 shipwreck and the plant groups along the sand; `F` or right click flips an item; "Reset layout" restores
 the original. Stones and the diver may not overlap or block the cave by the sand. The layout is saved
 with the tank. The land, the waterfall and the driftwood are fixed.
+
+**Camera**: the mouse wheel zooms at the mouse (up to 4x), dragging with the middle or right button
+moves the view. **Photo mode** (`P` or the camera button) hides the controls to frame a picture; click or
+`Enter` saves it in `screenshots/` without the interface.
+**Plants** on the sand grow slowly in real time (about two weeks for a hard-pruned rotala to come back)
+depending on light, nitrate and temperature. Cut them with the pruning tool (`8`): the dashed line shows
+the height of the cut; siphon the loose leaves before they rot.
+
+**Life.** Animals age as in reality: one day in the tank is one day of life, so a cherry shrimp lives
+about a year and a half and a neon tetra about five. Dirty water, the wrong temperature and long hunger
+make them sick (pale, thin, slow); good conditions heal them. A weekend without food is harmless, about
+three weeks kill. A healthy, well-fed pair breeds: cherry shrimp every one to three months, most fish a few
+times a year, up to a limit per species. The young are born tiny and take months to grow up; the shop buys
+them once grown. A dead animal stays in the tank and pollutes the water until you siphon it. Amano
+shrimp, nerites, the betta (a single male), Java loaches and glass catfish do not breed here.
+
+**Live stream** (`V` or the broadcast button; needs `ffmpeg`): shows the tank live on YouTube, Twitch or any
+RTMP(S) server, 720p at 30 fps, without the controls. Set it up once with `python run.py --stream-setup`, which
+asks for the platform and the stream key (from YouTube Studio > Go live, or the Twitch dashboard). The key is
+stored in `~/.config/aquarium/stream.json`, readable only by you, never in the project. The game always asks
+before going live and shows a red LIVE mark while it is. Only the game's own sound is sent (Linux with
+PipeWire; elsewhere the stream is silent). While you are live, `ffmpeg` carries the key in its command line,
+which other programs of the same user can read.
 
 **Shop** (`B` or the bag button): buy animals with coins, or sell them back at half price (Sell
 tab, then click an animal). A new tank starts with 60 coins; you earn more by caring for it:

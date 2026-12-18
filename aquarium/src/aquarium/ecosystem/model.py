@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from aquarium.core import config as C
+from aquarium.core.life import toxicity
+from .growth import grow, leaf_mass
 
 if TYPE_CHECKING:
     from aquarium.core.world import WaterState
@@ -55,10 +57,9 @@ ALGAE_PER_DAY = 0.145      # rate at full light; top half ~0.3 after 3 days, ~0.
 ALGAE_NITRATE_REF = 20.0
 ALGAE_SCRUB = 0.6          # glass_algae removed at the centre of one scrub event
 
-# --- animal health ---
-HEALTH_LOSS_PER_MIN = 0.0007   # under bad water or hunger: about one day to the floor
-HEALTH_RECOVER_MIN = 240.0     # time constant back to 1 when comfortable
-HEALTH_FLOOR = 0.2             # animals do not die in this version
+# --- dead animals ---
+BODY_DAYS = 4.0            # a body decomposes in this many tank days
+BODY_NITROGEN = 0.06       # ppm released in total by a body of 50 px
 
 
 def scheduled_light(h: float) -> float:
@@ -143,18 +144,6 @@ def scrub_algae(water: "WaterState", x: float, y: float, radius: float) -> float
     return removed
 
 
-def health_step(health: float, stressed: bool, dt_min: float) -> float:
-    """Health of one animal after `dt_min` minutes."""
-    if stressed:
-        return max(min(health, HEALTH_FLOOR), health - HEALTH_LOSS_PER_MIN * dt_min)
-    return min(1.0, health + (1.0 - health) * (1.0 - math.exp(-dt_min / HEALTH_RECOVER_MIN)))
-
-
-def water_is_bad(water: "WaterState") -> bool:
-    """True when the chemistry harms the animals."""
-    return water.ammonia > 0.25 or water.nitrite > 0.25 or water.nitrate > 60.0
-
-
 def decay_wetness(wetness: float, dt_min: float) -> float:
     """Land wetness relaxes back to the dry baseline with a ~45 min time constant."""
     if dt_min <= 0.0:
@@ -173,6 +162,7 @@ class WaterModel:
     lit_minutes: float = 0.0   # how long the lamp has been on (drives the pH swing)
     heating: bool = False      # thermostat state (element on right now)
     heater_on: bool = True     # set by the ecosystem module from world.heater_on
+    plant_mass: float = 1.0    # leaf mass relative to growth 1.0 (scales the nitrate uptake)
     setpoint: float = C.HEATER_DEFAULT_C
     _buf: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))
 
@@ -228,7 +218,7 @@ class WaterModel:
         to_nitrate = water.nitrite * (1.0 - exp(-dt_min / TAU_NITRITE))
         water.ammonia = max(0.0, water.ammonia + produced - to_nitrite)
         water.nitrite = max(0.0, water.nitrite + to_nitrite - to_nitrate)
-        uptake = PLANT_NITRATE_PER_DAY / MIN_PER_DAY * light * dt_min
+        uptake = PLANT_NITRATE_PER_DAY / MIN_PER_DAY * light * dt_min * self.plant_mass
         water.nitrate = max(0.0, water.nitrate + to_nitrate - uptake)
 
         # Tannin stains the water from the driftwood, up to its maximum.
@@ -281,12 +271,13 @@ class WaterModel:
         water.temperature = t1
 
     def fast_forward(self, water: "WaterState", minutes: float, hour_now: float,
-                     sim_minutes_now: float, fish_biomass: float, step_min: float = 20.0) -> list[bool]:
+                     sim_minutes_now: float, fish_biomass: float, step_min: float = 20.0,
+                     flora=None) -> list[tuple[float, float, float]]:
         """Run the chemistry over `minutes` in coarse steps, following the lamp schedule.
 
         ``hour_now`` / ``sim_minutes_now`` are the clock at the END of the absence.
         Algae growth is integrated in closed form (``1 - g`` decays by ``exp(-map * S)``
-        with S the summed rate). Returns, per step, whether the water was bad (health).
+        with S the summed rate). Returns, per step, (minutes, toxicity, temperature) for core/life.py.
         """
         if minutes <= 0.0:
             return []
@@ -301,20 +292,23 @@ class WaterModel:
         start_h = hour_now * 60.0 - minutes
         start_m = sim_minutes_now - minutes
         growth = 0.0
-        bad: list[bool] = []
+        log: list[tuple[float, float, float]] = []
         for step in steps:
             light = scheduled_light(((start_h + t + step / 2) / 60.0) % 24.0)
             self._chemistry(water, step, light, fish_biomass, start_m + t + step / 2,
                             ((start_h + t + step / 2) / 60.0) % 24.0)
             t += step
+            if flora is not None:
+                grow(flora, step, light, water.nitrate, water.temperature)
+                self.plant_mass = leaf_mass(flora)
             if light > 0.01:
                 nutrient = 0.6 + water.nitrate / ALGAE_NITRATE_REF
                 growth += ALGAE_PER_DAY / MIN_PER_DAY * light * nutrient * step
-            bad.append(water_is_bad(water))
+            log.append((step, toxicity(water), water.temperature))
         if growth > 0.0:
             rest = (1.0 - water.glass_algae) * np.exp(-self.algae_map * growth)
             np.clip(1.0 - rest, 0.0, 1.0, out=water.glass_algae)
-        return bad
+        return log
 
     def _grow_algae(self, water: "WaterState", dt_min: float, light: float) -> None:
         """Glass algae: only under light, patchy, faster near the surface."""
@@ -335,11 +329,25 @@ def room_temperature(hour: float) -> float:
 
 
 def fish_biomass(fish) -> float:
-    """Relative biomass of the tank from the fish lengths (reference ~20)."""
+    """Relative biomass of the tank from the fish lengths (reference ~20). Dead animals do not count."""
     total = 0.0
     for f in fish:
+        if not f.alive:
+            continue
         total += (f.length_px / 50.0) ** 2
     return total
+
+
+def decompose(fish, dt_min: float) -> float:
+    """Advance `decay` of the dead animals; returns the nitrogen (ppm) they release."""
+    released = 0.0
+    for f in fish:
+        if f.alive or f.species.habitat == "land" or f.decay >= 1.0:
+            continue
+        step = min(1.0 - f.decay, dt_min / (BODY_DAYS * MIN_PER_DAY))
+        f.decay += step
+        released += BODY_NITROGEN * (f.length_px / 50.0) ** 2 * step
+    return released
 
 
 def water_change(water: "WaterState", fraction: float, room_temp: float | None = None) -> None:

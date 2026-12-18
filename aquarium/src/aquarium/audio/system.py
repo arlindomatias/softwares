@@ -35,7 +35,8 @@ PAN_WIDTH = 0.8         # 1 = a sound at the screen edge is fully on one side
 MAX_PER_SECOND = {"food_eaten": 4, "feed_plop": 4, "feed_rustle": 6, "gulp": 4,
                   "splash": 5, "tap": 8, "mist": 4, "click": 8,
                   "coin_earn": 4, "coin_earn2": 3, "coin_spend": 4, "nope": 3,
-                  "release": 3, "rustle_small": 3, "crab_click": 3}
+                  "release": 3, "rustle_small": 3, "crab_click": 3,
+                  "shutter": 2, "snip": 4}
 LAND_HABITATS = ("land", "amphibious")
 FROG_LIGHT = 0.35        # frogs call only when it is clearly day
 FROG_GAP = (60.0, 180.0)  # seconds between two calls of one frog
@@ -130,6 +131,8 @@ class AudioSystem:
         on(E.COINS, self._on_coins)
         on(E.SHOP_REFUSED, self._on_refused)
         on(E.ANIMAL_ADDED, self._on_animal_added)
+        on(E.PHOTO, self._on_photo)
+        on(E.PRUNED, self._on_pruned)
         # STARTLED makes no sound: fish are silent.
 
     # ------------------------------------------------------------------ handlers
@@ -179,6 +182,14 @@ class AudioSystem:
 
     def _on_refused(self, item_id: str = "", reason: str = "") -> None:
         self.queue.append(("nope", C.WIDTH * 0.5, 1.0))
+
+    def _on_photo(self) -> None:
+        self.queue.append(("shutter", C.WIDTH * 0.5, 1.0))
+
+    def _on_pruned(self, plant_id: str = "", pos: pygame.Vector2 | None = None,
+                   amount: float = 0.0) -> None:
+        x = C.WIDTH * 0.5 if pos is None else pos.x
+        self.queue.append(("snip", x, 1.0))
 
     def _on_animal_added(self, fish_id: int, species_id: str, reason: str = "") -> None:
         if reason != "shop":

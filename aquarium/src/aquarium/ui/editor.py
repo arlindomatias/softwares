@@ -189,7 +189,7 @@ class Editor:
     def _banner_surface(self, confirm: bool) -> pygame.Surface:
         if self._banner is not None and self._banner_key == (confirm,):
             return self._banner
-        text = "Reset the layout to the original?" if confirm else "Editing layout \u2014 E or Esc to finish"
+        text = "Reset the layout?" if confirm else "Editing layout"
         buttons = ("yes", "no") if confirm else ("reset", "done")
         labels = {"yes": "Yes", "no": "No", "reset": "Reset layout", "done": "Done"}
         label = S.text(text, S.TEXT, 13)
@@ -211,13 +211,15 @@ class Editor:
         return self._banner
 
     def draw(self, screen, world, mouse, anchor_right: int) -> None:
+        """Everything over the tank goes through the camera; the banner stays in screen pixels."""
         if not self.active:
             return
+        cam = world.camera
         terr, layout = world.terrain, world.layout
         for p in layout.items.values():
             x = world.drag_preview.get(p.id, (p.x, p.flip))[0]
-            g = _grip(int(p.half_width * 2))
-            screen.blit(g, (x - p.half_width, terr.substrate_y(x) + 5))
+            sx, sy = cam.to_screen((x - p.half_width, terr.substrate_y(x) + 5))
+            screen.blit(_grip(max(2, int(p.half_width * 2 * cam.zoom))), (sx, sy))
         shown = self.drag or self.hover
         if shown is not None:
             self._draw_item(screen, world, shown, mouse)
@@ -228,6 +230,7 @@ class Editor:
         screen.blit(banner, rect)
 
     def _draw_item(self, screen, world, item_id: str, mouse) -> None:
+        cam = world.camera
         p = world.layout.get(item_id)
         x, flip = world.drag_preview.get(item_id, (p.x, p.flip))
         reason = self.problem(world)
@@ -235,14 +238,35 @@ class Editor:
         color = BAD if bad else GOOD
         hw, h = int(p.half_width), int(HEIGHTS[p.kind])
         floor = world.terrain.substrate_y(x)
-        out = _outline(2 * hw, h + 12, color)
-        screen.blit(out, (x - hw - 14, floor - h - 14))
-        top = max(8, floor - h - 14 - 34)
+        if not cam.zoomed:
+            out = _outline(2 * hw, h + 12, color)
+            screen.blit(out, (x - hw - 14, floor - h - 14))
+        else:
+            self._draw_outline_zoomed(screen, cam, (x - hw, floor - h, 2 * hw, h + 12), color)
+        sx, sy = cam.to_screen((x, floor - h - 14 - 34))
+        top = max(8, sy)
         if bad:
             label = _label(f"Can't place here: {reason}", "", BAD)
         elif self.drag is not None:
             label = _label(name_of(item_id), "release to drop \u00b7 F flip", GOOD)
         else:
             label = _label(name_of(item_id), "drag to move \u00b7 F flip", GOOD)
-        lx = min(max(x - label.get_width() / 2, 8), C.WIDTH - label.get_width() - 8)
-        screen.blit(label, (lx, top))
+        lx = min(max(sx - label.get_width() / 2, 8), C.WIDTH - label.get_width() - 8)
+        screen.blit(label, (lx, min(top, C.HEIGHT - 40)))
+
+    @staticmethod
+    def _draw_outline_zoomed(screen, cam, rect, color) -> None:
+        """Outline of a tank rectangle at the current zoom: crisp, no glow (it would be huge)."""
+        x, y = cam.to_screen(rect[:2])
+        r = pygame.Rect(round(x), round(y), round(rect[2] * cam.zoom), round(rect[3] * cam.zoom))
+        view = screen.get_rect().inflate(16, 16)
+        clip = r.clip(view.inflate(0, 0))
+        if clip.w <= 0 or clip.h <= 0:
+            return
+        ov = pygame.Surface(clip.size, pygame.SRCALPHA)
+        local = r.move(-clip.x, -clip.y)
+        radius = max(6, int(14 * cam.zoom))
+        pygame.draw.rect(ov, (*color, 34), local, border_radius=radius)
+        pygame.draw.rect(ov, (*color, 110), local, 6, border_radius=radius)
+        pygame.draw.rect(ov, (*color, 230), local, 2, border_radius=radius)
+        screen.blit(ov, clip.topleft)

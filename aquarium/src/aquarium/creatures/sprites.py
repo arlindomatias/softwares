@@ -21,6 +21,7 @@ import pygame
 from aquarium.core import config as C
 from aquarium.core.cache import cached_surfaces
 from aquarium.core import events as E
+from aquarium.core import life
 from aquarium.core.species import SPECIES_BY_ID, Species
 from aquarium.core.world import Fish
 
@@ -30,7 +31,7 @@ from .crab import render_crab
 from .fish import ANATOMY, render_fish
 from .frog import render_frog
 from .paint import Noise
-from .shrimp import render_shrimp
+from .shrimp import _BOT as _SHRIMP_BOT, render_shrimp
 from .snail import render_snail
 
 N_FRAMES = 12
@@ -51,6 +52,13 @@ CAVE_DARK = 0.35             # darkening of an animal deep inside a cave
 CAVE_STEPS = 5
 NIGHT_STEPS = 3              # dimming buckets between lamp on and fully dark
 _NIGHT_TINT = (0.46, 0.52, 0.66)   # RGB multiplier at full dark (dim and bluish)
+SIZE0 = 0.15                 # smallest drawn scale (a newborn is life.BIRTH_SIZE x individual size)
+SIZE_RATIO = 1.06            # scale buckets are geometric: the steps stay finest where the animals are small
+SIZE_BUCKETS = 40
+BABY_GROWTH = 0.5            # below this growth an animal is drawn see-through with a big eye
+DECAY_STEPS = 4
+_PALE = (206, 210, 204)      # colour that sick, old and dead animals fade toward
+_EGGS = {"shrimp": ((176, 190, 70), (226, 232, 138)), "crab": ((206, 112, 52), (240, 176, 110))}
 
 
 _FLARE = {"display", "flare", "threat", "chase", "flaring"}
@@ -150,6 +158,98 @@ def _haze(surf: pygame.Surface, amount: float) -> None:
     del rgb, alpha
 
 
+_NORMAL = (0, False, 0, False)   # look of a healthy adult: (condition, old, -, baby)
+
+
+def _look(f: Fish) -> tuple:
+    """Hashable summary of how an animal looks beyond its pose: ("dead", belly_up, decay_step, False)
+    or (condition 0 well / 1 sick / 2 very sick, old, 0, baby)."""
+    if not f.alive:
+        step = max(0, min(DECAY_STEPS - 1, int(f.decay * DECAY_STEPS)))
+        return ("dead", f.species.kind == "fish" and f.id % 3 != 0, step, False)
+    cond = 0 if f.health >= life.SICK else (1 if f.health >= 0.25 else 2)
+    return (cond, f.stage == "old", 0, f.growth < BABY_GROWTH)
+
+
+def _vscale(look: tuple) -> float:
+    """Sick animals are thinner (clamped fins, hollow belly)."""
+    return (1.0, 0.94, 0.88)[look[0]] if look[0] != "dead" else 1.0
+
+
+def _tone_of(look: tuple) -> tuple[float, float, float, float] | None:
+    """(desaturation, lift toward pale, brightness, opacity) or None when nothing changes."""
+    if look[0] == "dead":
+        d = look[2]
+        return (0.72, 0.34 + 0.05 * d, 1.0, 1.0 - 0.14 * d)
+    cond, old, _, baby = look
+    desat = 0.16 * old + (0.0, 0.42, 0.62)[cond]
+    lift = 0.07 * old + (0.0, 0.10, 0.18)[cond]
+    bright = 1.0 - (0.0, 0.05, 0.09)[cond]
+    opacity = 0.84 if baby else 1.0
+    if desat == lift == 0.0 and bright == opacity == 1.0:
+        return None
+    return (desat, lift, bright, opacity)
+
+
+def _tone(surf: pygame.Surface, desat: float, lift: float, bright: float, opacity: float) -> None:
+    """Fade a premultiplied sprite in place toward grey and pale; ``opacity`` makes it see-through."""
+    rgb = pygame.surfarray.pixels3d(surf)
+    alpha = pygame.surfarray.pixels_alpha(surf)
+    a = alpha[..., None].astype(np.float32)
+    col = rgb.astype(np.float32)
+    grey = col @ np.array((0.30, 0.59, 0.11), dtype=np.float32)
+    col += (grey[..., None] - col) * desat
+    col += (a / 255.0 * np.array(_PALE, dtype=np.float32) - col) * lift
+    col *= bright * opacity
+    a = a * opacity
+    rgb[:] = np.minimum(col, a).astype(np.uint8)
+    alpha[:] = a[..., 0].astype(np.uint8)
+    del rgb, alpha
+
+
+Dot = tuple[float, float, float, tuple[int, int, int]]
+
+
+def _egg_dots(sp: Species, img: pygame.Surface, lx: float, ly: float, sign: float) -> list[Dot]:
+    """A cluster of eggs under the abdomen (shrimp) or the rear edge of the shell (crab)."""
+    base, light = _EGGS[sp.kind]
+    w, h = img.get_size()
+    out: list[Dot] = []
+    r = (0.026 if sp.kind == "shrimp" else 0.030) * ly
+    for i in range(13):
+        row, col = divmod(i, 6)
+        if sp.kind == "shrimp":
+            u = 0.17 + col * 0.058 + row * 0.027
+            y = float(np.interp(u, [p[0] for p in _SHRIMP_BOT], [p[1] for p in _SHRIMP_BOT])) + 0.040 + row * 0.034
+            y += 0.006 * math.sin(i * 2.3)
+        else:
+            u = 0.30 + col * 0.080 + row * 0.04
+            y = 0.205 + row * 0.050 + 0.008 * math.sin(i * 2.3)
+        out.append((w / 2 + sign * (u - 0.5) * lx, h / 2 + y * ly, r * (0.9 + 0.2 * ((i * 7) % 5) / 4), base))
+        out.append((w / 2 + sign * (u - 0.5) * lx - r * 0.3, h / 2 + y * ly - r * 0.3, r * 0.38, light))
+    return out
+
+
+def _eye_dots(sp: Species, img: pygame.Surface, lx: float, ly: float, sign: float, look: tuple) -> list[Dot]:
+    """Newborns get a big dark eye; a dead fish a milky one."""
+    an = ANATOMY[sp.id]
+    w, h = img.get_size()
+    x, y = w / 2 + sign * (an.eye[0] - 0.5) * lx, h / 2 + an.eye[1] * ly
+    r = an.eye_r * abs(ly)
+    if look[0] == "dead":
+        return [(x, y, r * 0.62, (112, 120, 122)), (x, y, r * 0.30, (78, 86, 90))]
+    return [(x, y, max(1.0, r * 1.7), (28, 28, 34)), (x - r * 0.4, y - r * 0.5, max(0.4, r * 0.5), (236, 238, 238))]
+
+
+def _paint_dots(img: pygame.Surface, dots: list[Dot], ss: int = 4) -> None:
+    """Anti-aliased discs on a premultiplied sprite (drawn large, averaged down, blitted premultiplied)."""
+    w, h = img.get_size()
+    big = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA)
+    for x, y, r, col in dots:
+        pygame.draw.circle(big, (*col, 255), (x * ss, y * ss), max(1.0, r * ss))
+    img.blit(pygame.transform.smoothscale(big, (w, h)), (0, 0), special_flags=pygame.BLEND_PREMULTIPLIED)
+
+
 class SpriteBook:
     """Builds all base frames at startup and lazily caches transformed sprites."""
 
@@ -220,38 +320,44 @@ class SpriteBook:
         sp = f.species
         if sp.id not in self._ready:
             self.ensure(sp)
-        frame = int((f.swim_phase % TAU) / TAU * N_FRAMES) % N_FRAMES
+        alive = f.alive
+        frame = int((f.swim_phase % TAU) / TAU * N_FRAMES) % N_FRAMES if alive else (f.id * 5) % N_FRAMES
         mirror = f.facing < 0
         sq_b = max(1, min(SQUASH_STEPS, round(abs(f.facing) * SQUASH_STEPS)))
-        size_b = max(0, min(5, round((f.size - 0.85) / 0.27 * 5)))
+        size_b = max(0, min(SIZE_BUCKETS, round(math.log(max(f.scale, 1e-3) / SIZE0) / math.log(SIZE_RATIO))))
+        body = SIZE0 * SIZE_RATIO ** size_b                 # drawn size relative to the species length
         depth_b = max(0, min(3, int(f.depth * 4)))
         rot_max = ROT_MAX_SURFACE if sp.kind in SURFACE_KINDS else ROT_MAX
         deg = math.degrees(f.pitch)
         if sp.kind in SURFACE_KINDS:
             deg = (deg + 180.0) % 360.0 - 180.0          # any angle around the circle
         rot_b = max(-rot_max, min(rot_max, round(deg / ROT_STEP)))
-        variant = _pose(f)
+        variant = _pose(f) if alive else 0
         night_b = max(0, min(NIGHT_STEPS, round((1.0 - min(1.0, light / 0.6)) * NIGHT_STEPS)))
         if sp.id == "neon_tetra":
             if light < 0.3:
                 variant = NIGHT_VARIANT
+            elif not alive:
+                variant = 1
             else:
                 # Iridescence: the stripe brightness depends on the viewing angle.
                 shimmer = 0.5 + 0.5 * math.sin(f.pitch * 7.0 + abs(f.facing) * 4.0 + f.id * 1.7)
                 variant = min(2, int(shimmer * 3))
+        look = _look(f)
+        eggs = 1 if f.eggs > 0 and alive and sp.kind in _EGGS else 0
 
-        scale = (0.85 + size_b * 0.054) * (0.78 + 0.27 * (depth_b / 3.0))
+        scale = body * (0.78 + 0.27 * (depth_b / 3.0))
         if sp.habitat == "land":
-            scale = 0.85 + size_b * 0.054            # no depth shrink for animals on the land
+            scale = body                                 # no depth shrink for animals on the land
         if sp.kind == "shrimp":
             scale *= SHRIMP_BOOST
         squash = sq_b / SQUASH_STEPS
         hz_b = depth_b if haze else 3           # animals inside a cave get no depth haze
-        key = (sp.id, variant, frame, mirror, sq_b, size_b, depth_b, rot_b, night_b, hz_b)
+        key = (sp.id, variant, frame, mirror, sq_b, size_b, depth_b, rot_b, night_b, hz_b, look, eggs)
         surf = self._cache.get(key)
         if surf is None:
             surf = self._transform(self._depth_frame(sp.id, variant, mirror, frame, hz_b),
-                                   scale / BASE_SCALE, squash, rot_b, mirror)
+                                   scale / BASE_SCALE, squash, rot_b, mirror, sp, scale, look, eggs)
             if night_b:
                 self._night(surf, night_b / NIGHT_STEPS)
             self._cache[key] = surf
@@ -261,12 +367,12 @@ class SpriteBook:
             self._cache.move_to_end(key)
 
         mouth, radius = None, 0.0
-        if f.mouth_open > 0.15 and sp.id in ANATOMY and sp.kind == "fish":
+        if alive and f.mouth_open > 0.15 and sp.id in ANATOMY and sp.kind == "fish":
             an = ANATOMY[sp.id]
             L = sp.length_cm * C.PX_PER_CM * scale  # (scale already includes SHRIMP_BOOST)
             sign = -1.0 if mirror else 1.0
             mu, my = an.mouth[0]
-            lx, ly = (mu - 0.528) * L * squash * sign, (my + 0.006) * L
+            lx, ly = (mu - 0.528) * L * squash * sign, (my + 0.006) * L * _vscale(look)
             ang = math.radians(rot_b * ROT_STEP) * sign
             mouth = (f.pos.x + lx * math.cos(ang) - ly * math.sin(ang),
                      f.pos.y + lx * math.sin(ang) + ly * math.cos(ang))
@@ -313,11 +419,34 @@ class SpriteBook:
         return img
 
     @staticmethod
-    def _transform(base: pygame.Surface, scale: float, squash: float, rot_b: int,
-                   mirror: bool) -> pygame.Surface:
+    def _transform(base: pygame.Surface, scale: float, squash: float, rot_b: int, mirror: bool,
+                   sp: Species | None = None, length: float = 0.0, look: tuple = _NORMAL,
+                   eggs: int = 0) -> pygame.Surface:
+        """Scale, then condition (eggs, health, age, death), then pitch. ``length`` = species length x scale."""
+        vs = _vscale(look)
         size = (max(2, round(base.get_width() * scale * squash)),
-                max(2, round(base.get_height() * scale)))
+                max(2, round(base.get_height() * scale * vs)))
         img = pygame.transform.smoothscale(base, size)
+        if sp is not None:
+            ls = sp.length_cm * C.PX_PER_CM * length          # body length in px at this size
+            lx, ly = ls * squash, ls * vs
+            sign = -1.0 if mirror else 1.0
+            up = look[0] == "dead" and look[1]
+            if up:
+                img = pygame.transform.flip(img, False, True)             # belly up
+            eyes = sp.kind == "fish" and sp.id in ANATOMY
+            if eyes and look[0] == "dead":            # before the tone: the eye fades with the body
+                _paint_dots(img, _eye_dots(sp, img, lx, -ly if up else ly, sign, look))
+            tone = _tone_of(look)
+            if tone is not None:
+                _tone(img, *tone)
+            dots = []
+            if eggs and sp.kind in _EGGS:
+                dots += _egg_dots(sp, img, lx, ly, sign)
+            if eyes and look[3]:
+                dots += _eye_dots(sp, img, lx, ly, sign, look)
+            if dots:
+                _paint_dots(img, dots)
         if rot_b:
             # Positive pitch is nose down: clockwise facing right, counter-clockwise facing left.
             img = pygame.transform.rotozoom(img, (rot_b if mirror else -rot_b) * ROT_STEP, 1.0)

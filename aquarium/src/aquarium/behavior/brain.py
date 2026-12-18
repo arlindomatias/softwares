@@ -14,7 +14,7 @@ import pygame
 from ..core import config as C
 from ..core import events as E
 from ..core.world import Fish, Food, World
-from . import bottom, caves, crawl, fishnew, grazer, motion, senses, swimmers
+from . import bodies, bottom, caves, crawl, fishnew, grazer, motion, senses, swimmers, vitals
 from .flock import Flock
 from .mind import Mind, mind_of
 
@@ -112,7 +112,7 @@ class BehaviorSystem:
         now = self.world.time
         surface = V(pos.x, self.world.terrain.water_top)
         for f in self.world.fish:
-            if f.hunger <= FULL or f.species.habitat == "land":
+            if not f.alive or f.hunger <= FULL or f.species.habitat == "land":
                 continue
             m = mind_of(f, self.rng, now)
             at = now + senses.notice_delay(f, surface, self.rng)
@@ -163,7 +163,10 @@ class BehaviorSystem:
         self.spots = senses.cling_spots(terrain, world.seed)
         self.geo = crawl.Geometry(terrain)
         for f in world.fish:
-            if not f.alive or f.species.habitat == "land":
+            if not f.alive:
+                bodies.forget(f)                   # the floor under a body may have moved
+                continue
+            if f.species.habitat == "land":
                 continue
             m = mind_of(f, self.rng, world.time)
             if m.tune.style == "grazer":
@@ -183,7 +186,12 @@ class BehaviorSystem:
         self.now = now = world.time
         if now >= self._siphon_until:
             self._siphon = None
-        self.fish = [f for f in world.fish if f.alive]
+        self.fish, dead = [], []
+        for f in world.fish:
+            if f.alive:
+                self.fish.append(f)
+            elif "rest" not in f.memory:
+                dead.append(f)
         self.minds = [mind_of(f, self.rng, now) for f in self.fish]
         for f, m in zip(self.fish, self.minds):       # animals can appear at any frame
             if m.tune.style in SCHOOL_STYLES and f.species.id not in self.paths:
@@ -211,12 +219,18 @@ class BehaviorSystem:
         # Slow processes run in simulated minutes (0 while frozen); motion stays in real seconds.
         minutes = world.sim_dt_minutes
         hunger_step = minutes * HUNGER_PER_MINUTE
+        forage_min = minutes if minutes > 0.0 else 0.0
         graze_step = minutes * GRAZE_PER_MINUTE
         timelapse = dt > TIMELAPSE_DT
         move_dt = min(dt, MOTION_DT)
         mouth_step = move_dt * 5.0
         for f, m in zip(self.fish, self.minds):
-            f.hunger = min(1.0, f.hunger + hunger_step)
+            vitals.refresh(f, m, self.now)
+            f.hunger = min(1.0, f.hunger + hunger_step * (1.0 - 0.4 * m.young))
+            if m.young > 0.0:
+                vitals.forage(f, m, forage_min, HUNGER_PER_MINUTE)
+            if m.shy > 0.05 or m.shy_hiding:
+                vitals.hiding_spells(self, f, m, move_dt)
             f.mouth_open = max(0.0, f.mouth_open - mouth_step)
             if not caves.step(self, f, m, move_dt):
                 STYLES[m.tune.style](self, f, m, move_dt)
@@ -224,6 +238,8 @@ class BehaviorSystem:
                 grazed = min(graze_step, f.hunger)
                 f.hunger -= grazed
                 f.gut += grazed
+        for f in dead:
+            bodies.sink(self, f, move_dt)
         if timelapse and (self.food_water or self.food_settled):
             self._timelapse_feeding(dt)
         self._spread_depth(move_dt)
@@ -244,14 +260,19 @@ class BehaviorSystem:
         grazed_total = minutes * share * GRAZE_PER_MINUTE
         for f in world.fish:
             if not f.alive:
+                bodies.drop(self, f)                 # a body rests on the floor after an absence
                 continue
+            m = mind_of(f, self.rng, world.time)
+            young = m.young
+            before = f.hunger
             if f.species.grazer or f.species.kind in SELF_FEEDING:
                 grazed = min(grazed_total, f.hunger + rise)
                 f.hunger = min(1.0, max(0.0, f.hunger + rise - grazed))
                 f.gut += grazed
             else:
-                f.hunger = min(1.0, f.hunger + rise)
-            m = mind_of(f, self.rng, world.time)
+                f.hunger = min(1.0, f.hunger + rise * (1.0 - 0.4 * young))
+            if young > 0.0:                          # picks microfauna all along
+                f.hunger = min(f.hunger, max(before, 0.5))
             caves.reset(f, m, world.terrain)        # nobody is in a cave after an absence
             self._make_valid(world, f)
             m.food = None
@@ -323,7 +344,7 @@ class BehaviorSystem:
             world = self.world
             if not (world.tool == "siphon" and world.input.mouse_buttons[0]):
                 return None
-            siphon = (V(world.input.mouse_pos), SIPHON_RADIUS)
+            siphon = (V(world.input.world_pos), SIPHON_RADIUS)
         tube, radius = siphon
         away = f.pos - tube
         if away.length_squared() >= (radius + 12.0) ** 2:

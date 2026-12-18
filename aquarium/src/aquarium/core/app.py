@@ -18,6 +18,8 @@ from . import layers as Z
 from . import save as S
 from .paths import SAVE_FILE, SCREENSHOT_DIR
 from .economy import Economy
+from .life import Life
+from .stream import Streamer, setup_cli
 from .protocols import Module
 from .world import World
 
@@ -74,18 +76,23 @@ def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
 
     Actions: feed x,y | tap x,y | scrub x,y | siphon x,y | mist x,y | water_change f |
              lights 0/1 | freeze [0/1] | stock species_id[,n] | buy item_id[,n] | move item_id,x[,flip] | fullscreen [0/1] (no value = toggle) |
-             tool name
+             tool name | camera zoom[,x,y] | photo |
+             prune x,y | grow plant_id,growth |
+             animal species_id,field,value (age, health, energy, breed, eggs, hunger of every one)
     """
     out = []
     for part in filter(None, (p.strip() for p in spec.split(";"))):
         t, name, *rest = part.split(":")
-        args = tuple(float(a) for a in rest[0].split(",")) if rest and name not in ("tool", "stock", "buy", "move") else ()
+        args = tuple(float(a) for a in rest[0].split(",")) if rest and name not in ("tool", "stock", "buy", "move", "grow", "animal") else ()
         if name == "tool":
             args = (rest[0],)  # type: ignore[assignment]
         elif name in ("stock", "buy"):
             sid, _, n = rest[0].partition(",")
             args = (sid, float(n or 1))  # type: ignore[assignment]
-        elif name == "move":
+        elif name == "animal":
+            sid, fld, val = rest[0].split(",")
+            args = (sid, fld, float(val))  # type: ignore[assignment]
+        elif name in ("move", "grow"):
             sid, *nums = rest[0].split(",")
             args = (sid, *(float(v) for v in nums))  # type: ignore[assignment]
         out.append((float(t), name, args))
@@ -120,6 +127,21 @@ def fire_action(world: World, name: str, args) -> None:
         world.events.emit(E.FREEZE, on=None if not args else bool(args[0]))
     elif name == "fullscreen":
         world.events.emit(E.FULLSCREEN, on=None if not args else bool(args[0]))
+    elif name == "camera":
+        world.camera.look_at(args[0], *(args[1:3] if len(args) > 2 else (C.WIDTH / 2, C.HEIGHT / 2)))
+    elif name == "prune":
+        world.events.emit(E.PRUNE, pos=v(args[0], args[1]))
+    elif name == "grow":
+        world.flora.load({str(args[0]): args[1]})
+    elif name == "animal":
+        sid, fld, val = args
+        if fld not in ("age", "health", "energy", "breed", "eggs", "hunger"):
+            raise ValueError(f"cannot set {fld!r}")
+        for f in world.fish:
+            if f.species.id == sid and f.alive:
+                setattr(f, fld, int(val) if fld == "eggs" else val)
+    elif name == "photo":
+        world.events.emit(E.PHOTO)
     elif name == "tool":
         world.tool = args[0]
     else:
@@ -127,7 +149,7 @@ def fire_action(world: World, name: str, args) -> None:
 
 
 def bind_core_events(world: World, headless: bool) -> None:
-    """Handlers of the events core owns: LIGHTS, FREEZE, FULLSCREEN, MOVE_ITEM, LAYOUT_RESET."""
+    """Handlers of the events core owns: LIGHTS, FREEZE, FULLSCREEN, MOVE_ITEM, LAYOUT_RESET, PRUNE."""
     def on_lights(on=None):
         world.lights_override = on
     world.events.on(E.LIGHTS, on_lights)
@@ -144,6 +166,12 @@ def bind_core_events(world: World, headless: bool) -> None:
         world.terrain.rebuild(world.layout)
         world.events.emit(E.LAYOUT_CHANGED, item_id=item_id)
     world.events.on(E.MOVE_ITEM, on_move_item)
+
+    def on_prune(pos):
+        cut = world.flora.prune(pos[0], pos[1], world)
+        if cut is not None:
+            world.events.emit(E.PRUNED, plant_id=cut[0].id, pos=pygame.Vector2(pos), amount=cut[1])
+    world.events.on(E.PRUNE, on_prune)
 
     def on_layout_reset():
         world.layout.reset()
@@ -171,6 +199,9 @@ def catch_up(world: World, modules: dict[str, Module], minutes: float) -> float:
     minutes = min(max(0.0, minutes), C.CATCH_UP_MAX_DAYS * 24 * 60)
     if minutes <= 0:
         return 0.0
+    lives = [s for s in getattr(modules.get("core"), "systems", []) if isinstance(s, Life)]
+    for system in lives:
+        system.begin_absence()
     for name in ["core", *MODULE_ORDER]:
         mod = modules.get(name)
         if mod is None:
@@ -183,6 +214,8 @@ def catch_up(world: World, modules: dict[str, Module], minutes: float) -> float:
                 except Exception:
                     print(f"[aquarium] {name}: fast_forward failed:", file=sys.stderr)
                     traceback.print_exc()
+    for system in lives:                      # last: it needs the water the absence produced
+        system.end_absence(minutes)
     world.sim_minutes += minutes
     return minutes
 
@@ -221,7 +254,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
             S.apply_core(world, saved)
     bind_core_events(world, headless)
 
-    modules = {"core": Module(systems=[Economy(world)]), **load_modules(world, strict)}
+    modules = {"core": Module(systems=[Economy(world), Life(world)]), **load_modules(world, strict)}
     if saved:
         S.apply_modules(world, saved, modules)
         away = catch_up(world, modules, S.absence_minutes(saved))
@@ -242,6 +275,33 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     layers = [(name, l) for name, m in modules.items() for l in m.layers] + [("core", debug)]
     layers.sort(key=lambda nl: nl[1].z)
 
+    scene = pygame.Surface((C.WIDTH, C.HEIGHT)).convert()   # the tank when the view is zoomed
+    photo_wanted = [False]
+    world.events.on(E.PHOTO, lambda: photo_wanted.__setitem__(0, True))
+
+    streamer = None if headless else Streamer(world)
+    world.stream = streamer
+    if streamer is not None:
+        world.events.on(E.STREAM, lambda on: streamer.start() if on else streamer.stop())
+
+    def save_photo() -> None:
+        """Save the current view (called before the ui layers are drawn)."""
+        photo_wanted[0] = False
+        stem = time.strftime("photo-%Y%m%d-%H%M%S")
+        path, n = SCREENSHOT_DIR / f"{stem}.png", 1
+        while path.exists():
+            n += 1
+            path = SCREENSHOT_DIR / f"{stem}-{n}.png"
+        try:
+            SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+            pygame.image.save(screen, str(path))
+        except (OSError, pygame.error) as exc:
+            print(f"[aquarium] could not save the photo: {exc}")
+            world.events.emit(E.PHOTO_SAVED, path="")
+            return
+        print(f"[aquarium] saved {path}")
+        world.events.emit(E.PHOTO_SAVED, path=str(path))
+
     clock = pygame.time.Clock()
     fixed_dt = 1.0 / C.FPS
     timings: dict[str, float] = {}
@@ -252,15 +312,32 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
             timings[key] = 0.0
         sim_dt = dt * world.speed   # frozen: animation goes on, world.minutes_per_second is 0
         world.advance_clock(sim_dt)
+        world.camera.update(dt)
         for name, s in systems:
             t0 = time.perf_counter()
             s.update(world, sim_dt)
             timings[f"{name}.update"] = timings.get(f"{name}.update", 0.0) + (time.perf_counter() - t0) * 1e3
         if draw:
-            screen.fill((0, 0, 0))
+            zoomed = world.camera.zoomed
+            target = scene if zoomed else screen
+            target.fill((0, 0, 0))
+            in_world = True
             for name, l in layers:
+                if in_world and l.z >= Z.UI:       # the tank is complete: show the view, then the ui
+                    in_world = False
+                    if zoomed:
+                        t0 = time.perf_counter()
+                        world.camera.present(scene, screen)
+                        timings["camera.draw"] = (time.perf_counter() - t0) * 1e3
+                        target = screen
+                    if photo_wanted[0]:
+                        save_photo()
+                    if streamer is not None and streamer.active:    # viewers see the tank, never the ui
+                        t0 = time.perf_counter()
+                        streamer.push(screen)
+                        timings["stream.draw"] = (time.perf_counter() - t0) * 1e3
                 t0 = time.perf_counter()
-                l.draw(screen, world)
+                l.draw(target, world)
                 timings[f"{name}.draw"] = timings.get(f"{name}.draw", 0.0) + (time.perf_counter() - t0) * 1e3
         # Exponential smoothing so the overlay is readable.
         for key, val in timings.items():
@@ -286,6 +363,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
             dt = min(clock.tick(C.FPS) / 1000.0, 0.05)
         world.input.events = pygame.event.get()
         world.input.mouse_pos = pygame.mouse.get_pos()
+        world.input.world_pos = world.camera.to_world(world.input.mouse_pos)
         world.input.mouse_buttons = pygame.mouse.get_pressed()[:3]
         for ev in world.input.events:
             if ev.type == pygame.QUIT:
@@ -329,6 +407,8 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
             running = False
 
     save_now()
+    if streamer is not None:
+        streamer.close()
     if screenshot:
         Path(screenshot).parent.mkdir(parents=True, exist_ok=True)
         pygame.image.save(screen, screenshot)
@@ -337,6 +417,8 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
         ft = sorted(frame_times[min(30, len(frame_times) - 1):])
         print(f"[aquarium] frames {len(frame_times)}  mean {sum(ft) / len(ft):.2f} ms  "
               f"p95 {ft[int(0.95 * (len(ft) - 1))]:.2f} ms  (60 fps budget 16.7 ms)")
+        if "camera.draw" in world.stats:
+            print(f"  camera     present {world.stats['camera.draw']:.2f}")
         for name in MODULE_ORDER:
             u = world.stats.get(f"{name}.update", 0.0)
             d = world.stats.get(f"{name}.draw", 0.0)
@@ -363,7 +445,12 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--fullscreen", action="store_true", help="start in full screen (F11 toggles)")
     p.add_argument("--stock", default="", help='add animals at start, e.g. "betta:1,dart_frog:2" (testing; saved in real mode)')
     p.add_argument("--new", action="store_true", help="start a new tank (the old save is kept as .old)")
+    p.add_argument("--stream-setup", action="store_true",
+                   help="choose the live stream platform and type its key (kept outside the project)")
     a = p.parse_args(argv)
+    if a.stream_setup:
+        setup_cli()
+        return
     stock = ";".join(f"0:stock:{sid.strip()},{n or 1}" for sid, _, n in
                      (item.partition(":") for item in a.stock.split(",") if item.strip()))
     actions = ";".join(filter(None, (stock, a.actions)))

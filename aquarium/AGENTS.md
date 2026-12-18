@@ -39,7 +39,10 @@ these files or in `src/aquarium/core/`.
 | `core/world.py` | `World` (clock, light, fish, food, waste, water state, tool, wetness), `Fish`, `Food`, `Waste`, `WaterState` and who writes each field |
 | `core/species.py` | The 6 species with real sizes, colours, depth bands and schooling |
 | `core/events.py` | Every event name and its payload |
+| `core/camera.py`, `core/flora.py` | View transform (zoom/pan, `to_world`, `to_screen`) and growth of the plant groups |
 | `core/layers.py` | Draw order (z) of every layer |
+| `core/life.py` | Health, ageing, breeding and death rules; the only writer of `health, age, sex, energy, breed, eggs, alive` |
+| `core/stream.py` | Live stream through `ffmpeg`. `world.stream` is read-only for modules; only the ui emits `STREAM`, after asking the player |
 | `core/paths.py` | Where assets, cache and screenshots live, from source and in the packaged executable. Never build these paths from `__file__` |
 | `core/protocols.py` | `build(world) -> Module(systems, layers)`; `System.update(world, dt)`; `Layer.draw(screen, world)` |
 

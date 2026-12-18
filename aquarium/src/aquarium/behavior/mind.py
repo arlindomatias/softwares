@@ -78,6 +78,15 @@ class Mind:
     mist_seen: float = -1.0       # frog: time stamp of the last mist it reacted to
     pause_state: str = "graze"    # snail: state shown during a pause
 
+    # life stage and health (see vitals.py)
+    vit_at: float = 0.0           # next refresh of length and speeds (they follow growth and health)
+    shy: float = 0.0              # 0..1: newborn or sick animals keep low and hide
+    social: float = 1.0           # 0..1: how much it joins the school
+    young: float = 0.0            # 0..1: 1 at birth, 0 when grown (micro-forage while growing)
+    shy_at: float = 0.0           # next chance to start a hiding spell
+    shy_hiding: bool = False      # the current hide_until was started by shyness
+    dead_t: float = 0.0           # seconds a body has been sinking
+
     # cave visits (see caves.py)
     cave: int = -1                # cave booked or occupied (-1 none)
     cave_phase: str = ""          # "" | go | stay | out | done
@@ -113,5 +122,8 @@ def mind_of(f: Fish, rng, now: float) -> Mind:
     m.gulp_at = now + rng.uniform(15.0, 120.0) * tune.gulp
     m.mode_until = now + rng.uniform(0.5, 4.0)
     m.explore_at = now + rng.uniform(2.0, 45.0)
+    m.shy_at = now + rng.uniform(3.0, 20.0)
     f.memory["mind"] = m
+    from . import vitals            # local: vitals imports Mind
+    vitals.refresh(f, m, now, force=True)
     return m

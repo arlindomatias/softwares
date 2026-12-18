@@ -386,6 +386,7 @@ def editor_shots() -> None:
 
 def screenshots() -> None:
     editor_shots()
+    camera_shots()
     r = Rig()
     w = r.world.water
     w.ammonia, w.nitrate, w.turbidity = 0.4, 52.0, 0.12
@@ -462,18 +463,101 @@ def test_editor() -> None:
     check("Esc leaves the editor", not r.world.edit_mode and not r.world.ui_modal)
 
 
+def test_camera() -> None:
+    r = Rig()
+    cam = r.world.camera
+    r.pos = (900, 400)
+    r.frame(pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=4))
+    cam.look_at(cam.target_zoom, *cam._target[1:], snap=True)
+    check("wheel zooms", cam.zoom > 1.5, f"{cam.zoom:.2f}x")
+    r.key(pygame.K_5, "5")
+    r.click((500, 300))
+    tap = r.of(E.TAP_GLASS)
+    check("tap uses tank coordinates",
+          bool(tap) and tuple(tap[-1][1]["pos"]) == tuple(pygame.Vector2(cam.to_world((500, 300)))))
+    r.key(pygame.K_0, "0")
+    check("0 resets the view", cam.target_zoom == 1.0)
+    r.key(pygame.K_p, "p")
+    check("P enters photo mode", r.world.photo_mode and r.world.ui_modal)
+    r.key(pygame.K_RETURN)
+    check("Enter takes a photo", len(r.of(E.PHOTO)) == 1)
+    r.key(pygame.K_ESCAPE)
+    check("Esc leaves photo mode", not r.world.photo_mode)
+    r.key(pygame.K_8, "8")
+    r.click((700, 450))
+    check("prune tool emits PRUNE once", len(r.of(E.PRUNE)) == 1)
+
+
+def cam_scene(world) -> pygame.Surface:
+    """Backdrop with the plant groups as green stems (the cut line needs something to cut)."""
+    s = backdrop(world)
+    for p in world.flora.plants.values():
+        item = world.layout.get(p.id)
+        floor = world.terrain.substrate_y(item.x)
+        for k in range(-3, 4):
+            x = item.x + k * item.half_width / 3.5
+            pygame.draw.line(s, (60, 130, 70), (x, floor), (x + k, floor - p.height_now * (1 - abs(k) * 0.08)), 3)
+    return s
+
+
+def cam_shot(r: Rig, name: str) -> None:
+    scene = cam_scene(r.world)
+    for f in r.world.fish:
+        pygame.draw.ellipse(scene, (206, 150, 110), (f.pos.x - 14, f.pos.y - 5, 28, 10))
+    screen = pygame.display.get_surface()
+    r.world.camera.present(scene, screen)
+    r.ui.draw(screen, r.world)
+    SHOTS.mkdir(exist_ok=True)
+    pygame.image.save(screen, str(SHOTS / f"ui-cam-{name}.png"))
+
+
+def camera_shots() -> None:
+    r = Rig()
+    r.pos = (500, 330)
+    r.run(0.1)
+    cam_shot(r, "toolbar-zoom1")
+    r.world.camera.look_at(2.3, 400, 420, snap=True)
+    r.key(pygame.K_5, "5")
+    r.click((700, 400))
+    r.run(0.1)
+    cam_shot(r, "zoomed-pill")
+    r.key(pygame.K_8, "8")
+    item = r.world.layout.get("rotala_b")
+    r.world.camera.look_at(2.0, item.x, 420, snap=True)
+    r.pos = tuple(int(v) for v in r.world.camera.to_screen((item.x, r.world.terrain.substrate_y(item.x) - 150)))
+    r.run(0.1)
+    cam_shot(r, "prune-cut-line")
+    r.key(pygame.K_e, "e")
+    big = r.world.layout.get("stone_big")
+    r.world.camera.look_at(2.0, big.x, 540, snap=True)
+    r.pos = tuple(int(v) for v in r.world.camera.to_screen((big.x, r.world.terrain.substrate_y(big.x) - 30)))
+    r.run(0.1)
+    cam_shot(r, "editor-zoomed")
+    r.key(pygame.K_p, "p")
+    r.run(0.1)
+    cam_shot(r, "photo")
+    r.key(pygame.K_RETURN)
+    r.run(0.05)
+    cam_shot(r, "photo-flash")
+
+
 def timings() -> None:
     screen = pygame.display.get_surface()
     print("timings (update + draw, mean ms over 600 frames):")
     for label, tool, held in (("look", "look", False), ("siphon held", "siphon", True),
                               ("mist held", "mist", True), ("help open", "look", False),
-                              ("frozen", "scrub", True), ("editing", "look", False)):
+                              ("frozen", "scrub", True), ("editing", "look", False),
+                          ("zoomed pruning", "prune", False), ("photo mode", "look", False)):
         r = Rig()
         r.world.tool = tool
         if label == "help open":
             r.ui.help.visible = True
         if label == "frozen":
             r.world.frozen = True
+        if label == "zoomed pruning":
+            r.world.camera.look_at(2.5, 640, 400, snap=True)
+        if label == "photo mode":
+            r.key(pygame.K_p, "p")
         if label == "editing":
             r.key(pygame.K_e, "e")
             r.pos = _item_point(r, "stone_big")
@@ -495,7 +579,7 @@ def main() -> None:
     pygame.init()
     pygame.display.set_mode((C.WIDTH, C.HEIGHT))
     for test in (test_tools, test_feed, test_scrub_siphon_mist, test_tap, test_water_change,
-                 test_keys, test_freeze_lights_rest, test_cursor_and_look, test_editor):
+                 test_keys, test_freeze_lights_rest, test_cursor_and_look, test_editor, test_camera):
         print(test.__name__)
         test()
     timings()

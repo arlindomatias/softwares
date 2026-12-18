@@ -98,3 +98,46 @@ def test_to_pcm_clips_and_shapes(size, dtype):
 def test_system_construction_does_not_need_mixer(world):
     sys_ = AudioSystem(world, clock=lambda: 0.0)
     assert sys_.sounds == {}
+
+
+def test_shutter_and_snip_are_soft_short_and_quiet(bank):
+    for name, longest in (("shutter", 0.4), ("snip", 0.3)):
+        takes = bank[name]
+        assert len(takes) >= 3, name
+        assert not np.array_equal(takes[0], takes[-1]), name
+        for a in takes:
+            assert len(a) / SR < longest, name
+            assert abs(a[0]) < 1e-3 and abs(a[-1]) < 1e-3, f"{name} clicks at the edges"
+            assert np.abs(a).max() <= synth.LEVELS[name] + 1e-6
+            assert np.abs(a).max() <= synth.LEVELS["tap"], name  # never louder than a glass tap
+            freq = np.fft.rfftfreq(len(a), 1.0 / SR)
+            spec = np.abs(np.fft.rfft(a))
+            assert (spec * freq).sum() / spec.sum() < 3500, f"{name} is not muffled"
+
+
+def test_photo_and_pruned_queue_panned_one_shots(world):
+    sys_ = AudioSystem(world, clock=lambda: 0.0)
+    sys_.register_events()
+    world.events.emit("photo")
+    world.events.emit("pruned", plant_id="p1", pos=pygame.Vector2(200, 400), amount=0.3)
+    assert ("shutter", 640.0, 1.0) in sys_.queue
+    assert ("snip", 200.0, 1.0) in sys_.queue
+    left, right = pan(200)
+    assert left > right
+
+
+def test_photo_and_pruned_are_silent_when_muted(world):
+    sys_ = AudioSystem(world, clock=lambda: 0.0)
+    sys_.register_events()
+    sys_.master = 0.0  # what update() sets while world.muted
+    world.events.emit("photo")
+    world.events.emit("pruned", plant_id="p1", pos=pygame.Vector2(900, 400), amount=0.3)
+    for name, x, gain in sys_.queue:
+        sys_._one_shot(name, x, gain, 0.0)
+    assert sys_.voices == []
+
+
+def test_snip_is_rate_limited(world):
+    sys_ = AudioSystem(world, clock=lambda: 0.0)
+    allowed = [sys_._allow("snip", 0.0) for _ in range(10)]
+    assert sum(allowed) == 4

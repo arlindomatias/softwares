@@ -83,7 +83,9 @@ The user put new species, the shop and the left rock first; health and the life 
 3. Shop + coins (F4).
 4. Left rock caves (F10).
 5. Layout editor (F9): DONE 2026-12-18, version 1 (items move along the sand and flip; the driftwood
-   stays attached to the land). Next: camera + photo (F11), plant growth + pruning (F12).
+   stays attached to the land).
+   Camera + photo mode (F11) and plant growth + pruning (F12): 2026-12-18, spec
+   `docs/tasks/m2-camera-growth.md`.
 6. Health (F3, incl. temperature ranges per species), life cycle (F2), death (D1).
 
 Freeze (user decision 2026-12-17): animals keep moving, only tank parameters stop.
@@ -126,3 +128,16 @@ is too harsh (healthy adult fish survive 1–2 weeks without food). Target: a 2�
 leaves fish hungry but healthy; starvation damage starts after ~5–7 days; death (D1) only after
 ~2–3 weeks without food, or sooner with bad water / old age / disease. Hunger for behaviour (eager
 feeding) can keep the 72 h scale; the health response needs a separate, slower starvation clock.
+
+### Life and stream status (2026-12-18)
+
+- [x] core: `core/life.py` (health, ageing in real time, breeding, death, catch-up), tests
+- [x] ecosystem: water log for the catch-up, dead bodies release nitrogen over 4 days
+- [x] creatures: size by growth, old / sick / dead looks, eggs on shrimp and crab, shop portraits
+- [x] ui: new scissors with cutting animation, look tag, life toasts, shop icons
+- [x] behavior: bodies sink and rest, sick animals slow and hiding, young ones shy and foraging
+- [x] live stream (`docs/tasks/stream.md`): module, ui button; tested from a real window to a local RTMP
+  receiver (h264 720p30 + game sound, push 0.27 ms). Not tested: a real YouTube or Twitch broadcast, hours of use
+
+The re-balance asked for above is done: hunger keeps the 72 h scale and `Fish.energy` is the slower
+starvation clock (17 days of reserves; the health suffers from about day 9, death at about day 20).

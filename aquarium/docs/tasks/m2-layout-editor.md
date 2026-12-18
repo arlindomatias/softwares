@@ -54,7 +54,7 @@ hovering an item highlights it (soft outline or glow around its footprint, name 
 show a red tint/“can't place here” hint when `layout.problem` says so; on release emit
 `MOVE_ITEM` (or cancel if there is a problem); `F` (or right click) flips the hovered/dragged
 item; a "Reset layout" button with confirmation emits `LAYOUT_RESET`; toasts for
-`LAYOUT_REFUSED`. A small banner "Editing layout — E or Esc to finish". Animals keep moving.
+`LAYOUT_REFUSED`. A small banner "Editing layout". Animals keep moving.
 
 ## behavior, render, ecosystem, audio (second wave)
 

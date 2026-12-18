@@ -170,6 +170,24 @@ def icon(name: str) -> pygame.Surface:
         _line(s, c, (1.5, 8), (6.5, 8), 1.6)
         _line(s, c, (4, 5.8), (1.5, 8), 1.6)
         _line(s, c, (4, 10.2), (1.5, 8), 1.6)
+    elif name == "prune":  # scissors: two tapered blades crossing at a screw, two finger rings
+        pygame.draw.polygon(s, c, _s((12.4, 12.4), (3.2, 1.8), (2.6, 3.2), (10.2, 13.2)))
+        pygame.draw.polygon(s, c, _s((11.6, 12.4), (20.8, 1.8), (21.4, 3.2), (13.8, 13.2)))
+        _line(s, c, (11.2, 12.8), (7.0, 18.2), 1.6)
+        _line(s, c, (12.8, 12.8), (17.0, 18.2), 1.6)
+        pygame.draw.ellipse(s, c, (2.6 * SS, 16.4 * SS, 7.2 * SS, 6.0 * SS), int(1.6 * SS))
+        pygame.draw.ellipse(s, c, (14.2 * SS, 16.4 * SS, 7.2 * SS, 6.0 * SS), int(1.6 * SS))
+        pygame.draw.circle(s, (0, 0, 0, 0), _s((12, 12.6))[0], 1.1 * SS)
+    elif name == "photo":  # camera body, lens, viewfinder bump
+        pygame.draw.rect(s, c, (2.5 * SS, 7 * SS, 19 * SS, 13 * SS), int(1.7 * SS), border_radius=3 * SS)
+        pygame.draw.polygon(s, c, _s((8, 7), (9.5, 4), (14.5, 4), (16, 7)), int(1.6 * SS))
+        pygame.draw.circle(s, c, _s((12, 13.5))[0], 3.8 * SS, int(1.7 * SS))
+    elif name == "stream":  # broadcast: a dot radiating waves on both sides (not a camera)
+        pygame.draw.circle(s, c, _s((12, 12))[0], 3.2 * SS)
+        for r in (6.6, 10.4):
+            for a0 in (-40, 140):
+                pygame.draw.arc(s, c, ((12 - r) * SS, (12 - r) * SS, 2 * r * SS, 2 * r * SS),
+                                math.radians(a0), math.radians(a0 + 80), int(1.7 * SS))
     elif name in ("expand", "collapse"):
         for sx in (1, -1):
             for sy in (1, -1):
@@ -253,6 +271,123 @@ def spray_bottle() -> Sprite:
     for a, b in (((22, 17), (17, 24)), ((17, 24), (17, 31))):
         _line(s, (96, 110, 118), a, b, 2.6)
     return _with_shadow(_down(s), (2, 9))
+
+
+# Scissors geometry in a local frame: x runs from the pivot towards the blade tips, y is sideways.
+_BLADE = 36.0                 # pivot -> tip
+_CUT_AT = 0.74                # the hotspot sits at this fraction of the blade (where the cut happens)
+_AXIS = math.radians(-135.0)  # screen direction of the tips (up and to the left)
+_PIVOT = (46.0, 46.0)
+_FRAME_ANGLES = (30, 25, 20, 15, 10, 6, 2, -2)    # total opening, degrees; first = idle
+CUT_SECONDS = 0.26
+
+
+def _blade_poly(s: int, inset: float = 0.0, taper: float = 1.0):
+    """Outline of the blade of half `s` (+1 / -1): straight cutting edge, curved back, pointed tip."""
+    pts = []
+    n = 10
+    for i in range(n + 1):                     # back edge, pivot -> tip
+        x = 1.5 + (_BLADE - 1.5) * i / n
+        t = i / n
+        w = (7.4 * (1.0 - t ** 1.7) ** 0.9 + 0.2) * taper - inset
+        pts.append((x, s * max(w, 0.05) - s * 0.5))
+    pts.append((_BLADE + 1.2, -s * 0.5))        # tip, slightly beyond the edge
+    pts.append((1.5, -s * 0.5))                 # edge back to the pivot
+    return pts
+
+
+def _ring_pts(cx: float, cy: float, rx: float, ry: float, tilt: float, a0=0.0, a1=360.0, n=36):
+    c, sn = math.cos(tilt), math.sin(tilt)
+    out = []
+    for i in range(n + 1):
+        a = math.radians(a0 + (a1 - a0) * i / n)
+        x, y = rx * math.cos(a), ry * math.sin(a)
+        out.append((cx + x * c - y * sn, cy + x * sn + y * c))
+    return out
+
+
+def _scissor_canvas(opening: float) -> pygame.Surface:
+    """One frame of the aquascaping scissors, `opening` degrees between the blades."""
+    big = _canvas(76, 76)
+    ux, uy = math.cos(_AXIS), math.sin(_AXIS)           # tips direction on screen
+    vx, vy = -uy, ux                                    # sideways
+    px, py = _PIVOT
+
+    def place(half: int, pts):
+        """Local points -> canvas, rotating the whole half by half * opening / 2 about the pivot."""
+        r = math.radians(half * opening / 2.0)
+        c, sn = math.cos(r), math.sin(r)
+        out = []
+        for x, y in pts:
+            rx, ry = x * c - y * sn, x * sn + y * c
+            out.append(((px + ux * rx + vx * ry) * SS, (py + uy * rx + vy * ry) * SS))
+        return out
+
+    steel_dark, steel, steel_hi = (88, 102, 110), (196, 210, 216), (246, 252, 252)
+    grip, grip_dark, grip_hi = (214, 104, 78), (132, 56, 44), (246, 168, 140)
+    for half in (-1, 1):                                  # half -1 below, half +1 on top
+        s = half
+        # shank + finger ring, on the side opposite to the blade
+        shank = [(2.0, -s * 1.4), (-9.0, -s * 3.6), (-16.5, -s * 6.6)]
+        ring_c = (-21.5, -s * 8.2)
+        tilt = math.radians(-s * 38.0)
+        pygame.draw.lines(big, grip_dark, False, place(half, shank), int(5.4 * SS))
+        pygame.draw.lines(big, grip, False, place(half, shank), int(3.6 * SS))
+        outer = place(half, _ring_pts(*ring_c, 7.4, 5.4, tilt))
+        inner = place(half, _ring_pts(*ring_c, 4.4, 2.7, tilt))
+        pygame.draw.polygon(big, grip_dark, outer)
+        pygame.draw.polygon(big, grip, place(half, _ring_pts(*ring_c, 6.7, 4.7, tilt)))
+        pygame.draw.polygon(big, (0, 0, 0, 0), inner)
+        pygame.draw.polygon(big, grip_dark, inner, max(1, int(0.7 * SS)))
+        pygame.draw.lines(big, grip_hi, False,
+                          place(half, _ring_pts(*ring_c, 5.9, 3.9, tilt, 200, 290, 10)), int(1.2 * SS))
+        # blade: dark outline, steel body, light bevel along the back, bright cutting edge
+        pygame.draw.polygon(big, steel_dark, place(half, _blade_poly(s)))
+        pygame.draw.polygon(big, steel, place(half, _blade_poly(s, 0.8, 0.94)))
+        bevel = [(4.0, s * 3.9), (_BLADE * 0.55, s * 2.3), (_BLADE - 5.0, s * 0.8)]
+        pygame.draw.lines(big, steel_hi, False, place(half, bevel), max(1, int(1.1 * SS)))
+        pygame.draw.lines(big, (150, 166, 172), False,
+                          place(half, [(5.0, s * 1.6), (_BLADE - 4.0, s * 0.2)]), max(1, int(0.8 * SS)))
+        pygame.draw.lines(big, (255, 255, 255), False,
+                          place(half, [(3.0, -s * 0.5), (_BLADE + 0.6, -s * 0.5)]), max(1, int(0.7 * SS)))
+    # pivot screw
+    pygame.draw.circle(big, steel_dark, (px * SS, py * SS), 3.1 * SS)
+    pygame.draw.circle(big, (172, 186, 192), (px * SS, py * SS), 2.3 * SS)
+    pygame.draw.circle(big, steel_hi, ((px - 0.6) * SS, (py - 0.6) * SS), 1.0 * SS)
+    ang = math.radians(-35.0)
+    pygame.draw.line(big, steel_dark, ((px - 1.7 * math.cos(ang)) * SS, (py - 1.7 * math.sin(ang)) * SS),
+                     ((px + 1.7 * math.cos(ang)) * SS, (py + 1.7 * math.sin(ang)) * SS), max(1, int(0.6 * SS)))
+    return _down(big)
+
+
+def scissor_frames() -> list[Sprite]:
+    """Aquascaping scissors, pre-rendered from wide open (idle, first) to closed (last).
+
+    The hotspot is where the blades cross while they cut."""
+    hot = (_PIVOT[0] + math.cos(_AXIS) * _BLADE * _CUT_AT, _PIVOT[1] + math.sin(_AXIS) * _BLADE * _CUT_AT)
+    return [_with_shadow(_scissor_canvas(a), (round(hot[0]), round(hot[1]))) for a in _FRAME_ANGLES]
+
+
+def scissor_frame_at(age: float, frames: int) -> int:
+    """Frame index `age` seconds after a click: close fast, hold a moment, open again."""
+    if age < 0.0 or age >= CUT_SECONDS:
+        return 0
+    last = frames - 1
+    close, hold = 0.085, 0.03
+    if age < close:
+        t = age / close
+        k = t * t * (3 - 2 * t)                    # ease in and out
+    elif age < close + hold:
+        k = 1.0
+    else:
+        t = (age - close - hold) / (CUT_SECONDS - close - hold)
+        k = (1.0 - t) ** 2                          # opens quickly, then settles
+    return min(last, int(k * last + 0.5))
+
+
+def scissors() -> Sprite:
+    """Idle frame of the scissors (kept for callers that want a single sprite)."""
+    return scissor_frames()[0]
 
 
 def intake() -> Sprite:

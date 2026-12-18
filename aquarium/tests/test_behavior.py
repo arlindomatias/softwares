@@ -245,3 +245,142 @@ def test_simulated_time_drives_hunger_not_real_dt(world):
     run(world, mod, n)                           # 10 real seconds
     slow = max(f.hunger for f in world.fish if not f.species.grazer)
     assert slow == pytest.approx(10 / 60 / HUNGER_FULL_MIN, abs=1e-4)   # ~4e-5, not 10 min's worth
+
+
+# ------------------------------------------------------------------ life stages (2026-12-18)
+def _kill(f):
+    f.alive, f.state, f.health = False, "dead", 0.0
+
+
+def test_bodies_sink_and_come_to_rest(world):
+    """Every kind of animal, dead, ends on a valid place and then stops costing anything."""
+    from aquarium.core.species import SPECIES
+    for sp in SPECIES:
+        if sp.id not in {f.species.id for f in world.fish}:
+            world.add_animal(sp.id)
+    mod = build(world)
+    run(world, mod, 120)
+    seen, bodies = set(), []
+    for f in world.fish:
+        if f.species.id not in seen:
+            seen.add(f.species.id)
+            bodies.append(f)
+    for f in bodies:
+        _kill(f)
+    run(world, mod, 60 * 70, dt=1 / 30)
+    terrain = world.terrain
+    for f in bodies:
+        assert f.memory.get("rest"), f.species.id
+        assert not terrain.solid(f.pos.x, f.pos.y), f.species.id
+        assert f.vel.length() == 0.0
+        if f.species.habitat == "water":
+            assert terrain.in_water(f.pos.x, f.pos.y)
+            assert terrain.solid(f.pos.x, f.pos.y + f.memory["mind"].half_h + 1.5), f.species.id
+        else:
+            assert f.pos.y < terrain.water_top
+    # at rest they never move again
+    before = [tuple(f.pos) for f in bodies]
+    run(world, mod, 120)
+    assert before == [tuple(f.pos) for f in bodies]
+
+
+def test_dead_snail_falls_off_the_glass_and_dead_in_cave_comes_out(world):
+    snail = world.add_animal("nerite_snail", pos=V(1000, 300))
+    snail.depth = 1.0
+    mod = build(world)
+    run(world, mod, 60)
+    cave = [c for c in world.terrain.caves if c.habitat == "water" and c.max_len_cm >= 4][0]
+    tetra = next(f for f in world.fish if f.species.id == "neon_tetra")
+    p = cave.path[len(cave.path) // 2]
+    tetra.pos, tetra.shelter = V(p[0], p[1]), cave.id
+    for f in (snail, tetra):
+        _kill(f)
+    run(world, mod, 60 * 40, dt=1 / 30)
+    assert snail.pos.y > 600 and snail.memory.get("rest") and snail.depth <= 0.9 + 1e-9
+    assert tetra.shelter == -1 and tetra.memory.get("rest")
+    assert not world.terrain.solid(tetra.pos.x, tetra.pos.y)
+
+
+def test_dead_are_ignored_by_the_school_and_foods(world):
+    mod = build(world)
+    run(world, mod, 30)
+    victim = world.fish[0]
+    _kill(victim)
+    run(world, mod, 30)
+    assert victim not in mod.systems[0].fish
+    world.food.append(Food(pos=V(victim.pos), vel=V(), seed=1))
+    h = victim.hunger
+    run(world, mod, 120)
+    assert victim.hunger == h
+
+
+def test_absence_puts_bodies_on_the_floor(world):
+    mod = build(world)
+    run(world, mod, 30)
+    f = next(x for x in world.fish if x.species.id == "harlequin_rasbora")
+    f.pos = V(300, 250)
+    _kill(f)
+    mod.systems[0].fast_forward(world, 600.0)
+    assert f.memory.get("rest")
+    assert world.terrain.solid(f.pos.x, f.pos.y + f.memory["mind"].half_h + 1.5)
+
+
+def test_layout_change_makes_bodies_look_again(world):
+    mod = build(world)
+    run(world, mod, 30)
+    f = next(x for x in world.fish if x.species.id == "panda_cory")
+    _kill(f)
+    mod.systems[0].fast_forward(world, 10.0)
+    assert f.memory.get("rest")
+    mod.systems[0]._on_layout("rock")
+    assert "rest" not in f.memory
+    run(world, mod, 120)
+    assert f.memory.get("rest")
+
+
+def test_lengths_and_speeds_follow_growth_and_health(world):
+    fry = world.add_animal("neon_tetra", age=0.0)
+    adult = world.add_animal("neon_tetra", age=400.0)
+    mod = build(world)
+    run(world, mod, 5)
+    m, a = fry.memory["mind"], adult.memory["mind"]
+    assert m.length == pytest.approx(fry.length_px) and m.length < 0.4 * a.length
+    assert m.shy > 0.9 and m.social < 0.4 and a.shy == 0.0 and a.social == 1.0
+    fry.age = 60.0                                      # grows up
+    adult.health = 0.2
+    run(world, mod, 60)
+    assert m.length == pytest.approx(fry.length_px) and m.length > 0.7 * a.length
+    assert a.cruise < 0.7 * adult.species.cruise_speed * a.length
+    assert a.shy > 0.5
+
+
+def test_sick_animals_hide_more_than_healthy_ones(world):
+    mod = build(world)
+    tetras = [f for f in world.fish if f.species.id == "neon_tetra"]
+    sick, well = tetras[:4], tetras[4:8]
+    for f in sick:
+        f.health = 0.25
+    hiding = {"sick": 0, "well": 0}
+    for _ in range(60 * 120):
+        run(world, mod, 1, dt=1 / 30)
+        now = world.time
+        hiding["sick"] += sum(now < f.memory["mind"].hide_until for f in sick)
+        hiding["well"] += sum(now < f.memory["mind"].hide_until for f in well)
+    assert hiding["sick"] > 3 * max(1, hiding["well"])
+
+
+def test_young_stay_fed_with_normal_feeding(world):
+    """Fry eat flakes and pick microfauna: hunger stays under 0.7 over a simulated day."""
+    from aquarium.behavior import vitals
+    fry = [world.add_animal(s, age=0.0) for s in ("neon_tetra", "panda_cory", "cherry_shrimp", "ramirezi")]
+    mod = build(world)
+    sysb = mod.systems[0]
+    peak = 0.0
+    for _ in range(144):                                # 10 simulated minutes per step
+        run(world, mod, 1, dt=0.1)
+        world.sim_dt_minutes = 10.0
+        sysb.update(world, 0.1)
+        peak = max(peak, *(f.hunger for f in fry))
+    assert peak < 0.7
+    adult = next(f for f in world.fish if f.species.id == "neon_tetra" and f not in fry)
+    assert vitals.progress(adult) == 1.0
