@@ -97,3 +97,18 @@ def test_new_tank_starts_with_coins_and_saves_them(tmp_path):
     w2 = World(seed=1, start_hour=12)
     S.apply_core(w2, S.read(tmp_path / "t.json"))
     assert w2.coins == 123
+
+
+def test_every_shop_species_has_its_own_art_and_tuning_and_can_be_bought():
+    from aquarium.behavior.tuning import TUNING
+    from aquarium.creatures import sprites  # noqa: F401  (registers every painter)
+    from aquarium.creatures.fish import _PAINTERS, ANATOMY
+    for item in Ec.catalogue():
+        assert item.id in TUNING, item.id
+        if item.species.kind == "fish":
+            assert item.id in _PAINTERS and item.id in ANATOMY, item.id
+    w, _, log = make(100)
+    for sid, n in (("amano_shrimp", 1), ("java_loach", 2), ("glass_catfish", 2), ("goldstripe_rasbora", 2)):
+        w.events.emit(E.BUY, item_id=sid, n=n)
+        assert sum(f.species.id == sid for f in w.fish) == n
+    assert not log["refused"] and w.coins == 100 - (5 + 16 + 18 + 10)

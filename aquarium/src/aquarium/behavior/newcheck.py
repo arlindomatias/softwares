@@ -27,7 +27,8 @@ from ..core.world import World
 from . import build, crawl
 
 STOCK = [("panda_cory", 1), ("nerite_snail", 3), ("betta", 1), ("ramirezi", 2), ("pencilfish", 6),
-         ("red_devil_crab", 2), ("dart_frog", 2)]
+         ("red_devil_crab", 2), ("dart_frog", 2),
+         ("amano_shrimp", 3), ("java_loach", 4), ("glass_catfish", 5), ("goldstripe_rasbora", 6)]
 DT = 0.05
 
 

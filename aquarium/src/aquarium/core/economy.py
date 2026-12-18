@@ -29,6 +29,7 @@ MAX_PER_SPECIES = {          # social / territorial limits for one tank this siz
 }
 GROUP_MIN = {                # shown as advice in the shop: schooling fish want company
     "neon_tetra": 6, "harlequin_rasbora": 6, "pencilfish": 5, "panda_cory": 4, "otocinclus": 3,
+    "glass_catfish": 5, "goldstripe_rasbora": 6, "java_loach": 4,
 }
 
 

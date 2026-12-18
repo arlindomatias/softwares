@@ -1,8 +1,9 @@
-"""Procedural painting of the cherry shrimp (side view, facing right)."""
+"""Procedural painting of the cherry and Amano shrimp (side view, facing right)."""
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 import pygame
@@ -18,14 +19,37 @@ _TOP = ((0.07, -0.012), (0.16, -0.085), (0.27, -0.178), (0.37, -0.205), (0.47, -
 _BOT = ((0.07, 0.045), (0.16, 0.022), (0.27, -0.012), (0.37, 0.022), (0.47, 0.058), (0.57, 0.072))
 
 
+@dataclass(frozen=True)
+class _Look:
+    """Colours that are not in the species table, and how see-through the shell is."""
+
+    body_gain: tuple[float, float, float] = (1.10, 1.30, 1.25)
+    shell_gain: tuple[float, float, float] = (1.06, 1.20, 1.20)
+    glow: tuple[int, int, int] = (240, 150, 128)      # light mottling
+    shine: tuple[int, int, int] = (255, 214, 200)     # highlight of the upper edge
+    joint: tuple[int, int, int] = (250, 180, 160)     # pale edge of every segment
+    organ: tuple[int, int, int] = (96, 30, 26)
+    saddle: tuple[int, int, int] = (244, 190, 164)
+    crease: tuple[int, int, int] = (250, 186, 170)
+    opacity: float = 1.0
+    dots: tuple[int, int, int] | None = None          # rows of spots along the flank
+
+
+_LOOKS = {"amano_shrimp": _Look(
+    body_gain=(1.0, 1.0, 1.0), shell_gain=(1.0, 1.0, 1.0), glow=(196, 190, 164), shine=(236, 238, 222),
+    joint=(214, 212, 190), organ=(74, 62, 44), saddle=(214, 206, 176), crease=(208, 202, 178),
+    opacity=0.74, dots=(112, 48, 36))}
+
+
 def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: int,
                   noise: Noise) -> pygame.Surface:
     """One premultiplied frame; legs, swimmerets and antennae follow the phase."""
     ph = TAU * frame / n_frames
     c = Canvas(out_len, ss, EXTENT)
     U, Y = c.U, c.Y
-    red = np.array(sp.colors["body"], dtype=np.float32) * np.array((1.10, 1.30, 1.25), dtype=np.float32)
-    shell = np.array(sp.colors["shell"], dtype=np.float32) * np.array((1.06, 1.20, 1.20), dtype=np.float32)
+    look = _LOOKS.get(sp.id, _Look())
+    red = np.array(sp.colors["body"], dtype=np.float32) * np.array(look.body_gain, dtype=np.float32)
+    shell = np.array(sp.colors["shell"], dtype=np.float32) * np.array(look.shell_gain, dtype=np.float32)
     leg = np.array(sp.colors["legs"], dtype=np.float32) * 0.92
 
     def shaded(mask: np.ndarray, top: float, bottom: float, alpha: float) -> None:
@@ -34,10 +58,10 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
         col = blend(np.broadcast_to(shell, (c.h, c.w, 3)), red, smoothstep(0.05, 0.55, t))
         col = blend(col, red * 0.62, smoothstep(0.55, 1.0, t))
         col = blend(col, red * 0.55, smoothstep(0.55, 0.75, noise(U, Y, 24.0, 1)) * 0.65)
-        col = blend(col, (240, 150, 128), smoothstep(0.62, 0.80, noise(U, Y, 36.0, 2)) * 0.5)
-        col = blend(col, (255, 214, 200), np.exp(-((t - 0.17) / 0.09) ** 2) * 0.48)
+        col = blend(col, look.glow, smoothstep(0.62, 0.80, noise(U, Y, 36.0, 2)) * 0.5)
+        col = blend(col, look.shine, np.exp(-((t - 0.17) / 0.09) ** 2) * 0.48)
         thin = 1.0 - 0.34 * smoothstep(0.55, 1.0, t)  # see-through underside
-        c.over(col, mask * alpha * thin)
+        c.over(col, mask * alpha * thin * look.opacity)
 
     def limb(pts: list[Point], width: float, alpha: float, color=None, taper: float = 0.45) -> None:
         c.over(leg if color is None else color, c.lines([pts], width, taper=taper) * alpha)
@@ -79,7 +103,7 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
     for u in (0.155, 0.235, 0.315, 0.405, 0.495):
         bow = u - 0.030 * np.clip(1.0 - ((Y + 0.09) / 0.12) ** 2, 0.0, 1.0)
         c.over(red * 0.48, np.exp(-((U - bow) / 0.009) ** 2) * abdomen * 0.62)
-        c.over((250, 180, 160), np.exp(-((U - bow - 0.018) / 0.008) ** 2) * abdomen * 0.38)
+        c.over(look.joint, np.exp(-((U - bow - 0.018) / 0.008) ** 2) * abdomen * 0.38)
 
     # Carapace with rostrum.
     outline = spline([(0.515, -0.165), (0.63, -0.182), (0.76, -0.152), (0.86, -0.108), (0.86, -0.108),
@@ -89,12 +113,21 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
     cara = c.poly(outline)
     shaded(cara, -0.185, 0.09, 0.90)
     # Internal organs showing through, and the pale dorsal saddle.
-    c.over((96, 30, 26), c.ellipse((0.66, -0.050), 0.105, 0.052, 0.9) * cara * 0.42)
+    c.over(look.organ, c.ellipse((0.66, -0.050), 0.105, 0.052, 0.9) * cara * 0.42)
     saddle = np.clip(c.ellipse((0.49, -0.155), 0.135, 0.062, 0.9) + c.ellipse((0.63, -0.140), 0.085, 0.040, 0.9) * 0.7, 0, 1)
-    c.over((244, 190, 164), saddle * np.maximum(cara, abdomen) * (0.55 + 0.4 * noise(U, Y, 30.0, 5)) * 0.72)
-    c.over((250, 186, 170), c.lines([spline([(0.53, -0.06), (0.66, -0.012), (0.78, -0.030), (0.87, -0.080)])], 0.007) * cara * 0.45)
+    c.over(look.saddle, saddle * np.maximum(cara, abdomen) * (0.55 + 0.4 * noise(U, Y, 30.0, 5)) * 0.72)
+    c.over(look.crease, c.lines([spline([(0.53, -0.06), (0.66, -0.012), (0.78, -0.030), (0.87, -0.080)])], 0.007) * cara * 0.45)
     teeth = [[(0.90 + i * 0.033, -0.112 - i * 0.008), (0.915 + i * 0.033, -0.135 - i * 0.008)] for i in range(4)]
     c.over(red * 0.75, c.lines(teeth, 0.010, taper=0.4) * 0.8)
+
+    if look.dots is not None:
+        # Broken rows of reddish dots that follow the arched back.
+        shell_mask = np.maximum(cara, abdomen)
+        for row, off in enumerate((0.055, 0.100, 0.145)):
+            for i in range(17):
+                u = 0.11 + i * 0.046 + (row % 2) * 0.023
+                y = float(curve(_TOP, np.array([min(u, 0.57)]))[0]) + off + max(0.0, u - 0.57) * 0.10
+                c.over(look.dots, c.ellipse((u, y), 0.013, 0.0085, 0.5) * shell_mask * 0.85)
 
     walking_legs(0.0, leg, 0.92)
     # Feeding arms in front of the mouth.

@@ -36,6 +36,8 @@ class Tuning:
     feed_space: float = 0.0       # personal space while feeding, body lengths
     bias: float = 0.0             # per-fish heading bias inside a school, rad
     spacing: float = 1.0          # scale of the formation slots
+    gulp: float = 1.0             # cory style: scale of the time between gulps of air
+    nose: float = 1.0             # cory style: how far it tips nose down into the sand
 
 
 NEON_TETRA = Tuning(
@@ -108,6 +110,34 @@ RED_DEVIL_CRAB = Tuning(style="crab", response=6.0, look=0.5, wander=0.0)
 
 DART_FROG = Tuning(style="frog", response=6.0, look=0.5, wander=0.0)
 
+# --- 2026-12-18 shop species ---
+AMANO_SHRIMP = Tuning(
+    style="shrimp", school_seek=0.0, align=0.0, cohere=0.0, sep=0.9,
+    sep_r=0.8, align_r=1.5, cohere_r=1.5, wander=0.2, wander_rate=0.4,
+    response=8.0, pulse_gain=1.0, rest_depth=0.9, look=0.5,
+)
+
+JAVA_LOACH = Tuning(
+    style="cory", school_seek=0.3, align=0.3, cohere=0.6, sep=1.0,
+    sep_r=0.6, align_r=2.0, cohere_r=3.0, wander=0.7, wander_rate=1.0,
+    response=5.0, pulse_gain=1.6, rest_depth=0.35, rest_band=(0.84, 0.98), look=0.5,
+    space=0.5, feed_space=0.4, gulp=5.0, nose=0.35,
+)
+
+GLASS_CATFISH = Tuning(                  # no bursts: the long anal fin ripples all the time
+    style="burst_glide", school_seek=0.7, align=0.8, cohere=0.9, sep=1.4,
+    sep_r=0.8, align_r=3.0, cohere_r=4.0, wander=0.30, wander_rate=0.5,
+    response=2.5, pulse_gain=1.3, pulse_on=(0.8, 1.8), pulse_off=(0.3, 0.8),
+    rest_depth=0.25, rest_band=(0.45, 0.75), look=0.8, feed_space=0.8, bias=0.12, spacing=0.6,
+)
+
+GOLDSTRIPE_RASBORA = Tuning(
+    style="burst_glide", school_seek=1.05, align=0.9, cohere=0.9, sep=1.5,
+    sep_r=1.0, align_r=4.5, cohere_r=5.0, wander=0.6, wander_rate=1.2,
+    response=5.5, pulse_gain=2.2, pulse_on=(0.16, 0.36), pulse_off=(0.45, 1.1),
+    rest_depth=0.24, rest_band=(0.50, 0.82), look=0.9, feed_space=0.9, bias=0.22, spacing=0.85,
+)
+
 DEFAULT = Tuning(style="burst_glide")
 
 TUNING: dict[str, Tuning] = {
@@ -123,4 +153,8 @@ TUNING: dict[str, Tuning] = {
     "pencilfish": PENCILFISH,
     "red_devil_crab": RED_DEVIL_CRAB,
     "dart_frog": DART_FROG,
+    "amano_shrimp": AMANO_SHRIMP,
+    "java_loach": JAVA_LOACH,
+    "glass_catfish": GLASS_CATFISH,
+    "goldstripe_rasbora": GOLDSTRIPE_RASBORA,
 }

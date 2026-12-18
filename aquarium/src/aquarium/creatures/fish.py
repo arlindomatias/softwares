@@ -36,6 +36,8 @@ class Anatomy:
     amp: float = 0.022           # vertical bend at the tail tip
     gloss: float = 0.30
     extent: tuple[float, float] = (1.76, 0.82)
+    waves: float = 2.6           # body wave number, rad per length (eel-like species: more)
+    shorten: float = 0.22        # apparent shortening while the tail beats toward the viewer
 
 
 ANATOMY: dict[str, Anatomy] = {
@@ -99,13 +101,14 @@ class _Painter:
         self.variant = variant
         self.noise = noise
         self.phase = TAU * frame / n_frames
+        self.see: np.ndarray | float = 1.0   # flank opacity (set by the painter of see-through fish)
         ph, amp = self.phase, self.an.amp
 
         def wave(u: np.ndarray) -> np.ndarray:
             k = np.clip(1.0 - u, 0.0, 1.45)
-            return (amp * k * k * np.sin(ph - 2.6 * k)).astype(np.float32)
+            return (amp * k * k * np.sin(ph - self.an.waves * k)).astype(np.float32)
 
-        fore = 1.0 - 0.22 * math.sin(ph - 2.6) ** 2
+        fore = 1.0 - self.an.shorten * math.sin(ph - 2.6) ** 2
         self.c = Canvas(out_len, ss, self.an.extent, wave, fore)
 
     # ------------------------------------------------------------------ fins
@@ -236,7 +239,7 @@ class _Painter:
         span = smoothstep(0.98, 0.62, np.abs(v + 0.06))
         col *= (1.0 - 0.28 * np.exp(-((U - gu) / 0.011) ** 2) * span)[..., None]
         col = blend(col, (226, 236, 236), np.exp(-((U - gu - 0.020) / 0.012) ** 2) * span * 0.16)
-        c.over(col, mask, box)
+        c.over(col, mask * self.see, box)
 
     def head(self) -> None:
         """Mouth line, nostril and a wet, rounded eye."""

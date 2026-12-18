@@ -41,7 +41,7 @@ tab, then click an animal). A new tank starts with 60 coins; you earn more by ca
 feeding hungry fish, cleaning real dirt, water changes (capped per day) and a daily bonus at 20:00
 for clean water and healthy animals. Besides the starting six species the shop sells a zebra
 nerite snail, a male betta, ram cichlids, golden pencilfish, and for the land a red devil crab and
-a yellow-banded dart frog. Each species shows its preferred temperature: set the heater to suit
+a yellow-banded dart frog; also Amano shrimp, Java loaches, glass catfish and goldstripe rasboras. Each species shows its preferred temperature: set the heater to suit
 your stock. Limits keep the tank realistic (one male betta, one ram pair, 90 animals). `--new` starts a new tank (the old save is kept as `tank.json.old`);
 `--hour H` runs a fast demo clock instead, without saving.
 

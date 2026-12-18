@@ -44,13 +44,15 @@ USE: dict[str, dict] = {
     "pencilfish": dict(per=(("tunnel",), "pass", 700.0, (0, 0)), startle=(("hole", "tunnel"), 0.20)),
     "cherry_shrimp": dict(per=(("hole", "crevice"), "stay", 500.0, (20, 60)),
                           startle=(("hole", "crevice"), 0.30)),
+    "amano_shrimp": dict(per=(("hole",), "stay", 600.0, (20, 60)), startle=(("hole",), 0.30)),
+    "goldstripe_rasbora": dict(per=(("tunnel",), "pass", 700.0, (0, 0)), startle=(("tunnel",), 0.20)),
     "nerite_snail": dict(per=(("hole", "crevice"), "stay", 600.0, (30, 90)),
                          startle=(("hole", "crevice"), 0.50)),
     "red_devil_crab": dict(per=(("burrow", "crevice"), "stay", 600.0, (30, 120)),
                            startle=(("burrow", "crevice"), 0.60)),
     "dart_frog": dict(per=(("burrow",), "stay", 500.0, (15, 45)), night=("burrow",)),
 }
-REACH = {"nerite_snail": 250.0, "dart_frog": 250.0, "cherry_shrimp": 450.0, "red_devil_crab": 400.0}
+REACH = {"nerite_snail": 250.0, "dart_frog": 250.0, "cherry_shrimp": 450.0, "amano_shrimp": 450.0, "red_devil_crab": 400.0}
 CAPACITY = {"grotto": 6, "tunnel": 2, "hole": 1, "crevice": 2, "nest": 5, "burrow": 1}
 # places kept free for the species that own the cave (gourami/betta, ram pair)
 KEEP_FREE = {("harlequin_rasbora", "grotto"): 4, ("panda_cory", "nest"): 2}
@@ -237,7 +239,7 @@ def _speed_for(m: Mind, f: Fish, inside: bool) -> float:
     if sid == "dart_frog":
         return 55.0
     base = max(m.cruise * (0.9 if inside else 1.6), 14.0 if inside else 30.0)
-    if sid == "cherry_shrimp":
+    if f.species.kind == "shrimp":
         base = max(base, 38.0)
     return base
 
@@ -328,7 +330,7 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     still = m.cave_phase == "stay" and dist < 3.0
     if sid in ("nerite_snail", "otocinclus"):
         f.state = "graze" if still or inside else "cruise"
-    elif sid == "cherry_shrimp":
+    elif f.species.kind == "shrimp":
         f.state = "forage" if still else "cruise"
     elif still:
         f.state = "rest"

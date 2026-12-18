@@ -110,7 +110,7 @@ def mind_of(f: Fish, rng, now: float) -> Mind:
     m.slot = V(rng.uniform(-1.8, 1.8) * length, rng.uniform(-0.9, 0.9) * length)
     m.pulse_left = rng.uniform(0.0, 0.8)
     m.direction = 1.0 if rng.random() < 0.5 else -1.0
-    m.gulp_at = now + rng.uniform(15.0, 120.0)
+    m.gulp_at = now + rng.uniform(15.0, 120.0) * tune.gulp
     m.mode_until = now + rng.uniform(0.5, 4.0)
     m.explore_at = now + rng.uniform(2.0, 45.0)
     f.memory["mind"] = m

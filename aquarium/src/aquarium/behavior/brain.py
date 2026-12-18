@@ -62,6 +62,9 @@ def over_wreck(box: tuple[int, int, int, int], x: float, y: float, half_w: float
     x0, y0, x1, y1 = box
     return x + half_w > x0 and x - half_w < x1 and y + half_h > y0 and y - half_h < y1
 
+CROWDED = 45                # animals above which the neighbour sums are refreshed every other frame
+FLOCK_REUSE_DT = 0.06       # s, longest frame that may reuse them
+
 
 class BehaviorSystem:
     """Updates every animal once per frame."""
@@ -84,6 +87,8 @@ class BehaviorSystem:
         self.fish: list[Fish] = []
         self.minds: list[Mind] = []
         self.flock = Flock()
+        self._flock_key: list[int] = []     # animals of the last neighbour update
+        self._flock_skip = False
         #: food split by where it is: in the water column / resting on a surface
         self.food_water: list[Food] = []
         self.food_settled: list[Food] = []
@@ -187,10 +192,16 @@ class BehaviorSystem:
             path.update(world, now)
         self.cave_use = caves.occupancy(self)
         # Crawlers (snail, crab, frog) have no neighbours to school with or avoid in depth.
-        swimmers_ = [i for i, m in enumerate(self.minds) if m.tune.style not in CRAWLERS]
-        self.flock.update([self.fish[i] for i in swimmers_], [self.minds[i] for i in swimmers_], now)
-        if len(swimmers_) != len(self.fish):
-            self.flock.overlaps = [(swimmers_[i], swimmers_[j]) for i, j in self.flock.overlaps]
+        # In a crowded tank the neighbour sums (n x n) are reused for one frame, unless the animals changed.
+        key = [f.id for f in self.fish]
+        self._flock_skip = (not self._flock_skip and len(key) > CROWDED and dt < FLOCK_REUSE_DT
+                            and key == self._flock_key)
+        if not self._flock_skip:
+            self._flock_key = key
+            swimmers_ = [i for i, m in enumerate(self.minds) if m.tune.style not in CRAWLERS]
+            self.flock.update([self.fish[i] for i in swimmers_], [self.minds[i] for i in swimmers_], now)
+            if len(swimmers_) != len(self.fish):
+                self.flock.overlaps = [(swimmers_[i], swimmers_[j]) for i, j in self.flock.overlaps]
         self.feeders = [(f.pos.x, f.pos.y, f.id) for f in self.fish if f.state == "feed"]
         self.food_water, self.food_settled = [], []
         for food in world.food:

@@ -226,6 +226,68 @@ SPECIES: list[Species] = [
         notes="Day-active land frog; hops on moss and leaves, hunts tiny prey, likes the wet misted area; does not swim.",
         habitat="land", temp_range=(21.0, 27.0), price=30,
     ),
+    # --- 2026-12-18: from ../new_species (names and proportions corrected) ---
+    Species(
+        id="amano_shrimp", common_name="Amano shrimp", scientific_name="Caridina multidentata",
+        kind="shrimp", count=0, length_cm=4.0, body_ratio=0.30,
+        cruise_speed=0.3, burst_speed=8.0, depth_band=(0.8, 1.0),
+        schooling=0.0, bottom_dweller=True, grazer=True,
+        colors={
+            "body": (146, 140, 112),     # translucent grey-tan
+            "shell": (182, 178, 150),
+            "legs": (158, 146, 118),
+            "eye": (20, 20, 20),
+        },
+        notes="Large, tireless algae eater; see-through with rows of reddish dots; does not breed in fresh water.",
+        temp_range=(20.0, 27.0), price=5,
+    ),
+    Species(
+        id="java_loach", common_name="Java loach", scientific_name="Pangio oblonga",
+        kind="fish", count=0, length_cm=7.0, body_ratio=0.11,
+        cruise_speed=0.35, burst_speed=4.0, depth_band=(0.9, 1.0),
+        schooling=0.2, bottom_dweller=True, grazer=False,
+        colors={
+            "body": (150, 98, 58),       # plain cinnamon brown
+            "back": (104, 66, 40),
+            "belly": (198, 158, 112),
+            "fin": (176, 134, 92),
+            "eye": (30, 26, 24),
+        },
+        notes="Eel-like and shy; winds over the sand in small groups looking for leftovers.",
+        temp_range=(22.0, 28.0), price=8,
+    ),
+    Species(
+        id="glass_catfish", common_name="Glass catfish", scientific_name="Kryptopterus vitreolus",
+        kind="fish", count=0, length_cm=6.5, body_ratio=0.22,
+        cruise_speed=0.4, burst_speed=6.0, depth_band=(0.35, 0.75),
+        schooling=0.6, bottom_dweller=False, grazer=False,
+        colors={
+            "body": (190, 208, 204),     # almost transparent flank
+            "stripe": (132, 176, 226),   # blue iridescence
+            "belly": (222, 230, 226),    # silver gut sac and cheek
+            "fin": (204, 216, 210),
+            "eye": (20, 20, 22),
+        },
+        notes="See-through: only the head, gut and spine show; hangs in mid-water in a group.",
+        temp_range=(22.0, 27.0), price=9,
+    ),
+    Species(
+        id="goldstripe_rasbora", common_name="Goldstripe rasbora", scientific_name="Rasbora chrysotaenia",
+        kind="fish", count=0, length_cm=4.5, body_ratio=0.26,
+        cruise_speed=0.9, burst_speed=7.0, depth_band=(0.25, 0.70),
+        schooling=0.8, bottom_dweller=False, grazer=False,
+        colors={
+            "body": (226, 176, 84),
+            "back": (150, 116, 52),
+            "stripe": (255, 214, 92),    # gold line from the eye to the tail
+            "line": (70, 56, 40),        # dark line right under it
+            "belly": (238, 224, 188),
+            "fin": (226, 178, 96),
+            "eye": (24, 22, 20),
+        },
+        notes="Lively schooling fish with a bright gold line over a dark one.",
+        temp_range=(23.0, 27.0), price=5,
+    ),
 ]
 
 SPECIES_BY_ID: dict[str, Species] = {s.id: s for s in SPECIES}

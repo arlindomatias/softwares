@@ -132,7 +132,7 @@ def cory(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         low = f.pos.y > sys.columns.y(f.pos.x) - m.half_h - 8.0
         if low or now > m.mode_until:
             m.mode, m.mode_until = "move", now + rng.uniform(2.0, 5.0)
-            m.gulp_at = now + rng.uniform(50.0, 170.0)
+            m.gulp_at = now + rng.uniform(50.0, 170.0) * m.tune.gulp
         return
 
     food = None
@@ -169,7 +169,7 @@ def cory(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         if rng.random() < dt * 2.5:
             f.mouth_open = 0.7
         _cory_move(sys, f, m, dt, f.pos.x + side * 30.0, 14.0 * jerk, "forage",
-                   pitch=0.5 + 0.12 * math.sin(now * 9.0 + f.id), face=side, beat=0.6)
+                   pitch=(0.5 + 0.12 * math.sin(now * 9.0 + f.id)) * m.tune.nose, face=side, beat=0.6)
     else:
         # Short hops along the bottom.
         phase = (now * 1.4 + f.id * 0.37) % 1.0
@@ -178,7 +178,7 @@ def cory(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         if arrived:
             m.mode_until = min(m.mode_until, now)
         _cory_move(sys, f, m, dt, m.target.x, m.cruise * (0.5 + 1.4 * hop), "forage",
-                   lift=12.0 * hop, pitch=0.3 - 0.5 * hop, beat=0.6 + 0.7 * hop)
+                   lift=12.0 * hop, pitch=(0.3 - 0.5 * hop) * m.tune.nose, beat=0.6 + 0.7 * hop)
 
 
 def _cory_feed(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, food: Food) -> None:

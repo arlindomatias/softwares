@@ -25,6 +25,7 @@ from aquarium.core.species import SPECIES_BY_ID, Species
 from aquarium.core.world import Fish
 
 from . import fish_m2  # noqa: F401  (registers betta, ram and pencilfish)
+from . import fish_shop  # noqa: F401  (registers glass catfish, Java loach and goldstripe rasbora)
 from .crab import render_crab
 from .fish import ANATOMY, render_fish
 from .frog import render_frog
@@ -308,7 +309,7 @@ class SpriteBook:
         img = self._hazed.get(key)
         if img is None:
             img = self._hazed[key] = base.copy()
-            _haze(img, (3 - depth_b) * (0.05 if sid in ("cherry_shrimp", "panda_cory") else 0.13))
+            _haze(img, (3 - depth_b) * (0.05 if sid in ("cherry_shrimp", "amano_shrimp", "panda_cory") else 0.13))
         return img
 
     @staticmethod
