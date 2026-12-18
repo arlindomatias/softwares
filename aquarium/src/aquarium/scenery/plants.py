@@ -15,6 +15,8 @@ import pygame
 from aquarium.core import config as C
 from aquarium.core import layers as Z
 from aquarium.core.cache import cached_surfaces
+from aquarium.core.layout import Layout
+from aquarium.core.terrain import Terrain
 from aquarium.core.protocols import Module
 
 from . import plants_background as BG
@@ -32,7 +34,9 @@ class _Builder:
     """Shared state while planting."""
 
     def __init__(self, world) -> None:
-        self.terrain = world.terrain
+        # Always the ORIGINAL layout: sprites are position independent and moved at draw time.
+        self.terrain = Terrain(Layout())
+        self.group = ""
         self.rng = random.Random(world.seed + 4242)
         self.nrng = np.random.default_rng(world.seed + 4243)
         self.far: list[Sprite] = []
@@ -45,16 +49,17 @@ class _Builder:
             haze: tuple | None = None, dark: float = 1.0, blur: int = 0, **motion) -> Sprite:
         surf, x, y = cv.bake(self.nrng, grain=grain, haze=haze, dark=dark, blur=blur)
         motion.setdefault("phase", self.rng.uniform(0, 6.283))
-        sprite = Sprite(surf, x, y, **motion)
+        sprite = Sprite(surf, x, y, group=self.group, **motion)
         layer.append(sprite)
         return sprite
 
 
 # ------------------------------------------------------------------ underwater
 def _stem_group(b: _Builder, x: float, height: float, kind: str, count: int, haze: float,
-                spread: float = 16.0) -> None:
+                spread: float = 16.0, group: str = "") -> None:
     """Each stem is its own sprite: independent sway, individual height, lean and leaf rhythm."""
     rng = b.rng
+    b.group = group
     floor = b.terrain.substrate_y(x) + 6
     paint = P.rotala if kind == "rotala" else P.limnophila
     for i in range(count):
@@ -70,9 +75,11 @@ def _stem_group(b: _Builder, x: float, height: float, kind: str, count: int, haz
               wave=1.8, current=8.0, power=1.7, slice_h=26)
 
 
-def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float, float]) -> None:
+def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float, float],
+               group: str = "") -> None:
     """Vallisneria: every ribbon is a separate sprite with its own phase, speed and amplitude."""
     rng = b.rng
+    b.group = group
     floor = b.terrain.substrate_y(x) + 6
     for i in range(count):
         side = (i + rng.uniform(0.1, 0.9)) / count - 0.5
@@ -116,12 +123,13 @@ def _plant_underwater(b: _Builder) -> None:
     rng, terrain = b.rng, b.terrain
 
     # Vallisneria stands behind the swimming space; the centre stays open for the root tangle.
-    _val_clump(b, 728, 5, 0.34, (60, 160))
-    _val_clump(b, 884, 4, 0.36, (90, 230))
+    _val_clump(b, 728, 5, 0.34, (60, 160), "val_a")
+    _val_clump(b, 884, 4, 0.36, (90, 230), "val_b")
     # Near row of stems: the bright, coloured group on the right.
-    for x, h, kind, n in ((1076, 150, "rotala", 3), (1164, 335, "rotala", 4),
-                          (1268, 215, "rotala", 2)):
-        _stem_group(b, x, h, kind, n, 0.05, spread=13)
+    for x, h, kind, n, gid in ((1076, 150, "rotala", 3, "rotala_a"), (1164, 335, "rotala", 4, "rotala_b"),
+                               (1268, 215, "rotala", 2, "rotala_c")):
+        _stem_group(b, x, h, kind, n, 0.05, spread=13, group=gid)
+    b.group = ""
 
     # Moss and Java fern on the driftwood.
     cv = Canvas(520, 182, 340, 360, (60, 100, 48))
@@ -158,19 +166,28 @@ def _plant_underwater(b: _Builder) -> None:
 
     # Crypts on the sand.
     # Kept small and away from the open patches, so shrimp and corydoras read against sand.
-    for x, size, haze in ((662, 48, 0.2), (852, 54, 0.14), (1190, 58, 0.08), (1240, 44, 0.12)):
+    for x, size, haze, gid in ((662, 48, 0.2, "crypt_a"), (852, 54, 0.14, "crypt_b"),
+                               (1190, 58, 0.08, "crypt_c"), (1240, 44, 0.12, "crypt_d")):
+        b.group = gid
         _rosette(b, b.back, P.crypt, x, terrain.substrate_y(x) + 7, size, 1.8, (WATER, haze))
+    b.group = ""
 
-    # Anubias on the stones and on the wood (in front of the fish, small).
-    spots = [(906, terrain.floor_y(906) + 8, 33), (966, terrain.floor_y(966) + 6, 26),
-             (1140, terrain.floor_y(1140) + 6, 25), (*_driftwood_point(terrain, 0, 0.86), 30),
-             (*_driftwood_point(terrain, 1, 0.34), 28)]
-    for x, y, size in spots:
+    # Anubias and moss on the stones (they follow the stones) and on the wood (fixed, in front of the fish).
+    for gid, spots, mosses in (
+            ("stone_big", [(906, terrain.floor_y(906) + 8, 33), (966, terrain.floor_y(966) + 6, 26)],
+             ((894, 16, 14), (940, 2, 20), (996, 30, 12))),
+            ("stone_small", [(1140, terrain.floor_y(1140) + 6, 25)], ((1116, 6, 13), (1156, 12, 11)))):
+        b.group = gid
+        for x, y, size in spots:
+            _rosette(b, b.front, P.anubias, x, y, size, 0.9, pad=1.6)
+        x0 = min(m[0] for m in mosses) - 40
+        cv = Canvas(x0, 580, max(m[0] for m in mosses) + 40 - x0, 100, (60, 100, 46))
+        for x, dy, rx in mosses:
+            P.moss(cv, rng, x, terrain.floor_y(x) + dy, rx, rx * 0.5, (86, 126, 52))
+        b.add(b.front, cv)
+    b.group = ""
+    for x, y, size in ((*_driftwood_point(terrain, 0, 0.86), 30), (*_driftwood_point(terrain, 1, 0.34), 28)):
         _rosette(b, b.front, P.anubias, x, y, size, 0.9, pad=1.6)
-    cv = Canvas(860, 580, 320, 100, (60, 100, 46))
-    for x, dy, rx in ((894, 16, 14), (940, 2, 20), (996, 30, 12), (1116, 6, 13), (1156, 12, 11)):
-        P.moss(cv, rng, x, terrain.floor_y(x) + dy, rx, rx * 0.5, (86, 126, 52))
-    b.add(b.front, cv)
 
 
 def _plant_carpet(b: _Builder) -> None:
@@ -452,7 +469,7 @@ class _Droplets:
 
 
 _LAYERS = (("far", Z.BACK_FAR), ("mid", Z.BACK_MID), ("back", Z.PLANTS_BACK), ("front", Z.PLANTS_FRONT))
-_FIELDS = ("x", "y", "base_y", "span", "amp", "speed", "phase", "wave", "current", "power", "slice_h")
+_FIELDS = ("x", "y", "base_y", "span", "amp", "speed", "phase", "wave", "current", "power", "slice_h", "group")
 
 
 def _paint_all(world) -> dict[str, pygame.Surface]:

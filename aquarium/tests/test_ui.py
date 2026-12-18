@@ -573,3 +573,158 @@ def test_shop_draws_in_every_state(world):
     rig.frame(mouse=(640, 400))
     for l in rig.mod.layers:
         l.draw(screen, world)
+
+
+# ------------------------------------------------------------------ layout editor
+def _on_item(world, item_id, dy=20):
+    """A point on the item that no other (smaller) footprint covers."""
+    p = world.layout.get(item_id)
+    dx = -20 if item_id == "stone_small" else 0
+    return (int(p.x) + dx, int(world.terrain.substrate_y(p.x) - dy))
+
+
+def _drag(rig, start, end, steps=6):
+    w = rig.world
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=start, button=1)],
+              mouse=start, buttons=(True, False, False))
+    for i in range(1, steps + 1):
+        pos = (int(start[0] + (end[0] - start[0]) * i / steps), int(start[1] + (end[1] - start[1]) * i / steps))
+        rig.frame(mouse=pos, buttons=(True, False, False))
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=end, button=1)], mouse=end,
+              buttons=(False, False, False))
+    return w
+
+
+def test_e_toggles_the_editor_and_esc_leaves_it_without_quitting(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    assert w.edit_mode and w.ui_modal
+    rig.key(pygame.K_ESCAPE)
+    assert not w.edit_mode and not w.ui_modal
+    rig.key(pygame.K_e, "e")
+    rig.click(rig.ui.toolbar.pos[rig.ui.toolbar.EDIT])
+    assert not w.edit_mode
+
+
+def test_editor_and_shop_are_exclusive_and_rest_mode_leaves_the_editor(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    rig.key(pygame.K_b, "b")
+    assert rig.ui.shop.open and not w.edit_mode
+    rig.key(pygame.K_e, "e")
+    assert w.edit_mode and not rig.ui.shop.open
+    rig.key(pygame.K_r, "r")
+    assert w.rest_mode and not w.edit_mode
+
+
+def test_tools_are_off_while_editing(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    rig.key(pygame.K_2, "2")
+    assert w.tool == "look"
+    rig.click((600, 500))
+    assert not rig.of(E.FEED) and not rig.of(E.TAP_GLASS)
+
+
+def test_dragging_moves_the_preview_and_the_drop_emits_move_item(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    x0 = w.layout.get("stone_big").x
+    start = _on_item(w, "stone_big")
+    rig.frame(mouse=start, n=2)
+    assert rig.ui.editor.hover == "stone_big"
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=start, button=1)], mouse=start,
+              buttons=(True, False, False))
+    rig.frame(mouse=(start[0] - 60, start[1]), buttons=(True, False, False))
+    assert w.drag_preview["stone_big"][0] == pytest.approx(x0 - 60)
+    assert not rig.of(E.MOVE_ITEM)                   # nothing but the preview until the drop
+    end = (start[0] - 60, start[1])
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=end, button=1)], mouse=end,
+              buttons=(False, False, False))
+    assert not w.drag_preview
+    ev = rig.of(E.MOVE_ITEM)
+    assert len(ev) == 1 and ev[0]["item_id"] == "stone_big" and ev[0]["x"] == pytest.approx(x0 - 60)
+
+
+def test_drag_is_clamped_to_the_limits(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    lo, hi = w.layout.limits("stone_small")
+    _drag(rig, _on_item(w, "stone_small"), (C.WIDTH + 400, 600))
+    ev = rig.of(E.MOVE_ITEM)
+    assert len(ev) == 1 and ev[0]["x"] == pytest.approx(hi)
+    assert hi >= w.layout.get("stone_small").x  # nothing moved: the test world has no core handler
+
+
+def test_drop_on_a_problem_cancels_with_a_toast(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    big, small = w.layout.get("stone_big"), w.layout.get("stone_small")
+    start = _on_item(w, "stone_small")
+    _drag(rig, start, (int(big.x), start[1]))
+    assert not rig.of(E.MOVE_ITEM) and not w.drag_preview
+    assert any("Can't place the small stone" in m for m in rig.ui.toasts.messages)
+    assert small.x == 1134.0
+
+
+def test_flip_with_f_and_right_click_emits_move_item(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    pos = _on_item(w, "wreck", 60)
+    rig.frame(mouse=pos, n=2)
+    rig.key(pygame.K_f, "f")
+    ev = rig.of(E.MOVE_ITEM)
+    assert ev[-1]["item_id"] == "wreck" and ev[-1]["flip"] is True
+    rig.click(pos, button=3)
+    assert len(rig.of(E.MOVE_ITEM)) == 2 and w.tool == "look"
+
+
+def test_flip_while_dragging_applies_on_drop(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    start = _on_item(w, "diver", 40)
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=start, button=1)], mouse=start,
+              buttons=(True, False, False))
+    rig.frame([pygame.event.Event(KEY, key=pygame.K_f, unicode="f", mod=0)], mouse=start,
+              buttons=(True, False, False))
+    assert w.drag_preview["diver"][1] is True
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONUP, pos=start, button=1)], mouse=start)
+    assert rig.of(E.MOVE_ITEM)[-1]["flip"] is True
+
+
+def test_esc_cancels_a_drag_first(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    start = _on_item(w, "stone_big")
+    rig.frame([pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=start, button=1)], mouse=start,
+              buttons=(True, False, False))
+    assert w.drag_preview
+    rig.frame([pygame.event.Event(KEY, key=pygame.K_ESCAPE, unicode="", mod=0)], mouse=start,
+              buttons=(True, False, False))
+    assert not w.drag_preview and w.edit_mode
+
+
+def test_reset_asks_for_confirmation_then_emits_layout_reset(rig):
+    w = rig.world
+    rig.key(pygame.K_e, "e")
+    rig.frame(mouse=(600, 300))
+    rig.ui.draw(pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA), w)
+    rig.click(rig.ui.editor.rects["reset"].center)
+    assert rig.ui.editor.confirm and not rig.of(E.LAYOUT_RESET)
+    rig.ui.draw(pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA), w)
+    rig.click(rig.ui.editor.rects["no"].center)
+    assert not rig.ui.editor.confirm and not rig.of(E.LAYOUT_RESET)
+    rig.ui.draw(pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA), w)
+    rig.click(rig.ui.editor.rects["reset"].center)
+    rig.key(pygame.K_RETURN)
+    assert len(rig.of(E.LAYOUT_RESET)) == 1 and not rig.ui.editor.confirm and w.edit_mode
+
+
+def test_layout_refused_shows_a_toast(rig):
+    rig.world.events.emit(E.LAYOUT_REFUSED, item_id="diver", reason="too close to the big stone")
+    assert any("diver" in m and "too close" in m for m in rig.ui.toasts.messages)
+
+
+def test_toolbar_still_clears_the_pipe_with_the_edit_button(rig):
+    tb = rig.ui.toolbar
+    assert tb.rect.right <= 1200 and tb.rect.x > 330

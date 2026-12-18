@@ -158,6 +158,18 @@ def icon(name: str) -> pygame.Surface:
                         math.radians(180), int(1.8 * SS))
         _line(s, c, (9, 12.5), (9, 14.5), 1.6)
         _line(s, c, (15, 12.5), (15, 14.5), 1.6)
+    elif name == "edit":  # a stone with a four-way move arrow
+        pygame.draw.polygon(s, c, _s((3, 20), (5, 14.5), (10.5, 12.5), (16, 14.5), (18, 20)),
+                            int(1.7 * SS))
+        _line(s, c, (12, 1.5), (12, 8.5), 1.6)
+        _line(s, c, (8.8, 4.7), (12, 1.5), 1.6)
+        _line(s, c, (15.2, 4.7), (12, 1.5), 1.6)
+        _line(s, c, (17.5, 8), (22.5, 8), 1.6)
+        _line(s, c, (20, 5.8), (22.5, 8), 1.6)
+        _line(s, c, (20, 10.2), (22.5, 8), 1.6)
+        _line(s, c, (1.5, 8), (6.5, 8), 1.6)
+        _line(s, c, (4, 5.8), (1.5, 8), 1.6)
+        _line(s, c, (4, 10.2), (1.5, 8), 1.6)
     elif name in ("expand", "collapse"):
         for sx in (1, -1):
             for sy in (1, -1):

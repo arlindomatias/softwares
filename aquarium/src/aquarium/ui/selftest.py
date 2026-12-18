@@ -363,7 +363,29 @@ def shot(r: Rig, name: str, base: pygame.Surface | None = None) -> None:
     pygame.image.save(screen, str(SHOTS / f"ui-{name}.png"))
 
 
+def editor_shots() -> None:
+    r = Rig()
+    r.key(pygame.K_e, "e")
+    r.pos = _item_point(r, "wreck", 0, 90)
+    r.run(0.2)
+    shot(r, "editor-hover")
+    r.pos = _item_point(r, "stone_big")
+    r.run(0.1)
+    r.press(r.pos)
+    r.pos = (r.pos[0] + 100, r.pos[1])
+    r.run(0.2)
+    shot(r, "editor-dragging-valid")
+    r.pos = (r.world.layout.get("diver").x + 20, r.pos[1])
+    r.run(0.2)
+    shot(r, "editor-dragging-invalid")
+    r.release()
+    r.pos = (700, 300)
+    r.run(0.2)
+    shot(r, "editor-banner")
+
+
 def screenshots() -> None:
+    editor_shots()
     r = Rig()
     w = r.world.water
     w.ammonia, w.nitrate, w.turbidity = 0.4, 52.0, 0.12
@@ -417,18 +439,45 @@ def screenshots() -> None:
     pygame.image.save(screen, str(SHOTS / "ui-cursors.png"))
 
 
+def _item_point(r: Rig, item_id: str, dx: int = 0, dy: int = 30) -> tuple[int, int]:
+    p = r.world.layout.get(item_id)
+    return int(p.x) + dx, int(r.world.terrain.substrate_y(p.x)) - dy
+
+
+def test_editor() -> None:
+    r = Rig()
+    r.key(pygame.K_e, "e")
+    check("E enters the editor", r.world.edit_mode and r.world.ui_modal)
+    r.pos = _item_point(r, "stone_big")
+    r.run(0.1)
+    check("hover picks the big stone", r.ui.editor.hover == "stone_big")
+    r.press(r.pos)
+    r.pos = (r.pos[0] - 80, r.pos[1])
+    r.run(0.1)
+    check("drag fills the preview", abs(r.world.drag_preview["stone_big"][0] - 863) < 1)
+    r.release()
+    moves = r.of(E.MOVE_ITEM)
+    check("drop emits MOVE_ITEM", len(moves) == 1 and abs(moves[0][1]["x"] - 863) < 1)
+    r.key(pygame.K_ESCAPE)
+    check("Esc leaves the editor", not r.world.edit_mode and not r.world.ui_modal)
+
+
 def timings() -> None:
     screen = pygame.display.get_surface()
     print("timings (update + draw, mean ms over 600 frames):")
     for label, tool, held in (("look", "look", False), ("siphon held", "siphon", True),
                               ("mist held", "mist", True), ("help open", "look", False),
-                              ("frozen", "scrub", True)):
+                              ("frozen", "scrub", True), ("editing", "look", False)):
         r = Rig()
         r.world.tool = tool
         if label == "help open":
             r.ui.help.visible = True
         if label == "frozen":
             r.world.frozen = True
+        if label == "editing":
+            r.key(pygame.K_e, "e")
+            r.pos = _item_point(r, "stone_big")
+            r.press(r.pos)
         if held:
             r.press((700, 100) if tool == "mist" else (700, 450))
         total = 0.0
@@ -446,7 +495,7 @@ def main() -> None:
     pygame.init()
     pygame.display.set_mode((C.WIDTH, C.HEIGHT))
     for test in (test_tools, test_feed, test_scrub_siphon_mist, test_tap, test_water_change,
-                 test_keys, test_freeze_lights_rest, test_cursor_and_look):
+                 test_keys, test_freeze_lights_rest, test_cursor_and_look, test_editor):
         print(test.__name__)
         test()
     timings()

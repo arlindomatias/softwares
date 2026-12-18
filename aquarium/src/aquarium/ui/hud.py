@@ -38,6 +38,7 @@ HELP_LINES: list[tuple[str, str] | str] = [
     ("L", "lights: schedule / on / off"),
     ("T", "heater on / off (toolbar thermometer)"),
     ("B", "shop: buy animals, or sell them back"),
+    ("E", "edit the layout: drag stones, plants, wreck; F flips"),
     ("Sell", "Shop > Sell tab, then click an animal"),
     ("+  \u2212", "heater setpoint up / down 0.5 \u00b0C"),
     ("Space", "freeze: the tank stops changing"),
@@ -62,7 +63,7 @@ class Toolbar:
     PAD = 6
     SEP = 8  # extra space between the groups
     FS = "fullscreen"
-    LIGHTS, FREEZE, REST, HEATER, SHOP = "lights", "freeze", "rest", "heater", "shop"
+    LIGHTS, FREEZE, REST, HEATER, SHOP, EDIT = "lights", "freeze", "rest", "heater", "shop", "edit"
     RIGHT = 1200  # right edge: clears the filter pipe at x ~1215-1260
     EXTRAS: list[tuple[str, str, str]] = [
         (LIGHTS, "L", "Lights"),
@@ -70,6 +71,7 @@ class Toolbar:
         (REST, "R", "Rest mode"),
         (HEATER, "T", "Heater"),
         (SHOP, "B", "Shop"),
+        (EDIT, "E", "Edit layout"),
     ]
     LAMPS = {None: "lamp_auto", True: "lamp_on", False: "lamp_off"}
 
@@ -100,7 +102,7 @@ class Toolbar:
         }
         self.buttons: dict[str, dict[str, pygame.Surface]] = {}
         names = [t for t, _, _ in TOOLS] + list(self.LAMPS.values()) + \
-            ["freeze", "rest", "heater", "shop", "expand", "collapse"]
+            ["freeze", "rest", "heater", "shop", "edit", "expand", "collapse"]
         icons = {name: art.icon(name) for name in names}
         for state, (fill, edge, icon_alpha) in styles.items():
             self.buttons[state] = {}
@@ -125,12 +127,12 @@ class Toolbar:
              change: float | None, fullscreen: bool = False,
              lights: bool | None = None, frozen: bool = False,
              heater: tuple[bool, float, bool] = (True, 25.0, False),
-             shop_open: bool = False) -> None:
+             shop_open: bool = False, editing: bool = False) -> None:
         """change: water change progress 0..1, or None when idle; lights: world.lights_override;
         heater: (on, setpoint, element heating now)."""
         screen.blit(self.back, self.rect)
         for tool, _, _ in TOOLS:
-            if tool == "water_change" and change is not None:
+            if editing or (tool == "water_change" and change is not None):
                 state = "disabled"
             elif tool == active:
                 state = "active"
@@ -154,6 +156,8 @@ class Toolbar:
             pygame.draw.circle(screen, (255, 170, 150), (cx + 10, cy - 10), 4, 1)
         self._blit(screen, "active" if shop_open else self._state(self.SHOP, hover), "shop",
                    self.SHOP)
+        self._blit(screen, "active" if editing else self._state(self.EDIT, hover), "edit",
+                   self.EDIT)
         self._blit(screen, self._state(self.FS, hover), "collapse" if fullscreen else "expand",
                    self.FS)
         if hover is not None:
@@ -183,6 +187,8 @@ class Toolbar:
             key, name = "R", "Rest mode (hide the controls)"
         elif tool == self.SHOP:
             key, name = "B", "Shop"
+        elif tool == self.EDIT:
+            key, name = "E", "Edit layout"
         elif tool == self.HEATER:
             key = "T"
             name = f"Heater on · {heater[1]:.1f} °C (+/−)" if heater[0] else "Heater off"

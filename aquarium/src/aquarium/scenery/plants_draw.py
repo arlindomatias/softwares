@@ -197,6 +197,7 @@ class Sprite:
     current: float = 0.0     # px of bend at the free end per 45 px/s of current
     power: float = 1.6
     slice_h: int = 10
+    group: str = ""          # layout placement id this sprite moves with ("" = fixed)
 
 
 def _segments(band: pygame.Surface, gap: int = 48) -> list[pygame.Rect]:
@@ -217,11 +218,14 @@ class SwayLayer:
     def __init__(self, z: int, sprites: list[Sprite]) -> None:
         self.z = z
         self.surfs: list[pygame.Surface] = []
+        self.group_ids: list[str] = sorted({s.group for s in sprites if s.group})
+        gindex = {g: i + 1 for i, g in enumerate(self.group_ids)}
         xs: list[int] = []
         ys: list[int] = []
         hp: list[float] = []
         hh: list[float] = []
         owner: list[int] = []
+        pgrp: list[int] = []
         pw: list[int] = []
         ph: list[int] = []
         for i, s in enumerate(sprites):
@@ -243,10 +247,18 @@ class SwayLayer:
                     hh.append(t)
                     hp.append(t ** s.power if s.amp or s.current else 0.0)
                     owner.append(i)
+                    pgrp.append(gindex.get(s.group, 0))
                     pw.append(r.width)
                     ph.append(r.height)
-        self.xs = np.array(xs, dtype=np.float32)
+        self.xs0 = np.array(xs, dtype=np.float32)      # positions at the default layout
+        self.xs = self.xs0.copy()
+        self.ys0 = np.array(ys, dtype=np.int32)
         self.ys = ys
+        self.pg = np.array(pgrp, dtype=np.intp)
+        self.base_surfs = list(self.surfs)
+        self.flip_surfs: dict[int, pygame.Surface] = {}
+        self.gstate: tuple = ()
+        self.gpieces = {g: np.flatnonzero(self.pg == gindex[g]) for g in self.group_ids}
         self.pw = np.array(pw, dtype=np.float32)
         self.ph = np.array(ph, dtype=np.float32)
         self.hp = np.array(hp, dtype=np.float32)
@@ -268,6 +280,8 @@ class SwayLayer:
         self.mv_cy = np.array([self.ys[j] for j in moving], dtype=np.float32) + self.ph[moving] * 0.5
         self.mv_hw = self.pw[moving] * 0.5
         self.mv_hh = self.ph[moving] * 0.5
+        self.mv_cx0 = self.mv_cx.copy()
+        self.mv_cy0 = self.mv_cy.copy()
         self.taps: list[tuple[float, float, float]] = []
         self.last_t = 0.0
         self.tick = 0
@@ -311,9 +325,58 @@ class SwayLayer:
         self.kd += self.kv * dt
         np.clip(self.kd, -5.0, 5.0, out=self.kd)
 
+    def _apply_layout(self, world) -> None:
+        """Re-position the sprites of every moved group (cheap: no repaint, only offsets).
+
+        A group follows its placement (or the drag preview): shifted by dx, by the sand height
+        change, and mirrored around the anchor when flipped.
+        """
+        layout, terrain = world.layout, world.terrain
+        preview = world.drag_preview
+        state = []
+        for g in self.group_ids:
+            p = layout.items.get(g)
+            if p is None:
+                state.append((0.0, False))
+                continue
+            x, flip = preview.get(g, (p.x, p.flip))
+            state.append((round(float(x), 1), bool(flip)))
+        state = tuple(state)
+        if state == self.gstate:
+            return
+        self.gstate = state
+        xs = self.xs0.copy()
+        ys = self.ys0.copy()
+        surfs = list(self.base_surfs)
+        for g, (x, flip) in zip(self.group_ids, state):
+            p = layout.items.get(g)
+            if p is None:
+                continue
+            idx = self.gpieces[g]
+            dy = int(round(terrain.substrate_y(x) - terrain.substrate_y(p.default_x)))
+            if flip:
+                for j in idx.tolist():
+                    f = self.flip_surfs.get(j)
+                    if f is None:
+                        f = self.flip_surfs[j] = pygame.transform.flip(self.base_surfs[j], True, False)
+                    surfs[j] = f
+                # mirror around the anchor (default x), then move by dx
+                xs[idx] = 2.0 * p.default_x - (self.xs0[idx] + self.pw[idx]) + (x - p.default_x)
+            else:
+                xs[idx] = self.xs0[idx] + (x - p.default_x)
+            ys[idx] = self.ys0[idx] + dy
+        self.xs = xs
+        self.ys = ys.tolist()
+        self.surfs = surfs
+        if self.mv.size:
+            self.mv_cx = self.xs[self.mv] + self.pw[self.mv] * 0.5
+            self.mv_cy = ys[self.mv].astype(np.float32) + self.ph[self.mv] * 0.5
+
     def draw(self, screen: pygame.Surface, world) -> None:
         if not self.surfs:
             return
+        if self.group_ids:
+            self._apply_layout(world)
         t = world.time
         self.tick += 1
         if self.tick % 3 == 0:  # reactions run at third rate: cheap and still smooth

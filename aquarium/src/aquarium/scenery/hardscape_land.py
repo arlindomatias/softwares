@@ -406,11 +406,6 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
     # The bed also covers the foot of the land wall.
     cv.over(win, col.astype(np.float32), alpha.astype(np.float32))
 
-    # Ambient occlusion where the ornaments sit on the bed (the wreck paints its own shadow too).
-    x0, _y0, x1, _y1 = C.WRECK_BOX
-    ao = np.exp(-np.clip(d, 0, None) / 10.0) * P.clip01((x - x0 + 8.0) / 16.0) * P.clip01((x1 + 8.0 - x) / 16.0)
-    cv.darken(win, (0.30 * ao * alpha).astype(np.float32))
-
     # Leaf litter: a few flat dry leaves on the sand.
     for _ in range(30):
         px = float(rng.uniform(40, W - 40))
@@ -450,32 +445,34 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
 Polygon = list[tuple[float, float]]
 
 
-def paint_rocks(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) -> None:
-    """The collision stones on the sand: grey-blue Seiryu with white veins."""
+def paint_rock(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette, rock: Polygon,
+               ri: int) -> None:
+    """One collision stone on the sand (grey-blue Seiryu with white veins), painted alone into
+    its own canvas so it can be moved: contact shadow and banked sand are part of the sprite."""
     rng = noise.rng
-    for ri, rock in enumerate(terrain.rocks):
-        xs = [p[0] for p in rock]
-        x0, x1, y1 = min(xs), max(xs), max(p[1] for p in rock)
+    xs = [p[0] for p in rock]
+    x0, x1, y1 = min(xs), max(xs), max(p[1] for p in rock)
 
-        # Contact shadow on the sand, falling slightly away from the lamp.
-        swin = P.window(x0 - 34, y1 - 30, x1 + 40, y1 + 24)
-        sx, sy = P.grid(swin)
-        sd = np.sqrt(((sx - (x0 + x1) / 2 - 7) / ((x1 - x0) * 0.60)) ** 2 + ((sy - y1 + 1) / 11.0) ** 2)
-        cv.darken(swin, 0.68 * P.clip01((1.45 - sd) / 0.75))
+    # Contact shadow on the sand, falling slightly away from the lamp (translucent black).
+    swin = P.window(x0 - 34, y1 - 30, x1 + 40, y1 + 24)
+    sx, sy = P.grid(swin)
+    sd = np.sqrt(((sx - (x0 + x1) / 2 - 7) / ((x1 - x0) * 0.60)) ** 2 + ((sy - y1 + 1) / 11.0) ** 2)
+    shade = (0.68 * P.clip01((1.45 - sd) / 0.75)).astype(np.float32)
+    cv.over(swin, np.zeros(shade.shape + (3,), np.float32), shade)
 
-        _stone(cv, noise, rock, pal, P.rgb(108, 117, 124), P.rgb(126, 118, 104),
-               veins=1.0, seed_off=float(ri), wet=0.16)
+    _stone(cv, noise, rock, pal, P.rgb(108, 117, 124), P.rgb(126, 118, 104),
+           veins=1.0, seed_off=float(ri), wet=0.16)
 
-        # Sand and grit banked against the base.
-        for _ in range(int((x1 - x0) / 3)):
-            px = float(rng.uniform(x0 - 8, x1 + 8))
-            py = terrain.substrate_y(px) + float(rng.uniform(3, 12))
-            py = max(py, y1 - 3 + float(rng.uniform(-1, 5)))
-            r = float(rng.uniform(1.6, 4.2))
-            base = pal.sand * 0.90 if rng.uniform() < 0.6 else P.rgb(104, 112, 118)
-            c = underwater(base[None, None, :] * pal.tint, np.float32(py)[None, None], 0.16)[0, 0]
-            P.clump(cv, noise, px, py, r, r * 0.65, c.astype(np.float32), rough=0.18,
-                    shadow=0.25, fuzz=0.25)
+    # Sand and grit banked against the base.
+    for _ in range(int((x1 - x0) / 3)):
+        px = float(rng.uniform(x0 - 8, x1 + 8))
+        py = terrain.substrate_y(px) + float(rng.uniform(3, 12))
+        py = max(py, y1 - 3 + float(rng.uniform(-1, 5)))
+        r = float(rng.uniform(1.6, 4.2))
+        base = pal.sand * 0.90 if rng.uniform() < 0.6 else P.rgb(104, 112, 118)
+        c = underwater(base[None, None, :] * pal.tint, np.float32(py)[None, None], 0.16)[0, 0]
+        P.clump(cv, noise, px, py, r, r * 0.65, c.astype(np.float32), rough=0.18,
+                shadow=0.25, fuzz=0.25)
 
 
 def paint_boulders(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) -> None:

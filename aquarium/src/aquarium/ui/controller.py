@@ -13,7 +13,7 @@ from aquarium.core import config as C
 from aquarium.core import events as E
 from aquarium.core import layers as Z
 
-from . import art, hud, shop, style as S
+from . import art, editor, hud, shop, style as S
 
 FEED_GAP, SCRUB_GAP, SIPHON_GAP, MIST_GAP = 0.4, 0.05, 0.1, 0.5
 SCRUB_STILL_GAP = 0.2  # a motionless held scraper still reports (keeps the sound loop alive)
@@ -51,6 +51,7 @@ class UI:
         self.tag = hud.FishTag()
         self.coins = hud.CoinPill(world.coins)
         self.shop = shop.Shop(world)
+        self.editor = editor.Editor()
         self.cursors = {"feed": art.food_can(), "scrub": art.scraper(), "tap": art.finger(),
                         "mist": art.spray_bottle()}
         self.intake = art.intake()
@@ -84,6 +85,10 @@ class UI:
         world.events.on(E.TAP_GLASS, self._on_tap)
         world.events.on(E.COINS, self._on_coins)
         world.events.on(E.SHOP_REFUSED, self._on_refused)
+        world.events.on(E.LAYOUT_REFUSED, self._on_layout_refused)
+        world.events.on(E.LAYOUT_CHANGED, self._on_layout_changed)
+        world.edit_mode = False
+        world.drag_preview.clear()
         world.ui_modal = False          # core: Esc must not quit while a ui modal is open
 
     # ----------------------------------------------------------------- events
@@ -110,6 +115,13 @@ class UI:
         verb = "sell" if reason.startswith("the shop only takes") else "buy"
         self.toasts.add(f"Can't {verb}: {reason}", self.now, "shop")
 
+    def _on_layout_refused(self, item_id: str, reason: str) -> None:
+        self.toasts.add(f"Can't place the {editor.name_of(item_id).lower()}: {reason}", self.now, "layout")
+
+    def _on_layout_changed(self, item_id: str) -> None:
+        if item_id == "*":
+            self.toasts.add("Layout reset", self.now, "layout")
+
     # ----------------------------------------------------------------- update
     def update(self, world, dt: float) -> None:
         # dt is simulated seconds (0 while frozen): dt / speed is the real frame time, else one frame.
@@ -134,12 +146,16 @@ class UI:
                 if ev.button == 1:
                     self._left_down(world, ev.pos)
                 elif ev.button == 3:
-                    world.tool = "look"
-                    self.pressed = False
+                    if self.editor.active:
+                        self.editor.flip_item(world, ev.pos)
+                    else:
+                        world.tool = "look"
+                        self.pressed = False
             elif ev.type == pygame.MOUSEWHEEL:
                 self.shop.wheel(ev.y)
             elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
                 self.pressed = False
+                self._drop(world)
             elif ev.type == pygame.WINDOWLEAVE:
                 self.mouse_inside = False
             elif ev.type in (pygame.WINDOWENTER, pygame.MOUSEMOTION):
@@ -159,6 +175,15 @@ class UI:
 
         if not inp.mouse_buttons[0] or world.rest_mode:
             self.pressed = False
+            if self.editor.drag is not None:   # the button went up without an event
+                self._drop(world)
+        if self.editor.active:
+            if world.rest_mode:
+                self.editor.leave(world)
+            else:
+                free = (self.mouse_seen and self.mouse_inside and not self.help.visible
+                        and not self._over_toolbar(self.mouse) and not self.editor.over_banner(self.mouse))
+                self.editor.update(world, self.mouse, free)
         if self.pressed and not self.help.visible:
             self._hold(world, self.mouse)
 
@@ -175,7 +200,7 @@ class UI:
 
         self.toasts.update(self.now)
         self.coins.update(world.coins, self.now)
-        world.ui_modal = self.shop.open
+        world.ui_modal = self.shop.open or self.editor.active
         self.ring_fx = [r for r in self.ring_fx if self.now - r[0] < 0.6]
         if not (self.hidden or world.rest_mode):
             self.panel.refresh(world, self.now, force)
@@ -193,8 +218,27 @@ class UI:
         """Handle a key; True when the info panel should refresh at once."""
         key, char = ev.key, getattr(ev, "unicode", "")
         if key == pygame.K_ESCAPE:
-            self.shop.escape()
+            if self.editor.active:
+                self.editor.escape(world)
+            else:
+                self.shop.escape()
             return False
+        if self.editor.active:
+            if self.editor.confirm and key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                self.editor.confirm_reset(world)
+                return False
+            if key == pygame.K_f:
+                self.editor.flip_item(world, self.mouse)
+                return False
+            if key == pygame.K_e:
+                self.editor.toggle(world)
+                return False
+            if key == pygame.K_b:
+                self.editor.leave(world)
+                self.shop.toggle()
+                return False
+            if char in "1234567" and char:   # the tank tools are off while editing
+                return False
         if self.shop.confirm is not None and key in (pygame.K_RETURN, pygame.K_KP_ENTER):
             self.shop.confirm_sell(world)
             return False
@@ -204,6 +248,8 @@ class UI:
                 return False
         if key == pygame.K_b:
             self.shop.toggle()
+        elif key == pygame.K_e:
+            self._toggle_editor(world)
         elif key == pygame.K_l:
             self._cycle_lights(world)
         elif key == pygame.K_SPACE:
@@ -231,6 +277,7 @@ class UI:
             self.pressed = False
         elif key == pygame.K_u:
             self.hidden = not self.hidden
+            self.editor.leave(world)
             self.help.visible = False
             self.shop.close()
         else:
@@ -240,6 +287,22 @@ class UI:
     def _cycle_lights(self, world) -> None:
         order = {None: True, True: False, False: None}
         world.events.emit(E.LIGHTS, on=order[world.lights_override])
+
+    def _toggle_editor(self, world) -> None:
+        if not self.editor.active:
+            self.shop.close()
+            self.help.visible = False
+            self.pressed = False
+        self.editor.toggle(world)
+
+    def _drop(self, world) -> None:
+        """The button went up: drop the dragged item (or refuse it with a toast)."""
+        if self.editor.drag is None:
+            return
+        item = self.editor.drag
+        reason = self.editor.release(world)
+        if reason:
+            self.toasts.add(f"Can't place the {editor.name_of(item).lower()}: {reason}", self.now, "layout")
 
     def _toggle_heater(self, world) -> None:
         world.heater_on = not world.heater_on
@@ -259,6 +322,7 @@ class UI:
         self.help.visible = False
         if on:
             self.shop.close()
+            self.editor.leave(world)
             self.toasts.add("Press R to show the controls", self.now, "rest")
         else:
             self.toasts.items = [t for t in self.toasts.items if t.kind != "rest"]
@@ -269,6 +333,8 @@ class UI:
         self.toasts.add(f"Volume {world.volume * 100:.0f} %{muted}", self.now, "volume")
 
     def _select(self, world, tool: str) -> None:
+        if self.editor.active:
+            return
         self.shop.close()
         if tool == "water_change":
             if self.change is None:
@@ -299,10 +365,19 @@ class UI:
             elif tool == hud.Toolbar.HEATER:
                 self._toggle_heater(world)
             elif tool == hud.Toolbar.SHOP:
+                self.editor.leave(world)
                 self.shop.toggle()
                 self.pressed = False
+            elif tool == hud.Toolbar.EDIT:
+                self._toggle_editor(world)
+            elif tool is not None and self.editor.active:
+                pass                      # the tank tools are off while editing
             elif tool is not None:
                 self._select(world, tool)
+            return
+        if self.editor.active:
+            if self.editor.banner_click(world, pos) is None and not self.editor.over_banner(pos):
+                self.editor.press(world, pos)
             return
         if self.shop.open:               # clicks belong to the shop (panel, outside, sell pick)
             self.shop.click(world, pos)
@@ -356,6 +431,8 @@ class UI:
         """True when a tool cursor replaces the system arrow."""
         if world.tool not in self.cursors and world.tool != "siphon":
             return False
+        if self.editor.active:
+            return False
         if self.help.visible or not self.mouse_inside or world.rest_mode or self.shop.open:
             return False
         return not (self.mouse_seen and self._over_toolbar(self.mouse))
@@ -382,7 +459,7 @@ class UI:
         if not self.hidden:
             hover = self.toolbar.hit(self.mouse) if self.mouse_seen and self.mouse_inside else None
             if tool == "look" and self.mouse_seen and self.mouse_inside and hover is None \
-                    and not self.help.visible and not self.shop.open:
+                    and not self.help.visible and not self.shop.open and not self.editor.active:
                 fish = self.tag.find(world, pos)
                 if fish is not None:
                     self.tag.draw(screen, fish)
@@ -394,7 +471,9 @@ class UI:
             self.toolbar.draw(screen, tool, hover, change, world.fullscreen,
                               world.lights_override, world.frozen,
                               (world.heater_on, world.heater_setpoint, world.heater_heating),
-                              self.shop.open)
+                              self.shop.open, self.editor.active)
+            if self.editor.active:
+                self.editor.draw(screen, world, self.mouse, self.toolbar.rect.x - 10)
             if change is not None:
                 self.pill.draw(screen, change)
             bottom = C.HEIGHT - (66 if change is not None else 16)

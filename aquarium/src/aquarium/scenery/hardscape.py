@@ -11,11 +11,14 @@ emersed land blended by ``world.wetness``.
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pygame
 
 from aquarium.core import config as C
 from aquarium.core import layers as Z
+from aquarium.core import terrain as T
 from aquarium.core.cache import cached_surfaces
 from aquarium.core.protocols import Module
 
@@ -142,6 +145,60 @@ class _TerrainLayer:
             screen.blits(self.wet, doreturn=False)
 
 
+ITEM_KEY = re.compile(r"^item_(.+)_(\d+)_(\d+)$")
+
+
+class _Item:
+    """One movable sprite (stone, diver, wreck) in both orientations.
+
+    Painted once at its original place (anchor ``ax`` on the sand); drawing is a single blit at
+    the layout x (or the drag preview), shifted along y by the sand profile and mirrored around
+    the anchor when flipped. This is exactly what ``Terrain.rebuild`` does with the collision
+    geometry, so picture and collision agree.
+    """
+
+    def __init__(self, item_id: str, surf: pygame.Surface, x: int, y: int, ax: float, rle: bool) -> None:
+        self.id = item_id
+        self.ax = ax
+        self.rx, self.ry = x, y
+        self.surfs = (surf, pygame.transform.flip(surf, True, False))
+        if rle:
+            for s in self.surfs:
+                s.set_alpha(255, pygame.RLEACCEL)
+        self.w = surf.get_width()
+        self._key: tuple | None = None
+        self._pos = (0, 0)
+
+    def position(self, world, x: float, flip: bool) -> tuple[int, int]:
+        key = (x, flip)
+        if key != self._key:
+            terr = world.terrain
+            dy = int(round(terr.substrate_y(x) - terr.substrate_y(self.ax)))
+            left = x - (self.rx + self.w - self.ax) if flip else x + (self.rx - self.ax)
+            self._pos = (int(round(left)), self.ry + dy)
+            self._key = key
+        return self._pos
+
+    def draw(self, screen: pygame.Surface, world) -> None:
+        p = world.layout.items.get(self.id)
+        if p is None:
+            return
+        x, flip = world.drag_preview.get(self.id, (p.x, p.flip))
+        screen.blit(self.surfs[1 if flip else 0], self.position(world, x, flip))
+
+
+class _ItemLayer:
+    """A layer drawing movable items (in list order) at their layout positions."""
+
+    def __init__(self, z: int, items: list[_Item]) -> None:
+        self.z = z
+        self.items = items
+
+    def draw(self, screen: pygame.Surface, world) -> None:
+        for it in self.items:
+            it.draw(screen, world)
+
+
 def _paint(world) -> dict[str, pygame.Surface]:
     """All the static art, full size (this is what gets cached)."""
     noise = P.Noise(np.random.default_rng(world.seed + 1009))
@@ -156,30 +213,54 @@ def _paint(world) -> dict[str, pygame.Surface]:
     hardscape_land.paint_waterfall(canvas, noise, terrain)
     hardscape_wood.paint_driftwood(canvas, noise, terrain, palette)
     hardscape_land.paint_substrate(canvas, noise, terrain, palette)
-    hardscape_land.paint_rocks(canvas, noise, terrain, palette)
     front = hardscape_caves.carve(canvas, noise, terrain, palette)
-    hardscape_diver.paint_diver(canvas, noise, terrain, palette)
 
     far = hardscape_back_paint.paint_row(noise, palette, "far")
     mid = hardscape_back_paint.paint_row(noise, palette, "mid")
-    wreck = hardscape_wreck.paint_wreck(noise, terrain, palette)
 
     def full(cv: P.Canvas) -> pygame.Surface:
         return P.to_surface(cv.color, cv.alpha).convert_alpha()
 
+    # Movable items: each painted alone at its ORIGINAL place (never the current layout) into
+    # its own canvas and cropped; the crop offset is encoded in the cache key.
+    sprites: dict[str, pygame.Surface] = {}
+
+    def sprite(item_id: str, cv: P.Canvas) -> None:
+        surf = full(cv)
+        rect = surf.get_bounding_rect()
+        sprites[f"item_{item_id}_{rect.x}_{rect.y}"] = surf.subsurface(rect).copy().convert_alpha()
+
+    for item_id, ri in (("stone_big", 0), ("stone_small", 1)):
+        cv = P.Canvas()
+        hardscape_land.paint_rock(cv, noise, terrain, palette, T.ROCKS[ri], ri)
+        sprite(item_id, cv)
+    cv = P.Canvas()
+    hardscape_diver.paint_diver(cv, noise, terrain, palette)
+    sprite("diver", cv)
+    sprite("wreck", hardscape_wreck.paint_wreck(noise, terrain, palette))
+
     return {"backdrop": backdrop.convert(), "terrain": full(canvas),
             "wet": _wet_overlay(noise, canvas.color, canvas.alpha).convert_alpha(),
             "front": full(front), "front_wet": _wet_overlay(noise, front.color, front.alpha).convert_alpha(),
-            "far": full(far), "mid": full(mid), "wreck": full(wreck)}
+            "far": full(far), "mid": full(mid), **sprites}
 
 
 def build(world) -> Module:
     surfs = cached_surfaces("hardscape", world.seed, lambda: _paint(world))
+    anchors = {"stone_big": 943.0, "stone_small": 1134.0, "diver": float(C.DIVER_BASE[0]),
+               "wreck": (C.WRECK_BOX[0] + C.WRECK_BOX[2]) / 2}
+    items: dict[str, _Item] = {}
+    for key, surf in surfs.items():
+        m = ITEM_KEY.match(key)
+        if m:
+            iid = m.group(1)
+            items[iid] = _Item(iid, surf, int(m.group(2)), int(m.group(3)), anchors[iid], iid == "wreck")
     return Module(layers=[
         _BackdropLayer(surfs["backdrop"]),
         _RowLayer(Z.BACK_FAR, surfs["far"]),
         _RowLayer(Z.BACK_MID, surfs["mid"]),
-        _RowLayer(Z.PROPS, surfs["wreck"]),
+        _ItemLayer(Z.PROPS, [items["wreck"]]),
         _TerrainLayer(_tiles(surfs["terrain"]), _wet_blocks(surfs["wet"])),
+        _ItemLayer(Z.TERRAIN, [items["stone_big"], items["stone_small"], items["diver"]]),
         _TerrainLayer(_tiles(surfs["front"]), _wet_blocks(surfs["front_wet"]), z=Z.ROCK_FRONT),
     ])
