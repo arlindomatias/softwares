@@ -1,0 +1,45 @@
+name: entrez-gui
+
+on:
+  push:
+    branches: [main]
+    paths: ["entrez-gui/**", ".github/workflows/entrez-gui.yml"]
+  pull_request:
+    paths: ["entrez-gui/**", ".github/workflows/entrez-gui.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: entrez-gui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: entrez-gui
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: entrez-gui/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:integration
+      - run: npm run build
+      - name: Install a virtual display and the Electron system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgtk-3-0t64 libnss3 libgbm1 libasound2t64
+      # Offline: the tests use fake Entrez Direct tools and never contact NCBI.
+      - run: xvfb-run -a npm run test:e2e

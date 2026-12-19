@@ -233,7 +233,8 @@ No shell creates the pipe, expands globs, performs substitution, or interprets m
 - Each request carries `timeoutMs` (default 30,000 ms; maximum 300,000 ms). The deadline covers the whole pipeline, including parsing.
 - Cancellation is requested by `command:cancel` with the target `requestId`. An `AbortController` in main terminates every stage in the pipeline: `SIGTERM` or Windows `taskkill` equivalent, followed by forced kill after a 2,000 ms grace period.
 - Closing the main window aborts all in-flight commands before teardown.
-- stdout and stderr are accumulated as Buffers with hard caps (defaults 8 MiB and 1 MiB; maxima 32 MiB and 4 MiB). On exceed, the runner kills the pipeline and returns `OUTPUT_LIMIT_EXCEEDED` with `truncated: true`; it never allocates beyond the cap.
+- The final stage's stdout and every stage's stderr are accumulated as Buffers with hard caps (defaults 8 MiB and 1 MiB; maxima 32 MiB and 4 MiB). On exceed, the runner kills the pipeline and returns `OUTPUT_LIMIT_EXCEEDED` with `truncated: true`; it never allocates beyond the cap.
+- Intermediate stage stdout is streamed to the next stage with backpressure. It is never buffered by the app and does not count toward the stdout cap; the request deadline still bounds it.
 - Partial output on failure is preserved in the normalized result when available, with `execution.stageOutcomes` identifying the failing stage. Partial output is never presented as success.
 - Deadline, cancellation, and output-limit events all emit `command:progress` with phase `error` or `done`; progress events never carry raw output.
 

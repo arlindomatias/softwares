@@ -214,6 +214,23 @@ describe.skipIf(process.platform === 'win32')('realRunner with real processes th
     expect(result.stageOutcomes.map((s) => s.exitCode)).toEqual([0, 4]);
   }, 30_000);
 
+  it('applies the stdout cap to the final stage only', async () => {
+    const writer = { argv: [node, '-e', `process.stdout.write('x'.repeat(${bytes}))`] };
+    const counter = { argv: [node, '-e', "let n = 0; process.stdin.on('data', (d) => { n += d.length; }).on('end', () => console.log(n))"] };
+    const limits = { timeoutMs: 20_000, maxStdoutBytes: 1024 };
+
+    const piped = await createRealRunner().run({
+      stages: [{ index: 0, command: writer }, { index: 1, command: counter }],
+      ...limits,
+    });
+    expect(piped.outputLimited).toBe(false);
+    expect(piped.stdout.toString('utf8').trim()).toBe(String(bytes));
+
+    const single = await createRealRunner().run({ stages: [{ index: 0, command: writer }], ...limits });
+    expect(single.outputLimited).toBe(true);
+    expect(single.stdout.length).toBe(1024);
+  }, 60_000);
+
   it('reports ENOENT when a missing binary is given input', async () => {
     const result = await createRealRunner().run({
       stages: [{ index: 0, command: { argv: ['/nonexistent/entrez-gui-tool'] } }],

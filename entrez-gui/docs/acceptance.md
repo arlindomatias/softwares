@@ -118,7 +118,7 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | EXEC-08 | G2 | Pipeline plumbing | A three-stage fixture pipeline delivers stage 1 stdout to stage 2 stdin and stage 2 stdout to stage 3 stdin; final stdout matches fixture; stderr carries stage indices | unit, integration | pipeline runner test |
 | EXEC-09 | G2, G3 | Cancellation | `command:cancel` during a slow pipeline kills every stage within `CANCEL_KILL_GRACE_MS` plus tolerance and returns `CANCELLED` | integration, E2E | cancellation test |
 | EXEC-10 | G2, G3 | Timeout | Slow fixture exceeding `timeoutMs` returns `TIMEOUT`, kills all stages, and records phase `error` in progress events | integration, E2E | timeout test |
-| EXEC-11 | G2 | Output limits | Oversized stdout or stderr kills the pipeline, returns `OUTPUT_LIMIT_EXCEEDED`, and sets truncation flags; memory never exceeds configured cap | unit, integration | output-limit test |
+| EXEC-11 | G2 | Output limits | Oversized final-stage stdout, or stderr from any stage, kills the pipeline, returns `OUTPUT_LIMIT_EXCEEDED`, and sets truncation flags; memory never exceeds configured cap | unit, integration | output-limit test |
 | EXEC-12 | G2 | Exit mapping | Exit 3, signal termination, `ENOENT`, `EACCES`, and `ENOEXEC` map to the exact error codes in `docs/contracts.md` | unit | exit-mapping tests |
 | EXEC-13 | G2 | Partial output | Failed command with partial stdout returns that stdout with truncation flags and stage outcomes; UI does not present it as success | integration, E2E | partial-output test |
 | EXEC-14 | G2 | No automatic retry | A `COMMAND_FAILED` fixture triggers exactly one execution; retry appears in UI only when `retryable: true` | unit, E2E | retry test |

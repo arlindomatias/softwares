@@ -62,7 +62,15 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Frozen docs: `docs/architecture.md`, `docs/contracts.md`, and `docs/acceptance.md` amended with the repository owner's approval.
 - Commands run: `npm run typecheck` -> 0; `npm run lint` -> 0; `npm run build` -> 0; `npm test` -> 36 files / 280 tests passed; `npx vitest run --config tests/integration/vitest.config.ts` -> 4 files / 36 tests passed; `npx playwright test` -> 17/17 passed.
 - Not verified: LIVE-01..05 (no live NCBI run), macOS and Windows.
-- Next action: live smoke test, then CI.
+- Next action: see the follow-up record below.
+
+## Follow-up record — output cap and CI
+- Date: 2026-12-19
+- Product fix: the stdout cap applies only to the final pipeline stage. Intermediate stdout is streamed and no longer buffered, so a large `efetch | xtract` pipeline is not killed when its final output is small.
+- CI: `.github/workflows/entrez-gui.yml` (root of the `projects` repository) runs typecheck, lint, unit, integration, build, and E2E on Linux.
+- Commands run in a clean copy after `npm ci`: typecheck, lint, and build -> 0; unit -> 281 passed; integration -> 36 passed; E2E -> 17/17 passed.
+- Not verified: the workflow on GitHub (not pushed yet), LIVE-01..05, macOS, and Windows.
+- Next action: first CI run, live smoke test, then the Electron and dependency upgrade.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

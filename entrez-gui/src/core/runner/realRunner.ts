@@ -116,6 +116,11 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         }
       };
 
+      // Only the final stage's stdout is the pipeline result. Intermediate stdout
+      // is streamed to the next stage with backpressure and never buffered here,
+      // so the stdout cap does not apply to it.
+      const finalStage = stages.filter((s) => s.command.argv.length > 0).at(-1);
+
       for (const stage of stages) {
         if (stage.command.argv.length === 0) {
           stageOutcomes[stage.index].killedBy = 'pipeline-error';
@@ -150,11 +155,13 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         // an uncaught exception in the main process.
         child.stdin?.on('error', () => undefined);
 
-        child.stdout?.on('data', (chunk: Buffer | string) => {
-          const before = stdoutCap.truncated;
-          stdoutCap.push(chunk);
-          if (!before && stdoutCap.truncated) triggerLimitKill();
-        });
+        if (stage === finalStage) {
+          child.stdout?.on('data', (chunk: Buffer | string) => {
+            const before = stdoutCap.truncated;
+            stdoutCap.push(chunk);
+            if (!before && stdoutCap.truncated) triggerLimitKill();
+          });
+        }
         child.stderr?.on('data', (chunk: Buffer | string) => {
           const before = stderrCap.truncated;
           stderrCap.push(chunk);

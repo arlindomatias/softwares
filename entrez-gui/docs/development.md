@@ -66,21 +66,23 @@ Runs ESLint. Exit 0 on success (1 pre-existing Node MODULE_TYPELESS warning).
 npm test
 ```
 
-Runs vitest across 36 test files with 276 tests. All tests pass offline with no network access.
+Runs the vitest unit tests offline, with no network access.
 
 ```bash
 # Integration tests
-npx vitest run --config tests/integration/vitest.config.ts
+npm run test:integration
 ```
 
-4 integration test files with 36 tests.
+Runs the handlers against a fake `ProcessRunner`.
 
 ```bash
 # E2E tests
 npm run test:e2e
 ```
 
-Playwright tests with 17/17 passed in the test harness.
+Runs the Playwright tests against the built app (`npm run build` first) and the fake Entrez Direct tools. A display is required; on a headless machine use `xvfb-run -a npm run test:e2e`.
+
+The GitHub Actions workflow `.github/workflows/entrez-gui.yml`, at the root of the `projects` repository, runs all of these checks on Linux.
 
 ```bash
 # Specific test suites
@@ -173,12 +175,10 @@ All IPC messages go through Zod schemas validation in `src/shared/ipc/`. The flo
 | `npm run build` | Build Electron app |
 | `npm run typecheck` | Type-check TypeScript configs |
 | `npm run lint` | Lint with ESLint |
-| `npm test` | Run vitest unit + integration tests |
+| `npm test` | Run vitest unit tests |
+| `npm run test:integration` | Run vitest integration tests |
 | `npm run test:e2e` | Run Playwright E2E tests |
-| `npm run package` | Package app for all platforms |
-| `npm run package:linux` | Package Linux (AppImage + Debian) |
-| `npm run package:mac` | Package macOS (DMG + ZIP) |
-| `npm run package:win` | Package Windows (NSIS + portable) |
+| `npm run package` | Package the app for the current platform |
 
 ## Packaging
 
