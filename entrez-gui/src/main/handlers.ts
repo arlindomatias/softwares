@@ -171,7 +171,9 @@ function mapRunFailure(run: ProcessRunResult, correlationId: string, raw?: RawOu
   if (run.cancelled) return { code: 'CANCELLED', message: 'Command cancelled', stage: 'spawn', retryable: false, correlationId, details: detailsBase };
   if (run.timedOut) return { code: 'TIMEOUT', message: 'Command timed out', stage: 'spawn', retryable: true, correlationId, details: detailsBase };
   if (run.outputLimited) return { code: 'OUTPUT_LIMIT_EXCEEDED', message: 'Output limit exceeded', stage: 'spawn', retryable: false, correlationId, details: detailsBase };
-  const failed = run.stageOutcomes.find((s) => s.exitCode !== 0 || s.killedBy === 'pipeline-error');
+  // A stage killed by SIGPIPE is a symptom of a later stage failing: report the cause.
+  const failures = run.stageOutcomes.filter((s) => s.exitCode !== 0 || s.killedBy === 'pipeline-error');
+  const failed = failures.find((s) => s.signal !== 'SIGPIPE' && s.exitCode !== 141) ?? failures[0];
   if (failed) {
     const spawnCode = (failed as { spawnErrorCode?: string }).spawnErrorCode;
     const stderr = run.stderr.toString('utf8');

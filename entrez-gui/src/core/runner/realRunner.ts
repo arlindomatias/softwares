@@ -5,6 +5,7 @@
 
 import { spawn as nodeSpawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { closeFd, createOsPipe } from './osPipe';
 import type { ProcessCommandInput, ProcessRunOptions, ProcessRunResult, ProcessRunner, ProcessStageOutcome } from './types';
 
 export interface SpawnLike {
@@ -44,6 +45,10 @@ class CapCollect {
     return Buffer.concat(this.chunks);
   }
 }
+
+// xtract only reads stdin from a real pipe or a file, never from a socket.
+const needsOsPipe = (command: ProcessCommandInput | undefined): boolean =>
+  process.platform !== 'win32' && /(^|\/)xtract(\.pl|\.sh)?$/.test(command?.argv[0] ?? '');
 
 const isWindowsWrapper = (command: string): boolean => /\.(cmd|bat)$/i.test(command);
 
@@ -121,19 +126,34 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
       // so the stdout cap does not apply to it.
       const finalStage = stages.filter((s) => s.command.argv.length > 0).at(-1);
 
-      for (const stage of stages) {
+      let nextStdinFd: number | undefined;
+
+      for (const [position, stage] of stages.entries()) {
         if (stage.command.argv.length === 0) {
           stageOutcomes[stage.index].killedBy = 'pipeline-error';
           continue;
         }
         const { file, args } = resolveSpawnCommand(stage.command);
-        const child = spawnFn(file, args, {
-          shell: false,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          windowsHide: true,
-          env: { ...(process.env as Record<string, string>), ...(stage.command.env ?? {}) },
-          cwd: stage.command.cwd,
-        });
+        const stdinFd = nextStdinFd;
+        const osPipe = needsOsPipe(stages[position + 1]?.command) ? createOsPipe() : null;
+        nextStdinFd = osPipe?.readFd;
+        let child: ChildProcess;
+        try {
+          child = spawnFn(file, args, {
+            shell: false,
+            stdio: [stdinFd ?? 'pipe', osPipe?.writeFd ?? 'pipe', 'pipe'],
+            windowsHide: true,
+            env: { ...(process.env as Record<string, string>), ...(stage.command.env ?? {}) },
+            cwd: stage.command.cwd,
+          });
+        } catch (err) {
+          closeFd(nextStdinFd);
+          throw err;
+        } finally {
+          // The children own their copies; keeping ours open would hide EOF.
+          closeFd(stdinFd);
+          closeFd(osPipe?.writeFd);
+        }
         const stdoutCap = new CapCollect(maxStdout);
         const stderrCap = new CapCollect(maxStderr);
 

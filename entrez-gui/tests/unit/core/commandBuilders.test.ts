@@ -20,6 +20,7 @@ describe('command builders', () => {
     expect(buildSearchCountPlan(payload).stages.map((s) => s.tool)).toEqual(['esearch']);
     expect(buildSearchHistoryPlan(payload).stages.map((s) => s.argv)).toEqual([
       plan.stages[0].argv,
+      ['efetch', '-db', 'pubmed', '-format', 'uid'],
       ['epost', '-db', 'pubmed'],
     ]);
   });

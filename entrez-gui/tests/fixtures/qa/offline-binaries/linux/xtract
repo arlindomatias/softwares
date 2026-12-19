@@ -1,6 +1,11 @@
 #!/bin/sh
 # Fake xtract script for testing.
 # Reads XML from stdin and extracts the first matching element's text.
+# Like the real binary, refuse stdin that is neither a pipe nor a file.
+if [ ! -p /dev/stdin ] && [ ! -f /dev/stdin ]; then
+  echo 'ERROR: No data supplied to xtract from stdin or file' >&2
+  exit 1
+fi
 python3 -c "
 import sys
 import xml.etree.ElementTree as ET

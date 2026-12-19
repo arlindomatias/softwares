@@ -201,7 +201,7 @@ Flag mapping at a high level:
 |---|---|---|---|
 | Search count | `esearch` | argv | `-db`, `-query`, optional sort/date flags |
 | Search page | `esearch` \| `efetch` | argv, message on stdin | `efetch -format uid` with `-start`/`-stop` derived from retstart/retmax |
-| Search history | `esearch` \| `epost` | argv, message on stdin | `-db`; run only when `useHistory` is set and `esearch` returned no WebEnv |
+| Search history | `esearch` \| `efetch` \| `epost` | argv, message on stdin | `-db`; run only when `useHistory` is set and `esearch` returned no WebEnv |
 | Summary (IDs) | `esummary` | argv | `-db`, `-id` with the requested page of IDs |
 | Summary (history) | `efetch` \| `esummary` | session message on stdin | `efetch -format uid` with `-start`/`-stop` |
 | Fetch | `efetch` | argv, or session message on stdin | `-db`, optional `-id`, `-format`, `-start`, `-stop` |
@@ -221,7 +221,7 @@ The pipeline runner implements shell `|` semantics itself:
 1. Parse the Free Command text into ordered stages.
 2. Resolve each stage executable through binary discovery and build a spawn plan.
 3. Spawn all stages concurrently with piped stdio.
-4. Connect `stage[i].stdout` to `stage[i+1].stdin` with Node stream piping so backpressure is respected. If a stage closes its stdin early, the upstream stage is drained and the stage exit codes determine the result.
+4. Connect `stage[i].stdout` to `stage[i+1].stdin` with Node stream piping so backpressure is respected. On Linux and macOS, a stage that feeds `xtract` is connected through an OS pipe (FIFO), because `xtract` rejects the sockets Node uses for stdio. If a stage closes its stdin early, the upstream stage is drained and the stage exit codes determine the result.
 5. Feed any request stdin (for example, `epost` ID lists) only to the first stage.
 6. Capture the final stage stdout and aggregate all stage stderr with stage indices.
 7. Wait for all stages to close; fail if any stage exits non-zero or is terminated by a signal.
@@ -314,7 +314,7 @@ All flows start with a validated `IpcRequest`, produce a result through core ser
 ### 7.1 Search
 
 1. Renderer sends `search:run` with database, term, retmax/retstart, and optional history parameters.
-2. Main validates, resolves the binaries, and runs `esearch` for the count, then `esearch | efetch -format uid` for the requested UID page, and `esearch | epost` when a history session is requested and `esearch` did not return one.
+2. Main validates, resolves the binaries, and runs `esearch` for the count, then `esearch | efetch -format uid` for the requested UID page, and `esearch | efetch -format uid | epost` (`epost` ignores date filters) when a history session is requested and `esearch` did not return one.
 3. Core parses the `ENTREZ_DIRECT` message (or legacy `eSearchResult` XML) into count, WebEnv, and query_key, and the `efetch` output into IDs. Query translation is available only with the legacy XML.
 4. If `useHistory` is true, main stores an `NcbiHistoryEntry` in local history with a user-visible label.
 5. Result includes IDs, typed fields, parser warnings, raw output, and execution metadata.

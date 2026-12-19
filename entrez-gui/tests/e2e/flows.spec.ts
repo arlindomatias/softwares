@@ -145,6 +145,7 @@ test('SEARCH-02/SUMMARY/HISTORY-02: search with history, selection follow-ups, l
     for (const call of esearchCalls) expect(call.args).toEqual(['-db', 'pubmed', '-query', 'cancer']);
     expect(callsFor(profile, 'efetch').map((call) => call.args)).toEqual([
       ['-db', 'pubmed', '-format', 'uid', '-start', '1', '-stop', '20'],
+      ['-db', 'pubmed', '-format', 'uid'], // all UIDs, for the history session
     ]);
     expect(callsFor(profile, 'epost').map((call) => call.args)).toEqual([['-db', 'pubmed']]);
 

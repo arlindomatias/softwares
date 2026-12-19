@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { createRealRunner } from '../../../src/core/runner/realRunner';
 
 class MockChild extends EventEmitter {
@@ -36,7 +39,7 @@ describe('realRunner pipeline (mocked spawn)', () => {
       stages: [
         { index: 0, command: { argv: ['esearch', '-db', 'pubmed', '-query', 'cancer'] } },
         { index: 1, command: { argv: ['efetch', '-format', 'xml'] } },
-        { index: 2, command: { argv: ['xtract', '-pattern', 'PubmedArticle'] } },
+        { index: 2, command: { argv: ['esummary', '-db', 'pubmed'] } },
       ],
       timeoutMs: 2000,
       maxStdoutBytes: 1024 * 1024,
@@ -230,6 +233,25 @@ describe.skipIf(process.platform === 'win32')('realRunner with real processes th
     expect(single.outputLimited).toBe(true);
     expect(single.stdout.length).toBe(1024);
   }, 60_000);
+
+  it('connects xtract through a real pipe, as the xtract binary requires', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-gui-xtract-'));
+    const xtract = path.join(dir, 'xtract');
+    fs.writeFileSync(xtract, '#!/bin/sh\n[ -p /dev/stdin ] || exit 9\nwc -c\n', { mode: 0o755 });
+    try {
+      const result = await createRealRunner().run({
+        stages: [
+          { index: 0, command: { argv: [node, '-e', `process.stdout.write('x'.repeat(${bytes}))`] } },
+          { index: 1, command: { argv: [xtract] } },
+        ],
+        timeoutMs: 20_000,
+      });
+      expect(result.stageOutcomes.map((s) => s.exitCode)).toEqual([0, 0]);
+      expect(result.stdout.toString('utf8').trim()).toBe(String(bytes));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it('reports ENOENT when a missing binary is given input', async () => {
     const result = await createRealRunner().run({

@@ -69,8 +69,21 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Product fix: the stdout cap applies only to the final pipeline stage. Intermediate stdout is streamed and no longer buffered, so a large `efetch | xtract` pipeline is not killed when its final output is small.
 - CI: `.github/workflows/entrez-gui.yml` (root of the `projects` repository) runs typecheck, lint, unit, integration, build, and E2E on Linux.
 - Commands run in a clean copy after `npm ci`: typecheck, lint, and build -> 0; unit -> 281 passed; integration -> 36 passed; E2E -> 17/17 passed.
-- Not verified: the workflow on GitHub (not pushed yet), LIVE-01..05, macOS, and Windows.
-- Next action: first CI run, live smoke test, then the Electron and dependency upgrade.
+- First GitHub run (pull request 6): all steps passed.
+- Next action: see the live smoke record below.
+
+## Live smoke record
+- Date: 2026-12-19
+- Setup: Linux, Entrez Direct 27.0, the app's main-process handlers and real runner driven by a temporary script (not the GUI), a generic contact email, and no API key.
+- First pass: 8 of 10 operations worked (summary by IDs and by history, fetch XML/abstract/FASTA, available links, links to `gene`, `epost`). Two defects were found:
+  - A history session created from a date-filtered search contained records outside the date range, because `epost` ignores the dates in the `esearch` message. Sessions are now built with `esearch | efetch -format uid | epost`.
+  - `xtract` always failed with "No data supplied", because Node connects child processes with sockets. Stages feeding `xtract` now use an OS pipe on Linux and macOS.
+- Recheck: the 2014 search matched 11 records and its session returned 11 records, all published in 2014 in print or online; `esearch | efetch | xtract` returned the expected row.
+- Error reporting: when a stage fails and the previous one is killed by SIGPIPE, the error names the stage that failed.
+- Commands run: typecheck, lint, and build -> 0; unit -> 282 passed; integration -> 37 passed; E2E -> 17/17 passed.
+- Not verified: the GUI against live NCBI, macOS, and Windows.
+- Known limitation: links for several IDs are returned as one combined list, because `elink` does not report which source ID each link came from.
+- Next action: Electron and dependency upgrade.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

@@ -334,6 +334,27 @@ describe('handler integration', () => {
     }
   });
 
+  it('EXEC-12: reports the failing stage, not the upstream stage it killed with SIGPIPE', async () => {
+    const ctx = makeContext({
+      async run(options) {
+        return makeRun(options, {
+          stageOutcomes: [
+            { index: 0, exitCode: null, signal: 'SIGPIPE', killedBy: 'pipeline-error' },
+            { index: 1, exitCode: 2, signal: null, killedBy: 'pipeline-error' },
+          ],
+        });
+      },
+    });
+    const routes = createRouteTable();
+    registerHandlers(routes, ctx.deps);
+    const payload = { text: 'efetch -db pubmed -id 1 -format xml | xtract -pattern PubmedArticle -element PMID', dryRun: false };
+    const err = (await routes.get(IPC_REQUEST_CHANNELS.FREE_RUN)!.handler!(payload, req('req_sigpipe01', payload)).catch(
+      (e: unknown) => e,
+    )) as NormalizedThrown;
+    expect(err.normalized.code).toBe('COMMAND_FAILED');
+    expect(err.normalized.details?.stageIndex).toBe(1);
+  });
+
   it('EXEC-12: exit codes and spawn errors map to the exact normalized codes', async () => {
     const cases: Array<{ code: string; expected: string; overrides: Partial<ReturnType<typeof makeRun>> }> = [
       {
