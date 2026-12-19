@@ -59,9 +59,16 @@ export function createMainWindow(input: WindowCreationInput, allowedOrigins: Set
     }
   });
 
-  win.once('ready-to-show', () => {
+  // On native Wayland a hidden window is never painted, so 'ready-to-show' does
+  // not fire. Finishing the page load is the fallback that reveals the window.
+  let shown = false;
+  const showOnce = (): void => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
     win.show();
-  });
+  };
+  win.once('ready-to-show', showOnce);
+  win.webContents.on('did-finish-load', showOnce);
 
   return win;
 }

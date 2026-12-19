@@ -77,7 +77,8 @@ describe('XML parser', () => {
   });
 
   it('truncates columns/rows/cells and bounds warnings', () => {
-    const cols = Array.from({ length: 120 }, (_, i) => `<c${i}>${'x'.repeat(70000)}</c${i}>`).join('');
+    // Over the column, row, and cell limits; only the first cell is oversized.
+    const cols = Array.from({ length: 120 }, (_, i) => `<c${i}>${'x'.repeat(i === 0 ? 70000 : 5)}</c${i}>`).join('');
     const rows = Array.from({ length: 30 }, () => `<row>${cols}</row>`).join('');
     const out = parseEntrezText(`<root>${rows}</root>`, undefined, 10);
     expect(out.view.kind).toBe('table');

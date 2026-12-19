@@ -15,12 +15,15 @@ vi.mock('electron', () => ({
 // Import executes the preload module, which calls contextBridge.exposeInMainWorld.
 import '../../../src/preload/index';
 
+// Captured here because Vitest clears mock calls before each test.
+const exposeCalls = [...exposeInMainWorld.mock.calls] as unknown[][];
+
 describe('preload surface (SEC-04)', () => {
   it('exposes exactly the contract API surface on window.entrezGui', () => {
-    expect(exposeInMainWorld).toHaveBeenCalledTimes(1);
-    expect(exposeInMainWorld.mock.calls[0][0]).toBe('entrezGui');
+    expect(exposeCalls).toHaveLength(1);
+    expect(exposeCalls[0][0]).toBe('entrezGui');
 
-    const api = exposeInMainWorld.mock.calls[0][1] as Record<string, unknown>;
+    const api = exposeCalls[0][1] as Record<string, unknown>;
 
     // Exact top-level keys from docs/contracts.md section 9.
     expect(Object.keys(api).sort()).toEqual(
