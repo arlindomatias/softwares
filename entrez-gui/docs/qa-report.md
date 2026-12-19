@@ -1,5 +1,7 @@
 # QA Report — Stage 3
 
+> Historical record of 2026-12-17. Results and `elinks`/`-usehistory` references predate the Entrez Direct 27.x alignment; see the remediation record of 2026-12-19 in `docs/STATUS.md`.
+
 ## Environment and Commit Snapshot
 
 - **Platform:** Linux (running in OpenCode test harness)

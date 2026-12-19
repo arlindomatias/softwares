@@ -144,6 +144,12 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
           }, options.killGraceMs ?? 2_000);
         };
 
+        // A child may exit before reading all of its input (or fail to spawn).
+        // The resulting EPIPE/ECONNRESET on stdin is expected: the stage outcome
+        // is reported by the 'close'/'error' events, so it must not surface as
+        // an uncaught exception in the main process.
+        child.stdin?.on('error', () => undefined);
+
         child.stdout?.on('data', (chunk: Buffer | string) => {
           const before = stdoutCap.truncated;
           stdoutCap.push(chunk);
@@ -191,6 +197,10 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         const src = handles[i].child.stdout;
         const dst = handles[i + 1].child.stdin;
         if (src && dst) {
+          // When the downstream stage closes early, Node unpipes and pauses the
+          // source. Resume it so the upstream stage can drain and exit instead
+          // of blocking until the timeout.
+          dst.on('unpipe', () => src.resume());
           src.pipe(dst);
           src.on('error', () => {
             try {

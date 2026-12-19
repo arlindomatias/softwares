@@ -37,7 +37,7 @@ const saveDialogMock = (): SaveDialogMock => dialog.showSaveDialog as unknown as
 function makeBinDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-gui-bins-'));
   tmpDirs.push(dir);
-  for (const name of ['esearch', 'efetch', 'esummary', 'elink', 'elinks', 'epost', 'xtract']) {
+  for (const name of ['esearch', 'efetch', 'esummary', 'elink', 'einfo', 'epost', 'xtract']) {
     const p = path.join(dir, name);
     fs.writeFileSync(p, '#!/bin/sh\nexit 0\n');
     fs.chmodSync(p, 0o755);
@@ -113,7 +113,7 @@ describe('handlers (integration-style)', () => {
   beforeEach(() => { sentMessages.length = 0; });
   afterEach(() => { for (const d of tmpDirs.splice(0)) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ } } });
 
-  it('injects NCBI_API_KEY/NCBI_EMAIL only in env overlay and redacts sentinels from outputs', async () => {
+  it('injects NCBI_API_KEY/EMAIL only in env overlay and redacts sentinels from outputs', async () => {
     const sentinelKey = 'SENTINEL_API_KEY_DO_NOT_LEAK';
     const sentinelEmail = 'SENTINEL_EMAIL_DO_NOT_LEAK@example.com';
     let captured: ProcessRunOptions | undefined;
@@ -133,7 +133,7 @@ describe('handlers (integration-style)', () => {
     expect(captured).toBeDefined();
     const env = captured!.stages[0].command.env as Record<string, string>;
     expect(env.NCBI_API_KEY).toBe(sentinelKey);
-    expect(env.NCBI_EMAIL).toBe(sentinelEmail);
+    expect(env.EMAIL).toBe(sentinelEmail);
 
     const argv = (captured!.stages[0].command.argv as string[]).join(' ');
     expect(argv).not.toContain(sentinelKey);
@@ -444,13 +444,13 @@ describe('handlers (integration-style)', () => {
     expect(real.preview.stages.map((s: CommandPreviewStage) => s.argv)).toEqual(dry.preview.stages.map((s: CommandPreviewStage) => s.argv));
   });
 
-  it('LINKS-02: mode=available uses elinks fixture and populates availableTargets only', async () => {
-    const elinksFx = fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/elinks.success.xml'), 'utf8');
+  it('LINKS-02: mode=available uses einfo fixture and populates availableTargets only', async () => {
+    const einfoFx = fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/einfo.success.xml'), 'utf8');
     let captured: ProcessRunOptions | undefined;
     const runner: ProcessRunner = {
       async run(options) {
         captured = options;
-        return { stdout: Buffer.from(elinksFx), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })), timedOut: false, cancelled: false, outputLimited: false };
+        return { stdout: Buffer.from(einfoFx), stderr: Buffer.alloc(0), stdoutTruncated: false, stderrTruncated: false, stageOutcomes: options.stages.map((s) => ({ index: s.index, exitCode: 0, signal: null, killedBy: 'none' as const })), timedOut: false, cancelled: false, outputLimited: false };
       },
     };
     const routes = createRouteTable();
@@ -461,7 +461,7 @@ describe('handlers (integration-style)', () => {
 
     const res = await linksRoute.handler!({ db: 'pubmed', mode: 'available' }, req('req_linksavail', { db: 'pubmed', mode: 'available' })) as LinksResult;
     expect(captured?.stages[0].command.argv.slice(-2)).toEqual(['-db', 'pubmed']);
-    expect(captured?.stages[0].command.argv[0]).toContain('elinks');
+    expect(captured?.stages[0].command.argv[0]).toContain('einfo');
     expect(res.mode).toBe('available');
     expect(res.availableTargets).toEqual(['pmc', 'protein']);
     expect(res.groups).toEqual([]);
@@ -542,10 +542,11 @@ describe('handlers (integration-style)', () => {
     const runner: ProcessRunner = {
       async run(options) {
         calls.push(options);
-        const argv0 = String(options.stages[0].command.argv[0]);
-        const tool = path.basename(argv0);
-        const stdout = fixtures[tool];
-        if (!stdout) throw new Error(`unexpected tool in test runner: ${argv0}`);
+        // The final stage determines what the pipeline prints.
+        const argv = options.stages[options.stages.length - 1].command.argv.map(String);
+        const tool = path.basename(argv[0]);
+        const stdout = tool === 'efetch' && argv.includes('uid') ? '12345\n67890\n' : fixtures[tool];
+        if (!stdout) throw new Error(`unexpected tool in test runner: ${tool}`);
         return {
           stdout: Buffer.from(stdout),
           stderr: Buffer.alloc(0),
@@ -610,26 +611,20 @@ describe('handlers (integration-style)', () => {
     expect(linksRes).toBeDefined();
     expect(linksRes.mode).toBe('neighbors');
 
-    // 4 calls total: esearch, esummary, efetch, elink (in order).
-    expect(calls).toHaveLength(4);
-    expect(path.basename(String(calls[0].stages[0].command.argv[0]))).toBe('esearch');
-    expect(path.basename(String(calls[1].stages[0].command.argv[0]))).toBe('esummary');
-    expect(path.basename(String(calls[2].stages[0].command.argv[0]))).toBe('efetch');
-    expect(path.basename(String(calls[3].stages[0].command.argv[0]))).toBe('elink');
-
-    const assertHistoryRoundTripArgv = (argv: string[], expectedTool: 'esummary' | 'efetch' | 'elink') => {
-      expect(path.basename(String(argv[0]))).toBe(expectedTool);
-      expect(argv).not.toContain('-id');
-      const webEnvIdx = argv.indexOf('-WebEnv');
-      expect(webEnvIdx).toBeGreaterThan(-1);
-      expect(argv[webEnvIdx + 1]).toBe(webEnv);
-      const queryKeyIdx = argv.indexOf('-query_key');
-      expect(queryKeyIdx).toBeGreaterThan(-1);
-      expect(argv[queryKeyIdx + 1]).toBe(String(queryKey));
-    };
-
-    assertHistoryRoundTripArgv(calls[1].stages[0].command.argv as string[], 'esummary');
-    assertHistoryRoundTripArgv(calls[2].stages[0].command.argv as string[], 'efetch');
-    assertHistoryRoundTripArgv(calls[3].stages[0].command.argv as string[], 'elink');
+    expect(calls.map((c) => c.stages.map((s) => path.basename(String(s.command.argv[0]))))).toEqual([
+      ['esearch'], // count
+      ['esearch', 'efetch'], // UID page
+      ['efetch', 'esummary'],
+      ['efetch'],
+      ['elink'],
+    ]);
+    // History sessions travel as an ENTREZ_DIRECT message on stdin, never as argv.
+    for (const call of calls.slice(2)) {
+      expect(call.input).toContain(`<WebEnv>${webEnv}</WebEnv>`);
+      expect(call.input).toContain(`<QueryKey>${queryKey}</QueryKey>`);
+      for (const stage of call.stages) {
+        for (const flag of ['-id', '-WebEnv', '-query_key']) expect(stage.command.argv).not.toContain(flag);
+      }
+    }
   });
 });

@@ -12,7 +12,7 @@ export const FIXTURE_LINUX_BIN = path.join(REPO_ROOT, 'tests/fixtures/qa/offline
 export const CORE_FIXTURES = path.join(REPO_ROOT, 'tests/fixtures/core');
 export const QA_FIXTURES = path.join(REPO_ROOT, 'tests/fixtures/qa');
 
-export const TOOLS = ['esearch', 'esummary', 'efetch', 'elink', 'elinks', 'epost', 'xtract'] as const;
+export const TOOLS = ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract'] as const;
 export type FakeTool = (typeof TOOLS)[number];
 
 export interface E2EProfile {
@@ -107,15 +107,18 @@ export function readSettingsFile(profile: E2EProfile): {
   };
 }
 
+const shQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+
+/** File holding the stdin received by the most recent run of a fake tool. */
+export function stdinFile(profile: E2EProfile, tool: FakeTool): string {
+  return path.join(profile.root, `stdin-${tool}.txt`);
+}
+
+// Pipeline stages run concurrently, so each record is appended with one write.
 function logPreamble(profile: E2EProfile, tool: string): string {
-  const safeLog = profile.callsLog.replace(/'/g, `'\\''`);
   return [
-    '{',
-    "  printf 'BEGIN\\n'",
-    `  printf 'TOOL:%s\\n' '${tool}'`,
-    '  for a in "$@"; do printf \'%s\\n\' "$a"; done',
-    "  printf 'END\\n'",
-    `} >> '${safeLog}'`,
+    `entry=$(printf 'BEGIN\\nTOOL:%s\\n' '${tool}'; for a in "$@"; do printf '%s\\n' "$a"; done; printf 'END')`,
+    `printf '%s\\n' "$entry" >> ${shQuote(profile.callsLog)}`,
   ].join('\n');
 }
 
@@ -143,7 +146,7 @@ export function installFakeTools(
       content = scriptFor(profile, tool, override);
     } else {
       const base = path.join(FIXTURE_LINUX_BIN, tool);
-      const consumeStdin = tool === 'xtract' || tool === 'epost' ? '' : 'cat > /dev/null 2>/dev/null || true\n';
+      const consumeStdin = tool === 'xtract' || tool === 'epost' ? '' : `cat > ${shQuote(stdinFile(profile, tool))} 2>/dev/null || true\n`;
       content = scriptFor(profile, tool, `${consumeStdin}exec '${base}' "$@"`);
     }
     fs.writeFileSync(target, content, 'utf8');

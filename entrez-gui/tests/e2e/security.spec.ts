@@ -189,8 +189,10 @@ test('SEC-08: sentinel API key and email never appear in UI, IPC results, progre
   const profile = createProfile();
   installFakeTools(profile, {
     esearch: [
-      `printf '<?xml version="1.0" encoding="UTF-8"?>\\n<eSearchResult>\\n<Count>1</Count>\\n<RetMax>1</RetMax>\\n<RetStart>0</RetStart>\\n<IdList><Id>12345</Id></IdList>\\n<QueryTranslation>key=%s email=%s</QueryTranslation>\\n</eSearchResult>\\n' "$NCBI_API_KEY" "$NCBI_EMAIL"`,
+      `printf '<?xml version="1.0" encoding="UTF-8"?>\\n<eSearchResult>\\n<Count>1</Count>\\n<RetMax>1</RetMax>\\n<RetStart>0</RetStart>\\n<IdList><Id>12345</Id></IdList>\\n<QueryTranslation>key=%s email=%s</QueryTranslation>\\n</eSearchResult>\\n' "$NCBI_API_KEY" "$EMAIL"`,
     ].join('\n'),
+    // The UID page comes from efetch, so leak the environment there as well.
+    efetch: `cat > /dev/null\nprintf 'key=%s email=%s\\n' "$NCBI_API_KEY" "$EMAIL"`,
   });
   writeSettings(profile, { binaryDirectory: profile.binDir });
   const session = await launchApp(profile);
@@ -249,7 +251,7 @@ test('SEC-08: sentinel API key and email never appear in UI, IPC results, progre
     installFakeTools(profile, {
       esearch: [
         `printf 'partial key=%s\\n' "$NCBI_API_KEY"`,
-        `printf 'stderr email=%s\\n' "$NCBI_EMAIL" >&2`,
+        `printf 'stderr email=%s\\n' "$EMAIL" >&2`,
         'exit 1',
       ].join('\n'),
     });

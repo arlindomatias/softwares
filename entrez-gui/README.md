@@ -9,7 +9,7 @@ entrez-gui provides a graphical interface for NCBI Entrez Direct (EDirect) tools
 - **Search** (`esearch`) — Query NCBI databases and retrieve UID lists
 - **Summary** (`esummary`) — Get summary information for UIDs
 - **Fetch** (`efetch`) — Retrieve sequences, articles, and other data in various formats
-- **Links** (`elink`/`elinks`) — Explore cross-database relationships
+- **Links** (`elink`/`einfo`) — Explore cross-database relationships
 - **History** (`epost`/`WebEnv`) — Save and manage query histories
 - **Free Command** — Allowlisted pipeline mode with argument arrays only
 

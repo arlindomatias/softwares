@@ -9,6 +9,9 @@ const readHelp = (tool: string): string =>
 
 const extractFlags = (argv: string[]): string[] => argv.filter((t) => t.startsWith('-'));
 
+// Accepted by the xtract 27.0 binary but missing from its -help text.
+const UNDOCUMENTED_OPTIONS: Record<string, readonly string[]> = { xtract: ['-record'] };
+
 describe('PLAT-06 / ADR-006 flag adapter', () => {
   it('every flag emitted by builders appears in the corresponding help fixture', () => {
     const cases: Array<{ tool: string; argv: string[] }> = [
@@ -18,7 +21,7 @@ describe('PLAT-06 / ADR-006 flag adapter', () => {
       { tool: 'elink', argv: buildLinksPlan({ db: 'pubmed', mode: 'target', ids: ['1'], targetDb: 'gene', webEnv: 'W', queryKey: 1 }).stages[0].argv },
       { tool: 'elink', argv: buildLinksPlan({ db: 'pubmed', mode: 'cited', ids: ['1'] }).stages[0].argv },
       { tool: 'elink', argv: buildLinksPlan({ db: 'pubmed', mode: 'cites', ids: ['1'] }).stages[0].argv },
-      { tool: 'elinks', argv: ['elinks', '-db', 'pubmed'] },
+      { tool: 'einfo', argv: buildLinksPlan({ db: 'pubmed', mode: 'available' }).stages[0].argv },
       { tool: 'epost', argv: buildEpostPlan({ db: 'pubmed', ids: ['1'] }).stages[0].argv },
     ];
 
@@ -34,6 +37,7 @@ describe('PLAT-06 / ADR-006 flag adapter', () => {
     for (const [tool, options] of Object.entries(FREE_COMMAND_OPTION_ALLOWLIST)) {
       const help = readHelp(tool);
       for (const opt of options) {
+        if (UNDOCUMENTED_OPTIONS[tool]?.includes(opt)) continue;
         expect(help, `${tool} help missing allowlisted option ${opt}`).toContain(opt);
       }
     }

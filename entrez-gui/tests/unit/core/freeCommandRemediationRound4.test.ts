@@ -220,10 +220,10 @@ describe('FREE-06 option allowlist', () => {
   });
 
   it('rejects options outside per-tool allowlist', () => {
-    const err1 = expectFreeCommandError('elinks -retmax 10');
+    const err1 = expectFreeCommandError('einfo -retmax 10');
     expect(err1.reason).toBe('FORBIDDEN_OPTION');
     expect(err1.details.option).toBe('-retmax');
-    expect(err1.details.executable).toBe('elinks');
+    expect(err1.details.executable).toBe('einfo');
 
     const err2 = expectFreeCommandError('xtract -db pubmed');
     expect(err2.reason).toBe('FORBIDDEN_OPTION');

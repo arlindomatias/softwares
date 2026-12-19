@@ -46,7 +46,7 @@ test('EXEC-15: diagnostics lists all seven tools with source, kind, usability, r
     expect(report.issues).toEqual([]);
     expect(report.binaries).toHaveLength(7);
     expect(report.binaries.map((binary) => binary.tool).sort()).toEqual(
-      ['efetch', 'elink', 'elinks', 'epost', 'esearch', 'esummary', 'xtract'].sort(),
+      ['efetch', 'einfo', 'elink', 'epost', 'esearch', 'esummary', 'xtract'].sort(),
     );
     for (const binary of report.binaries) {
       expect(binary.source).toBe('configuredDirectory');

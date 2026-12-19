@@ -214,7 +214,7 @@ export interface SecretsSetPayload {
   email?: string;                  // 1..254 chars, no control chars; undefined = unchanged
 }
 
-export type BinaryName = 'esearch' | 'esummary' | 'efetch' | 'elink' | 'elinks' | 'epost' | 'xtract';
+export type BinaryName = 'esearch' | 'esummary' | 'efetch' | 'elink' | 'epost' | 'einfo' | 'xtract';
 export type BinarySource = 'configuredPath' | 'configuredDirectory' | 'edirectHome' | 'path';
 export type BinaryKind = 'exe' | 'script' | 'cmd' | 'bat' | 'unknown';
 
@@ -370,8 +370,8 @@ export interface LinksPayload {
 }
 
 // Normative LinkMode semantics (backward-compatible: 'available' is additive):
-// - mode='available' uses elinks -db <db>; ids, webEnv, and queryKey are not required and are ignored.
-//   It populates availableTargets from the elinks output and leaves groups empty.
+// - mode='available' uses einfo -db <db>; ids, webEnv, and queryKey are not required and are ignored.
+//   It populates availableTargets from the einfo output and leaves groups empty.
 // - modes 'neighbors' | 'target' | 'cited' | 'cites' use elink and require ids or webEnv+queryKey;
 //   they populate groups and leave availableTargets empty.
 // - mode='target' additionally requires targetDb; a missing targetDb fails validation with VALIDATION_ERROR.
@@ -391,7 +391,7 @@ export interface LinkGroup {
 export interface LinksResult extends CommandResultBase {
   mode: LinkMode;
   groups: LinkGroup[];
-  availableTargets: string[];      // populated for mode='available' (elinks), otherwise []
+  availableTargets: string[];      // populated for mode='available' (einfo), otherwise []
 }
 
 export interface EpostPayload {
@@ -504,7 +504,7 @@ export interface HistoryChangedEvent {
 // src/shared/parser.ts
 export type ParserSchema =
   | 'esearch' | 'esummary' | 'efetch-pubmed' | 'efetch-docsum'
-  | 'efetch-insdseq' | 'efetch-taxonomy' | 'elink' | 'elinks'
+  | 'efetch-insdseq' | 'efetch-taxonomy' | 'elink' | 'elinks' | 'einfo'
   | 'epost' | 'generic-xml' | 'fasta' | 'genbank' | 'text';
 
 export interface XmlNode {
@@ -612,12 +612,12 @@ The per-executable option allowlist is part of the shared contract and must be e
 
 | Executable | Allowed option prefixes |
 |---|---|
-| `esearch` | `-db`, `-query`, `-retmax`, `-retstart`, `-sort`, `-datetype`, `-mindate`, `-maxdate`, `-usehistory`, `-field`, `-feature`, `-filter`, `-reldate`, `-WebEnv`, `-query_key` |
-| `esummary` | `-db`, `-id`, `-retmax`, `-retstart`, `-WebEnv`, `-query_key` |
-| `efetch` | `-db`, `-id`, `-format`, `-retmax`, `-retstart`, `-style`, `-mode`, `-WebEnv`, `-query_key` |
-| `elink` | `-db`, `-id`, `-target`, `-related`, `-cited`, `-cites`, `-WebEnv`, `-query_key` |
-| `elinks` | `-db` |
-| `epost` | `-db` |
+| `esearch` | `-db`, `-query`, `-spell`, `-translate`, `-component`, `-sort`, `-days`, `-mindate`, `-maxdate`, `-datetype`, `-released`, `-pub`, `-journal`, `-organism`, `-source`, `-molecule`, `-feature`, `-country`, `-location`, `-keyword`, `-purpose`, `-division`, `-status`, `-type`, `-class` |
+| `esummary` | `-db`, `-id`, `-mode`, `-raw` |
+| `efetch` | `-db`, `-id`, `-format`, `-mode`, `-style`, `-seq_start`, `-seq_stop`, `-strand`, `-forward`, `-revcomp`, `-chr_start`, `-chr_stop`, `-complexity`, `-extend`, `-extrafeat`, `-showgaps`, `-start`, `-stop`, `-raw`, `-express`, `-immediate` |
+| `elink` | `-db`, `-id`, `-target`, `-related`, `-cited`, `-cites`, `-cmd`, `-name`, `-complete` |
+| `epost` | `-db`, `-id`, `-format` |
+| `einfo` | `-db`, `-dbs`, `-fields`, `-links` |
 | `xtract` | `-pattern`, `-record`, `-element`, `-first`, `-last`, `-sep`, `-tab`, `-def`, `-block`, `-group`, `-subset`, `-if`, `-unless`, `-and`, `-or`, `-select`, `-wrp`, `-pkg`, `-set`, `-rec`, `-outline`, `-synopsis`, `-contour`, `-sort-fwd`, `-sort-rev`, `-num`, `-len`, `-upper`, `-lower`, `-title`, `-year`, `-month`, `-date`, `-author`, `-initials`, `-doi`, `-trim`, `-fasta`, `-revcomp` |
 
 Any option not in the row for the stage executable is rejected with `FORBIDDEN_OPTION`. `xtract` flags that read or write files, execute programs, or fetch URLs are never included.

@@ -1,6 +1,13 @@
 #!/bin/sh
-# Fake efetch script for testing (macOS)
-echo '<?xml version="1.0" encoding="UTF-8" ?>
+# Fake efetch script for testing (macOS): UID list or PubMed XML.
+case " $* " in
+  *" -format uid "*)
+    printf '12345\n67890\n'
+    exit 0
+    ;;
+esac
+cat <<'EOF'
+<?xml version="1.0" encoding="UTF-8" ?>
 <PubmedArticleSet>
   <PubmedArticle>
     <MedlineCitation>
@@ -16,5 +23,6 @@ echo '<?xml version="1.0" encoding="UTF-8" ?>
       </Article>
     </MedlineCitation>
   </PubmedArticle>
-</PubmedArticleSet>'
+</PubmedArticleSet>
+EOF
 exit 0

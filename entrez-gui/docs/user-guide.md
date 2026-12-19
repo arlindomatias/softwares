@@ -16,7 +16,7 @@ The app will open in a window with the Entrez search interface.
 
 On first launch, the app will use default settings. You can configure:
 
-- **Entrez Direct binary path** — Location of `esearch`, `efetch`, `esummary`, `elink`, `elinks`, `epost`, `xtract`
+- **Entrez Direct binary path** — Location of `esearch`, `efetch`, `esummary`, `elink`, `epost`, `einfo`, `xtract`
 - **API key** (optional) — For higher rate limits on NCBI requests
 - **Email** — Required by NCBI for some operations
 
@@ -44,7 +44,7 @@ On first launch, the app will use default settings. You can configure:
 ### Links
 
 - Use **elink** to find relationships between databases
-- Use **elinks** to explore available link targets for a database
+- Use **einfo** (mode `available`) to explore available link targets for a database
 - Modes: `available`, `target`, `neighbors`
 
 ### History

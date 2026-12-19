@@ -1,7 +1,7 @@
 # entrez-gui — Stage Status
 
 ## Current stage
-Stage 6 — Final Validation
+Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record below)
 
 ## Gate log
 | Stage | Status | Owner(s) | Evidence | Next action |
@@ -52,7 +52,17 @@ Stage 6 — Final Validation
 - Commands run: `npm run typecheck` -> 0; `npm run build` -> 0; `npm test` -> 36 files / 276 tests passed; `npx playwright test` -> 17/17 passed; `sha256sum -c /tmp/opencode/frozen-baseline-stage2.sha256` -> all OK; traceability check confirmed all criterion IDs covered
 - Results: G6 FINAL VALIDATION — all Stage 0–5 criteria PASS or SKIP with justification; documentation complete (4 docs + review sign-off); packaging config verified for Linux/macOS/Windows; typecheck/lint/build pass; 276/276 unit+integration tests; 17/17 E2E tests. No open Blockers or High findings from reviewer. LIVE-01..05 SKIP (ENTREZ_LIVE_TEST unset, opt-in manual smoke per `docs/acceptance.md` §6). All acceptance criteria verified per traceability matrix in `docs/qa-report.md`.
 - Gate decision: PASS — ready for production use (`docs/STATUS.md`)
-- Next action: None — final stage completed
+- Next action: superseded by the remediation record below
+
+## Remediation record — Entrez Direct 27.x alignment
+- Date: 2026-12-19
+- Finding: commit `568f456` moved the command builders to Entrez Direct 27.x semantics after the Stage 2-3 evidence was recorded, without updating tests, fake binaries, or the frozen docs. On a clean tree, 11 of 276 unit tests, 3 of 36 integration tests, and 6 of 17 E2E tests failed, so the Stage 6 "ready for production use" decision did not hold for the committed code.
+- Product fixes: stdin errors from a stage that exits early no longer raise an uncaught `EPIPE` in the main process, and its upstream stage is drained; the contact email is injected as `EMAIL` (the variable Entrez Direct reads) instead of `NCBI_EMAIL`.
+- Tests and fixtures: `elinks` fakes replaced by `einfo`; fake `esearch`/`efetch`/`epost` follow the 27.x output; golden exports regenerated; the empty `xtract.help.txt` captured again from xtract 27.0; three real-process runner regression tests added.
+- Frozen docs: `docs/architecture.md`, `docs/contracts.md`, and `docs/acceptance.md` amended with the repository owner's approval.
+- Commands run: `npm run typecheck` -> 0; `npm run lint` -> 0; `npm run build` -> 0; `npm test` -> 36 files / 280 tests passed; `npx vitest run --config tests/integration/vitest.config.ts` -> 4 files / 36 tests passed; `npx playwright test` -> 17/17 passed.
+- Not verified: LIVE-01..05 (no live NCBI run), macOS and Windows.
+- Next action: live smoke test, then CI.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

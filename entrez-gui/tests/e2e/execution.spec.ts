@@ -59,7 +59,8 @@ test('EXEC-09: cancelling a slow search kills the run quickly, returns CANCELLED
     await searchView.getByRole('button', { name: 'Run search' }).click();
     await expect(searchView.locator('section[aria-label="Search result"]')).toBeVisible();
     await expect(searchView.getByText('2 results matched')).toBeVisible();
-    expect(callsFor(profile, 'esearch')).toHaveLength(2);
+    // One cancelled call, then the count and UID-page calls of the new search.
+    expect(callsFor(profile, 'esearch')).toHaveLength(3);
   } finally {
     await session.close();
     cleanupProfile(profile);

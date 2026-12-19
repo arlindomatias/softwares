@@ -264,12 +264,13 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
 
     const preview = buildPreview(plan.stages, resolved);
 
-    // Env overlay: only NCBI_API_KEY and NCBI_EMAIL when present (main-only, never argv/preview).
+    // Env overlay: only NCBI_API_KEY and EMAIL when present (main-only, never argv/preview).
+    // EMAIL is the variable Entrez Direct reads for the contact address.
     const envOverlay: Record<string, string> = {};
     try {
       const secretValues = await deps.secrets.getSecretValues();
       if (secretValues.apiKey) envOverlay.NCBI_API_KEY = secretValues.apiKey;
-      if (secretValues.email) envOverlay.NCBI_EMAIL = secretValues.email;
+      if (secretValues.email) envOverlay.EMAIL = secretValues.email;
     } catch {
       // no secrets available
     }
@@ -743,7 +744,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
         for (const ls of linkSets) {
           const dbFrom = ls.children.find((c) => c.name === 'DbFrom')?.text ?? p.db;
           if (p.mode === 'available') {
-            // Legacy elinks-style LinkInfo output (kept for compatibility).
+            // Legacy LinkInfo output (kept for compatibility).
             for (const info of ls.children.filter((c) => c.name === 'LinkInfo')) {
               const dbTo = info.children.find((c) => c.name === 'DbTo')?.text;
               if (dbTo) availableTargets.push(dbTo);

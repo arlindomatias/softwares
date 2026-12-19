@@ -184,3 +184,42 @@ describe('realRunner pipeline (mocked spawn)', () => {
     }
   });
 });
+
+describe.skipIf(process.platform === 'win32')('realRunner with real processes that close stdin early', () => {
+  const node = process.execPath;
+  const exitNow = (code: number) => ({ argv: [node, '-e', `process.exit(${code})`] });
+  // Far more than the OS pipe buffer, so the writer must notice the closed pipe.
+  const bytes = 4 * 1024 * 1024;
+
+  it('reports the exit code instead of raising EPIPE when the first stage ignores its input', async () => {
+    const result = await createRealRunner().run({
+      stages: [{ index: 0, command: exitNow(3) }],
+      input: 'x'.repeat(bytes),
+      timeoutMs: 20_000,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.stageOutcomes[0]).toMatchObject({ exitCode: 3, killedBy: 'pipeline-error' });
+  }, 30_000);
+
+  it('drains the upstream stage when the downstream stage exits early', async () => {
+    const writer = `process.stdout.write('x'.repeat(${bytes}))`;
+    const result = await createRealRunner().run({
+      stages: [
+        { index: 0, command: { argv: [node, '-e', writer] } },
+        { index: 1, command: exitNow(4) },
+      ],
+      timeoutMs: 20_000,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.stageOutcomes.map((s) => s.exitCode)).toEqual([0, 4]);
+  }, 30_000);
+
+  it('reports ENOENT when a missing binary is given input', async () => {
+    const result = await createRealRunner().run({
+      stages: [{ index: 0, command: { argv: ['/nonexistent/entrez-gui-tool'] } }],
+      input: 'x'.repeat(bytes),
+      timeoutMs: 20_000,
+    });
+    expect(result.stageOutcomes[0].spawnErrorCode).toBe('ENOENT');
+  }, 30_000);
+});
