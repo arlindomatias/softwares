@@ -186,10 +186,16 @@ test('SETTINGS-01: defaults, update persistence/events, reset, export/import, se
     expect(persisted.settings.timeoutMs).toBe(5000);
     expect(persisted.settings.defaultFetchFormat).toBe('fasta');
     expect(persisted.settings.theme).toBe('dark');
-    const events = await page.evaluate(
-      () => (window as unknown as { __settingsEvents?: Array<{ timeoutMs?: number }> }).__settingsEvents ?? [],
-    );
-    expect(events.some((event) => event.timeoutMs === 5000)).toBe(true);
+    // The event and the update reply have no guaranteed order, so wait for the event.
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          ((window as unknown as { __settingsEvents?: Array<{ timeoutMs?: number }> }).__settingsEvents ?? []).map(
+            (event) => event.timeoutMs,
+          ),
+        ),
+      )
+      .toContain(5000);
     await expect(settingsView.locator('#settings-timeout')).toHaveValue('5000');
 
     // Out-of-range update is rejected with VALIDATION_ERROR and does not write.

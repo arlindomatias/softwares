@@ -83,7 +83,19 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Commands run: typecheck, lint, and build -> 0; unit -> 282 passed; integration -> 37 passed; E2E -> 17/17 passed.
 - Not verified: the GUI against live NCBI, macOS, and Windows.
 - Known limitation: links for several IDs are returned as one combined list, because `elink` does not report which source ID each link came from.
-- Next action: Electron and dependency upgrade.
+- Next action: see the dependency upgrade record below.
+
+## Dependency upgrade record
+- Date: 2026-12-19
+- Upgraded: Electron 34 -> 45, electron-builder 25 -> 26, electron-vite 5 -> 6, Vite 5 -> 8, Vitest 2 -> 5, `zod` 3 -> 4, `fast-xml-parser` 4 -> 5. React, ESLint, and TypeScript keep their major versions.
+- Electron no longer downloads its binary on install, so `package.json` runs `install-electron` in `postinstall`.
+- Product fix: on native Wayland, the default in the new Electron, the main window stayed hidden because `ready-to-show` never fired. The window is now also shown when the page finishes loading.
+- Dev mode fix: `npm run dev` now loads the Vite dev server (`ELECTRON_RENDERER_URL`) and hot reload works. A per-run CSP nonce is added only by the dev server; the built `index.html` keeps the strict policy.
+- XML parsing: no slowdown between `fast-xml-parser` 4 and 5 (about 1-1.6 s for a 31 MB document in both).
+- Vulnerabilities (`npm audit`): production dependencies 2 -> 0; all dependencies 34 -> 13 (12 moderate, 1 high). The remaining ones are in the packaging tools (`electron-builder` and its `tar`), which are not shipped with the app; no compatible fix was available.
+- Commands run in a clean copy after `npm ci`: typecheck, lint, and build -> 0; unit -> 283 passed; integration -> 37 passed; E2E -> 17/17 passed on Wayland and 17/17 on X11; `electron-builder --linux dir` -> 0.
+- Not verified: macOS and Windows.
+- Next action: simplify `src/main/handlers.ts` and show titles, authors, and years in search results.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

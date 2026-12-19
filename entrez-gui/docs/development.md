@@ -4,7 +4,7 @@
 
 ### Prerequisites
 
-- Node.js (>= 20 recommended)
+- Node.js 22.12 or later (CI uses Node.js 24)
 - pnpm or npm
 - Git
 

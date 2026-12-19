@@ -92,9 +92,9 @@ async function main(): Promise<void> {
 
   const routes = createRouteTable();
   const allowedOrigins = new Set<string>([APP_SCHEME_ORIGIN]);
-  if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) {
+  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) {
     try {
-      allowedOrigins.add(new URL(process.env.VITE_DEV_SERVER_URL).origin);
+      allowedOrigins.add(new URL(process.env.ELECTRON_RENDERER_URL).origin);
     } catch {
       // ignore invalid dev URL
     }
@@ -108,7 +108,7 @@ async function main(): Promise<void> {
     allowedOrigins,
   );
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
   const targetUrl = !app.isPackaged && devUrl ? devUrl : `${APP_SCHEME_ORIGIN}/index.html`;
   const allowedSender: AllowedSenderInfo = {
     webContentsId: win.webContents.id,

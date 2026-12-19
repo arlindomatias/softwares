@@ -18,6 +18,7 @@ vi.mock('electron', () => {
 
       public show = show;
       public once = once;
+      public isDestroyed = () => false;
 
       public constructor(options: Record<string, unknown>) {
         constructorCalls.push(options);
@@ -104,17 +105,24 @@ describe('window security (SEC-01/02)', () => {
     expect(malformedEvent.preventDefault).toHaveBeenCalledTimes(1);
   });
 
-  it('shows window only on ready-to-show', () => {
-    const win = createMainWindow(
+  it.each([
+    ['ready-to-show', 'did-finish-load'],
+    ['did-finish-load', 'ready-to-show'], // native Wayland may never send ready-to-show
+  ])('shows the hidden window once, on %s, and ignores a later %s', (first, second) => {
+    createMainWindow(
       { preloadPath: '/tmp/preload.js', isPackaged: true },
       new Set(['app://entrez-gui']),
     );
+    const handlerFor = (name: string): (() => void) => {
+      const call = [...once.mock.calls, ...on.mock.calls].find((c: unknown[]) => c[0] === name);
+      expect(call, name).toBeDefined();
+      return call![1] as () => void;
+    };
 
-    const readyCall = once.mock.calls.find((c: unknown[]) => c[0] === 'ready-to-show');
-    expect(readyCall).toBeDefined();
     expect(show).not.toHaveBeenCalled();
-    const readyHandler = readyCall![1] as () => void;
-    readyHandler();
-    expect((win as unknown as { show: ReturnType<typeof vi.fn> }).show).toHaveBeenCalledTimes(1);
+    handlerFor(first)();
+    expect(show).toHaveBeenCalledTimes(1);
+    handlerFor(second)();
+    expect(show).toHaveBeenCalledTimes(1);
   });
 });
