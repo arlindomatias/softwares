@@ -10,7 +10,7 @@ import type { ProcessRunner, ProcessRunOptions, ProcessRunResult } from '../../s
 import type { AppSettings } from '../../src/shared/app';
 import type { IpcRequest } from '../../src/shared/errors';
 
-export const BIN_TOOLS = ['esearch', 'efetch', 'esummary', 'elink', 'elinks', 'epost', 'xtract'] as const;
+export const BIN_TOOLS = ['esearch', 'efetch', 'esummary', 'elink', 'einfo', 'epost', 'xtract'] as const;
 
 const tmpDirs: string[] = [];
 

@@ -1,6 +1,0 @@
-elinks - NCBI Entrez Direct
-
-Usage: elinks -db <name>
-
-Options:
-  -db           Database name

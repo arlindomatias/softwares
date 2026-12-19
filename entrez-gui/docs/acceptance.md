@@ -54,7 +54,8 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | `tests/fixtures/core/efetch.genbank.txt` | core-engineer | GenBank flatfile with two LOCUS records. |
 | `tests/fixtures/core/efetch.fasta.txt` | core-engineer | FASTA with two records, one wrapped sequence. |
 | `tests/fixtures/core/elink.success.xml` | core-engineer | `eLinkResult` with at least two LinkSetDb groups. |
-| `tests/fixtures/core/elinks.success.xml` | core-engineer | Available-link list for a database. |
+| `tests/fixtures/core/einfo.success.xml` | core-engineer | `eInfoResult` with the available links of a database. |
+| `tests/fixtures/core/elinks.success.xml` | core-engineer | Legacy `LinkInfo` document, kept for parser compatibility. |
 | `tests/fixtures/core/epost.success.xml` | core-engineer | `ePostResult` with WebEnv, query_key, and count. |
 | `tests/fixtures/core/xml.malformed.xml` | core-engineer | Mismatched tags and truncation. |
 | `tests/fixtures/core/xml.entity-attack.xml` | core-engineer | DTD with an external/general entity declaration; must never be resolved. |
@@ -113,11 +114,11 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | EXEC-04 | G2 | Windows wrapper adapter | `.cmd`/`.bat` executes through the fixed-argv adapter with `shell: false`; a token containing `&`, `%`, `!`, or `^` is rejected before spawn | unit, integration | ADR-001 tests |
 | EXEC-05 | G2 | macOS/Linux scripts | Executable script with shebang is spawned directly; missing execute bit yields `BINARY_NOT_EXECUTABLE`; no silent `sh script` fallback | unit | Unix script tests |
 | EXEC-06 | G2 | Argument arrays only | Spy on spawn shows `argv: string[]` per stage and `shell: false`; no command string is constructed from user input | unit, integration | spawn-plan tests |
-| EXEC-07 | G2 | Environment injection | API key and email appear only in the child env overlay; never in argv, preview, logs, or result fields | unit, integration | env-injection test |
+| EXEC-07 | G2 | Environment injection | API key and email appear only in the child env overlay (`NCBI_API_KEY`, `EMAIL`); never in argv, preview, logs, or result fields | unit, integration | env-injection test |
 | EXEC-08 | G2 | Pipeline plumbing | A three-stage fixture pipeline delivers stage 1 stdout to stage 2 stdin and stage 2 stdout to stage 3 stdin; final stdout matches fixture; stderr carries stage indices | unit, integration | pipeline runner test |
 | EXEC-09 | G2, G3 | Cancellation | `command:cancel` during a slow pipeline kills every stage within `CANCEL_KILL_GRACE_MS` plus tolerance and returns `CANCELLED` | integration, E2E | cancellation test |
 | EXEC-10 | G2, G3 | Timeout | Slow fixture exceeding `timeoutMs` returns `TIMEOUT`, kills all stages, and records phase `error` in progress events | integration, E2E | timeout test |
-| EXEC-11 | G2 | Output limits | Oversized stdout or stderr kills the pipeline, returns `OUTPUT_LIMIT_EXCEEDED`, and sets truncation flags; memory never exceeds configured cap | unit, integration | output-limit test |
+| EXEC-11 | G2 | Output limits | Oversized final-stage stdout, or stderr from any stage, kills the pipeline, returns `OUTPUT_LIMIT_EXCEEDED`, and sets truncation flags; memory never exceeds configured cap | unit, integration | output-limit test |
 | EXEC-12 | G2 | Exit mapping | Exit 3, signal termination, `ENOENT`, `EACCES`, and `ENOEXEC` map to the exact error codes in `docs/contracts.md` | unit | exit-mapping tests |
 | EXEC-13 | G2 | Partial output | Failed command with partial stdout returns that stdout with truncation flags and stage outcomes; UI does not present it as success | integration, E2E | partial-output test |
 | EXEC-14 | G2 | No automatic retry | A `COMMAND_FAILED` fixture triggers exactly one execution; retry appears in UI only when `retryable: true` | unit, E2E | retry test |
@@ -146,13 +147,13 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | SEARCH-02 | G2 | Search history | `esearch.history.xml` with `useHistory: true` yields WebEnv/query_key and creates one NCBI history entry | unit, integration | history test |
 | SEARCH-03 | G2 | Upstream error at exit 0 | `esearch.upstream-error.txt` yields `UPSTREAM_ERROR` or `RATE_LIMITED`, never a successful empty result | unit | upstream error test |
 | SUMMARY-01 | G2 | Summary rows | `esummary.success.xml` yields UID-keyed rows; repeated fields become arrays; unknown elements appear in generic fields | unit | mapper test |
-| SUMMARY-02 | G2 | Summary inputs | Both explicit IDs and WebEnv/query_key produce valid `esummary` argv; missing both fails validation | unit | builder test |
+| SUMMARY-02 | G2 | Summary inputs | Explicit IDs produce valid `esummary` argv and WebEnv/query_key produce a valid `efetch \| esummary` plan; missing both fails validation | unit | builder test |
 | FETCH-01 | G2 | PubMed XML | `efetch.pubmed.xml` maps title, authors, PMID, and abstract into records | unit | mapper test |
 | FETCH-02 | G2 | GenBank and FASTA | `efetch.genbank.txt` and `efetch.fasta.txt` produce raw parser views with record previews and preserve raw stdout | unit | raw format tests |
 | FETCH-03 | G2 | Unknown XML | Unknown-root XML produces generic tree/table output with warnings, not an error | unit | generic parser test |
 | FETCH-04 | G2 | Fetch formats | Every `FetchFormat` in the contract maps to a fixed `-format` value; unknown formats fail validation | unit | builder test |
 | LINKS-01 | G2 | elink groups | `elink.success.xml` yields `LinkGroup[]` with source/target databases and UID pairs | unit | mapper test |
-| LINKS-02 | G2 | elinks targets | Mode `available` uses `elinks -db <db>` with no IDs/WebEnv/query_key required; `elinks.success.xml` populates `availableTargets` and leaves `groups` empty; `elink` modes require IDs or WebEnv/query_key; mode `target` with missing `targetDb` fails validation with `VALIDATION_ERROR` | unit | links tests |
+| LINKS-02 | G2 | Available targets | Mode `available` uses `einfo -db <db>` with no IDs/WebEnv/query_key required; `einfo.success.xml` populates `availableTargets` and leaves `groups` empty; `elink` modes require IDs or WebEnv/query_key; mode `target` with missing `targetDb` fails validation with `VALIDATION_ERROR` | unit | links tests |
 | HISTORY-01 | G2 | Epost | ID list is sent newline-delimited on stdin, `-db` is in argv, and `epost.success.xml` yields WebEnv/query_key/count plus history entry | unit, integration | epost test |
 | HISTORY-02 | G2, G3 | NCBI round-trip | WebEnv/query_key from a saved search can be used by summary/fetch/links without re-entering IDs | integration, E2E | history round-trip test |
 | HISTORY-03 | G2, G3 | Local history | Save, list, touch, recall, and delete work; recall reconstructs a valid request; delete removes raw snapshot | integration, E2E | local history test |
@@ -178,7 +179,7 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | PLAT-07 | G2 | Rate limit and network errors | Error-document fixtures map to `RATE_LIMITED` or `NETWORK_ERROR`; retryable is false for rate limit and true only where specified | unit | failure-mode tests |
 | LIVE-01 | G6, opt-in | Live discovery | With `ENTREZ_LIVE_TEST=1`, diagnostics finds real EDirect binaries on the host OS | manual live smoke | `docs/STATUS.md` live entry |
 | LIVE-02 | G6, opt-in | Live PubMed flow | Small `esearch` to `esummary` to `efetch` flow returns readable records | manual live smoke | `docs/STATUS.md` live entry |
-| LIVE-03 | G6, opt-in | Live links | `elink` and `elinks` return groups/targets for a small PubMed ID set | manual live smoke | `docs/STATUS.md` live entry |
+| LIVE-03 | G6, opt-in | Live links | `elink` and `einfo` return groups/targets for a small PubMed ID set | manual live smoke | `docs/STATUS.md` live entry |
 | LIVE-04 | G6, opt-in | Live history | `epost` to WebEnv/query_key to `efetch` works and history entry is visible | manual live smoke | `docs/STATUS.md` live entry |
 | LIVE-05 | G6, opt-in | Live Free Command | Preview and run of a two-stage allowlisted pipeline match and produce output | manual live smoke | `docs/STATUS.md` live entry |
 

@@ -7,7 +7,7 @@ import type { ChildProcess } from 'node:child_process';
 class FakeChild extends EventEmitter {
   stdout = new EventEmitter();
   stderr = new EventEmitter();
-  stdin = { write: (_d: unknown) => true, end: (_d?: unknown) => undefined };
+  stdin = Object.assign(new EventEmitter(), { write: (_d: unknown) => true, end: (_d?: unknown) => undefined });
   killCalls: string[] = [];
   kill(signal?: string) {
     this.killCalls.push(signal ?? 'SIGTERM');

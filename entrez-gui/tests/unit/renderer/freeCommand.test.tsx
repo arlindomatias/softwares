@@ -61,7 +61,7 @@ describe('FreeCommandView', () => {
     expect(screen.getByText('Duration')).toBeInTheDocument();
     const payload = api.free.run.mock.calls[0][0].payload;
     expect(payload).toEqual({
-      text: 'esearch -db pubmed -query asthma -retmax 20 | esummary -db pubmed',
+      text: 'esearch -db pubmed -query asthma | efetch -format uid -start 1 -stop 20 | esummary -db pubmed',
     });
     expect(api.free.run.mock.calls[0][0].requestId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   });
@@ -154,8 +154,8 @@ describe('FreeCommandView', () => {
   it('loads a recalled pipeline draft from history', () => {
     render(<FreeCommandView />);
     act(() => {
-      useUiStore.getState().navigate('free', { params: { text: 'elinks -db pubmed' } });
+      useUiStore.getState().navigate('free', { params: { text: 'einfo -db pubmed' } });
     });
-    expect(screen.getByRole('textbox', { name: /^Pipeline/ })).toHaveValue('elinks -db pubmed');
+    expect(screen.getByRole('textbox', { name: /^Pipeline/ })).toHaveValue('einfo -db pubmed');
   });
 });

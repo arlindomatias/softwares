@@ -19,6 +19,7 @@ import {
   view,
   writeSettings,
   type NormalizedErrorShape,
+  stdinFile,
 } from './helpers';
 
 interface HistoryEntrySummary {
@@ -137,26 +138,21 @@ test('SEARCH-02/SUMMARY/HISTORY-02: search with history, selection follow-ups, l
     await expect(searchResult).toBeVisible();
     await expect(searchResult.getByText('2 results matched')).toBeVisible();
     await expect(searchResult.getByText('NCBI history session created (query key 1).')).toBeVisible();
-    await expect(searchResult.getByText('cancer[All Fields]').first()).toBeVisible();
 
     const esearchCalls = callsFor(profile, 'esearch');
-    expect(esearchCalls).toHaveLength(1);
-    expect(esearchCalls[0].args).toEqual([
-      '-db',
-      'pubmed',
-      '-query',
-      'cancer',
-      '-retmax',
-      '20',
-      '-retstart',
-      '0',
-      '-usehistory',
+    // Count, UID page, and history session (PubMed esearch returns no WebEnv).
+    expect(esearchCalls).toHaveLength(3);
+    for (const call of esearchCalls) expect(call.args).toEqual(['-db', 'pubmed', '-query', 'cancer']);
+    expect(callsFor(profile, 'efetch').map((call) => call.args)).toEqual([
+      ['-db', 'pubmed', '-format', 'uid', '-start', '1', '-stop', '20'],
+      ['-db', 'pubmed', '-format', 'uid'], // all UIDs, for the history session
     ]);
+    expect(callsFor(profile, 'epost').map((call) => call.args)).toEqual([['-db', 'pubmed']]);
 
     const afterSearch = await callApiOk<{ entries: HistoryEntrySummary[] }>(page, 'history.list', {});
     const ncbiEntry = afterSearch.entries.find((entry) => entry.kind === 'ncbi' && entry.label === 'cancer');
     expect(ncbiEntry).toBeDefined();
-    expect(ncbiEntry?.webEnv).toBe('MCID_abc123');
+    expect(ncbiEntry?.webEnv).toBe('MCID_epost_123');
     expect(ncbiEntry?.queryKey).toBe(1);
     expect(ncbiEntry?.count).toBe(2);
 
@@ -191,10 +187,6 @@ test('SEARCH-02/SUMMARY/HISTORY-02: search with history, selection follow-ups, l
       'pubmed',
       '-id',
       '12345',
-      '-retmax',
-      '20',
-      '-retstart',
-      '0',
     ]);
 
     // Switch Summary to the saved NCBI history session (no IDs re-entered).
@@ -208,12 +200,12 @@ test('SEARCH-02/SUMMARY/HISTORY-02: search with history, selection follow-ups, l
     await expect(sessionSelect.locator('option:checked')).toContainText('cancer');
     await summaryView.getByRole('button', { name: 'Run summary' }).click();
     await expect.poll(() => callsFor(profile, 'esummary').length).toBe(2);
-    const historySummaryCall = callsFor(profile, 'esummary').at(-1);
-    expect(historySummaryCall?.args).toContain('-WebEnv');
-    expect(historySummaryCall?.args).toContain('MCID_abc123');
-    expect(historySummaryCall?.args).toContain('-query_key');
-    expect(historySummaryCall?.args).toContain('1');
-    expect(historySummaryCall?.args).not.toContain('-id');
+    // The session goes to efetch on stdin; esummary receives the selected UIDs.
+    expect(callsFor(profile, 'esummary').at(-1)?.args).toEqual(['-db', 'pubmed']);
+    await expect
+      .poll(() => readTextFile(stdinFile(profile, 'efetch')))
+      .toContain('<WebEnv>MCID_epost_123</WebEnv>');
+    await expect.poll(() => readTextFile(stdinFile(profile, 'esummary'))).toBe('12345\n67890\n');
     await expect(summaryResult.getByText('Example cancer study').first()).toBeVisible();
 
     // Summary row selection carries the UID into Fetch as a draft.
@@ -285,11 +277,8 @@ test('HISTORY-01/HISTORY-02/EXPORT-01: epost stdin, NCBI session into Summary/Fe
     await expect(summaryView.locator('#summary-session')).toHaveValue('__incoming__');
     await summaryView.getByRole('button', { name: 'Run summary' }).click();
     await expect(summaryView.locator('section[aria-label="Summary result"]')).toBeVisible();
-    const summaryCall = callsFor(profile, 'esummary').at(-1);
-    expect(summaryCall?.args).toContain('-WebEnv');
-    expect(summaryCall?.args).toContain('MCID_epost_123');
-    expect(summaryCall?.args).toContain('-query_key');
-    expect(summaryCall?.args).toContain('1');
+    expect(callsFor(profile, 'esummary').at(-1)?.args).toEqual(['-db', 'pubmed']);
+    expect(readTextFile(stdinFile(profile, 'efetch'))).toContain('<WebEnv>MCID_epost_123</WebEnv>');
 
     // Use the same NCBI session in Fetch without re-entering IDs.
     await navTo(page, 'History');
@@ -303,10 +292,8 @@ test('HISTORY-01/HISTORY-02/EXPORT-01: epost stdin, NCBI session into Summary/Fe
     await expect(fetchResult).toBeVisible();
     await expect(fetchResult.getByText('Example cancer study').first()).toBeVisible();
     const fetchCall = callsFor(profile, 'efetch').at(-1);
-    expect(fetchCall?.args).toContain('-WebEnv');
-    expect(fetchCall?.args).toContain('MCID_epost_123');
-    expect(fetchCall?.args).toContain('-query_key');
-    expect(fetchCall?.args).toContain('1');
+    expect(fetchCall?.args).toEqual(expect.arrayContaining(['-format', 'xml']));
+    expect(readTextFile(stdinFile(profile, 'efetch'))).toContain('<QueryKey>1</QueryKey>');
     expect(fetchCall?.args).not.toContain('-id');
 
     // EXPORT-01: golden txt/xml/csv/tsv/json exports from a history-enabled search.
@@ -659,7 +646,7 @@ test('LINKS-02: available targets, target validation, elink groups, and target f
     await navTo(page, 'Links');
     const linksView = view(page, 'Links view');
 
-    // API available mode uses elinks and requires no IDs or history session.
+    // API available mode uses einfo and requires no IDs or history session.
     const apiAvailable = await callApiOk<{
       mode: string;
       groups: unknown[];
@@ -679,9 +666,9 @@ test('LINKS-02: available targets, target validation, elink groups, and target f
     const chips = await result.locator('.chip').allInnerTexts();
     expect(chips.map((chip) => chip.trim())).toEqual(['pmc', 'protein']);
     await expect(result.locator('.link-group')).toHaveCount(0);
-    const elinksCalls = callsFor(profile, 'elinks');
-    expect(elinksCalls).toHaveLength(2);
-    expect(elinksCalls[1].args).toEqual(['-db', 'pubmed']);
+    const einfoCalls = callsFor(profile, 'einfo');
+    expect(einfoCalls).toHaveLength(2);
+    expect(einfoCalls[1].args).toEqual(['-db', 'pubmed']);
 
     // Missing targetDb fails validation with VALIDATION_ERROR.
     const missingTarget = await callApi(page, 'links.run', {
@@ -722,7 +709,7 @@ test('LINKS-02: available targets, target validation, elink groups, and target f
     await linksView.locator('#links-mode').selectOption('neighbors');
     await linksView.getByRole('button', { name: 'Run links' }).click();
     await expect.poll(() => callsFor(profile, 'elink').length).toBe(2);
-    expect(callsFor(profile, 'elink')[1].args).toEqual(['-db', 'pubmed', '-id', '12345']);
+    expect(callsFor(profile, 'elink')[1].args).toEqual(['-db', 'pubmed', '-id', '12345', '-related']);
     await expect(result.getByText('2 link groups · mode neighbors')).toBeVisible();
     await expect(result.getByText('pubmed → pubmed')).toBeVisible();
     await expect(result.getByText('pubmed → pmc')).toBeVisible();

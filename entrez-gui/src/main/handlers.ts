@@ -171,7 +171,9 @@ function mapRunFailure(run: ProcessRunResult, correlationId: string, raw?: RawOu
   if (run.cancelled) return { code: 'CANCELLED', message: 'Command cancelled', stage: 'spawn', retryable: false, correlationId, details: detailsBase };
   if (run.timedOut) return { code: 'TIMEOUT', message: 'Command timed out', stage: 'spawn', retryable: true, correlationId, details: detailsBase };
   if (run.outputLimited) return { code: 'OUTPUT_LIMIT_EXCEEDED', message: 'Output limit exceeded', stage: 'spawn', retryable: false, correlationId, details: detailsBase };
-  const failed = run.stageOutcomes.find((s) => s.exitCode !== 0 || s.killedBy === 'pipeline-error');
+  // A stage killed by SIGPIPE is a symptom of a later stage failing: report the cause.
+  const failures = run.stageOutcomes.filter((s) => s.exitCode !== 0 || s.killedBy === 'pipeline-error');
+  const failed = failures.find((s) => s.signal !== 'SIGPIPE' && s.exitCode !== 141) ?? failures[0];
   if (failed) {
     const spawnCode = (failed as { spawnErrorCode?: string }).spawnErrorCode;
     const stderr = run.stderr.toString('utf8');
@@ -264,12 +266,13 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
 
     const preview = buildPreview(plan.stages, resolved);
 
-    // Env overlay: only NCBI_API_KEY and NCBI_EMAIL when present (main-only, never argv/preview).
+    // Env overlay: only NCBI_API_KEY and EMAIL when present (main-only, never argv/preview).
+    // EMAIL is the variable Entrez Direct reads for the contact address.
     const envOverlay: Record<string, string> = {};
     try {
       const secretValues = await deps.secrets.getSecretValues();
       if (secretValues.apiKey) envOverlay.NCBI_API_KEY = secretValues.apiKey;
-      if (secretValues.email) envOverlay.NCBI_EMAIL = secretValues.email;
+      if (secretValues.email) envOverlay.EMAIL = secretValues.email;
     } catch {
       // no secrets available
     }
@@ -743,7 +746,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
         for (const ls of linkSets) {
           const dbFrom = ls.children.find((c) => c.name === 'DbFrom')?.text ?? p.db;
           if (p.mode === 'available') {
-            // Legacy elinks-style LinkInfo output (kept for compatibility).
+            // Legacy LinkInfo output (kept for compatibility).
             for (const info of ls.children.filter((c) => c.name === 'LinkInfo')) {
               const dbTo = info.children.find((c) => c.name === 'DbTo')?.text;
               if (dbTo) availableTargets.push(dbTo);

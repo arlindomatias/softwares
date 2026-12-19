@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:integration": "vitest run --config tests/integration/vitest.config.ts",
     "test:e2e": "playwright test",
     "package": "electron-builder"
   },

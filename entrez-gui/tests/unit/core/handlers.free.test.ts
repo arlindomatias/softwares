@@ -24,7 +24,7 @@ const req = <T>(requestId: string, payload: T): IpcRequest<T> => ({ apiVersion: 
 function makeBinDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-gui-bins-'));
   tmpDirs.push(dir);
-  for (const name of ['esearch', 'efetch', 'esummary', 'elink', 'elinks', 'epost', 'xtract']) {
+  for (const name of ['esearch', 'efetch', 'esummary', 'elink', 'einfo', 'epost', 'xtract']) {
     const p = path.join(dir, name);
     fs.writeFileSync(p, '#!/bin/sh\nexit 0\n');
     fs.chmodSync(p, 0o755);

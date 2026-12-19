@@ -10,6 +10,7 @@ build/
 # Test outputs
 coverage/
 .vitest/
+test-results/
 
 # OS/editor files
 .DS_Store

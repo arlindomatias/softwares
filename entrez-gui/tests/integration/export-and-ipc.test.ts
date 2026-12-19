@@ -24,7 +24,9 @@ const idleRunner: ProcessRunner = {
 };
 
 const goldenStructured = (() => {
-  const stdout = loadCoreFixture('esearch.history.xml');
+  const stdout = '12345\n67890\n';
+  const esearch = ['esearch', '-db', 'pubmed', '-query', 'cancer'];
+  const efetch = ['efetch', '-db', 'pubmed', '-format', 'uid', '-start', '1', '-stop', '20'];
   return {
     requestId: 'req_golden_01',
     warnings: [],
@@ -32,30 +34,27 @@ const goldenStructured = (() => {
       startedAt: '2026-01-01T00:00:00.000Z',
       finishedAt: '2026-01-01T00:00:00.000Z',
       durationMs: 0,
-      stageOutcomes: [{ index: 0, exitCode: 0, signal: null, killedBy: 'none' }],
+      stageOutcomes: [0, 1].map((index) => ({ index, exitCode: 0, signal: null, killedBy: 'none' })),
       stdoutBytes: stdout.length,
       stderrBytes: 0,
     },
     raw: { stdout, stderr: '', stdoutTruncated: false, stderrTruncated: false },
     preview: {
-      display: 'esearch -db pubmed -query cancer -retmax 20 -retstart 0 -usehistory',
-      stages: [
-        {
-          tool: 'esearch',
-          displayPath: '~/edirect/esearch',
-          source: 'configuredDirectory',
-          argv: ['esearch', '-db', 'pubmed', '-query', 'cancer', '-retmax', '20', '-retstart', '0', '-usehistory'],
-        },
-      ],
+      display: `${esearch.join(' ')} | ${efetch.join(' ')}`,
+      stages: [esearch, efetch].map((argv) => ({
+        tool: argv[0],
+        displayPath: `~/edirect/${argv[0]}`,
+        source: 'configuredDirectory',
+        argv,
+      })),
       warnings: [],
     },
     db: 'pubmed',
     count: 2,
     retstart: 0,
-    retmax: 2,
+    retmax: 20,
     ids: ['12345', '67890'],
-    queryTranslation: 'cancer[All Fields]',
-    webEnv: 'MCID_abc123',
+    webEnv: 'MCID_epost_123',
     queryKey: 1,
   };
 })();

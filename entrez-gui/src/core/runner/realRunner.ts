@@ -5,6 +5,7 @@
 
 import { spawn as nodeSpawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
+import { closeFd, createOsPipe } from './osPipe';
 import type { ProcessCommandInput, ProcessRunOptions, ProcessRunResult, ProcessRunner, ProcessStageOutcome } from './types';
 
 export interface SpawnLike {
@@ -44,6 +45,10 @@ class CapCollect {
     return Buffer.concat(this.chunks);
   }
 }
+
+// xtract only reads stdin from a real pipe or a file, never from a socket.
+const needsOsPipe = (command: ProcessCommandInput | undefined): boolean =>
+  process.platform !== 'win32' && /(^|\/)xtract(\.pl|\.sh)?$/.test(command?.argv[0] ?? '');
 
 const isWindowsWrapper = (command: string): boolean => /\.(cmd|bat)$/i.test(command);
 
@@ -116,19 +121,39 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         }
       };
 
-      for (const stage of stages) {
+      // Only the final stage's stdout is the pipeline result. Intermediate stdout
+      // is streamed to the next stage with backpressure and never buffered here,
+      // so the stdout cap does not apply to it.
+      const finalStage = stages.filter((s) => s.command.argv.length > 0).at(-1);
+
+      let nextStdinFd: number | undefined;
+
+      for (const [position, stage] of stages.entries()) {
         if (stage.command.argv.length === 0) {
           stageOutcomes[stage.index].killedBy = 'pipeline-error';
           continue;
         }
         const { file, args } = resolveSpawnCommand(stage.command);
-        const child = spawnFn(file, args, {
-          shell: false,
-          stdio: ['pipe', 'pipe', 'pipe'],
-          windowsHide: true,
-          env: { ...(process.env as Record<string, string>), ...(stage.command.env ?? {}) },
-          cwd: stage.command.cwd,
-        });
+        const stdinFd = nextStdinFd;
+        const osPipe = needsOsPipe(stages[position + 1]?.command) ? createOsPipe() : null;
+        nextStdinFd = osPipe?.readFd;
+        let child: ChildProcess;
+        try {
+          child = spawnFn(file, args, {
+            shell: false,
+            stdio: [stdinFd ?? 'pipe', osPipe?.writeFd ?? 'pipe', 'pipe'],
+            windowsHide: true,
+            env: { ...(process.env as Record<string, string>), ...(stage.command.env ?? {}) },
+            cwd: stage.command.cwd,
+          });
+        } catch (err) {
+          closeFd(nextStdinFd);
+          throw err;
+        } finally {
+          // The children own their copies; keeping ours open would hide EOF.
+          closeFd(stdinFd);
+          closeFd(osPipe?.writeFd);
+        }
         const stdoutCap = new CapCollect(maxStdout);
         const stderrCap = new CapCollect(maxStderr);
 
@@ -144,11 +169,19 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
           }, options.killGraceMs ?? 2_000);
         };
 
-        child.stdout?.on('data', (chunk: Buffer | string) => {
-          const before = stdoutCap.truncated;
-          stdoutCap.push(chunk);
-          if (!before && stdoutCap.truncated) triggerLimitKill();
-        });
+        // A child may exit before reading all of its input (or fail to spawn).
+        // The resulting EPIPE/ECONNRESET on stdin is expected: the stage outcome
+        // is reported by the 'close'/'error' events, so it must not surface as
+        // an uncaught exception in the main process.
+        child.stdin?.on('error', () => undefined);
+
+        if (stage === finalStage) {
+          child.stdout?.on('data', (chunk: Buffer | string) => {
+            const before = stdoutCap.truncated;
+            stdoutCap.push(chunk);
+            if (!before && stdoutCap.truncated) triggerLimitKill();
+          });
+        }
         child.stderr?.on('data', (chunk: Buffer | string) => {
           const before = stderrCap.truncated;
           stderrCap.push(chunk);
@@ -191,6 +224,10 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         const src = handles[i].child.stdout;
         const dst = handles[i + 1].child.stdin;
         if (src && dst) {
+          // When the downstream stage closes early, Node unpipes and pauses the
+          // source. Resume it so the upstream stage can drain and exit instead
+          // of blocking until the timeout.
+          dst.on('unpipe', () => src.resume());
           src.pipe(dst);
           src.on('error', () => {
             try {

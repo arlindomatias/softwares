@@ -6,7 +6,7 @@ Status: Stage 0 specification. This document, `docs/contracts.md`, and `docs/acc
 
 `entrez-gui` is a cross-platform desktop application that provides a graphical interface to locally installed NCBI Entrez Direct (EDirect) command-line tools. Supported capabilities are:
 
-- Search (`esearch`), Summary (`esummary`), Fetch (`efetch`), Links (`elink`, `elinks`), and History (`epost` plus NCBI WebEnv/query_key and local history).
+- Search (`esearch`), Summary (`esummary`), Fetch (`efetch`), Links (`elink`, `einfo`), and History (`epost` plus NCBI WebEnv/query_key and local history).
 - XML parsing with known Entrez mappers plus generic tree/table and raw views.
 - An allowlisted, pipe-only Free Command mode.
 - Settings, binary diagnostics, export, and packaging for Linux, macOS, and Windows.
@@ -191,7 +191,7 @@ Rules:
 
 - Every invocation uses `child_process.spawn` with `shell: false` and an argument array. `exec`, `execFile` with a command string, template-string command construction, and `shell: true` are forbidden.
 - Domain builders translate typed request fields into flags from a fixed per-tool allowlist (see ADR-006). Values are separate argv elements. A search term such as `insulin [PROT] AND rodents [ORGN]` is one argument, not a string fragment.
-- NCBI API key and email are injected as environment variables in main only, never as argv elements and never into preview text. Other inherited environment variables are allowlisted; `process.env` is never dumped or passed wholesale.
+- NCBI API key and email are injected as environment variables (`NCBI_API_KEY` and `EMAIL`, the names Entrez Direct reads) in main only, never as argv elements and never into preview text. Other inherited environment variables are allowlisted; `process.env` is never dumped or passed wholesale.
 - `cwd` is a fixed application-controlled temporary directory or the userData directory; user request data never controls `cwd`.
 - `windowsHide: true` on Windows.
 
@@ -199,13 +199,18 @@ Flag mapping at a high level:
 
 | Operation | Tool | Input form | Key flags |
 |---|---|---|---|
-| Search | `esearch` | argv | `-db`, `-query`, `-retmax`, `-retstart`, optional sort/date flags, optional `-WebEnv`, `-query_key`, optional history flag |
-| Summary | `esummary` | argv | `-db`, ids or `-WebEnv`/`-query_key`, `-retmax`, `-retstart` |
-| Fetch | `efetch` | argv | `-db`, ids or `-WebEnv`/`-query_key`, `-format`, bounded retstart/retmax |
-| Links | `elink` | argv | `-db`, ids or `-WebEnv`/`-query_key`, relationship/target flags |
-| Available links | `elinks` | argv | `-db` |
+| Search count | `esearch` | argv | `-db`, `-query`, optional sort/date flags |
+| Search page | `esearch` \| `efetch` | argv, message on stdin | `efetch -format uid` with `-start`/`-stop` derived from retstart/retmax |
+| Search history | `esearch` \| `efetch` \| `epost` | argv, message on stdin | `-db`; run only when `useHistory` is set and `esearch` returned no WebEnv |
+| Summary (IDs) | `esummary` | argv | `-db`, `-id` with the requested page of IDs |
+| Summary (history) | `efetch` \| `esummary` | session message on stdin | `efetch -format uid` with `-start`/`-stop` |
+| Fetch | `efetch` | argv, or session message on stdin | `-db`, optional `-id`, `-format`, `-start`, `-stop` |
+| Links | `elink` | argv, or session message on stdin | `-db`, optional `-id`, relationship/target flags |
+| Available links | `einfo` | argv | `-db` |
 | Post IDs | `epost` | newline-delimited IDs on stdin | `-db`; stdin form is used for all sizes to avoid long command lines |
 | Extraction | `xtract` | stdin from previous stage | extraction/formatting flags from the Free Command allowlist |
+
+Entrez Direct 27.x scripts do not accept `-WebEnv`, `-query_key`, `-usehistory`, `-retmax`, or `-retstart`. NCBI history sessions are passed to the first stage as an `ENTREZ_DIRECT` XML message on stdin.
 
 The exact flag strings are centralized in one adapter module and verified against pinned `-help` fixtures; see ADR-006.
 
@@ -216,7 +221,7 @@ The pipeline runner implements shell `|` semantics itself:
 1. Parse the Free Command text into ordered stages.
 2. Resolve each stage executable through binary discovery and build a spawn plan.
 3. Spawn all stages concurrently with piped stdio.
-4. Connect `stage[i].stdout` to `stage[i+1].stdin` with Node stream piping so backpressure is respected.
+4. Connect `stage[i].stdout` to `stage[i+1].stdin` with Node stream piping so backpressure is respected. On Linux and macOS, a stage that feeds `xtract` is connected through an OS pipe (FIFO), because `xtract` rejects the sockets Node uses for stdio. If a stage closes its stdin early, the upstream stage is drained and the stage exit codes determine the result.
 5. Feed any request stdin (for example, `epost` ID lists) only to the first stage.
 6. Capture the final stage stdout and aggregate all stage stderr with stage indices.
 7. Wait for all stages to close; fail if any stage exits non-zero or is terminated by a signal.
@@ -228,7 +233,8 @@ No shell creates the pipe, expands globs, performs substitution, or interprets m
 - Each request carries `timeoutMs` (default 30,000 ms; maximum 300,000 ms). The deadline covers the whole pipeline, including parsing.
 - Cancellation is requested by `command:cancel` with the target `requestId`. An `AbortController` in main terminates every stage in the pipeline: `SIGTERM` or Windows `taskkill` equivalent, followed by forced kill after a 2,000 ms grace period.
 - Closing the main window aborts all in-flight commands before teardown.
-- stdout and stderr are accumulated as Buffers with hard caps (defaults 8 MiB and 1 MiB; maxima 32 MiB and 4 MiB). On exceed, the runner kills the pipeline and returns `OUTPUT_LIMIT_EXCEEDED` with `truncated: true`; it never allocates beyond the cap.
+- The final stage's stdout and every stage's stderr are accumulated as Buffers with hard caps (defaults 8 MiB and 1 MiB; maxima 32 MiB and 4 MiB). On exceed, the runner kills the pipeline and returns `OUTPUT_LIMIT_EXCEEDED` with `truncated: true`; it never allocates beyond the cap.
+- Intermediate stage stdout is streamed to the next stage with backpressure. It is never buffered by the app and does not count toward the stdout cap; the request deadline still bounds it.
 - Partial output on failure is preserved in the normalized result when available, with `execution.stageOutcomes` identifying the failing stage. Partial output is never presented as success.
 - Deadline, cancellation, and output-limit events all emit `command:progress` with phase `error` or `done`; progress events never carry raw output.
 
@@ -254,7 +260,7 @@ NCBI EDirect may retry transient failures internally. The GUI does not add autom
 
 Allowed first tokens (executables) are exactly:
 
-`esearch`, `esummary`, `efetch`, `elink`, `elinks`, `epost`, `xtract`.
+`esearch`, `esummary`, `efetch`, `elink`, `epost`, `einfo`, `xtract`.
 
 Any other executable, absolute path, drive letter, `./` prefix, environment variable reference, or quoted executable name is rejected with `FORBIDDEN_EXECUTABLE`.
 
@@ -308,15 +314,15 @@ All flows start with a validated `IpcRequest`, produce a result through core ser
 ### 7.1 Search
 
 1. Renderer sends `search:run` with database, term, retmax/retstart, and optional history parameters.
-2. Main validates, builds `esearch` argv, resolves the binary, and runs it with limits.
-3. Core parses `eSearchResult` XML into count, returned IDs, query translation, WebEnv, and query_key.
+2. Main validates, resolves the binaries, and runs `esearch` for the count, then `esearch | efetch -format uid` for the requested UID page, and `esearch | efetch -format uid | epost` (`epost` ignores date filters) when a history session is requested and `esearch` did not return one.
+3. Core parses the `ENTREZ_DIRECT` message (or legacy `eSearchResult` XML) into count, WebEnv, and query_key, and the `efetch` output into IDs. Query translation is available only with the legacy XML.
 4. If `useHistory` is true, main stores an `NcbiHistoryEntry` in local history with a user-visible label.
 5. Result includes IDs, typed fields, parser warnings, raw output, and execution metadata.
 
 ### 7.2 Summary
 
 1. `summary:run` accepts either explicit IDs or WebEnv/query_key.
-2. Main builds `esummary` argv and runs it.
+2. Main runs `esummary -id` for explicit IDs, or `efetch -format uid | esummary` for a history session.
 3. Core parses `DocumentSummarySet` into rows keyed by UID; repeated fields become arrays.
 4. Unknown XML roots fall back to generic tree/table rather than failing.
 5. Rows are capped by `maxRows`; the UI virtualizes long tables.
@@ -331,9 +337,9 @@ All flows start with a validated `IpcRequest`, produce a result through core ser
 
 ### 7.4 Links
 
-1. `links:run` selects the executable from `LinkMode`: mode `available` uses `elinks -db <db>` for available-target discovery and does not require IDs, WebEnv, or query_key; the other modes (`neighbors`, `target`, `cited`, `cites`) use `elink` and require either IDs or WebEnv plus query_key. Mode `target` additionally requires `targetDb` and fails validation with `VALIDATION_ERROR` when it is missing.
+1. `links:run` selects the executable from `LinkMode`: mode `available` uses `einfo -db <db>` for available-target discovery and does not require IDs, WebEnv, or query_key; the other modes (`neighbors`, `target`, `cited`, `cites`) use `elink` and require either IDs or WebEnv plus query_key. Mode `target` additionally requires `targetDb` and fails validation with `VALIDATION_ERROR` when it is missing.
 2. Core parses `eLinkResult` / `LinkSetDb` groups into source UID to target UID lists for the `elink` modes.
-3. For mode `available`, `elinks` output populates `availableTargets` and `groups` is empty; for the `elink` modes, `availableTargets` is empty and `groups` is populated.
+3. For mode `available`, `einfo` output populates `availableTargets` and `groups` is empty; for the `elink` modes, `availableTargets` is empty and `groups` is populated.
 4. Large link groups are truncated by row/limit rules and marked `truncated`, never silently dropped.
 
 ### 7.5 History

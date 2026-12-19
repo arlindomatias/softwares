@@ -75,7 +75,7 @@ describe('diagnostics handler', () => {
     fs.mkdirSync(pathDir, { recursive: true });
 
     // Place all 7 tools in EDIRECT_HOME so discovery resolves them there.
-    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'elinks', 'epost', 'xtract']) {
+    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
       const p = path.join(edirectHome, name);
       fs.writeFileSync(p, '#!/bin/sh\nexit 0\n');
       fs.chmodSync(p, 0o755);
@@ -107,7 +107,7 @@ describe('diagnostics handler', () => {
     const report = await routes.get(IPC_REQUEST_CHANNELS.DIAGNOSTICS_RUN)!.handler!({}, req('req_diag00001', {})) as DiagnosticsReport;
 
     const toolNames = report.binaries.map((b) => b.tool);
-    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'elinks', 'epost', 'xtract']) {
+    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
       expect(toolNames).toContain(name);
     }
     // All resolved from EDIRECT_HOME only
@@ -177,7 +177,7 @@ describe('diagnostics handler', () => {
       expect(issue.message.length).toBeGreaterThan(0);
     }
     // Every tool should have an issue
-    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'elinks', 'epost', 'xtract']) {
+    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
       expect(report.issues.some((i) => i.message.includes(name))).toBe(true);
     }
 

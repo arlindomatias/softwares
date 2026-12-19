@@ -138,12 +138,12 @@ describe('handler integration', () => {
     expect(list.entries.filter((e) => e.kind === 'ncbi')).toHaveLength(1);
   });
 
-  it('LINKS-02: mode available uses elinks argv and fills availableTargets only', async () => {
+  it('LINKS-02: mode available uses einfo argv and fills availableTargets only', async () => {
     let captured: ProcessRunOptions | undefined;
     const runner: ProcessRunner = {
       async run(options) {
         captured = options;
-        return makeRun(options, { stdout: Buffer.from(loadCoreFixture('elinks.success.xml')) });
+        return makeRun(options, { stdout: Buffer.from(loadCoreFixture('einfo.success.xml')) });
       },
     };
     const ctx = makeContext(runner);
@@ -153,7 +153,7 @@ describe('handler integration', () => {
     const route = routes.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!;
     expect(route.schema.safeParse(payload).success).toBe(true);
     const res = (await route.handler!(payload, req('req_links_avail', payload))) as LinksResult;
-    expect(path.basename(String(captured?.stages[0].command.argv[0]))).toBe('elinks');
+    expect(path.basename(String(captured?.stages[0].command.argv[0]))).toBe('einfo');
     expect(captured?.stages[0].command.argv).toEqual([captured?.stages[0].command.argv[0], '-db', 'pubmed']);
     expect(res.mode).toBe('available');
     expect(res.availableTargets).toEqual(['pmc', 'protein']);
@@ -189,10 +189,11 @@ describe('handler integration', () => {
     const runner: ProcessRunner = {
       async run(options) {
         calls.push(options);
-        const argv0 = String(options.stages[0].command.argv[0]);
-        const tool = path.basename(argv0);
-        const stdout = fixtures[tool];
-        if (!stdout) throw new Error(`unexpected tool: ${argv0}`);
+        // The final stage determines what the pipeline prints.
+        const argv = options.stages[options.stages.length - 1].command.argv.map(String);
+        const tool = path.basename(argv[0]);
+        const stdout = tool === 'efetch' && argv.includes('uid') ? '12345\n67890\n' : fixtures[tool];
+        if (!stdout) throw new Error(`unexpected tool: ${tool}`);
         return makeRun(options, { stdout: Buffer.from(stdout) });
       },
     };
@@ -217,14 +218,20 @@ describe('handler integration', () => {
     const linksPayload = { db: 'pubmed', mode: 'neighbors' as const, webEnv, queryKey };
     await routes.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!.handler!(linksPayload, req('req_h2_links', linksPayload));
 
-    expect(calls).toHaveLength(4);
-    const tools = calls.map((c) => path.basename(String(c.stages[0].command.argv[0])));
-    expect(tools).toEqual(['esearch', 'esummary', 'efetch', 'elink']);
-    for (let i = 1; i < calls.length; i += 1) {
-      const argv = calls[i].stages[0].command.argv as string[];
-      expect(argv).not.toContain('-id');
-      expect(argv[argv.indexOf('-WebEnv') + 1]).toBe(webEnv);
-      expect(argv[argv.indexOf('-query_key') + 1]).toBe(String(queryKey));
+    expect(calls.map((c) => c.stages.map((s) => path.basename(String(s.command.argv[0]))))).toEqual([
+      ['esearch'], // count
+      ['esearch', 'efetch'], // UID page
+      ['efetch', 'esummary'],
+      ['efetch'],
+      ['elink'],
+    ]);
+    // History sessions travel as an ENTREZ_DIRECT message on stdin, never as argv.
+    for (const call of calls.slice(2)) {
+      expect(call.input).toContain(`<WebEnv>${webEnv}</WebEnv>`);
+      expect(call.input).toContain(`<QueryKey>${queryKey}</QueryKey>`);
+      for (const stage of call.stages) {
+        for (const flag of ['-id', '-WebEnv', '-query_key']) expect(stage.command.argv).not.toContain(flag);
+      }
     }
   });
 
@@ -314,7 +321,7 @@ describe('handler integration', () => {
 
     const env = captured?.stages[0].command.env as Record<string, string>;
     expect(env.NCBI_API_KEY).toBe(sentinelKey);
-    expect(env.NCBI_EMAIL).toBe(sentinelEmail);
+    expect(env.EMAIL).toBe(sentinelEmail);
     expect((captured?.stages[0].command.argv as string[]).join(' ')).not.toContain(sentinelKey);
     expect(JSON.stringify(res.preview)).not.toContain(sentinelKey);
     expect(JSON.stringify(res.preview)).not.toContain(sentinelEmail);
@@ -325,6 +332,27 @@ describe('handler integration', () => {
       expect(JSON.stringify(message.payload)).not.toContain(sentinelKey);
       expect(JSON.stringify(message.payload)).not.toContain(sentinelEmail);
     }
+  });
+
+  it('EXEC-12: reports the failing stage, not the upstream stage it killed with SIGPIPE', async () => {
+    const ctx = makeContext({
+      async run(options) {
+        return makeRun(options, {
+          stageOutcomes: [
+            { index: 0, exitCode: null, signal: 'SIGPIPE', killedBy: 'pipeline-error' },
+            { index: 1, exitCode: 2, signal: null, killedBy: 'pipeline-error' },
+          ],
+        });
+      },
+    });
+    const routes = createRouteTable();
+    registerHandlers(routes, ctx.deps);
+    const payload = { text: 'efetch -db pubmed -id 1 -format xml | xtract -pattern PubmedArticle -element PMID', dryRun: false };
+    const err = (await routes.get(IPC_REQUEST_CHANNELS.FREE_RUN)!.handler!(payload, req('req_sigpipe01', payload)).catch(
+      (e: unknown) => e,
+    )) as NormalizedThrown;
+    expect(err.normalized.code).toBe('COMMAND_FAILED');
+    expect(err.normalized.details?.stageIndex).toBe(1);
   });
 
   it('EXEC-12: exit codes and spawn errors map to the exact normalized codes', async () => {
@@ -520,7 +548,7 @@ describe('handler integration', () => {
     try {
       const fs = await import('node:fs');
       fs.mkdirSync(binDir, { recursive: true });
-      for (const tool of ['esearch', 'esummary', 'efetch', 'elink', 'elinks', 'epost', 'xtract']) {
+      for (const tool of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
         const file = path.join(binDir, tool);
         fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
         fs.chmodSync(file, 0o755);

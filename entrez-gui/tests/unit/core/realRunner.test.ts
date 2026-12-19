@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { createRealRunner } from '../../../src/core/runner/realRunner';
 
 class MockChild extends EventEmitter {
@@ -36,7 +39,7 @@ describe('realRunner pipeline (mocked spawn)', () => {
       stages: [
         { index: 0, command: { argv: ['esearch', '-db', 'pubmed', '-query', 'cancer'] } },
         { index: 1, command: { argv: ['efetch', '-format', 'xml'] } },
-        { index: 2, command: { argv: ['xtract', '-pattern', 'PubmedArticle'] } },
+        { index: 2, command: { argv: ['esummary', '-db', 'pubmed'] } },
       ],
       timeoutMs: 2000,
       maxStdoutBytes: 1024 * 1024,
@@ -183,4 +186,79 @@ describe('realRunner pipeline (mocked spawn)', () => {
       else process.env.ComSpec = originalComSpec;
     }
   });
+});
+
+describe.skipIf(process.platform === 'win32')('realRunner with real processes that close stdin early', () => {
+  const node = process.execPath;
+  const exitNow = (code: number) => ({ argv: [node, '-e', `process.exit(${code})`] });
+  // Far more than the OS pipe buffer, so the writer must notice the closed pipe.
+  const bytes = 4 * 1024 * 1024;
+
+  it('reports the exit code instead of raising EPIPE when the first stage ignores its input', async () => {
+    const result = await createRealRunner().run({
+      stages: [{ index: 0, command: exitNow(3) }],
+      input: 'x'.repeat(bytes),
+      timeoutMs: 20_000,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.stageOutcomes[0]).toMatchObject({ exitCode: 3, killedBy: 'pipeline-error' });
+  }, 30_000);
+
+  it('drains the upstream stage when the downstream stage exits early', async () => {
+    const writer = `process.stdout.write('x'.repeat(${bytes}))`;
+    const result = await createRealRunner().run({
+      stages: [
+        { index: 0, command: { argv: [node, '-e', writer] } },
+        { index: 1, command: exitNow(4) },
+      ],
+      timeoutMs: 20_000,
+    });
+    expect(result.timedOut).toBe(false);
+    expect(result.stageOutcomes.map((s) => s.exitCode)).toEqual([0, 4]);
+  }, 30_000);
+
+  it('applies the stdout cap to the final stage only', async () => {
+    const writer = { argv: [node, '-e', `process.stdout.write('x'.repeat(${bytes}))`] };
+    const counter = { argv: [node, '-e', "let n = 0; process.stdin.on('data', (d) => { n += d.length; }).on('end', () => console.log(n))"] };
+    const limits = { timeoutMs: 20_000, maxStdoutBytes: 1024 };
+
+    const piped = await createRealRunner().run({
+      stages: [{ index: 0, command: writer }, { index: 1, command: counter }],
+      ...limits,
+    });
+    expect(piped.outputLimited).toBe(false);
+    expect(piped.stdout.toString('utf8').trim()).toBe(String(bytes));
+
+    const single = await createRealRunner().run({ stages: [{ index: 0, command: writer }], ...limits });
+    expect(single.outputLimited).toBe(true);
+    expect(single.stdout.length).toBe(1024);
+  }, 60_000);
+
+  it('connects xtract through a real pipe, as the xtract binary requires', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-gui-xtract-'));
+    const xtract = path.join(dir, 'xtract');
+    fs.writeFileSync(xtract, '#!/bin/sh\n[ -p /dev/stdin ] || exit 9\nwc -c\n', { mode: 0o755 });
+    try {
+      const result = await createRealRunner().run({
+        stages: [
+          { index: 0, command: { argv: [node, '-e', `process.stdout.write('x'.repeat(${bytes}))`] } },
+          { index: 1, command: { argv: [xtract] } },
+        ],
+        timeoutMs: 20_000,
+      });
+      expect(result.stageOutcomes.map((s) => s.exitCode)).toEqual([0, 0]);
+      expect(result.stdout.toString('utf8').trim()).toBe(String(bytes));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('reports ENOENT when a missing binary is given input', async () => {
+    const result = await createRealRunner().run({
+      stages: [{ index: 0, command: { argv: ['/nonexistent/entrez-gui-tool'] } }],
+      input: 'x'.repeat(bytes),
+      timeoutMs: 20_000,
+    });
+    expect(result.stageOutcomes[0].spawnErrorCode).toBe('ENOENT');
+  }, 30_000);
 });

@@ -101,11 +101,17 @@ export function buildSearchPlan(payload: SearchPayload): CommandPlan {
 }
 
 /**
- * History session for a search: esearch piped into epost posts every matching
- * UID and returns a WebEnv/QueryKey message.
+ * History session for a search: posts every matching UID and returns a
+ * WebEnv/QueryKey message. epost ignores the date filters in the esearch
+ * message, so efetch, which applies them, expands the query into UIDs first.
  */
 export function buildSearchHistoryPlan(payload: SearchPayload): CommandPlan {
-  return planOf([esearchStage(payload), { tool: 'epost', argv: ['epost', '-db', normDb(payload.db)] }]);
+  const db = normDb(payload.db);
+  return planOf([
+    esearchStage(payload),
+    { tool: 'efetch', argv: ['efetch', '-db', db, '-format', 'uid'] },
+    { tool: 'epost', argv: ['epost', '-db', db] },
+  ]);
 }
 
 export function buildSummaryPlan(payload: SummaryPayload): CommandPlan {

@@ -98,8 +98,8 @@ export interface LinksPayload {
 }
 
 // Normative LinkMode semantics (backward-compatible: 'available' is additive):
-// - mode='available' uses elinks -db <db>; ids, webEnv, and queryKey are not required and are ignored.
-//   It populates availableTargets from the elinks output and leaves groups empty.
+// - mode='available' uses einfo -db <db>; ids, webEnv, and queryKey are not required and are ignored.
+//   It populates availableTargets from the einfo output and leaves groups empty.
 // - modes 'neighbors' | 'target' | 'cited' | 'cites' use elink and require ids or webEnv+queryKey;
 //   they populate groups and leave availableTargets empty.
 // - mode='target' additionally requires targetDb; a missing targetDb fails validation with VALIDATION_ERROR.
@@ -119,7 +119,7 @@ export interface LinkGroup {
 export interface LinksResult extends CommandResultBase {
   mode: LinkMode;
   groups: LinkGroup[];
-  availableTargets: string[]; // populated for mode='available' (elinks), otherwise []
+  availableTargets: string[]; // populated for mode='available' (einfo), otherwise []
 }
 
 export interface EpostPayload {
