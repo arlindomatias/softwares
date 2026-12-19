@@ -95,7 +95,18 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Vulnerabilities (`npm audit`): production dependencies 2 -> 0; all dependencies 34 -> 13 (12 moderate, 1 high). The remaining ones are in the packaging tools (`electron-builder` and its `tar`), which are not shipped with the app; no compatible fix was available.
 - Commands run in a clean copy after `npm ci`: typecheck, lint, and build -> 0; unit -> 283 passed; integration -> 37 passed; E2E -> 17/17 passed on Wayland and 17/17 on X11; `electron-builder --linux dir` -> 0.
 - Not verified: macOS and Windows.
-- Next action: simplify `src/main/handlers.ts` and show titles, authors, and years in search results.
+- Merged into `main` as pull request 7; CI passed on `main`.
+- Next action: see the pending work below.
+
+## Pending work
+Proposed on 2026-12-19; each stage needs the owner's approval.
+
+1. Make E2E tests EXEC-09 and EXEC-10 wait for progress events instead of reading them once (same possible race as the one fixed in SETTINGS-01).
+2. Show title, authors, and year in search results, with previous/next page.
+3. Reduce the 2-3 `esearch` calls made by each search.
+4. Split `src/main/handlers.ts` into smaller files.
+5. Test the GUI against live NCBI, and test macOS and Windows.
+6. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.
