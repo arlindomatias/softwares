@@ -37,7 +37,7 @@ const saveDialogMock = (): SaveDialogMock => dialog.showSaveDialog as unknown as
 function makeBinDir(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-gui-bins-'));
   tmpDirs.push(dir);
-  for (const name of ['esearch', 'efetch', 'esummary', 'elink', 'einfo', 'epost', 'xtract']) {
+  for (const name of ['esearch', 'efetch', 'esummary', 'elink', 'einfo', 'epost', 'xtract', 'nquire']) {
     const p = path.join(dir, name);
     fs.writeFileSync(p, '#!/bin/sh\nexit 0\n');
     fs.chmodSync(p, 0o755);
@@ -534,8 +534,8 @@ describe('handlers (integration-style)', () => {
   it('HISTORY-02: NCBI history round-trip at handler integration level (search -> summary/fetch/links using WebEnv/query_key)', async () => {
     const calls: ProcessRunOptions[] = [];
     const fixtures: Record<string, string> = {
-      esearch: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/esearch.history.xml'), 'utf8'),
-      esummary: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/esummary.success.xml'), 'utf8'),
+      nquire: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/esearch.nquire.xml'), 'utf8'),
+      esummary: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/esummary.pubmed.xml'), 'utf8'),
       efetch: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/efetch.pubmed.xml'), 'utf8'),
       elink: fs.readFileSync(path.resolve(__dirname, '../../fixtures/core/elink.success.xml'), 'utf8'),
     };
@@ -569,8 +569,9 @@ describe('handlers (integration-style)', () => {
       req('req_hist2_srch', { db: 'pubmed', term: 'cancer', useHistory: true }),
     ) as SearchResult;
 
-    // Fixture esearch.history.xml values.
+    // Fixture esearch.nquire.xml values.
     expect(searchRes.webEnv).toBe('MCID_abc123');
+    expect(searchRes.records?.map((r) => r.uid)).toEqual(['12345', '67890']);
     expect(searchRes.queryKey).toBe(1);
     expect(searchRes.count).toBe(2);
 
@@ -612,8 +613,8 @@ describe('handlers (integration-style)', () => {
     expect(linksRes.mode).toBe('neighbors');
 
     expect(calls.map((c) => c.stages.map((s) => path.basename(String(s.command.argv[0]))))).toEqual([
-      ['esearch'], // count
-      ['esearch', 'efetch'], // UID page
+      ['nquire'], // count, ordered page, and the NCBI session in one request
+      ['esummary'], // titles, authors, and years of the page
       ['efetch', 'esummary'],
       ['efetch'],
       ['elink'],

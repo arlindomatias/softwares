@@ -3,10 +3,10 @@
  * Pure: returns argv arrays only. No shell strings.
  *
  * The Entrez Direct 27.x scripts accept only their own flags (for example,
- * esearch has no -retmax/-retstart/-usehistory options). Paging is done with
- * EDirect pipeline semantics (esearch | efetch -format uid -start/-stop) and
- * history sessions are passed to downstream tools as an ENTREZ_DIRECT message
- * on stdin instead of -WebEnv/-query_key flags.
+ * esearch has no -retmax/-retstart/-usehistory options). Search therefore sends
+ * one ESearch request directly with nquire (ADR-008) and asks esummary for the
+ * page; other tools receive history sessions as an ENTREZ_DIRECT message on
+ * stdin instead of -WebEnv/-query_key flags.
  */
 import type { SearchPayload, SummaryPayload, FetchPayload, LinksPayload, EpostPayload } from '../../shared/domain';
 import type { BinaryName } from '../../shared/app';
@@ -76,32 +76,95 @@ function planOf(stages: CommandStage[]): CommandPlan {
   return { stages, display: stages.map((s) => s.argv.join(' ')).join(' | ') };
 }
 
-/** Count query: plain esearch output (ENTREZ_DIRECT or eSearchResult XML). */
-export function buildSearchCountPlan(payload: SearchPayload): CommandPlan {
-  return planOf([esearchStage(payload)]);
-}
-
 /**
- * Page of matching UIDs: esearch piped into efetch -format uid. The esearch
- * stage produces a history/query message that efetch consumes on stdin.
+ * The NCBI E-utilities base URL that Search sends ESearch requests to through
+ * `nquire`. It is a constant: no payload field can change it (ADR-008).
  */
-export function buildSearchPlan(payload: SearchPayload): CommandPlan {
-  const efetchArgv = [
-    'efetch',
-    '-db',
-    normDb(payload.db),
-    '-format',
-    'uid',
-    '-start',
-    String(pageStart(payload.retstart)),
-    '-stop',
-    String(pageStop(payload.retstart, payload.retmax)),
-  ];
-  return planOf([esearchStage(payload), { tool: 'efetch', argv: efetchArgv }]);
+export const NQUIRE_EUTILS_URL = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/';
+export const NQUIRE_ESEARCH_PAGE = 'esearch.fcgi';
+
+/** PubMed serves only records 0..9998 of a result (a history session holds at most 9,999). */
+export const PUBMED_MAX_RECORDS = 9_999;
+
+/** Number of IDs per page for which Search also requests summaries. */
+export const SEARCH_SUMMARY_MAX_IDS = 100;
+
+export class SearchTermError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SearchTermError';
+  }
 }
 
 /**
- * History session for a search: posts every matching UID and returns a
+ * Prepare a search term for `nquire -term`:
+ * - accents are removed (nquire sends an empty term for non-ASCII input);
+ *   characters that stay non-ASCII are rejected instead of being sent;
+ * - nquire treats a value that starts with `-` as an option and strips ONE
+ *   leading backslash, so a term starting with `-` or `\` gets one more `\`.
+ */
+export function prepareNquireTerm(term: string): string {
+  const stripped = term.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').trim();
+  if (stripped.length === 0) throw new SearchTermError('The search term is empty.');
+  // eslint-disable-next-line no-control-regex
+  if (/[^\x00-\x7f]/.test(stripped)) {
+    throw new SearchTermError(
+      'The search term contains characters that Search cannot send (only accents are converted); use plain ASCII letters.',
+    );
+  }
+  return /^[-\\]/.test(stripped) ? `\\${stripped}` : stripped;
+}
+
+/**
+ * ESearch sort values. `Journal`, `Title` and `Volume` are ignored by NCBI on
+ * PubMed (it replies "Unknown sort schema ... ignored"); `Journal` maps to the
+ * accepted `JournalName`. The other two are sent as they are so that NCBI's
+ * own message reaches the user (old saved searches may carry them).
+ */
+export function mapNquireSort(db: string, sort: SearchPayload['sort']): string | undefined {
+  if (!sort || sort === 'default') return undefined;
+  if (sort === 'pub date') return 'pub_date';
+  if (sort === 'Journal' && normDb(db) === 'pubmed') return 'JournalName';
+  return sort;
+}
+
+/**
+ * One direct ESearch request: count, ordered page of IDs, query translation,
+ * warnings and (optionally) an NCBI history session. Neither the API key nor
+ * the email is placed in argv.
+ */
+export function buildSearchNquirePlan(payload: SearchPayload, options: { useHistory?: boolean } = {}): CommandPlan {
+  const db = normDb(payload.db);
+  const argv = [
+    'nquire', '-url', NQUIRE_EUTILS_URL, NQUIRE_ESEARCH_PAGE,
+    '-db', db,
+    '-term', prepareNquireTerm(payload.term),
+    '-retstart', String(payload.retstart ?? 0),
+    '-retmax', String(payload.retmax ?? 20),
+  ];
+  const sort = mapNquireSort(db, payload.sort);
+  if (sort) pushIf(argv, '-sort', sort);
+  if (payload.datetype) pushIf(argv, '-datetype', payload.datetype);
+  if (payload.mindate) pushIf(argv, '-mindate', payload.mindate);
+  if (payload.maxdate) pushIf(argv, '-maxdate', payload.maxdate);
+  if (payload.webEnv && payload.queryKey !== undefined) {
+    argv.push('-WebEnv', payload.webEnv, '-query_key', String(payload.queryKey));
+  }
+  if (options.useHistory) argv.push('-usehistory', 'y');
+  return planOf([{ tool: 'nquire', argv }]);
+}
+
+/** Summaries for the IDs of the current search page (at most SEARCH_SUMMARY_MAX_IDS). */
+export function buildSearchSummaryPlan(db: string, ids: string[]): CommandPlan {
+  if (ids.length === 0 || ids.length > SEARCH_SUMMARY_MAX_IDS) {
+    throw new Error(`Search summaries need 1..${SEARCH_SUMMARY_MAX_IDS} IDs`);
+  }
+  return planOf([{ tool: 'esummary', argv: ['esummary', '-db', normDb(db), '-id', ids.join(',')] }]);
+}
+
+/**
+ * History session for a search whose NCBI session would be capped (PubMed,
+ * more than 9,999 results): posts every matching UID and returns a
  * WebEnv/QueryKey message. epost ignores the date filters in the esearch
  * message, so efetch, which applies them, expands the query into UIDs first.
  */

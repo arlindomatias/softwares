@@ -28,12 +28,20 @@ export interface SearchPayload {
   stderrLimitBytes?: number;
 }
 
+export interface SearchRecord {
+  uid: string;
+  title?: string;
+  authors?: string[];
+  year?: string;
+}
+
 export interface SearchResult extends CommandResultBase {
   db: string;
   count: number;
   retstart: number;
   retmax: number;
   ids: string[]; // <= MAX_IDS
+  records?: SearchRecord[]; // same order as ids; absent when summaries are unavailable
   queryTranslation?: string; // <= 4096 chars
   webEnv?: string;
   queryKey?: number;

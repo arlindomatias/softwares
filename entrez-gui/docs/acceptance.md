@@ -146,6 +146,10 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | SEARCH-01 | G2 | Search result | `esearch.success.xml` yields correct count, retstart, retmax, IDs, and query translation in `SearchResult` | unit | parser test |
 | SEARCH-02 | G2 | Search history | `esearch.history.xml` with `useHistory: true` yields WebEnv/query_key and creates one NCBI history entry | unit, integration | history test |
 | SEARCH-03 | G2 | Upstream error at exit 0 | `esearch.upstream-error.txt` yields `UPSTREAM_ERROR` or `RATE_LIMITED`, never a successful empty result | unit | upstream error test |
+| SEARCH-04 | G2 | Search order and paging | One `nquire` call returns the page in NCBI order; Previous/Next change only `retstart` | unit, E2E | paging test |
+| SEARCH-05 | G2 | Search summaries | Title, authors, and year are shown when available; an `esummary` failure keeps the IDs and adds a warning | unit, integration | summary test |
+| SEARCH-06 | G2 | `nquire` isolation | The URL is constant and Free Command returns `FORBIDDEN_EXECUTABLE` for `nquire` | unit | allowlist test |
+| SEARCH-07 | G2 | Whole-search limits | Cancellation and the timeout cover every step of a search | integration | cancellation test |
 | SUMMARY-01 | G2 | Summary rows | `esummary.success.xml` yields UID-keyed rows; repeated fields become arrays; unknown elements appear in generic fields | unit | mapper test |
 | SUMMARY-02 | G2 | Summary inputs | Explicit IDs produce valid `esummary` argv and WebEnv/query_key produce a valid `efetch \| esummary` plan; missing both fails validation | unit | builder test |
 | FETCH-01 | G2 | PubMed XML | `efetch.pubmed.xml` maps title, authors, PMID, and abstract into records | unit | mapper test |

@@ -6,7 +6,7 @@ Cross-platform Electron + TypeScript desktop GUI for NCBI Entrez Direct command-
 
 entrez-gui provides a graphical interface for NCBI Entrez Direct (EDirect) tools, enabling:
 
-- **Search** (`esearch`) — Query NCBI databases and retrieve UID lists
+- **Search** (`nquire` ESearch request plus `esummary`) — Query NCBI databases; results show UID, title, authors, and year with paging, in NCBI's order
 - **Summary** (`esummary`) — Get summary information for UIDs
 - **Fetch** (`efetch`) — Retrieve sequences, articles, and other data in various formats
 - **Links** (`elink`/`einfo`) — Explore cross-database relationships

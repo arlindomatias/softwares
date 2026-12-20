@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { discoverBinary, candidateFileNames } from '../../../src/core/discovery/binaryDiscovery';
+import { BINARY_TOOLS, FREE_COMMAND_TOOLS, discoverBinary, discoverBinaries, candidateFileNames } from '../../../src/core/discovery/binaryDiscovery';
 import type { BinaryFileSystem } from '../../../src/core/discovery/binaryDiscovery';
 
 function fakeFs(files: Record<string, { mode?: number; isFile?: boolean }>): BinaryFileSystem {
@@ -29,6 +29,34 @@ describe('candidateFileNames', () => {
 
   it('returns script candidates on linux', () => {
     expect(candidateFileNames('esearch', 'linux', true)).toEqual(['esearch', 'esearch.pl', 'esearch.sh']);
+  });
+});
+
+describe('nquire discovery', () => {
+  it('is a discovered binary with the same candidate names as the other scripts', () => {
+    expect(BINARY_TOOLS).toContain('nquire');
+    expect(BINARY_TOOLS).toHaveLength(8);
+    expect(candidateFileNames('nquire', 'linux', true)).toEqual(['nquire', 'nquire.pl', 'nquire.sh']);
+    expect(candidateFileNames('nquire', 'win32', true)).toEqual(['nquire.exe', 'nquire.cmd', 'nquire.bat']);
+  });
+
+  it('is not a Free Command tool', () => {
+    expect(FREE_COMMAND_TOOLS).toEqual(['esearch', 'esummary', 'efetch', 'elink', 'epost', 'einfo', 'xtract']);
+    expect(FREE_COMMAND_TOOLS).not.toContain('nquire');
+  });
+
+  it('is resolved from the configured directory and reported by discoverBinaries', () => {
+    const files: Record<string, { mode?: number }> = {};
+    for (const tool of BINARY_TOOLS) files[`/opt/edirect/${tool}`] = {};
+    const options = { settings: { binaryDirectory: '/opt/edirect' }, env: { platform: 'linux' as const, pathEntries: [] }, fs: fakeFs(files) };
+    expect(discoverBinary('nquire', options).resolved?.path).toBe('/opt/edirect/nquire');
+    expect(discoverBinaries(options).map((c) => c.tool)).toEqual([...BINARY_TOOLS]);
+  });
+
+  it('fails closed with BINARY_NOT_FOUND when it is missing', () => {
+    const out = discoverBinary('nquire', { settings: { binaryDirectory: '/opt/edirect' }, env: { platform: 'linux', pathEntries: [] }, fs: fakeFs({}) });
+    expect(out.resolved).toBeUndefined();
+    expect(out.error?.code).toBe('BINARY_NOT_FOUND');
   });
 });
 

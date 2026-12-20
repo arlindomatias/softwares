@@ -24,9 +24,17 @@ const idleRunner: ProcessRunner = {
 };
 
 const goldenStructured = (() => {
-  const stdout = '12345\n67890\n';
-  const esearch = ['esearch', '-db', 'pubmed', '-query', 'cancer'];
-  const efetch = ['efetch', '-db', 'pubmed', '-format', 'uid', '-start', '1', '-stop', '20'];
+  const stdout =
+    '<?xml version="1.0" encoding="UTF-8" ?>\n' +
+    '<!DOCTYPE eSearchResult PUBLIC "-//NLM//DTD esearch 20060628//EN" "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd">\n' +
+    '<eSearchResult><Count>2</Count><RetMax>2</RetMax><RetStart>0</RetStart><QueryKey>1</QueryKey><WebEnv>MCID_nquire_123</WebEnv><IdList>\n' +
+    '<Id>12345</Id>\n<Id>67890</Id>\n' +
+    '</IdList><TranslationSet/><QueryTranslation>cancer[All Fields]</QueryTranslation></eSearchResult>\n';
+  const nquire = [
+    'nquire', '-url', 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/', 'esearch.fcgi',
+    '-db', 'pubmed', '-term', 'cancer', '-retstart', '0', '-retmax', '20', '-usehistory', 'y',
+  ];
+  const esummary = ['esummary', '-db', 'pubmed', '-id', '12345,67890'];
   return {
     requestId: 'req_golden_01',
     warnings: [],
@@ -35,13 +43,13 @@ const goldenStructured = (() => {
       finishedAt: '2026-01-01T00:00:00.000Z',
       durationMs: 0,
       stageOutcomes: [0, 1].map((index) => ({ index, exitCode: 0, signal: null, killedBy: 'none' })),
-      stdoutBytes: stdout.length,
+      stdoutBytes: Buffer.byteLength(stdout, 'utf8'),
       stderrBytes: 0,
     },
     raw: { stdout, stderr: '', stdoutTruncated: false, stderrTruncated: false },
     preview: {
-      display: `${esearch.join(' ')} | ${efetch.join(' ')}`,
-      stages: [esearch, efetch].map((argv) => ({
+      display: `${nquire.join(' ')}\n${esummary.join(' ')}`,
+      stages: [nquire, esummary].map((argv) => ({
         tool: argv[0],
         displayPath: `~/edirect/${argv[0]}`,
         source: 'configuredDirectory',
@@ -52,9 +60,14 @@ const goldenStructured = (() => {
     db: 'pubmed',
     count: 2,
     retstart: 0,
-    retmax: 20,
+    retmax: 2,
     ids: ['12345', '67890'],
-    webEnv: 'MCID_epost_123',
+    records: [
+      { uid: '12345', title: 'Example cancer study', authors: ['Smith J', 'Doe A'], year: '2024' },
+      { uid: '67890', title: 'Example title 67890', authors: ['Roe B'], year: '2023' },
+    ],
+    queryTranslation: 'cancer[All Fields]',
+    webEnv: 'MCID_nquire_123',
     queryKey: 1,
   };
 })();

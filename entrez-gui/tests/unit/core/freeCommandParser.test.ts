@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { parseFreeCommand, FreeCommandValidationError, assertSafeFreeCommandText } from '../../../src/core/freeCommand/parser';
+import { parseFreeCommand, FreeCommandValidationError, assertSafeFreeCommandText, FREE_COMMAND_OPTION_ALLOWLIST } from '../../../src/core/freeCommand/parser';
+import { isBinaryName, isFreeCommandExecutable } from '../../../src/core/freeCommand/validate';
+import { FREE_COMMAND_OPTIONS } from '../../../src/shared/free-command';
 
 export function decodeInjectionFixtureLine(line: string): string {
   return line.replace(/\{\{NL\}\}/g, '\n').replace(/\{\{NUL\}\}/g, '\0');
@@ -39,6 +41,23 @@ describe('parseFreeCommand', () => {
       expect(err.details.reason).toBe('UNKNOWN_EXECUTABLE');
       expect(err.details.column).toBe(1);
     }
+  });
+
+  it('rejects nquire as an executable in any stage (internal to Search)', () => {
+    for (const text of ['nquire -url https://example.com esearch.fcgi', 'esearch -db pubmed -query a | nquire -url https://example.com', 'NQUIRE', 'nquire']) {
+      try {
+        parseFreeCommand(text);
+        expect.unreachable(text);
+      } catch (e) {
+        if (!(e instanceof FreeCommandValidationError)) throw e;
+        expect(e.details.reason, text).toBe('UNKNOWN_EXECUTABLE');
+      }
+    }
+    expect(Object.keys(FREE_COMMAND_OPTION_ALLOWLIST)).not.toContain('nquire');
+    expect(Object.keys(FREE_COMMAND_OPTIONS)).not.toContain('nquire');
+    expect(isFreeCommandExecutable('nquire')).toBe(false);
+    expect(isFreeCommandExecutable('esearch')).toBe(true);
+    expect(isBinaryName('nquire')).toBe(true);
   });
 
   it('rejects forbidden options', () => {

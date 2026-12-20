@@ -17,6 +17,8 @@ export interface TableColumn {
   key: string;
   /** Visible header text (may differ from the field key). */
   header: string;
+  /** Keep short values (IDs, years) on one line. */
+  noWrap?: boolean;
 }
 
 interface DataTableViewProps {
@@ -26,6 +28,8 @@ interface DataTableViewProps {
   rowKey: (row: Record<string, SafeValue>, index: number) => string;
   selection?: TableSelection;
   pageSize?: number;
+  /** Hide the Previous/Next row when every row fits one page (the caller pages). */
+  hideSinglePagePagination?: boolean;
 }
 
 export function DataTableView({
@@ -35,6 +39,7 @@ export function DataTableView({
   rowKey,
   selection,
   pageSize = 50,
+  hideSinglePagePagination = false,
 }: DataTableViewProps): JSX.Element {
   const [page, setPage] = useState(0);
   const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -69,7 +74,7 @@ export function DataTableView({
                 </th>
               )}
               {columns.map((column) => (
-                <th key={column.key} scope="col">
+                <th key={column.key} scope="col" className={column.noWrap ? 'nowrap-col' : undefined}>
                   {column.header}
                 </th>
               ))}
@@ -92,7 +97,7 @@ export function DataTableView({
                     </td>
                   )}
                   {columns.map((column) => (
-                    <td key={column.key}>{safeValueToString(row[column.key] ?? null)}</td>
+                    <td key={column.key} className={column.noWrap ? 'nowrap-col' : undefined}>{safeValueToString(row[column.key] ?? null)}</td>
                   ))}
                 </tr>
               );
@@ -100,29 +105,31 @@ export function DataTableView({
           </tbody>
         </table>
       </div>
-      <div className="pagination">
-        <span className="muted">
-          Rows {rows.length === 0 ? 0 : start + 1}–{Math.min(start + pageSize, rows.length)} of {rows.length}
-        </span>
-        <div className="pagination-buttons">
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            disabled={safePage === 0}
-            onClick={() => setPage(safePage - 1)}
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-small"
-            disabled={safePage >= pageCount - 1}
-            onClick={() => setPage(safePage + 1)}
-          >
-            Next
-          </button>
+      {!(hideSinglePagePagination && pageCount === 1) && (
+        <div className="pagination">
+          <span className="muted">
+            Rows {rows.length === 0 ? 0 : start + 1}–{Math.min(start + pageSize, rows.length)} of {rows.length}
+          </span>
+          <div className="pagination-buttons">
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              disabled={safePage === 0}
+              onClick={() => setPage(safePage - 1)}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              disabled={safePage >= pageCount - 1}
+              onClick={() => setPage(safePage + 1)}
+            >
+              Next
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

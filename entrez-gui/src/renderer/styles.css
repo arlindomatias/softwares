@@ -635,6 +635,11 @@ code {
   word-break: break-word;
 }
 
+.data-table .nowrap-col {
+  white-space: nowrap;
+  word-break: normal;
+}
+
 .data-table thead th {
   background: var(--surface-alt);
   position: sticky;

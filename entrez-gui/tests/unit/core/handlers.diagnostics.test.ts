@@ -66,7 +66,7 @@ afterEach(() => {
 });
 
 describe('diagnostics handler', () => {
-  it('reports all seven tools with redacted paths and no PATH/env dump leak', async () => {
+  it('reports all eight tools (seven Free Command tools and nquire) with redacted paths and no PATH/env dump leak', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'entrez-home-'));
     tmpDirs.push(home);
     const edirectHome = path.join(home, 'edirect');
@@ -74,8 +74,8 @@ describe('diagnostics handler', () => {
     fs.mkdirSync(edirectHome, { recursive: true });
     fs.mkdirSync(pathDir, { recursive: true });
 
-    // Place all 7 tools in EDIRECT_HOME so discovery resolves them there.
-    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
+    // Place all 8 tools in EDIRECT_HOME so discovery resolves them there.
+    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract', 'nquire']) {
       const p = path.join(edirectHome, name);
       fs.writeFileSync(p, '#!/bin/sh\nexit 0\n');
       fs.chmodSync(p, 0o755);
@@ -107,11 +107,11 @@ describe('diagnostics handler', () => {
     const report = await routes.get(IPC_REQUEST_CHANNELS.DIAGNOSTICS_RUN)!.handler!({}, req('req_diag00001', {})) as DiagnosticsReport;
 
     const toolNames = report.binaries.map((b) => b.tool);
-    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
+    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract', 'nquire']) {
       expect(toolNames).toContain(name);
     }
     // All resolved from EDIRECT_HOME only
-    expect(report.binaries).toHaveLength(7);
+    expect(report.binaries).toHaveLength(8);
     for (const b of report.binaries) {
       expect(b.source).toBe('edirectHome');
       expect(['exe', 'script', 'cmd', 'bat', 'unknown']).toContain(b.kind);
@@ -177,7 +177,7 @@ describe('diagnostics handler', () => {
       expect(issue.message.length).toBeGreaterThan(0);
     }
     // Every tool should have an issue
-    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
+    for (const name of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract', 'nquire']) {
       expect(report.issues.some((i) => i.message.includes(name))).toBe(true);
     }
 

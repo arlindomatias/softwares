@@ -12,7 +12,7 @@ export const FIXTURE_LINUX_BIN = path.join(REPO_ROOT, 'tests/fixtures/qa/offline
 export const CORE_FIXTURES = path.join(REPO_ROOT, 'tests/fixtures/core');
 export const QA_FIXTURES = path.join(REPO_ROOT, 'tests/fixtures/qa');
 
-export const TOOLS = ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract'] as const;
+export const TOOLS = ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract', 'nquire'] as const;
 export type FakeTool = (typeof TOOLS)[number];
 
 export interface E2EProfile {
@@ -128,7 +128,7 @@ export function scriptFor(profile: E2EProfile, tool: FakeTool, body: string): st
 }
 
 /**
- * Install the seven fake tools into profile.binDir. Without overrides each
+ * Install the eight fake tools into profile.binDir. Without overrides each
  * script logs its argv then delegates to the repository fixture script.
  * Overrides receive the tool body (without shebang/logging) and are wrapped
  * with the same logging preamble.

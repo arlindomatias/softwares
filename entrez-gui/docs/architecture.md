@@ -199,9 +199,9 @@ Flag mapping at a high level:
 
 | Operation | Tool | Input form | Key flags |
 |---|---|---|---|
-| Search count | `esearch` | argv | `-db`, `-query`, optional sort/date flags |
-| Search page | `esearch` \| `efetch` | argv, message on stdin | `efetch -format uid` with `-start`/`-stop` derived from retstart/retmax |
-| Search history | `esearch` \| `efetch` \| `epost` | argv, message on stdin | `-db`; run only when `useHistory` is set and `esearch` returned no WebEnv |
+| Search | `nquire` | argv | fixed NCBI `esearch.fcgi` URL, `-db`, `-term`, `-retstart`, `-retmax`, optional sort/date flags and `-usehistory y` |
+| Search summaries | `esummary` | argv | `-db`, `-id` with the IDs of the current page (at most 100) |
+| Search history (PubMed, more than 9,999 results) | `esearch` \| `efetch` \| `epost` | argv, message on stdin | `-db`; used because the NCBI session stops at 9,999 records |
 | Summary (IDs) | `esummary` | argv | `-db`, `-id` with the requested page of IDs |
 | Summary (history) | `efetch` \| `esummary` | session message on stdin | `efetch -format uid` with `-start`/`-stop` |
 | Fetch | `efetch` | argv, or session message on stdin | `-db`, optional `-id`, `-format`, `-start`, `-stop` |
@@ -211,6 +211,8 @@ Flag mapping at a high level:
 | Extraction | `xtract` | stdin from previous stage | extraction/formatting flags from the Free Command allowlist |
 
 Entrez Direct 27.x scripts do not accept `-WebEnv`, `-query_key`, `-usehistory`, `-retmax`, or `-retstart`. NCBI history sessions are passed to the first stage as an `ENTREZ_DIRECT` XML message on stdin.
+
+`nquire` is the exception: it sends these parameters directly to ESearch. It is internal to Search, its URL is a constant that no request can change, and Free Command rejects it. A leading `-` in the term is escaped and accents are removed. `nquire` does not read `NCBI_API_KEY` for ESearch, so searches run at the rate without a key.
 
 The exact flag strings are centralized in one adapter module and verified against pinned `-help` fixtures; see ADR-006.
 
@@ -314,8 +316,8 @@ All flows start with a validated `IpcRequest`, produce a result through core ser
 ### 7.1 Search
 
 1. Renderer sends `search:run` with database, term, retmax/retstart, and optional history parameters.
-2. Main validates, resolves the binaries, and runs `esearch` for the count, then `esearch | efetch -format uid` for the requested UID page, and `esearch | efetch -format uid | epost` (`epost` ignores date filters) when a history session is requested and `esearch` did not return one.
-3. Core parses the `ENTREZ_DIRECT` message (or legacy `eSearchResult` XML) into count, WebEnv, and query_key, and the `efetch` output into IDs. Query translation is available only with the legacy XML.
+2. Main validates, resolves the binaries, and runs one `nquire` ESearch request for the count, the ordered page of IDs, and the optional history session. It then runs `esummary` for a page of up to 100 IDs. Cancellation and the timeout cover the whole search.
+3. Core parses the `eSearchResult` XML into count, IDs, query translation, WebEnv, query_key, and NCBI warnings, and the summaries into title, authors, and year. If the summaries fail, the search still succeeds with the IDs and a warning. PubMed returns only the first 9,999 records; the UI says so when a search has more.
 4. If `useHistory` is true, main stores an `NcbiHistoryEntry` in local history with a user-visible label.
 5. Result includes IDs, typed fields, parser warnings, raw output, and execution metadata.
 

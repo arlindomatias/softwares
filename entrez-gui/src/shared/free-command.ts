@@ -4,7 +4,8 @@
 import type { CommandResultBase, ResultBase } from './errors';
 import type { CommandPreviewStage } from './app';
 
-export type FreeCommandExecutable = import('./app').BinaryName;
+// nquire is internal to Search and is never a Free Command executable.
+export type FreeCommandExecutable = Exclude<import('./app').BinaryName, 'nquire'>;
 
 export type FreeCommandErrorReason =
   | 'UNKNOWN_EXECUTABLE'
@@ -56,6 +57,7 @@ export interface FreeCommandDryRunResult extends ResultBase {
 
 export interface FreeCommandExecutedResult extends CommandResultBase {
   dryRun: false;
+  preview: FreeCommandPreview;
   parser: import('./parser').ParserOutput;
 }
 

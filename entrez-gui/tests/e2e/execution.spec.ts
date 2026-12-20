@@ -24,7 +24,7 @@ interface ProgressEvent {
 
 test('EXEC-09: cancelling a slow search kills the run quickly, returns CANCELLED, and leaves the app usable', async () => {
   const profile = createProfile();
-  installFakeTools(profile, { esearch: 'exec sleep 10' });
+  installFakeTools(profile, { nquire: 'exec sleep 10' });
   writeSettings(profile, { binaryDirectory: profile.binDir, timeoutMs: 30_000 });
   const session = await launchApp(profile);
   try {
@@ -35,9 +35,9 @@ test('EXEC-09: cancelling a slow search kills the run quickly, returns CANCELLED
     await searchView.locator('#search-term').fill('cancer');
     await searchView.getByRole('button', { name: 'Run search' }).click();
 
-    // Wait until the fake esearch process actually started (the handler records
+    // Wait until the fake nquire process actually started (the handler records
     // the in-flight abort controller before spawning).
-    await expect.poll(() => callsFor(profile, 'esearch').length).toBe(1);
+    await expect.poll(() => callsFor(profile, 'nquire').length).toBe(1);
     const cancelButton = searchView.getByRole('button', { name: 'Cancel' });
     await expect(cancelButton).toBeEnabled();
 
@@ -60,8 +60,9 @@ test('EXEC-09: cancelling a slow search kills the run quickly, returns CANCELLED
     await searchView.getByRole('button', { name: 'Run search' }).click();
     await expect(searchView.locator('section[aria-label="Search result"]')).toBeVisible();
     await expect(searchView.getByText('2 results matched')).toBeVisible();
-    // One cancelled call, then the count and UID-page calls of the new search.
-    expect(callsFor(profile, 'esearch')).toHaveLength(3);
+    // One cancelled call, then the single ESearch call of the new search, plus its summaries.
+    expect(callsFor(profile, 'nquire')).toHaveLength(2);
+    expect(callsFor(profile, 'esummary')).toHaveLength(1);
   } finally {
     await session.close();
     cleanupProfile(profile);
@@ -70,7 +71,7 @@ test('EXEC-09: cancelling a slow search kills the run quickly, returns CANCELLED
 
 test('EXEC-10: slow command exceeding timeout returns TIMEOUT, shows Retry, clears progress, and records phase error', async () => {
   const profile = createProfile();
-  installFakeTools(profile, { esearch: 'exec sleep 10' });
+  installFakeTools(profile, { nquire: 'exec sleep 10' });
   writeSettings(profile, { binaryDirectory: profile.binDir, timeoutMs: 1_500 });
   const session = await launchApp(profile);
   try {
@@ -113,7 +114,7 @@ test('EXEC-10: slow command exceeding timeout returns TIMEOUT, shows Retry, clea
 test('EXEC-13: failed command with partial stdout returns COMMAND_FAILED with partial output and the UI never presents success', async () => {
   const profile = createProfile();
   installFakeTools(profile, {
-    esearch: ['printf \'partial stdout before failure\\n\'', 'printf \'fatal stderr detail\\n\' >&2', 'exit 3'].join(
+    nquire: ['printf \'partial stdout before failure\\n\'', 'printf \'fatal stderr detail\\n\' >&2', 'exit 3'].join(
       '\n',
     ),
   });
@@ -149,7 +150,7 @@ test('EXEC-13: failed command with partial stdout returns COMMAND_FAILED with pa
     await expect(searchView.locator('section[aria-label="Search result"]')).toHaveCount(0);
     await expect(searchView.locator('.result-card')).toHaveCount(0);
     await expect(searchView.getByText('results matched')).toHaveCount(0);
-    expect(callsFor(profile, 'esearch')).toHaveLength(2);
+    expect(callsFor(profile, 'nquire')).toHaveLength(2);
   } finally {
     await session.close();
     cleanupProfile(profile);
@@ -161,7 +162,7 @@ test('EXEC-14: a failing fixture runs exactly once, offers Retry only because re
   const counterPath = path.join(profile.root, 'run-counter.txt');
   const safeCounter = counterPath.replace(/'/g, `'\\''`);
   installFakeTools(profile, {
-    esearch: [
+    nquire: [
       `c=0`,
       `if [ -f '${safeCounter}' ]; then c=$(cat '${safeCounter}'); fi`,
       `c=$((c+1))`,
@@ -191,7 +192,7 @@ test('EXEC-14: a failing fixture runs exactly once, offers Retry only because re
     await expect(banner.locator('.banner-code')).toHaveText('COMMAND_FAILED');
     await page.waitForTimeout(500);
     expect(fs.readFileSync(counterPath, 'utf8')).toBe('2');
-    expect(callsFor(profile, 'esearch')).toHaveLength(2);
+    expect(callsFor(profile, 'nquire')).toHaveLength(2);
   } finally {
     await session.close();
     cleanupProfile(profile);

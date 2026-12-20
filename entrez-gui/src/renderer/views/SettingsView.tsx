@@ -1,7 +1,7 @@
 // src/renderer/views/SettingsView.tsx
 // Settings & Diagnostics view: Entrez Direct binary discovery inputs,
 // execution limits, theme/default format, masked secret inputs (values are
-// never redisplayed after saving), a seven-tool diagnostics report with
+// never redisplayed after saving), an eight-tool diagnostics report with
 // redacted paths, and settings save/reset/import/export.
 
 import { useEffect, useState } from 'react';
@@ -374,7 +374,7 @@ export function SettingsView(): JSX.Element {
               onBlur={() => setTouched((prev) => ({ ...prev, binaryDirectory: true }))}
             />
             <span className="field-hint">
-              Optional directory containing the seven EDirect tools (checked before EDIRECT_HOME and PATH).
+              Optional directory containing the EDirect tools, including nquire (checked before EDIRECT_HOME and PATH).
             </span>
             {form && showError(checkPath(form.binaryDirectory, 'Binary directory'), 'binaryDirectory')}
           </label>
@@ -599,7 +599,7 @@ export function SettingsView(): JSX.Element {
       <section className="card" aria-label="Diagnostics">
         <h3>Diagnostics</h3>
         <p className="muted">
-          Runs a discovery check for all seven tools. Display paths are redacted; no environment dump or secret
+          Runs a discovery check for all eight tools (the seven Free Command tools and nquire, which Search uses). Display paths are redacted; no environment dump or secret
           value is included.
         </p>
         <div className="action-row">

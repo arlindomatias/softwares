@@ -1,0 +1,39 @@
+#!/bin/sh
+# Fake nquire script for testing.
+# Answers an ESearch request with eSearchResult XML in the shape NCBI returns:
+# a fixed list of two IDs paged by -retstart/-retmax, and a history session
+# (QueryKey/WebEnv) only when -usehistory y is given. It never uses the network.
+retstart=0
+retmax=20
+usehistory=n
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -retstart) retstart="$2"; shift ;;
+    -retmax) retmax="$2"; shift ;;
+    -usehistory) usehistory="$2"; shift ;;
+  esac
+  shift
+done
+count=2
+shown=0
+ids=""
+index=0
+for id in 12345 67890; do
+  if [ "$index" -ge "$retstart" ] && [ "$shown" -lt "$retmax" ]; then
+    ids="$ids<Id>$id</Id>
+"
+    shown=$((shown + 1))
+  fi
+  index=$((index + 1))
+done
+session=""
+if [ "$usehistory" = "y" ]; then
+  session="<QueryKey>1</QueryKey><WebEnv>MCID_nquire_123</WebEnv>"
+fi
+cat <<XML
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE eSearchResult PUBLIC "-//NLM//DTD esearch 20060628//EN" "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd">
+<eSearchResult><Count>$count</Count><RetMax>$shown</RetMax><RetStart>$retstart</RetStart>$session<IdList>
+${ids}</IdList><TranslationSet/><QueryTranslation>cancer[All Fields]</QueryTranslation></eSearchResult>
+XML
+exit 0
