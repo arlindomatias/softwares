@@ -27,6 +27,9 @@ Thumbs.db
 *.key
 *.pem
 
+# Local agent notes
+CLAUDE*
+
 # Logs
 logs/
 *.log
