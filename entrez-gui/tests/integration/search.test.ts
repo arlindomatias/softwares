@@ -287,6 +287,13 @@ describe('SEARCH-05: summaries supply title, authors, and year; failures keep th
     expect(res.records).toEqual([{ uid: '672', title: 'BRCA1 DNA repair associated' }]);
   });
 
+  it('passes the database to the parser: a taxonomy page shows the ScientificName', async () => {
+    const h = harness({ nquire: () => ({ stdoutText: idsXml(['2813598']) }), esummary: () => ({ stdoutText: loadCoreFixture('esummary.taxonomy.xml') }) });
+    const res = await h.search({ db: 'Taxonomy' });
+    expect(res.records).toEqual([{ uid: '2813598', title: 'unclassified Homo' }]);
+    expect(res.warnings).toEqual([]);
+  });
+
   const failures: Array<{ name: string; step: StepResult; text: RegExp }> = [
     { name: 'a non-zero exit', step: { stdoutText: 'partial', stageOutcomes: [{ index: 0, exitCode: 2, signal: null, killedBy: 'pipeline-error' }] }, text: /esummary failed \(Command failed with exit code 2\)/ },
     { name: 'a spawn error', step: { stageOutcomes: [{ index: 0, exitCode: null, signal: null, killedBy: 'pipeline-error', spawnErrorCode: 'EACCES' }] }, text: /esummary failed \(Binary not executable\)/ },

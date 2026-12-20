@@ -122,7 +122,7 @@ export function registerSearch(routes: RouteTable, ctx: HandlerContext): void {
             if (upstream) {
               summaryWarning(`esummary reported an error (${upstream.message}).`);
             } else {
-              const outcome = extractSearchRecords(stdout, ids);
+              const outcome = extractSearchRecords(stdout, ids, db);
               if (outcome.ok) records = outcome.records;
               else summaryWarning(`${outcome.reason}.`);
             }
