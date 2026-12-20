@@ -3,6 +3,8 @@
  * progress events, settings save, history loading, secret redaction and the result cache.
  */
 import type { BrowserWindow } from 'electron';
+import type { RouteDef, RouteTable } from '../ipc';
+import type { IpcRequestChannel } from '../../shared/ipc';
 import { IPC_EVENT_CHANNELS } from '../../shared/ipc';
 import type { RawOutput } from '../../shared/errors';
 import type { AppSettings, CommandProgress } from '../../shared/app';
@@ -52,6 +54,11 @@ export interface HandlerContext {
   redactText: (text: string) => Promise<string>;
   redactDeep: <T>(value: T) => Promise<T>;
   cacheResult: (requestId: string, raw: RawOutput, structured?: unknown, formatHint?: string) => void;
+}
+
+/** Attaches a handler to a channel that routes.ts already registered with its schema. */
+export function setHandler(routes: RouteTable, channel: IpcRequestChannel, handler: NonNullable<RouteDef['handler']>): void {
+  routes.set(channel, { channel, schema: routes.get(channel)!.schema, handler });
 }
 
 export function createHandlerContext(deps: HandlerDeps): HandlerContext {

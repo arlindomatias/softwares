@@ -6,6 +6,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { CommandExecutionMeta, NormalizedError, RawOutput } from '../../shared/errors';
 import type { AppSettings, BinaryCandidate, BinaryName, CommandPreview } from '../../shared/app';
+import { detectUpstreamError } from '../../core/parser/xml';
 import { discoverBinary, redactDisplayPath } from '../../core/discovery/binaryDiscovery';
 import type { ProcessRunOptions, ProcessRunResult } from '../../core/runner/types';
 import { nowIso, type HandlerContext } from './context';
@@ -276,4 +277,73 @@ export async function failFromRun(ctx: HandlerContext, requestId: string, run: P
   const err = await redactDeep(mapRunFailure(run, requestId, redactedRaw));
   emitProgress(requestId, 'error', 'Command failed');
   throw Object.assign(new Error(err.message), { normalized: err });
+}
+
+/** The timeout and output limits of a command: the request wins over the settings. */
+export interface PlanLimits {
+  timeoutMs: number;
+  stdoutLimitBytes: number;
+  stderrLimitBytes: number;
+}
+
+export function limitsFor(
+  p: { timeoutMs?: number; stdoutLimitBytes?: number; stderrLimitBytes?: number },
+  settings: AppSettings,
+): PlanLimits {
+  return {
+    timeoutMs: p.timeoutMs ?? settings.timeoutMs,
+    stdoutLimitBytes: p.stdoutLimitBytes ?? settings.stdoutLimitBytes,
+    stderrLimitBytes: p.stderrLimitBytes ?? settings.stderrLimitBytes,
+  };
+}
+
+/** Ends a request whose plan could not start (binary resolution, validation, cancel, deadline). */
+export async function throwRunError(ctx: HandlerContext, requestId: string, error: NormalizedError): Promise<never> {
+  ctx.emitProgress(requestId, 'error', 'Command failed');
+  throw Object.assign(new Error(error.message), { normalized: await ctx.redactDeep(error) });
+}
+
+/**
+ * Runs a plan whose failure ends the request: a start error, a cancel, a timeout, an output limit
+ * or a failed stage all throw. The raw output it returns is already redacted.
+ */
+export async function runChecked(
+  ctx: HandlerContext,
+  requestId: string,
+  plan: Parameters<typeof runPlan>[2],
+  limits: PlanLimits,
+  session?: SearchSession,
+): Promise<{ run: ProcessRunResult; preview: CommandPreview; raw: RawOutput }> {
+  const out = await runPlan(ctx, requestId, plan, limits.timeoutMs, limits.stdoutLimitBytes, limits.stderrLimitBytes, session);
+  if ('error' in out) return throwRunError(ctx, requestId, out.error);
+  const raw = rawFromRun(out.run, limits.stdoutLimitBytes, limits.stderrLimitBytes);
+  const redactedRaw: RawOutput = { ...raw, stdout: await ctx.redactText(raw.stdout), stderr: await ctx.redactText(raw.stderr) };
+  if (!successRun(out.run)) await failFromRun(ctx, requestId, out.run, limits.stdoutLimitBytes, limits.stderrLimitBytes);
+  return { run: out.run, preview: out.preview, raw: redactedRaw };
+}
+
+/** Ends a request whose output is an upstream error document (rate limit, network, API error). */
+export function throwUpstream(
+  ctx: HandlerContext,
+  requestId: string,
+  upstream: NonNullable<ReturnType<typeof detectUpstreamError>>,
+  run: ProcessRunResult,
+  redacted: RawOutput,
+): never {
+  const err: NormalizedError = {
+    code: upstream.code,
+    message: upstream.message,
+    stage: 'parse',
+    retryable: upstream.code === 'NETWORK_ERROR',
+    correlationId: requestId,
+    details: { stageOutcomes: stageOutcomesToSafe(run), stdoutTruncated: redacted.stdoutTruncated, stderrTruncated: redacted.stderrTruncated, partialStdout: redacted.stdout.slice(0, 8192) },
+  };
+  ctx.emitProgress(requestId, 'error', 'Upstream error');
+  throw Object.assign(new Error(err.message), { normalized: err });
+}
+
+/** Throws when the redacted stdout of a successful run is an upstream error document. */
+export function failOnUpstreamError(ctx: HandlerContext, requestId: string, run: ProcessRunResult, redacted: RawOutput): void {
+  const upstream = detectUpstreamError(redacted.stdout);
+  if (upstream) throwUpstream(ctx, requestId, upstream, run, redacted);
 }

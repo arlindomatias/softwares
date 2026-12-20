@@ -108,7 +108,15 @@ entrez-gui/
 │   │   └── runner/    # ProcessRunner and pipeline orchestration
 │   ├── main/          # Electron main process
 │   │   ├── adapters/  # EDirect adapters (Windows, macOS, Linux)
-│   │   ├── handlers.ts # IPC message handlers
+│   │   ├── handlers.ts # registerHandlers entry: builds the context, registers each group
+│   │   ├── handlers/  # IPC handlers, one file per group
+│   │   │   ├── context.ts      # HandlerDeps, per-registration context (in-flight map, runner, redaction, cache)
+│   │   │   ├── execution.ts    # Binary resolution, running a plan, failure and upstream-error mapping
+│   │   │   ├── search.ts       # Search (nquire, esummary, history session)
+│   │   │   ├── records.ts      # Summary, Fetch, Links, Epost
+│   │   │   ├── freeCommand.ts  # Free Command preview and run, command cancel
+│   │   │   ├── history.ts      # History channels
+│   │   │   └── system.ts       # App status, settings, secrets, diagnostics, parser, export
 │   │   ├── ipc.ts     # IPC communication setup
 │   │   ├── routes.ts  # Route definitions
 │   │   └── window.ts  # BrowserWindow configuration
@@ -147,7 +155,7 @@ entrez-gui/
 
 1. Add command builder in `src/core/commands/builders.ts`
 2. Add parser in `src/core/parser.ts` if XML/HTML parsing is needed
-3. Add handler in `src/main/handlers.ts` for IPC
+3. Add the handler in the matching file under `src/main/handlers/` (or a new group file registered from `src/main/handlers.ts`) with `setHandler(routes, channel, handler)`. The channel and its schema come from `src/main/routes.ts`. Run command plans with `runChecked` from `execution.ts`, which also redacts the output and maps failures. Keep state in the context (`createHandlerContext`), never at module level: tests register handlers many times in one process.
 4. Add preload API in `src/preload/index.ts` if renderer access is needed
 5. Add renderer components in `src/renderer/components/`
 
