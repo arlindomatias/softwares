@@ -170,6 +170,18 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: macOS and Windows; screen readers.
 - Next action: see the pending work below.
 
+## Dedicated repository record
+- Date: 2026-12-20
+- Change: the project left `arlindomatias/projects` with its history (`git filter-repo`); commit hashes changed, and pull requests 6 to 14 stay in that repository. Paths such as `.github/workflows/entrez-gui.yml` in older records refer to it.
+- Removed by the owner's decision: installers (`electron-builder`, `resources/`, the `package` script; ADR-009). Also removed: `cross-spawn`, which no code used. `npm audit`: 13 findings -> 0.
+- Added: `npm start`, `.nvmrc`, `LICENSE` (MIT), and a new `README.md`. CI is `.github/workflows/ci.yml`.
+- Docs: the finished plan, gate records, and review moved to `docs/archive/`. With the owner's approval, `docs/acceptance.md` withdraws PLAT-01 to PLAT-03 and `docs/architecture.md` describes running from source. Broken Entrez Direct installation commands, a shortcut that did not exist, and an incomplete list of link modes were corrected.
+- No file in `src/` or `tests/` changed.
+- Commands run in a clean clone after `npm ci`: typecheck, lint, and build -> 0; unit -> 422 passed; integration -> 86 passed; E2E -> 30/30 passed; `npm start` opened the app with the sandbox on.
+- Live check on Linux (generic contact email, no API key): Search in ten databases, Summary, Fetch, Links, a history session, the 30 s timeout, and Cancel worked; no process was left running.
+- Not verified: macOS and Windows.
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
