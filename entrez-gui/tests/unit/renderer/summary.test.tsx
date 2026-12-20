@@ -117,4 +117,80 @@ describe('SummaryView', () => {
     expect(state.activeView).toBe('fetch');
     expect(state.draft?.ids).toEqual(['111']);
   });
+
+  it('shows the uid column once and hides Id when it equals the uid in every row', async () => {
+    api.summary.run.mockResolvedValue(
+      ok(
+        summaryResult({
+          rows: [
+            { uid: '111', fields: { uid: '111', Id: '111', title: 'Asthma study' } },
+            { uid: '222', fields: { uid: '222', Id: '222', title: 'Second article' } },
+          ],
+        }),
+      ),
+    );
+    render(<SummaryView />);
+    fireEvent.change(screen.getByRole('textbox', { name: /^IDs/ }), { target: { value: '111\n222' } });
+    submitFrom(screen.getByRole('button', { name: 'Run summary' }));
+    expect(await screen.findByText('Asthma study')).toBeInTheDocument();
+
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent);
+    expect(headers.filter((h) => h === 'uid')).toHaveLength(1);
+    expect(headers).not.toContain('Id');
+    expect(headers).toContain('title');
+  });
+
+  it('keeps Id when it differs from the uid in any row', async () => {
+    api.summary.run.mockResolvedValue(
+      ok(
+        summaryResult({
+          rows: [
+            { uid: '111', fields: { uid: '111', Id: '111', title: 'A' } },
+            { uid: '222', fields: { uid: '222', Id: '999', title: 'B' } },
+          ],
+        }),
+      ),
+    );
+    render(<SummaryView />);
+    fireEvent.change(screen.getByRole('textbox', { name: /^IDs/ }), { target: { value: '111\n222' } });
+    submitFrom(screen.getByRole('button', { name: 'Run summary' }));
+    expect(await screen.findByText('999')).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toContain('Id');
+  });
+
+  it('shows authors as readable text, not JSON', async () => {
+    api.summary.run.mockResolvedValue(
+      ok(
+        summaryResult({
+          rows: [
+            {
+              uid: '111',
+              fields: {
+                uid: '111',
+                title: 'Asthma study',
+                Authors: {
+                  Author: [
+                    { Name: 'Yao J', AuthType: 'Author', ClusterID: '' },
+                    { Name: 'Eyamie J', AuthType: 'Author', ClusterID: '' },
+                    { Name: 'Henderson SB', AuthType: 'Author', ClusterID: '' },
+                  ],
+                },
+              },
+            },
+            { uid: '222', fields: { uid: '222', title: 'Odd', Authors: { Author: { Name: 'Solo A' } } } },
+            { uid: '333', fields: { uid: '333', title: 'Unexpected', Authors: { Other: 'x' } } },
+          ],
+        }),
+      ),
+    );
+    render(<SummaryView />);
+    fireEvent.change(screen.getByRole('textbox', { name: /^IDs/ }), { target: { value: '111' } });
+    submitFrom(screen.getByRole('button', { name: 'Run summary' }));
+
+    expect(await screen.findByRole('cell', { name: 'Yao J, Eyamie J, Henderson SB' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'Solo A' })).toBeInTheDocument();
+    // An unexpected shape keeps today's rendering.
+    expect(screen.getByRole('cell', { name: '{"Other":"x"}' })).toBeInTheDocument();
+    expect(screen.queryByText(/"AuthType"/)).not.toBeInTheDocument();
+  });
 });

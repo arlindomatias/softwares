@@ -10,6 +10,7 @@ import type { ParserOutput } from '../../shared/parser';
 import type { RawOutput, SafeValue } from '../../shared/errors';
 import { LIMITS } from '../../shared/limits';
 import { truncate } from '../lib/format';
+import { authorsCellText } from '../lib/authors';
 import { XmlTreeView } from './XmlTreeView';
 import { DataTableView } from './DataTableView';
 import { CopyButton } from './CopyButton';
@@ -81,7 +82,7 @@ export function ParserOutputPanel({ parser, raw, fallbackTable }: ParserOutputPa
       {view === 'table' && tableData && (
         <DataTableView
           caption={`Parsed records (${parser.schema})`}
-          columns={tableData.columns.map((key) => ({ key, header: key }))}
+          columns={tableData.columns.map((key) => (key === 'Authors' ? { key, header: key, render: authorsCellText } : { key, header: key }))}
           rows={tableData.rows}
           rowKey={(_row, index) => String(index)}
         />

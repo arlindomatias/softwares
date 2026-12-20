@@ -17,6 +17,8 @@ import { buildSearchNquirePlan, buildSearchSummaryPlan, buildSearchHistoryPlan, 
 import { parseESearchResult, extractSearchRecords } from '../core/parser/searchResults';
 import { parseFreeCommand } from '../core/freeCommand/parser';
 import { parseEntrezText, detectUpstreamError, parseXmlSafe } from '../core/parser/xml';
+import { isRecordlessFetchOutput, missingRequestedIds, missingIdsWarning, NO_RECORDS_WARNING } from '../core/parser/fetchOutput';
+import type { ParserOutput } from '../shared/parser';
 import { createRealRunner } from '../core/runner/realRunner';
 import type { ProcessRunner, ProcessRunOptions, ProcessRunResult } from '../core/runner/types';
 import { ResultCache } from '../core/cache/resultCache';
@@ -711,7 +713,35 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
       emitProgress(request.requestId, 'parsing', 'Parsing output');
       const upstream = detectUpstreamError(redactedRaw.stdout);
       if (upstream) { const err: NormalizedError = { code: upstream.code, message: upstream.message, stage: 'parse', retryable: upstream.code === 'NETWORK_ERROR', correlationId: request.requestId, details: { stageOutcomes: stageOutcomesToSafe(run), stdoutTruncated: redactedRaw.stdoutTruncated, stderrTruncated: redactedRaw.stderrTruncated, partialStdout: redactedRaw.stdout.slice(0, 8192) } }; emitProgress(request.requestId, 'error', 'Upstream error'); throw Object.assign(new Error(err.message), { normalized: err }); }
+      if (isRecordlessFetchOutput(redactedRaw.stdout)) {
+        // A successful run that holds no record (unknown ID, empty set): a normal result with a warning.
+        const emptyParser: ParserOutput = { schema: 'text', view: { kind: 'raw', format: 'text', preview: redactedRaw.stdout.slice(0, LIMITS.MAX_PREVIEW_TEXT_CHARS) }, recordCount: 0, warnings: [] };
+        const emptyResult: FetchResult = {
+          requestId: request.requestId,
+          warnings: [NO_RECORDS_WARNING],
+          execution: makeExecution(started, run, redactedRaw.stdout.length, redactedRaw.stderr.length),
+          raw: redactedRaw,
+          preview,
+          db: p.db,
+          format: p.format,
+          parser: emptyParser,
+          records: [],
+          totalRecords: 0,
+        };
+        cacheResult(request.requestId, redactedRaw, emptyResult, p.format);
+        emitProgress(request.requestId, 'done', 'Done');
+        return emptyResult;
+      }
       const parser = parseEntrezText(redactedRaw.stdout, undefined, settings.maxRows);
+      const fetchWarnings = [...parser.warnings];
+      if (p.format === 'xml' && p.db.trim().toLowerCase() === 'pubmed' && p.ids && p.ids.length > 0 && parser.schema === 'efetch-pubmed' && parser.view.kind === 'table' && !parser.view.table.truncated && !redactedRaw.stdoutTruncated) {
+        const pmids = parser.view.table.rows.map((r) => (typeof r.pmid === 'string' ? r.pmid.trim() : ''));
+        if (pmids.length > 0 && pmids.every((id) => id !== '')) {
+          const window = p.ids.slice(Math.max(0, p.retstart ?? 0), Math.max(0, p.retstart ?? 0) + Math.max(1, p.retmax ?? 20));
+          const missing = missingRequestedIds(window, new Set(pmids), redactedRaw.stdout);
+          if (missing.length > 0) fetchWarnings.push(missingIdsWarning(missing));
+        }
+      }
       const records: Array<Record<string, unknown>> = parser.view.kind === 'table'
         ? (parser.view.table.rows as Array<Record<string, unknown>>)
         : parser.view.kind === 'raw'
@@ -719,7 +749,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
           : [{ root: (parser.view.kind === 'tree' ? parser.view.root.name : 'xml') }];
       const result: FetchResult = {
         requestId: request.requestId,
-        warnings: parser.warnings,
+        warnings: clampWarnings(fetchWarnings),
         execution: makeExecution(started, run, redactedRaw.stdout.length, redactedRaw.stderr.length),
         raw: redactedRaw,
         preview,

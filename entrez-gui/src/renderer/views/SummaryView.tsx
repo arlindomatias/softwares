@@ -9,6 +9,7 @@ import { SummaryPayloadSchema } from '../../shared/schemas';
 import { LIMITS } from '../../shared/limits';
 import { DATABASE_HINTS } from '../lib/databases';
 import { truncationWarnings } from '../lib/format';
+import { authorsCellText } from '../lib/authors';
 import { checkDb, checkInt, firstSchemaIssue, normalizeDb, toInt } from '../lib/validation';
 import { useCommandRun } from '../hooks/useCommandRun';
 import { useIdsOrHistoryForm } from '../hooks/useIdsOrHistoryForm';
@@ -77,20 +78,29 @@ export function SummaryView(): JSX.Element {
     });
   }, []);
 
+  // Id repeats the uid in esummary rows; hide it only when it does so in every row.
+  const hideId = useMemo(
+    () => (data?.rows.length ?? 0) > 0 && (data?.rows ?? []).every((row) => String(row.fields.Id ?? '') === row.uid),
+    [data],
+  );
+
   const columns = useMemo<TableColumn[]>(() => {
     if (!data || data.rows.length === 0) return [{ key: 'uid', header: 'uid' }];
     const keys = new Set<string>();
     for (const row of data.rows) {
-      for (const key of Object.keys(row.fields)) keys.add(key);
+      for (const key of Object.keys(row.fields)) {
+        if (key === 'uid' || (hideId && key === 'Id')) continue;
+        keys.add(key);
+      }
       if (keys.size >= LIMITS.MAX_COLUMNS - 1) break;
     }
     return [
       { key: 'uid', header: 'uid' },
       ...Array.from(keys)
         .slice(0, LIMITS.MAX_COLUMNS - 1)
-        .map((key) => ({ key, header: key })),
+        .map((key): TableColumn => (key === 'Authors' ? { key, header: key, render: authorsCellText } : { key, header: key })),
     ];
-  }, [data]);
+  }, [data, hideId]);
 
   const displayRows = useMemo(() => {
     if (!data) return [];

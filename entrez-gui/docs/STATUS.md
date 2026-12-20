@@ -133,13 +133,26 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: Windows (taskkill only with mocks), macOS, and descendants that leave the process group (they are abandoned, not killed).
 - Next action: see the pending work below.
 
+## View fixes record
+- Date: 2026-12-20
+- Defects fixed (found in the live test of the other views):
+  - Summary: the `uid` column is shown once, and `Id` is hidden when it equals the UID in every row. Authors (`{"Author":[{"Name":...}]}`, one object or an array) show as `Yao J, Eyamie J, Henderson SB` through a display-only helper (`src/renderer/lib/authors.ts`), also in Fetch tables (docsum); an unexpected shape keeps the old rendering. Parser data, exports, and raw output are unchanged.
+  - Fetch: the result line counts the records of raw FASTA and GenBank output ("2 records") and keeps "N of M records" for table formats; plain text formats (abstract, medline, apa, text) show no count.
+  - Fetch: a successful run with no record (empty or whitespace-only stdout, only numbering such as `1. `, an XML document with a declaration and DOCTYPE but no root, or an empty `PubmedArticleSet`) returns a normal result with the warning "NCBI returned no records for this request. Check the IDs and the database.", no records, and the view shows an empty state with the raw output. Non-zero exits and upstream errors stay errors; malformed XML still returns `INVALID_XML`. For a PubMed XML result whose records all carry a PMID, a warning names up to 10 requested IDs that are missing (only IDs inside the requested retstart/retmax window; an ID that appears as an element value in the raw XML counts as present).
+  - Free Command: each distinct warning shows once per result; the old preview error is cleared when a run or preview starts and when a preset is chosen or the text is edited; a preview that no longer matches the text is removed; the presets "Search and summarize", "Fetch FASTA records", and "Extract article titles" use the timed texts (3 to 5 s, timed live by the owner before this change) and the view has a hint that broad searches download the whole ID list and can reach the timeout.
+- Files: `src/core/parser/fetchOutput.ts` (new), `src/main/handlers.ts`, `src/renderer/lib/authors.ts` (new), `src/renderer/lib/freeCommandPresets.ts` (new), `src/renderer/lib/format.ts`, `src/renderer/views/{SummaryView,FetchView,FreeCommandView}.tsx`, `src/renderer/components/{DataTableView,ParserOutputPanel,WarningsList}.tsx`, `docs/user-guide.md`, `docs/troubleshooting.md`.
+- Tests: `tests/unit/core/fetchOutput.test.ts` (new: record-less detection, missing IDs, FASTA/GenBank counts, every preset through the real parser), `tests/unit/renderer/authors.test.ts` (new), `tests/integration/fetch-results.test.ts` (new, handler behaviour), and new cases in the Summary, Fetch, and Free Command renderer tests. One existing assertion changed because the intended behaviour changed: the default preset text in `tests/unit/renderer/freeCommand.test.tsx`.
+- Commands run: typecheck, lint, and build -> 0; unit -> 396 passed (40 files); integration -> 86 passed (7 files); E2E -> 28/28 passed.
+- Live check on Linux (generic contact email, no API key): Summary on `pubmed`, `gene`, and `protein`; Fetch as abstract, docsum, FASTA, and GenBank; an unknown ID as abstract, XML, and MEDLINE; a valid and an unknown ID together; and the four presets, which took 0.9 to 5.6 s. All matched the intended behaviour.
+- Not verified: macOS and Windows.
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
 1. Split `src/main/handlers.ts` into smaller files.
-2. Fix the minor defects found in the live test of the other views on 2026-12-20: Summary repeats the `uid` column and shows authors as JSON; Fetch counts two FASTA records as "1 of 2" and shows an unknown ID as a result; Free Command repeats warnings, keeps an old preview error on screen, and two of its four presets are too slow to finish.
-3. Test macOS and Windows.
-4. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
+2. Test macOS and Windows.
+3. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

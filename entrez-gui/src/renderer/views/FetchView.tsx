@@ -9,7 +9,7 @@ import type { FetchFormat } from '../../shared/app';
 import type { SafeValue } from '../../shared/errors';
 import { FetchPayloadSchema } from '../../shared/schemas';
 import { DATABASE_HINTS } from '../lib/databases';
-import { truncationWarnings } from '../lib/format';
+import { fetchCountText, truncationWarnings } from '../lib/format';
 import { checkDb, checkInt, firstSchemaIssue, normalizeDb, toInt } from '../lib/validation';
 import { useCommandRun } from '../hooks/useCommandRun';
 import { useIdsOrHistoryForm } from '../hooks/useIdsOrHistoryForm';
@@ -21,6 +21,7 @@ import { LoadingBlock } from '../components/LoadingBlock';
 import { EmptyState } from '../components/EmptyState';
 import { CommandMeta } from '../components/CommandMeta';
 import { ParserOutputPanel } from '../components/ParserOutputPanel';
+import { RawOutputDetails } from '../components/RawOutputDetails';
 import { ExportControls } from '../components/ExportControls';
 import { IdsOrHistoryFields } from '../components/IdsOrHistoryFields';
 
@@ -83,6 +84,9 @@ export function FetchView(): JSX.Element {
   }, [draft, activeView, consumeDraft]);
 
   const data = run.data;
+
+  const noRecords = data !== null && data.records.length === 0;
+  const countText = data === null ? null : noRecords ? '0 records' : fetchCountText(data);
 
   const fallbackTable = useMemo(() => {
     if (!data || data.records.length === 0) return null;
@@ -246,16 +250,29 @@ export function FetchView(): JSX.Element {
         <section className="card result-card" aria-label="Fetch result">
           <h3>Result</h3>
           <p className="result-count">
-            <strong>{data.records.length}</strong> of {data.totalRecords} records · format {data.format} ·
-            schema {data.parser.schema}
+            {countText !== null && (
+              <>
+                <strong>{countText.split(' ')[0]}</strong>
+                {countText.slice(countText.indexOf(' '))} ·{' '}
+              </>
+            )}
+            format {data.format} · schema {data.parser.schema}
           </p>
 
           <WarningsList warnings={[...data.warnings, ...data.parser.warnings, ...truncationWarnings(data.raw)]} />
           <CommandMeta execution={data.execution} raw={data.raw} />
 
-          <ParserOutputPanel parser={data.parser} raw={data.raw} fallbackTable={fallbackTable} />
-
-          <ExportControls resultId={data.requestId} defaultFilename={`entrez-fetch-${data.db}`} />
+          {noRecords ? (
+            <>
+              <EmptyState message="No records were returned." />
+              <RawOutputDetails raw={data.raw} />
+            </>
+          ) : (
+            <>
+              <ParserOutputPanel parser={data.parser} raw={data.raw} fallbackTable={fallbackTable} />
+              <ExportControls resultId={data.requestId} defaultFilename={`entrez-fetch-${data.db}`} />
+            </>
+          )}
         </section>
       )}
     </div>

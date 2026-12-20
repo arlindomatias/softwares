@@ -7,11 +7,12 @@ import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { IpcResult } from '../../../src/shared/errors';
+import type { FreeCommandRunResult } from '../../../src/shared/free-command';
 import { FreeCommandView } from '../../../src/renderer/views/FreeCommandView';
 import { useUiStore } from '../../../src/renderer/stores/uiStore';
 import { resetRendererState, submitFrom } from './helpers/setup';
 import type { MockApi } from './helpers/mockApi';
-import { freeExecutedResult, freePreview, normalizedError } from './helpers/fixtures';
+import { commandPreview, execution, freeExecutedResult, freePreview, normalizedError, raw } from './helpers/fixtures';
 
 let api: MockApi;
 
@@ -61,7 +62,7 @@ describe('FreeCommandView', () => {
     expect(screen.getByText('Duration')).toBeInTheDocument();
     const payload = api.free.run.mock.calls[0][0].payload;
     expect(payload).toEqual({
-      text: 'esearch -db pubmed -query asthma | efetch -format uid -start 1 -stop 20 | esummary -db pubmed',
+      text: 'esearch -db pubmed -query asthma -datetype pdat -mindate 2024/01 -maxdate 2024/01 | efetch -format uid -start 1 -stop 20 | esummary -db pubmed',
     });
     expect(api.free.run.mock.calls[0][0].requestId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
   });
@@ -157,5 +158,101 @@ describe('FreeCommandView', () => {
       useUiStore.getState().navigate('free', { params: { text: 'einfo -db pubmed' } });
     });
     expect(screen.getByRole('textbox', { name: /^Pipeline/ })).toHaveValue('einfo -db pubmed');
+  });
+
+  it('shows each distinct warning once in an executed result', async () => {
+    const warning = 'pipeline has no history stage';
+    api.free.run.mockResolvedValue(
+      ok(
+        freeExecutedResult({
+          warnings: [warning, 'second warning'],
+          preview: { ...commandPreview(), warnings: [warning] },
+        }),
+      ),
+    );
+    render(<FreeCommandView />);
+    submitFrom(screen.getByRole('button', { name: 'Run pipeline' }));
+
+    await screen.findByText('Command preview');
+    expect(screen.getAllByText(warning)).toHaveLength(1);
+    expect(screen.getAllByText('second warning')).toHaveLength(1);
+  });
+
+  it('shows each distinct warning once in a dry run result', async () => {
+    const warning = 'pipeline has no history stage';
+    api.free.run.mockResolvedValue(
+      ok({
+        requestId: 'req_free_dry0001',
+        warnings: [warning],
+        execution: execution(),
+        raw: raw(),
+        preview: { ...commandPreview(), warnings: [warning] },
+        dryRun: true,
+      } as unknown as FreeCommandRunResult),
+    );
+    render(<FreeCommandView />);
+    submitFrom(screen.getByRole('button', { name: 'Run pipeline' }));
+    await screen.findByText('Dry run complete');
+    expect(screen.getAllByText(warning)).toHaveLength(1);
+  });
+
+  it('clears an old preview error when a run starts and the run succeeds', async () => {
+    api.free.preview.mockResolvedValue({ ok: false, error: normalizedError('INVALID_FREE_COMMAND', { stage: 'validation' }) });
+    api.free.run.mockResolvedValue(ok(freeExecutedResult()));
+    render(<FreeCommandView />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview (dry run)' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('INVALID_FREE_COMMAND');
+
+    submitFrom(screen.getByRole('button', { name: 'Run pipeline' }));
+    expect(await screen.findByText('PubmedArticleSet')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('clears an old preview error when the text is edited or a preset is chosen', async () => {
+    api.free.preview.mockResolvedValue({ ok: false, error: normalizedError('INVALID_FREE_COMMAND', { stage: 'validation' }) });
+    render(<FreeCommandView />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview (dry run)' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('INVALID_FREE_COMMAND');
+    fireEvent.change(screen.getByRole('textbox', { name: /^Pipeline/ }), { target: { value: 'einfo -db pubmed' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview (dry run)' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('INVALID_FREE_COMMAND');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Preset' }), { target: { value: 'links' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('clears the old preview error when a new preview starts', async () => {
+    api.free.preview
+      .mockResolvedValueOnce({ ok: false, error: normalizedError('INVALID_FREE_COMMAND', { stage: 'validation' }) })
+      .mockResolvedValueOnce(ok(freePreview()));
+    render(<FreeCommandView />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview (dry run)' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('INVALID_FREE_COMMAND');
+    fireEvent.click(screen.getByRole('button', { name: 'Preview (dry run)' }));
+    expect(await screen.findByText('Command preview')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('removes a preview panel that no longer matches the text', async () => {
+    api.free.preview.mockResolvedValue(ok(freePreview()));
+    render(<FreeCommandView />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview (dry run)' }));
+    expect(await screen.findByText('Command preview')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: /^Pipeline/ }), { target: { value: 'einfo -db gene' } });
+    expect(screen.queryByText('Command preview')).not.toBeInTheDocument();
+  });
+
+  it('offers the timed presets and a timeout hint', () => {
+    render(<FreeCommandView />);
+    expect(screen.getByText(/A broad search downloads its whole ID list/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Preset' }), { target: { value: 'fasta' } });
+    expect(screen.getByRole('textbox', { name: /^Pipeline/ })).toHaveValue(
+      'esearch -db protein -query "insulin [PROT] AND human [ORGN]" | efetch -db protein -format fasta -start 1 -stop 5',
+    );
   });
 });

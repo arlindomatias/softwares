@@ -45,3 +45,21 @@ export function truncationWarnings(raw: {
   if (raw.stderrTruncated) warnings.push('stderr output was truncated by the configured output limit.');
   return warnings;
 }
+
+/**
+ * Count text for a fetch result. Table and tree formats show "N of M records";
+ * FASTA and GenBank output counts its records; other plain text formats
+ * (abstract, medline, apa, text) give no count because the app cannot know it.
+ */
+export function fetchCountText(result: {
+  parser: { schema: string; view: { kind: string } };
+  records: unknown[];
+  totalRecords: number;
+}): string | null {
+  if (result.parser.view.kind !== 'raw') return `${result.records.length} of ${result.totalRecords} records`;
+  const { schema } = result.parser;
+  if (schema === 'fasta' || schema === 'genbank') {
+    return `${result.totalRecords} ${result.totalRecords === 1 ? 'record' : 'records'}`;
+  }
+  return null;
+}

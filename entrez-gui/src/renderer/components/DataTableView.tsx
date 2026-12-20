@@ -19,6 +19,8 @@ export interface TableColumn {
   header: string;
   /** Keep short values (IDs, years) on one line. */
   noWrap?: boolean;
+  /** Display-only text for a cell; defaults to the generic SafeValue rendering. */
+  render?: (value: SafeValue) => string;
 }
 
 interface DataTableViewProps {
@@ -97,7 +99,7 @@ export function DataTableView({
                     </td>
                   )}
                   {columns.map((column) => (
-                    <td key={column.key} className={column.noWrap ? 'nowrap-col' : undefined}>{safeValueToString(row[column.key] ?? null)}</td>
+                    <td key={column.key} className={column.noWrap ? 'nowrap-col' : undefined}>{(column.render ?? safeValueToString)(row[column.key] ?? null)}</td>
                   ))}
                 </tr>
               );
