@@ -5,7 +5,7 @@
 ## Environment and Commit Snapshot
 
 - **Platform:** Linux (running in OpenCode test harness)
-- **Working directory:** `/home/arlindo/github/projects/entrez-gui`
+- **Working directory:** the repository root
 - **Git status:** the project working tree in the parent repo contains uncommitted Stage 0–3 changes (docs, source, tests, configs); this report reflects the validated working tree, not a committed snapshot.
 - **Key commands run (recorded from CI/orchestrator validation):**
   - `npm run typecheck` — exit 0 (0 errors)
