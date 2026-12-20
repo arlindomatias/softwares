@@ -6,7 +6,7 @@ Status: Stage 0 specification. This document, `docs/contracts.md`, and `docs/acc
 
 `entrez-gui` is a cross-platform desktop application that provides a graphical interface to locally installed NCBI Entrez Direct (EDirect) command-line tools. Supported capabilities are:
 
-- Search (`esearch`), Summary (`esummary`), Fetch (`efetch`), Links (`elink`, `einfo`), and History (`epost` plus NCBI WebEnv/query_key and local history).
+- Search (`nquire` plus `esummary`), Summary (`esummary`), Fetch (`efetch`), Links (`elink`, `einfo`), and History (`epost` plus NCBI WebEnv/query_key and local history).
 - XML parsing with known Entrez mappers plus generic tree/table and raw views.
 - An allowlisted, pipe-only Free Command mode.
 - Settings, binary diagnostics, export, and packaging for Linux, macOS, and Windows.
@@ -348,7 +348,7 @@ All flows start with a validated `IpcRequest`, produce a result through core ser
 
 Two history kinds are first-class and displayed together:
 
-- **NCBI history:** WebEnv and query_key returned by `esearch` or `epost`. Stored with database, label, query summary, count, creation/last-used time, and no secret material. NCBI may expire these sessions; the UI marks them remote and revalidation happens on use.
+- **NCBI history:** WebEnv and query_key returned by the `nquire` ESearch request or `epost`. Stored with database, label, query summary, count, creation/last-used time, and no secret material. NCBI may expire these sessions; the UI marks them remote and revalidation happens on use.
 - **Local history:** sanitized request snapshot, result summary, bounded ID preview, and an optional raw snapshot written under `userData/history/raw/`. It supports save, list, touch, recall, delete, and clear-local.
 
 `epost:run` reads IDs from stdin, parses `ePostResult`, and creates an NCBI history entry. Import never restores secret values or raw NCBI credentials.
