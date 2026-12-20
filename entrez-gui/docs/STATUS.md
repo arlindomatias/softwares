@@ -147,12 +147,21 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: macOS and Windows.
 - Next action: see the pending work below.
 
+## Handlers split record
+- Date: 2026-12-20
+- Change: `src/main/handlers.ts` (1,117 lines) is split with no behaviour change. `handlers.ts` (35 lines) keeps `registerHandlers` and the `HandlerDeps` export and the window-close abort; the groups live in `src/main/handlers/`: `context.ts` (shared per-registration context: in-flight map, runner, progress, settings save, history loading, redaction, cache), `execution.ts` (binary resolution, `runPlan`, failure and upstream-error mapping), `search.ts`, `records.ts` (summary, fetch, links, epost), `freeCommand.ts`, `history.ts`, `system.ts` (app, settings, secrets, diagnostics, parser, export). No module-level state; no import cycles.
+- Step 1 was a pure move; step 2 removed repetition: the "plan failed to start" block, the run, redact and fail-on-error block, and the upstream-error block (each was copied in summary, fetch, links, epost, and, for the first two, Free Command and Search), the limits lookup, and the route registration boilerplate (`setHandler`). Where copies differed (the esummary step of Search, which turns failures into warnings, and the Free Command run, which does not look for upstream errors) the difference was kept.
+- Files: `src/main/handlers.ts`, `src/main/handlers/*.ts` (new), `tests/unit/core/handlers.registration.test.ts` (new, 2 tests: every request channel has a real handler and keeps its schema; two registrations do not share in-flight state), `docs/development.md`, `docs/STATUS.md`. No existing test file changed.
+- Commands run: typecheck, lint, and build -> 0; unit -> 398 passed (41 files); integration -> 86 passed (7 files); E2E -> 28/28 passed.
+- Live check on Linux (generic contact email, no API key): Summary, Fetch, Links, the four Free Command presets, Search with a history session, and Summary and Fetch from that session behaved as before; a slow pipeline ended in TIMEOUT at 30.1 s, Cancel took 0.1 s, and no process was left running.
+- Not verified: macOS and Windows.
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
-1. Split `src/main/handlers.ts` into smaller files.
-2. Test macOS and Windows.
-3. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
+1. Test macOS and Windows.
+2. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.
