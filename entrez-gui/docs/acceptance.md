@@ -64,7 +64,7 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | `tests/fixtures/core/runner.output-limit.json` | core-engineer | Fake-runner scenario: stdout exceeds the test limit. |
 | `tests/fixtures/core/free-command.valid.txt` | core-engineer | Valid multi-stage pipeline including `xtract`. |
 | `tests/fixtures/core/free-command.injection.txt` | core-engineer | Corpus of rejected vectors: pipes in quotes, `;`, `&&`, redirection, substitution, unknown executable, absolute path, newline, NUL, forbidden xtract file flag. |
-| `tests/fixtures/core/help/*.help.txt` | core-engineer | Captured `-help` output for all seven allowlisted tools from the pinned EDirect version. |
+| `tests/fixtures/core/help/*.help.txt` | core-engineer | Captured `-help` output for the seven Free Command tools and `nquire` from the pinned EDirect version. |
 | `tests/fixtures/core/settings.v0.json` | core-engineer | Legacy settings record requiring migration. |
 | `tests/fixtures/core/settings.v1.json` | core-engineer | Valid current settings record. |
 | `tests/fixtures/core/settings.future.json` | core-engineer | `schemaVersion: 2` record that must be rejected. |
@@ -122,7 +122,7 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | EXEC-12 | G2 | Exit mapping | Exit 3, signal termination, `ENOENT`, `EACCES`, and `ENOEXEC` map to the exact error codes in `docs/contracts.md` | unit | exit-mapping tests |
 | EXEC-13 | G2 | Partial output | Failed command with partial stdout returns that stdout with truncation flags and stage outcomes; UI does not present it as success | integration, E2E | partial-output test |
 | EXEC-14 | G2 | No automatic retry | A `COMMAND_FAILED` fixture triggers exactly one execution; retry appears in UI only when `retryable: true` | unit, E2E | retry test |
-| EXEC-15 | G2, G3 | Diagnostics | `diagnostics:run` lists all seven tools with source, kind, usability, redacted path, and actionable issues | integration, E2E | diagnostics test |
+| EXEC-15 | G2, G3 | Diagnostics | `diagnostics:run` lists all eight tools (the seven Free Command tools and `nquire`) with source, kind, usability, redacted path, and actionable issues | integration, E2E | diagnostics test |
 
 ### 4.4 Free Command
 
@@ -182,7 +182,7 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | PLAT-06 | G2 | EDirect flag adapter | Every flag emitted by builders appears in the corresponding `help/*.help.txt` fixture; unknown flags fail closed | unit, inspection | flag adapter test |
 | PLAT-07 | G2 | Rate limit and network errors | Error-document fixtures map to `RATE_LIMITED` or `NETWORK_ERROR`; retryable is false for rate limit and true only where specified | unit | failure-mode tests |
 | LIVE-01 | G6, opt-in | Live discovery | With `ENTREZ_LIVE_TEST=1`, diagnostics finds real EDirect binaries on the host OS | manual live smoke | `docs/STATUS.md` live entry |
-| LIVE-02 | G6, opt-in | Live PubMed flow | Small `esearch` to `esummary` to `efetch` flow returns readable records | manual live smoke | `docs/STATUS.md` live entry |
+| LIVE-02 | G6, opt-in | Live PubMed flow | Small Search to `esummary` to `efetch` flow returns readable records | manual live smoke | `docs/STATUS.md` live entry |
 | LIVE-03 | G6, opt-in | Live links | `elink` and `einfo` return groups/targets for a small PubMed ID set | manual live smoke | `docs/STATUS.md` live entry |
 | LIVE-04 | G6, opt-in | Live history | `epost` to WebEnv/query_key to `efetch` works and history entry is visible | manual live smoke | `docs/STATUS.md` live entry |
 | LIVE-05 | G6, opt-in | Live Free Command | Preview and run of a two-stage allowlisted pipeline match and produce output | manual live smoke | `docs/STATUS.md` live entry |
