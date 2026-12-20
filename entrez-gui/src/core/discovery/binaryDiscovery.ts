@@ -4,6 +4,7 @@
 // Discovery never executes a tool.
 
 import type { BinaryCandidate, BinaryKind, BinaryName, BinarySource } from '../../shared/app';
+import type { FreeCommandExecutable } from '../../shared/free-command';
 
 export interface BinaryFileSystem {
   existsSync(path: string): boolean;
@@ -29,6 +30,18 @@ export interface BinarySearchOptions {
 }
 
 export const BINARY_TOOLS: readonly BinaryName[] = [
+  'esearch',
+  'esummary',
+  'efetch',
+  'elink',
+  'epost',
+  'einfo',
+  'xtract',
+  'nquire',
+];
+
+/** Tools that Free Command may run. nquire is internal to Search and excluded. */
+export const FREE_COMMAND_TOOLS: readonly FreeCommandExecutable[] = [
   'esearch',
   'esummary',
   'efetch',

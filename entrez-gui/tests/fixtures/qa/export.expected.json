@@ -19,44 +19,49 @@
         "killedBy": "none"
       }
     ],
-    "stdoutBytes": 12,
+    "stdoutBytes": 435,
     "stderrBytes": 0
   },
   "raw": {
-    "stdout": "12345\n67890\n",
+    "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<!DOCTYPE eSearchResult PUBLIC \"-//NLM//DTD esearch 20060628//EN\" \"https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd\">\n<eSearchResult><Count>2</Count><RetMax>2</RetMax><RetStart>0</RetStart><QueryKey>1</QueryKey><WebEnv>MCID_nquire_123</WebEnv><IdList>\n<Id>12345</Id>\n<Id>67890</Id>\n</IdList><TranslationSet/><QueryTranslation>cancer[All Fields]</QueryTranslation></eSearchResult>\n",
     "stderr": "",
     "stdoutTruncated": false,
     "stderrTruncated": false
   },
   "preview": {
-    "display": "esearch -db pubmed -query cancer | efetch -db pubmed -format uid -start 1 -stop 20",
+    "display": "nquire -url https://eutils.ncbi.nlm.nih.gov/entrez/eutils/ esearch.fcgi -db pubmed -term cancer -retstart 0 -retmax 20 -usehistory y\nesummary -db pubmed -id 12345,67890",
     "stages": [
       {
-        "tool": "esearch",
-        "displayPath": "~/edirect/esearch",
+        "tool": "nquire",
+        "displayPath": "~/edirect/nquire",
         "source": "configuredDirectory",
         "argv": [
-          "esearch",
+          "nquire",
+          "-url",
+          "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/",
+          "esearch.fcgi",
           "-db",
           "pubmed",
-          "-query",
-          "cancer"
+          "-term",
+          "cancer",
+          "-retstart",
+          "0",
+          "-retmax",
+          "20",
+          "-usehistory",
+          "y"
         ]
       },
       {
-        "tool": "efetch",
-        "displayPath": "~/edirect/efetch",
+        "tool": "esummary",
+        "displayPath": "~/edirect/esummary",
         "source": "configuredDirectory",
         "argv": [
-          "efetch",
+          "esummary",
           "-db",
           "pubmed",
-          "-format",
-          "uid",
-          "-start",
-          "1",
-          "-stop",
-          "20"
+          "-id",
+          "12345,67890"
         ]
       }
     ],
@@ -65,11 +70,31 @@
   "db": "pubmed",
   "count": 2,
   "retstart": 0,
-  "retmax": 20,
+  "retmax": 2,
   "ids": [
     "12345",
     "67890"
   ],
-  "webEnv": "MCID_epost_123",
+  "records": [
+    {
+      "uid": "12345",
+      "title": "Example cancer study",
+      "authors": [
+        "Smith J",
+        "Doe A"
+      ],
+      "year": "2024"
+    },
+    {
+      "uid": "67890",
+      "title": "Example title 67890",
+      "authors": [
+        "Roe B"
+      ],
+      "year": "2023"
+    }
+  ],
+  "queryTranslation": "cancer[All Fields]",
+  "webEnv": "MCID_nquire_123",
   "queryKey": 1
 }

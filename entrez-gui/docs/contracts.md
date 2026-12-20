@@ -214,7 +214,7 @@ export interface SecretsSetPayload {
   email?: string;                  // 1..254 chars, no control chars; undefined = unchanged
 }
 
-export type BinaryName = 'esearch' | 'esummary' | 'efetch' | 'elink' | 'epost' | 'einfo' | 'xtract';
+export type BinaryName = 'esearch' | 'esummary' | 'efetch' | 'elink' | 'epost' | 'einfo' | 'xtract' | 'nquire';
 export type BinarySource = 'configuredPath' | 'configuredDirectory' | 'edirectHome' | 'path';
 export type BinaryKind = 'exe' | 'script' | 'cmd' | 'bat' | 'unknown';
 
@@ -300,12 +300,15 @@ export interface SearchPayload {
   stderrLimitBytes?: number;
 }
 
+export interface SearchRecord { uid: string; title?: string; authors?: string[]; year?: string; }
+
 export interface SearchResult extends CommandResultBase {
   db: string;
   count: number;
   retstart: number;
   retmax: number;
   ids: string[];                   // <= MAX_IDS
+  records?: SearchRecord[];        // same order as ids; absent when summaries are unavailable
   queryTranslation?: string;       // <= 4096 chars
   webEnv?: string;
   queryKey?: number;
@@ -549,7 +552,7 @@ export interface ParseResult extends ResultBase {
 
 ```ts
 // src/shared/free-command.ts
-export type FreeCommandExecutable = BinaryName;
+export type FreeCommandExecutable = Exclude<BinaryName, 'nquire'>;
 
 export type FreeCommandErrorReason =
   | 'UNKNOWN_EXECUTABLE'

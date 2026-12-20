@@ -1,11 +1,12 @@
 // src/renderer/views/SearchView.tsx
 // Search (esearch) view: query builder, execution with cancel, result
-// summary (count, IDs, query translation, warnings), ID selection, and
-// follow-up actions (summary/fetch/links plus local history save).
+// summary (count, query translation, warnings), a table of UID, title,
+// authors, and year with Previous/Next paging, ID selection, and follow-up
+// actions (summary/fetch/links plus local history save).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { SearchPayload, SearchResult } from '../../shared/domain';
+import type { SearchPayload, SearchRecord, SearchResult } from '../../shared/domain';
 import type { NewLocalHistoryEntry } from '../../shared/history';
 import { SearchPayloadSchema } from '../../shared/schemas';
 import { DATABASE_HINTS } from '../lib/databases';
@@ -13,12 +14,10 @@ import { truncationWarnings } from '../lib/format';
 import {
   checkDb,
   checkEdirectDate,
-  checkInt,
   checkTerm,
   firstSchemaIssue,
   normalizeDb,
   normalizeTerm,
-  toInt,
 } from '../lib/validation';
 import { useCommandRun } from '../hooks/useCommandRun';
 import { useUiStore } from '../stores/uiStore';
@@ -31,7 +30,27 @@ import { CommandMeta } from '../components/CommandMeta';
 import { DataTableView } from '../components/DataTableView';
 import { RawOutputDetails } from '../components/RawOutputDetails';
 
-const SORT_OPTIONS = ['relevance', 'pub date', 'Author', 'Journal', 'Title', 'Volume'] as const;
+const SORT_OPTIONS = ['relevance', 'pub date', 'Author', 'Journal'] as const;
+const PAGE_SIZES = [10, 20, 50, 100] as const;
+const DEFAULT_PAGE_SIZE = 20;
+/** PubMed serves only records 1..9,999 of a result. */
+const PUBMED_MAX_RECORDS = 9_999;
+const MAX_AUTHORS_SHOWN = 3;
+
+interface ShownResult {
+  data: SearchResult;
+  payload: SearchPayload;
+}
+
+function authorsText(authors: string[] | undefined): string {
+  if (!authors || authors.length === 0) return '';
+  const head = authors.slice(0, MAX_AUTHORS_SHOWN).join(', ');
+  return authors.length > MAX_AUTHORS_SHOWN ? `${head}, et al.` : head;
+}
+
+function recordsOf(data: SearchResult): SearchRecord[] {
+  return data.records ?? data.ids.map((uid) => ({ uid }));
+}
 
 export function SearchView(): JSX.Element {
   const activeView = useUiStore((s) => s.activeView);
@@ -42,8 +61,9 @@ export function SearchView(): JSX.Element {
 
   const [db, setDb] = useState('pubmed');
   const [term, setTerm] = useState('');
-  const [retmax, setRetmax] = useState('20');
-  const [retstart, setRetstart] = useState('0');
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
+  // Offset restored from a saved search; used by the next run, then cleared.
+  const [replayOffset, setReplayOffset] = useState(0);
   const [sort, setSort] = useState<string>('');
   const [datetype, setDatetype] = useState<string>('');
   const [mindate, setMindate] = useState('');
@@ -52,24 +72,25 @@ export function SearchView(): JSX.Element {
 
   const [dbTouched, setDbTouched] = useState(false);
   const [termTouched, setTermTouched] = useState(false);
-  const [rangeTouched, setRangeTouched] = useState(false);
   const [dateTouched, setDateTouched] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  // The last successful result with the payload that produced it. It stays on
+  // screen (with paging disabled) while the next page loads.
+  const [shown, setShown] = useState<ShownResult | null>(null);
+  // Session of the first page of a search; page changes do not create new ones.
+  const [session, setSession] = useState<number | null>(null);
 
   const run = useCommandRun<SearchPayload, SearchResult>(window.entrezGui.search.run);
-  const lastPayloadRef = useRef<SearchPayload | null>(null);
+  const lastAttemptRef = useRef<{ payload: SearchPayload; pageChange: boolean } | null>(null);
 
   const dbCheck = checkDb(db);
   const termCheck = checkTerm(term);
-  const retmaxCheck = checkInt(retmax, 1, 10_000, 'Result count');
-  const retstartCheck = checkInt(retstart, 0, 999_999, 'Start offset');
   const mindateCheck = checkEdirectDate(mindate, 'Start date');
   const maxdateCheck = checkEdirectDate(maxdate, 'End date');
-  const valid =
-    dbCheck.ok && termCheck.ok && retmaxCheck.ok && retstartCheck.ok && mindateCheck.ok && maxdateCheck.ok;
+  const valid = dbCheck.ok && termCheck.ok && mindateCheck.ok && maxdateCheck.ok;
 
   // Recall a saved search draft (History view replay).
   useEffect(() => {
@@ -78,9 +99,9 @@ export function SearchView(): JSX.Element {
     const params = draft.params;
     if (params) {
       if (typeof params.term === 'string') setTerm(params.term);
-      if (typeof params.retmax === 'number') setRetmax(String(params.retmax));
-      if (typeof params.retstart === 'number') setRetstart(String(params.retstart));
-      if (typeof params.sort === 'string') setSort(params.sort);
+      if (typeof params.retmax === 'number' && params.retmax >= 1) setPageSize(params.retmax);
+      if (typeof params.retstart === 'number' && params.retstart >= 0) setReplayOffset(params.retstart);
+      if (typeof params.sort === 'string') setSort(params.sort === 'default' ? '' : params.sort);
       if (typeof params.datetype === 'string') setDatetype(params.datetype);
       if (typeof params.mindate === 'string') setMindate(params.mindate);
       if (typeof params.maxdate === 'string') setMaxdate(params.maxdate);
@@ -89,7 +110,7 @@ export function SearchView(): JSX.Element {
     consumeDraft();
   }, [draft, activeView, consumeDraft]);
 
-  const data = run.data;
+  const data = shown?.data ?? null;
   useEffect(() => {
     setSelected(new Set());
   }, [data?.requestId]);
@@ -118,11 +139,12 @@ export function SearchView(): JSX.Element {
 
   function buildPayload(): SearchPayload | null {
     if (!valid) return null;
-    const payload: SearchPayload = { db: normalizeDb(db), term: normalizeTerm(term) };
-    const retmaxValue = toInt(retmax);
-    const retstartValue = toInt(retstart);
-    if (retmaxValue !== undefined) payload.retmax = retmaxValue;
-    if (retstartValue !== undefined) payload.retstart = retstartValue;
+    const payload: SearchPayload = {
+      db: normalizeDb(db),
+      term: normalizeTerm(term),
+      retmax: pageSize,
+      retstart: replayOffset,
+    };
     if (sort) payload.sort = sort as SearchPayload['sort'];
     if (datetype) payload.datetype = datetype as SearchPayload['datetype'];
     if (mindate.trim()) payload.mindate = mindate.trim();
@@ -141,45 +163,66 @@ export function SearchView(): JSX.Element {
     event.preventDefault();
     setDbTouched(true);
     setTermTouched(true);
-    setRangeTouched(true);
     setDateTouched(true);
     const payload = buildPayload();
     if (!payload) return;
-    lastPayloadRef.current = payload;
-    void run.execute(payload);
+    setReplayOffset(0);
+    void execute(payload, false);
+  }
+
+  /** Runs a payload. A new search resets the view; a page change keeps the result and session on screen. */
+  async function execute(payload: SearchPayload, pageChange: boolean): Promise<void> {
+    lastAttemptRef.current = { payload, pageChange };
+    if (!pageChange) {
+      setShown(null);
+      setSession(null);
+    }
+    const res = await run.execute(payload);
+    if (!res.ok) return;
+    setShown({ data: res.data, payload });
+    if (!pageChange) setSession(res.data.webEnv && typeof res.data.queryKey === 'number' ? res.data.queryKey : null);
   }
 
   function retry(): void {
-    if (lastPayloadRef.current) void run.execute(lastPayloadRef.current);
+    const attempt = lastAttemptRef.current;
+    if (attempt) void execute(attempt.payload, attempt.pageChange);
+  }
+
+  /** Reruns the last executed payload (not unsaved form edits) at another offset, without a new history session. */
+  function goToOffset(retstart: number): void {
+    if (!shown) return;
+    const { useHistory: _omitted, ...rest } = shown.payload;
+    void _omitted;
+    void execute({ ...rest, retstart }, true);
   }
 
   function followUp(view: 'summary' | 'fetch' | 'links'): void {
-    navigate(view, { ids: selectedIds, db: normalizeDb(db) });
+    navigate(view, { ids: selectedIds, db: shown?.payload.db ?? normalizeDb(db) });
   }
 
   function saveToHistory(): void {
-    if (!data) return;
-    const label = `Search ${normalizeDb(db)}: ${term.trim().slice(0, 60)}`;
-    const params: NewLocalHistoryEntry['request']['params'] = { term: normalizeTerm(term) };
-    const retmaxValue = toInt(retmax);
-    const retstartValue = toInt(retstart);
-    if (retmaxValue !== undefined) params.retmax = retmaxValue;
-    if (retstartValue !== undefined) params.retstart = retstartValue;
-    if (sort) params.sort = sort;
-    if (datetype) params.datetype = datetype;
-    if (mindate.trim()) params.mindate = mindate.trim();
-    if (maxdate.trim()) params.maxdate = maxdate.trim();
-    if (useHistory) params.useHistory = true;
+    if (!data || !shown) return;
+    // Save what produced the result on screen, not unsaved form edits.
+    const executed = shown.payload;
+    const label = `Search ${executed.db}: ${executed.term.slice(0, 60)}`;
+    const params: NewLocalHistoryEntry['request']['params'] = { term: executed.term };
+    if (executed.retmax !== undefined) params.retmax = executed.retmax;
+    if (executed.retstart !== undefined) params.retstart = executed.retstart;
+    if (executed.sort) params.sort = executed.sort;
+    if (executed.datetype) params.datetype = executed.datetype;
+    if (executed.mindate) params.mindate = executed.mindate;
+    if (executed.maxdate) params.maxdate = executed.maxdate;
+    if (executed.useHistory || session !== null) params.useHistory = true;
 
     const entry: NewLocalHistoryEntry = {
       kind: 'local',
       operation: 'search',
       label: label.slice(0, 120),
-      db: normalizeDb(db),
+      db: executed.db,
       request: {
         operation: 'search',
-        db: normalizeDb(db),
-        summary: normalizeTerm(term).slice(0, 512),
+        db: executed.db,
+        summary: executed.term.slice(0, 512),
         params,
       },
       summary: {
@@ -205,6 +248,21 @@ export function SearchView(): JSX.Element {
 
   const showLoading = run.loading;
   const showEmpty = !run.loading && !run.error && !data;
+
+  // Paging works on the executed payload, never on unsaved form edits.
+  const executedPageSize = shown?.payload.retmax ?? DEFAULT_PAGE_SIZE;
+  const pubmedCapped = data !== null && shown?.payload.db === 'pubmed' && data.count > PUBMED_MAX_RECORDS;
+  const reachable = data === null ? 0 : pubmedCapped ? PUBMED_MAX_RECORDS : data.count;
+  const hasPrevious = data !== null && data.retstart > 0;
+  const hasNext = data !== null && data.retstart + executedPageSize < reachable;
+  const records = data ? recordsOf(data) : [];
+  const columns = [
+    { key: 'uid', header: 'UID', noWrap: true },
+    ...(records.some((r) => r.title) ? [{ key: 'title', header: 'Title' }] : []),
+    ...(records.some((r) => r.authors && r.authors.length > 0) ? [{ key: 'authors', header: 'Authors' }] : []),
+    ...(records.some((r) => r.year) ? [{ key: 'year', header: 'Year', noWrap: true }] : []),
+  ];
+  const rows = records.map((r) => ({ uid: r.uid, title: r.title ?? '', authors: authorsText(r.authors), year: r.year ?? '' }));
 
   return (
     <div className="view-content">
@@ -235,40 +293,23 @@ export function SearchView(): JSX.Element {
             )}
           </label>
 
-          <label className="field" htmlFor="search-retmax">
-            <span className="field-label">Result count (retmax)</span>
-            <input
-              id="search-retmax"
-              className="field-input"
-              inputMode="numeric"
-              value={retmax}
-              aria-invalid={rangeTouched && !retmaxCheck.ok}
-              onChange={(event) => setRetmax(event.target.value)}
-              onBlur={() => setRangeTouched(true)}
-            />
-            {rangeTouched && !retmaxCheck.ok && (
-              <span className="field-error" role="alert">
-                {retmaxCheck.message}
-              </span>
-            )}
-          </label>
-
-          <label className="field" htmlFor="search-retstart">
-            <span className="field-label">Start offset (retstart)</span>
-            <input
-              id="search-retstart"
-              className="field-input"
-              inputMode="numeric"
-              value={retstart}
-              aria-invalid={rangeTouched && !retstartCheck.ok}
-              onChange={(event) => setRetstart(event.target.value)}
-              onBlur={() => setRangeTouched(true)}
-            />
-            {rangeTouched && !retstartCheck.ok && (
-              <span className="field-error" role="alert">
-                {retstartCheck.message}
-              </span>
-            )}
+          <label className="field" htmlFor="search-page-size">
+            <span className="field-label">Results per page</span>
+            <select
+              id="search-page-size"
+              className="field-select"
+              value={pageSize}
+              onChange={(event) => setPageSize(Number(event.target.value))}
+            >
+              {(PAGE_SIZES as readonly number[]).includes(pageSize)
+                ? null
+                : <option value={pageSize}>{pageSize}</option>}
+              {PAGE_SIZES.map((size) => (
+                <option key={size} value={size}>
+                  {size}
+                </option>
+              ))}
+            </select>
           </label>
         </div>
 
@@ -280,7 +321,10 @@ export function SearchView(): JSX.Element {
             rows={3}
             value={term}
             aria-invalid={termTouched && !termCheck.ok}
-            onChange={(event) => setTerm(event.target.value)}
+            onChange={(event) => {
+              setTerm(event.target.value);
+              setReplayOffset(0);
+            }}
             onBlur={() => setTermTouched(true)}
           />
           <span className="field-hint">
@@ -298,6 +342,9 @@ export function SearchView(): JSX.Element {
             <span className="field-label">Sort</span>
             <select id="search-sort" className="field-select" value={sort} onChange={(event) => setSort(event.target.value)}>
               <option value="">Default</option>
+              {sort && !(SORT_OPTIONS as readonly string[]).includes(sort) && (
+                <option value={sort}>{sort} (ignored by NCBI)</option>
+              )}
               {SORT_OPTIONS.map((value) => (
                 <option key={value} value={value}>
                   {value}
@@ -395,13 +442,23 @@ export function SearchView(): JSX.Element {
         <section className="card result-card" aria-label="Search result">
           <h3>Result</h3>
           <p className="result-count">
-            <strong>{data.count.toLocaleString('en-US')}</strong> results matched · showing {data.ids.length}{' '}
-            starting at {data.retstart}
+            <strong>{data.count.toLocaleString('en-US')}</strong> results matched
           </p>
+          <p className="muted page-range">
+            {data.ids.length === 0
+              ? 'Showing 0 of '
+              : `Showing ${(data.retstart + 1).toLocaleString('en-US')}-${(data.retstart + data.ids.length).toLocaleString('en-US')} of `}
+            {data.count.toLocaleString('en-US')}
+          </p>
+          {pubmedCapped && (
+            <p className="muted" role="note">
+              PubMed returns only the first {PUBMED_MAX_RECORDS.toLocaleString('en-US')} records of a search.
+            </p>
+          )}
 
-          {data.webEnv && typeof data.queryKey === 'number' && (
+          {session !== null && (
             <p className="success-note" role="status">
-              NCBI history session created (query key {data.queryKey}).
+              NCBI history session created (query key {session}).
             </p>
           )}
 
@@ -415,19 +472,40 @@ export function SearchView(): JSX.Element {
           <WarningsList warnings={[...data.warnings, ...truncationWarnings(data.raw)]} />
           <CommandMeta execution={data.execution} raw={data.raw} />
 
-          <h4>Returned IDs</h4>
+          <h4>Records on this page</h4>
           {data.ids.length === 0 ? (
             <EmptyState message="The search matched no IDs in this page." />
           ) : (
             <DataTableView
               key={data.requestId}
-              caption="Search result IDs"
-              columns={[{ key: 'uid', header: 'UID' }]}
-              rows={data.ids.map((id) => ({ uid: id }))}
+              caption="Search results"
+              columns={columns}
+              rows={rows}
               rowKey={(_row, index) => data.ids[index]}
               selection={{ selected, onToggle: toggleSelected, onSelectPage: selectPage }}
+              pageSize={100}
+              hideSinglePagePagination
             />
           )}
+
+          <div className="pagination" role="group" aria-label="Search pages">
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              disabled={run.loading || !hasPrevious}
+              onClick={() => goToOffset(Math.max(0, data.retstart - executedPageSize))}
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-small"
+              disabled={run.loading || !hasNext}
+              onClick={() => goToOffset(data.retstart + executedPageSize)}
+            >
+              Next
+            </button>
+          </div>
 
           <div className="action-row">
             <button

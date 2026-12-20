@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE eSearchResult PUBLIC "-//NLM//DTD esearch 20060628//EN" "https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd">
+<eSearchResult><Count>248047</Count><RetMax>1</RetMax><RetStart>9998</RetStart><IdList>
+<Id>12345</Id>
+</IdList><TranslationSet/><QueryTranslation>"asthma"[All Fields]</QueryTranslation><WarningList><OutputMessage>Restrictions achieved. start and count adjusted to 9998, 1</OutputMessage></WarningList></eSearchResult>

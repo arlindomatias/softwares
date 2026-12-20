@@ -139,20 +139,26 @@ test('SEARCH-02/SUMMARY/HISTORY-02: search with history, selection follow-ups, l
     await expect(searchResult.getByText('2 results matched')).toBeVisible();
     await expect(searchResult.getByText('NCBI history session created (query key 1).')).toBeVisible();
 
-    const esearchCalls = callsFor(profile, 'esearch');
-    // Count, UID page, and history session (PubMed esearch returns no WebEnv).
-    expect(esearchCalls).toHaveLength(3);
-    for (const call of esearchCalls) expect(call.args).toEqual(['-db', 'pubmed', '-query', 'cancer']);
-    expect(callsFor(profile, 'efetch').map((call) => call.args)).toEqual([
-      ['-db', 'pubmed', '-format', 'uid', '-start', '1', '-stop', '20'],
-      ['-db', 'pubmed', '-format', 'uid'], // all UIDs, for the history session
+    // One direct ESearch request carries the count, the page, and the session;
+    // one esummary supplies the titles. No esearch, efetch, or epost runs.
+    expect(callsFor(profile, 'nquire').map((call) => call.args)).toEqual([
+      [
+        '-url', 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/', 'esearch.fcgi',
+        '-db', 'pubmed', '-term', 'cancer', '-retstart', '0', '-retmax', '20', '-usehistory', 'y',
+      ],
     ]);
-    expect(callsFor(profile, 'epost').map((call) => call.args)).toEqual([['-db', 'pubmed']]);
+    expect(callsFor(profile, 'esummary').map((call) => call.args)).toEqual([['-db', 'pubmed', '-id', '12345,67890']]);
+    for (const tool of ['esearch', 'efetch', 'epost'] as const) expect(callsFor(profile, tool)).toHaveLength(0);
+    await expect(searchResult.getByRole('columnheader', { name: 'Title' })).toBeVisible();
+    await expect(searchResult.getByRole('cell', { name: 'Example cancer study' })).toBeVisible();
+    await expect(searchResult.getByRole('cell', { name: 'Smith J, Doe A' })).toBeVisible();
+    await expect(searchResult.getByRole('cell', { name: '2024' })).toBeVisible();
+    await expect(searchResult.getByText('Showing 1-2 of 2')).toBeVisible();
 
     const afterSearch = await callApiOk<{ entries: HistoryEntrySummary[] }>(page, 'history.list', {});
     const ncbiEntry = afterSearch.entries.find((entry) => entry.kind === 'ncbi' && entry.label === 'cancer');
     expect(ncbiEntry).toBeDefined();
-    expect(ncbiEntry?.webEnv).toBe('MCID_epost_123');
+    expect(ncbiEntry?.webEnv).toBe('MCID_nquire_123');
     expect(ncbiEntry?.queryKey).toBe(1);
     expect(ncbiEntry?.count).toBe(2);
 
@@ -182,6 +188,7 @@ test('SEARCH-02/SUMMARY/HISTORY-02: search with history, selection follow-ups, l
     const summaryResult = summaryView.locator('section[aria-label="Summary result"]');
     await expect(summaryResult).toBeVisible();
     await expect(summaryResult.getByText('Example cancer study').first()).toBeVisible();
+    expect(callsFor(profile, 'esummary')).toHaveLength(2);
     expect(callsFor(profile, 'esummary').at(-1)?.args).toEqual([
       '-db',
       'pubmed',
@@ -199,12 +206,12 @@ test('SEARCH-02/SUMMARY/HISTORY-02: search with history, selection follow-ups, l
     await sessionSelect.selectOption({ index: 1 });
     await expect(sessionSelect.locator('option:checked')).toContainText('cancer');
     await summaryView.getByRole('button', { name: 'Run summary' }).click();
-    await expect.poll(() => callsFor(profile, 'esummary').length).toBe(2);
+    await expect.poll(() => callsFor(profile, 'esummary').length).toBe(3);
     // The session goes to efetch on stdin; esummary receives the selected UIDs.
     expect(callsFor(profile, 'esummary').at(-1)?.args).toEqual(['-db', 'pubmed']);
     await expect
       .poll(() => readTextFile(stdinFile(profile, 'efetch')))
-      .toContain('<WebEnv>MCID_epost_123</WebEnv>');
+      .toContain('<WebEnv>MCID_nquire_123</WebEnv>');
     await expect.poll(() => readTextFile(stdinFile(profile, 'esummary'))).toBe('12345\n67890\n');
     await expect(summaryResult.getByText('Example cancer study').first()).toBeVisible();
 

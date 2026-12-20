@@ -3,7 +3,7 @@
  * Pure: no Node/Electron/process imports.
  */
 import { LIMITS } from '../../shared/limits';
-import { BINARY_TOOLS } from '../discovery/binaryDiscovery';
+import { FREE_COMMAND_TOOLS } from '../discovery/binaryDiscovery';
 import type { BinaryName } from '../../shared/app';
 import type {
   FreeCommandErrorDetails,
@@ -194,7 +194,8 @@ function validateExecutable(token: Token): FreeCommandExecutable {
   if (name.includes('/') || name.includes('\\') || name.startsWith('.') || /^[A-Za-z]:/.test(name)) {
     fail('UNKNOWN_EXECUTABLE', token.start, { token: name });
   }
-  if (!(BINARY_TOOLS as readonly string[]).includes(name)) {
+  // nquire is a discovered binary but internal to Search: it is not in this list.
+  if (!(FREE_COMMAND_TOOLS as readonly string[]).includes(name)) {
     fail('UNKNOWN_EXECUTABLE', token.start, { token: name });
   }
   return name as FreeCommandExecutable;

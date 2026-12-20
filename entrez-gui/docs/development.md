@@ -96,13 +96,13 @@ entrez-gui/
 ├── docs/              # Documentation
 ├── src/
 │   ├── core/          # Core backend modules
-│   │   ├── commands/  # Command builders (esearch, esummary, efetch, elink, epost, xtract)
+│   │   ├── commands/  # Command builders (nquire, esearch, esummary, efetch, elink, epost, xtract)
 │   │   ├── discovery/ # Binary discovery and resolution
 │   │   ├── export/    # Export format handlers
 │   │   ├── freeCommand/ # Free Command parser and validator
 │   │   ├── history/   # History management (epost, WebEnv)
 │   │   ├── ipc/       # IPC message types and validation
-│   │   ├── parser/    # XML/HTML parsers
+│   │   ├── parser/    # XML/HTML parsers (search result parsing in searchResults.ts)
 │   │   └── runner/    # ProcessRunner and pipeline orchestration
 │   ├── main/          # Electron main process
 │   │   ├── adapters/  # EDirect adapters (Windows, macOS, Linux)

@@ -30,7 +30,7 @@ interface DiagnosticsReport {
   issues: Array<{ code: string; message: string; hint: string }>;
 }
 
-test('EXEC-15: diagnostics lists all seven tools with source, kind, usability, redacted path, and no issues', async () => {
+test('EXEC-15: diagnostics lists all eight tools with source, kind, usability, redacted path, and no issues', async () => {
   const profile = createProfile();
   installFakeTools(profile);
   writeSettings(profile, { binaryDirectory: profile.binDir });
@@ -38,15 +38,15 @@ test('EXEC-15: diagnostics lists all seven tools with source, kind, usability, r
   try {
     const { page } = session;
 
-    // API surface: all seven tools discovered through configuredDirectory with
+    // API surface: all eight tools discovered through configuredDirectory with
     // redacted display paths and no raw environment dump.
     const report = await callApiOk<DiagnosticsReport>(page, 'diagnostics.run', {});
     expect(report.platform).toBe('linux');
     expect(report.edirectHomeDisplay).toBeNull();
     expect(report.issues).toEqual([]);
-    expect(report.binaries).toHaveLength(7);
+    expect(report.binaries).toHaveLength(8);
     expect(report.binaries.map((binary) => binary.tool).sort()).toEqual(
-      ['efetch', 'einfo', 'elink', 'epost', 'esearch', 'esummary', 'xtract'].sort(),
+      ['efetch', 'einfo', 'elink', 'epost', 'esearch', 'esummary', 'nquire', 'xtract'].sort(),
     );
     for (const binary of report.binaries) {
       expect(binary.source).toBe('configuredDirectory');
@@ -61,7 +61,7 @@ test('EXEC-15: diagnostics lists all seven tools with source, kind, usability, r
     expect(reportJson).not.toContain('NCBI_API_KEY');
     expect(reportJson).not.toContain('process.env');
 
-    // UI surface: Settings > Run diagnostics renders the seven-row table.
+    // UI surface: Settings > Run diagnostics renders the eight-row table.
     await navTo(page, 'Settings');
     const settingsView = view(page, 'Settings view');
     const diagCard = settingsView.locator('section[aria-label="Diagnostics"]');
@@ -71,8 +71,8 @@ test('EXEC-15: diagnostics lists all seven tools with source, kind, usability, r
     const headers = await diagCard.locator('table thead th').allInnerTexts();
     expect(headers.map((h) => h.trim())).toEqual(['Tool', 'Path', 'Source', 'Kind', 'Usable', 'Version hint']);
     const rows = diagCard.locator('table tbody tr');
-    await expect(rows).toHaveCount(7);
-    for (let i = 0; i < 7; i += 1) {
+    await expect(rows).toHaveCount(8);
+    for (let i = 0; i < 8; i += 1) {
       const cells = (await rows.nth(i).locator('td').allInnerTexts()).map((cell) => cell.trim());
       expect(cells).toHaveLength(6);
       expect(cells[1].startsWith('~/')).toBe(true);
@@ -104,7 +104,7 @@ test('PLAT-04: clearing configured paths and PATH yields BINARY_NOT_FOUND with c
     // Diagnostics reports an actionable issue per missing tool.
     const report = await callApiOk<DiagnosticsReport>(page, 'diagnostics.run', {});
     expect(report.binaries).toEqual([]);
-    expect(report.issues).toHaveLength(7);
+    expect(report.issues).toHaveLength(8);
     for (const issue of report.issues) {
       expect(issue.code).toBe('BINARY_NOT_FOUND');
       expect(issue.hint).toBe('Configure binary path or directory in Settings.');
@@ -118,20 +118,20 @@ test('PLAT-04: clearing configured paths and PATH yields BINARY_NOT_FOUND with c
       expect(failed.error.code).toBe('BINARY_NOT_FOUND');
       expect(failed.error.stage).toBe('discovery');
       expect(failed.error.retryable).toBe(false);
-      expect(failed.error.details?.tool).toBe('esearch');
+      expect(failed.error.details?.tool).toBe('nquire');
       expect(Array.isArray(failed.error.details?.checkedSources)).toBe(true);
       expect(failed.error.details?.hint).toBe(
         'Configure the Entrez Direct binary path or directory in Settings.',
       );
     }
 
-    // UI: diagnostics lists seven actionable issues with the Settings hint.
+    // UI: diagnostics lists eight actionable issues with the Settings hint.
     await navTo(page, 'Settings');
     const settingsView = view(page, 'Settings view');
     const diagCard = settingsView.locator('section[aria-label="Diagnostics"]');
     await diagCard.getByRole('button', { name: 'Run diagnostics' }).click();
-    await expect(diagCard.getByText('Issues (7)')).toBeVisible();
-    await expect(diagCard.locator('.warning-list li')).toHaveCount(7);
+    await expect(diagCard.getByText('Issues (8)')).toBeVisible();
+    await expect(diagCard.locator('.warning-list li')).toHaveCount(8);
     await expect(diagCard.getByText(/Configure binary path or directory in Settings\./).first()).toBeVisible();
 
     // UI: search surfaces the normalized BINARY_NOT_FOUND error, not a result.

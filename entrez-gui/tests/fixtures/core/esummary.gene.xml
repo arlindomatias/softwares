@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DocumentSummary uid="672">
+    <Id>672</Id>
+    <Name>BRCA1</Name>
+    <Description>BRCA1 DNA repair associated</Description>
+    <Status>0</Status>
+    <CurrentID>0</CurrentID>
+  </DocumentSummary>
+</DocumentSummarySet>

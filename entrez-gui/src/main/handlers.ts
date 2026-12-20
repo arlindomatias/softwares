@@ -13,14 +13,15 @@ import type { AppSettings, AppStatus, CommandPreview, CommandProgress, Diagnosti
 import { defaultSettings, applySettingsUpdate, parseSettingsImport, exportSettingsDocument, saveSettings } from './services/settingsService';
 import type { SecretsBackend } from './services/secretsService';
 import { discoverBinary, BINARY_TOOLS, redactDisplayPath } from '../core/discovery/binaryDiscovery';
-import { buildSearchCountPlan, buildSearchPlan, buildSearchHistoryPlan, buildSummaryPlan, buildFetchPlan, buildLinksPlan, buildEpostPlan } from '../core/commands/builders';
+import { buildSearchNquirePlan, buildSearchSummaryPlan, buildSearchHistoryPlan, buildSummaryPlan, buildFetchPlan, buildLinksPlan, buildEpostPlan, prepareNquireTerm, SearchTermError, PUBMED_MAX_RECORDS, SEARCH_SUMMARY_MAX_IDS } from '../core/commands/builders';
+import { parseESearchResult, extractSearchRecords } from '../core/parser/searchResults';
 import { parseFreeCommand } from '../core/freeCommand/parser';
 import { parseEntrezText, detectUpstreamError, parseXmlSafe } from '../core/parser/xml';
 import { createRealRunner } from '../core/runner/realRunner';
 import type { ProcessRunner, ProcessRunOptions, ProcessRunResult } from '../core/runner/types';
 import { ResultCache } from '../core/cache/resultCache';
 import type { LocalHistoryStore } from '../core/history/localHistoryStore';
-import type { SearchPayload, SearchResult, SummaryPayload, SummaryResult, FetchPayload, FetchResult, LinksPayload, LinksResult, EpostPayload, EpostResult } from '../shared/domain';
+import type { SearchPayload, SearchRecord, SearchResult, SummaryPayload, SummaryResult, FetchPayload, FetchResult, LinksPayload, LinksResult, EpostPayload, EpostResult } from '../shared/domain';
 import type { FreeCommandRunPayload, FreeCommandPreviewPayload, FreeCommandRunResult } from '../shared/free-command';
 import type { ParsePayload, ParseResult } from '../shared/parser';
 import type { HistoryListResult, HistoryMutationResult, HistorySavePayload, HistoryDeletePayload, HistoryTouchPayload, HistoryGetRawPayload, LocalHistoryEntry, NcbiHistoryEntry, HistoryChangedEvent } from '../shared/history';
@@ -57,7 +58,7 @@ function stageOutcomesToSafe(run: ProcessRunResult): import('../shared/errors').
   });
 }
 
-function makeExecution(startedAt: number, run: ProcessRunResult, stdoutBytes: number, stderrBytes: number): CommandExecutionMeta {
+function makeExecution(startedAt: number, run: Pick<ProcessRunResult, 'stageOutcomes'>, stdoutBytes: number, stderrBytes: number): CommandExecutionMeta {
   return {
     startedAt: new Date(startedAt).toISOString(),
     finishedAt: nowIso(),
@@ -196,6 +197,22 @@ function successRun(run: ProcessRunResult): boolean {
   return !run.cancelled && !run.timedOut && !run.outputLimited && run.stageOutcomes.every((s) => s.exitCode === 0 && s.killedBy === 'none');
 }
 
+/** One controller and one deadline that cover every step of a multi-step operation. */
+interface SearchSession {
+  ac: AbortController;
+  deadlineAt: number;
+}
+
+function sessionError(code: 'CANCELLED' | 'TIMEOUT', correlationId: string): NormalizedError {
+  return code === 'CANCELLED'
+    ? { code, message: 'Command cancelled', stage: 'spawn', retryable: false, correlationId }
+    : { code, message: 'Command timed out', stage: 'spawn', retryable: true, correlationId };
+}
+
+function clampWarnings(warnings: string[]): string[] {
+  return Array.from(new Set(warnings)).slice(0, 32).map((w) => w.slice(0, 256));
+}
+
 export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
   const runner = deps.runner ?? createRealRunner();
   const inFlight = new Map<string, AbortController>();
@@ -238,6 +255,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
     timeoutMs: number,
     stdoutLimitBytes: number,
     stderrLimitBytes: number,
+    session?: SearchSession,
   ): Promise<{ run: ProcessRunResult; preview: CommandPreview; resolved: Map<string, BinaryCandidate | undefined> } | { error: NormalizedError; preview?: CommandPreview }> {
     const settings = deps.getSettings();
     const resolved = new Map<string, BinaryCandidate | undefined>();
@@ -277,8 +295,22 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
       // no secrets available
     }
 
-    const ac = new AbortController();
-    inFlight.set(requestId, ac);
+    // A multi-step operation (Search) shares one AbortController and one deadline
+    // across its steps; every other operation owns a controller per run.
+    let stepTimeoutMs = timeoutMs;
+    if (session) {
+      if (session.ac.signal.aborted) {
+        emitProgress(requestId, 'error', 'Command cancelled');
+        return { error: sessionError('CANCELLED', requestId), preview };
+      }
+      stepTimeoutMs = session.deadlineAt - Date.now();
+      if (stepTimeoutMs <= 0) {
+        emitProgress(requestId, 'error', 'Command timed out');
+        return { error: sessionError('TIMEOUT', requestId), preview };
+      }
+    }
+    const ac = session ? session.ac : new AbortController();
+    if (!session) inFlight.set(requestId, ac);
     emitProgress(requestId, 'spawning', 'Starting command');
 
     const options: ProcessRunOptions = {
@@ -295,7 +327,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
         };
       }),
       input: plan.stages[0]?.stdin,
-      timeoutMs,
+      timeoutMs: stepTimeoutMs,
       maxStdoutBytes: stdoutLimitBytes,
       maxStderrBytes: stderrLimitBytes,
       signal: ac.signal,
@@ -306,7 +338,7 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
       const run = await runner.run(options);
       return { run, preview, resolved };
     } finally {
-      inFlight.delete(requestId);
+      if (!session) inFlight.delete(requestId);
     }
   }
 
@@ -427,6 +459,9 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
   });
 
   // --- search ---
+  // One direct ESearch request (nquire), one esummary for the page, and, when a
+  // NCBI session cannot come from the request, an esearch | efetch | epost
+  // pipeline. One AbortController and one deadline cover every step (ADR-008).
   routes.set(IPC_REQUEST_CHANNELS.SEARCH_RUN, {
     channel: IPC_REQUEST_CHANNELS.SEARCH_RUN,
     schema: routes.get(IPC_REQUEST_CHANNELS.SEARCH_RUN)!.schema,
@@ -438,177 +473,181 @@ export function registerHandlers(routes: RouteTable, deps: HandlerDeps): void {
       const timeoutMs = p.timeoutMs ?? settings.timeoutMs;
       const stdoutLimit = p.stdoutLimitBytes ?? settings.stdoutLimitBytes;
       const stderrLimit = p.stderrLimitBytes ?? settings.stderrLimitBytes;
-      const failFromPlan = async (
-        planOut: Awaited<ReturnType<typeof runPlan>>,
-      ): Promise<never> => {
-        if ('error' in planOut) {
-          emitProgress(request.requestId, 'error', 'Command failed');
-          throw Object.assign(new Error(planOut.error.message), { normalized: await redactDeep(planOut.error) });
-        }
-        const failRaw = rawFromRun(planOut.run, stdoutLimit, stderrLimit);
-        const failRedacted = { ...failRaw, stdout: await redactText(failRaw.stdout), stderr: await redactText(failRaw.stderr) };
-        if (!successRun(planOut.run)) await failFromRun(request.requestId, planOut.run, stdoutLimit, stderrLimit);
-        emitProgress(request.requestId, 'parsing', 'Parsing output');
-        const upstream = detectUpstreamError(failRedacted.stdout);
-        if (upstream) {
+      const db = p.db.trim().toLowerCase();
+
+      let nquirePlan: ReturnType<typeof buildSearchNquirePlan>;
+      try {
+        prepareNquireTerm(p.term);
+        nquirePlan = buildSearchNquirePlan(p, { useHistory: p.useHistory === true });
+      } catch (e) {
+        if (!(e instanceof SearchTermError)) throw e;
+        emitProgress(request.requestId, 'error', 'Validation failed');
+        throw Object.assign(new Error(e.message), {
+          normalized: { code: 'VALIDATION_ERROR', message: e.message, stage: 'validation', retryable: false, correlationId: request.requestId } satisfies NormalizedError,
+        });
+      }
+
+      const session: SearchSession = { ac: new AbortController(), deadlineAt: started + timeoutMs };
+      inFlight.set(request.requestId, session.ac);
+      try {
+        const runs: ProcessRunResult[] = [];
+        const previews: CommandPreview[] = [];
+
+        const throwUpstream = (upstream: NonNullable<ReturnType<typeof detectUpstreamError>>, run: ProcessRunResult, redacted: RawOutput): never => {
           const err: NormalizedError = {
             code: upstream.code,
             message: upstream.message,
             stage: 'parse',
             retryable: upstream.code === 'NETWORK_ERROR',
             correlationId: request.requestId,
-            details: { stageOutcomes: stageOutcomesToSafe(planOut.run), stdoutTruncated: failRedacted.stdoutTruncated, stderrTruncated: failRedacted.stderrTruncated, partialStdout: failRedacted.stdout.slice(0, 8192) },
+            details: { stageOutcomes: stageOutcomesToSafe(run), stdoutTruncated: redacted.stdoutTruncated, stderrTruncated: redacted.stderrTruncated, partialStdout: redacted.stdout.slice(0, 8192) },
           };
           emitProgress(request.requestId, 'error', 'Upstream error');
           throw Object.assign(new Error(err.message), { normalized: err });
-        }
-        emitProgress(request.requestId, 'error', 'Command failed');
-        throw Object.assign(new Error('Search command failed'), { normalized: { code: 'COMMAND_FAILED', message: 'Search command failed', stage: 'spawn', retryable: true, correlationId: request.requestId } satisfies NormalizedError });
-      };
-
-      // 1) Count query: esearch emits an ENTREZ_DIRECT message (Count, optional
-      // WebEnv/QueryKey for non-SOLR databases) or legacy eSearchResult XML.
-      const countPlan = buildSearchCountPlan(p);
-      const countOut = await runPlan(request.requestId, countPlan, timeoutMs, stdoutLimit, stderrLimit);
-      if ('error' in countOut) await failFromPlan(countOut);
-      if ('error' in countOut) throw new Error('unreachable');
-      const countRaw = rawFromRun(countOut.run, stdoutLimit, stderrLimit);
-      const countRedacted = { ...countRaw, stdout: await redactText(countRaw.stdout), stderr: await redactText(countRaw.stderr) };
-      if (!successRun(countOut.run)) await failFromRun(request.requestId, countOut.run, stdoutLimit, stderrLimit);
-      emitProgress(request.requestId, 'parsing', 'Parsing output');
-      const countUpstream = detectUpstreamError(countRedacted.stdout);
-      if (countUpstream) {
-        const err: NormalizedError = {
-          code: countUpstream.code,
-          message: countUpstream.message,
-          stage: 'parse',
-          retryable: countUpstream.code === 'NETWORK_ERROR',
-          correlationId: request.requestId,
-          details: { stageOutcomes: stageOutcomesToSafe(countOut.run), stdoutTruncated: countRedacted.stdoutTruncated, stderrTruncated: countRedacted.stderrTruncated, partialStdout: countRedacted.stdout.slice(0, 8192) },
         };
-        emitProgress(request.requestId, 'error', 'Upstream error');
-        throw Object.assign(new Error(err.message), { normalized: err });
-      }
-      let count = 0;
-      let xmlRetmax: number | undefined;
-      let xmlRetstart: number | undefined;
-      let webEnv: string | undefined;
-      let queryKey: number | undefined;
-      let queryTranslation: string | undefined;
-      try {
-        const { root } = parseXmlSafe(countRedacted.stdout);
-        const getText = (name: string) => { const n = root.children.find((c) => c.name === name); return n ? (n.text || '') : ''; };
-        count = Number(getText('Count') || '0') || 0;
-        const rm = Number(getText('RetMax') || '0');
-        if (rm > 0) xmlRetmax = rm;
-        const rs = Number(getText('RetStart') || '-1');
-        if (rs >= 0) xmlRetstart = rs;
-        webEnv = getText('WebEnv') || undefined;
-        const qk = getText('QueryKey');
-        queryKey = qk ? Number(qk) : undefined;
-        queryTranslation = getText('QueryTranslation') || undefined;
-      } catch { /* parser warnings already capture issues */ }
 
-      // 2) Page of UIDs: esearch | efetch -format uid -start/-stop.
-      const plan = buildSearchPlan(p);
-      const out = await runPlan(request.requestId, plan, timeoutMs, stdoutLimit, stderrLimit);
-      if ('error' in out) await failFromPlan(out);
-      if ('error' in out) throw new Error('unreachable');
-      const { run, preview } = out;
-      const raw = rawFromRun(run, stdoutLimit, stderrLimit);
-      const redactedRaw = { ...raw, stdout: await redactText(raw.stdout), stderr: await redactText(raw.stderr) };
-      if (!successRun(run)) await failFromRun(request.requestId, run, stdoutLimit, stderrLimit);
-      emitProgress(request.requestId, 'parsing', 'Parsing output');
-      const upstream = detectUpstreamError(redactedRaw.stdout);
-      if (upstream) {
-        const err: NormalizedError = {
-          code: upstream.code,
-          message: upstream.message,
-          stage: 'parse',
-          retryable: upstream.code === 'NETWORK_ERROR',
-          correlationId: request.requestId,
-          details: { stageOutcomes: stageOutcomesToSafe(run), stdoutTruncated: redactedRaw.stdoutTruncated, stderrTruncated: redactedRaw.stderrTruncated, partialStdout: redactedRaw.stdout.slice(0, 8192) },
-        };
-        emitProgress(request.requestId, 'error', 'Upstream error');
-        throw Object.assign(new Error(err.message), { normalized: err });
-      }
-      const parser = parseEntrezText(redactedRaw.stdout, undefined, settings.maxRows);
-      let retmax = p.retmax ?? 20;
-      let retstart = p.retstart ?? 0;
-      if (xmlRetmax !== undefined) retmax = xmlRetmax;
-      if (xmlRetstart !== undefined) retstart = xmlRetstart;
-      let ids: string[] = [];
-      const trimmedStdout = redactedRaw.stdout.trim();
-      if (trimmedStdout.startsWith('<')) {
-        try {
-          const { root } = parseXmlSafe(trimmedStdout);
-          if (root.name === 'eSearchResult') {
-            const idList = root.children.find((c) => c.name === 'IdList');
-            ids = idList ? idList.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean) : [];
-            const w = root.children.find((c) => c.name === 'WebEnv')?.text;
-            if (w && !webEnv) webEnv = w;
-            const qk = root.children.find((c) => c.name === 'QueryKey')?.text;
-            if (qk && queryKey === undefined) queryKey = Number(qk);
-            const qt = root.children.find((c) => c.name === 'QueryTranslation')?.text;
-            if (qt && !queryTranslation) queryTranslation = qt;
-          } else if (root.name === 'DocumentSummarySet') {
-            ids = root.children.filter((c) => c.name === 'DocumentSummary')
-              .map((ds) => ds.children.find((c) => c.name === 'Id')?.text ?? ds.attributes['uid'] ?? '')
-              .filter(Boolean);
-          } else if (root.name === 'ENTREZ_DIRECT') {
-            ids = root.children.filter((c) => c.name === 'Id').map((c) => c.text).filter(Boolean);
+        // A step that must succeed: any failure ends the search.
+        const mustRun = async (plan: ReturnType<typeof buildSearchNquirePlan>): Promise<{ run: ProcessRunResult; raw: RawOutput }> => {
+          const out = await runPlan(request.requestId, plan, timeoutMs, stdoutLimit, stderrLimit, session);
+          if ('error' in out) {
+            emitProgress(request.requestId, 'error', 'Command failed');
+            throw Object.assign(new Error(out.error.message), { normalized: await redactDeep(out.error) });
           }
-        } catch { /* fall through to text parsing */ }
-      } else {
-        ids = trimmedStdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-      }
-      ids = Array.from(new Set(ids)).slice(0, LIMITS.MAX_IDS);
+          runs.push(out.run);
+          previews.push(out.preview);
+          const raw = rawFromRun(out.run, stdoutLimit, stderrLimit);
+          const redacted: RawOutput = { ...raw, stdout: await redactText(raw.stdout), stderr: await redactText(raw.stderr) };
+          if (!successRun(out.run)) await failFromRun(request.requestId, out.run, stdoutLimit, stderrLimit);
+          return { run: out.run, raw: redacted };
+        };
 
-      // 3) Optional NCBI history session. PubMed/SOLR esearch responses do not
-      // carry WebEnv/QueryKey, so create one by piping the search into epost.
-      if (p.useHistory && !(webEnv && queryKey !== undefined) && count > 0) {
-        const historyPlan = buildSearchHistoryPlan(p);
-        const histOut = await runPlan(request.requestId, historyPlan, timeoutMs, stdoutLimit, stderrLimit);
-        if ('error' in histOut) await failFromPlan(histOut);
-        if ('error' in histOut) throw new Error('unreachable');
-        const histRaw = rawFromRun(histOut.run, stdoutLimit, stderrLimit);
-        const histRedacted = { ...histRaw, stdout: await redactText(histRaw.stdout), stderr: await redactText(histRaw.stderr) };
-        if (!successRun(histOut.run)) await failFromRun(request.requestId, histOut.run, stdoutLimit, stderrLimit);
+        // 1) ESearch through nquire: count, ordered IDs, translation, warnings, session.
+        const first = await mustRun(nquirePlan);
+        emitProgress(request.requestId, 'parsing', 'Parsing output');
+        let parsed: ReturnType<typeof parseESearchResult>;
         try {
-          const { root } = parseXmlSafe(histRedacted.stdout);
-          const w = root.children.find((c) => c.name === 'WebEnv')?.text;
-          const qk = root.children.find((c) => c.name === 'QueryKey')?.text;
-          if (w) webEnv = w;
-          if (qk) queryKey = Number(qk);
-        } catch { /* history remains unavailable */ }
+          parsed = parseESearchResult(first.raw.stdout);
+        } catch (e) {
+          const upstream = detectUpstreamError(first.raw.stdout);
+          if (upstream) throwUpstream(upstream, first.run, first.raw);
+          const err: NormalizedError = {
+            code: 'INVALID_XML',
+            message: `ESearch output is not valid eSearchResult XML: ${e instanceof Error ? e.message : 'parse error'}`.slice(0, 512),
+            stage: 'parse',
+            retryable: false,
+            correlationId: request.requestId,
+            details: { stageOutcomes: stageOutcomesToSafe(first.run), partialStdout: first.raw.stdout.slice(0, 8192) },
+          };
+          emitProgress(request.requestId, 'error', 'Parse failed');
+          throw Object.assign(new Error(err.message), { normalized: err });
+        }
+        if (parsed.upstreamError) {
+          const code = /rate limit/i.test(parsed.upstreamError) ? 'RATE_LIMITED' : 'UPSTREAM_ERROR';
+          throwUpstream({ code, message: parsed.upstreamError.slice(0, 256) }, first.run, first.raw);
+        }
+
+        const count = parsed.count;
+        const ids = parsed.ids;
+        const retstart = parsed.retstart ?? p.retstart ?? 0;
+        const retmax = parsed.retmax !== undefined && parsed.retmax > 0 ? parsed.retmax : (p.retmax ?? 20);
+        let webEnv = parsed.webEnv;
+        let queryKey = parsed.queryKey;
+        const warnings: string[] = [...parsed.warnings];
+        // The NCBI session of a PubMed search stops at 9,999 records: for larger
+        // results it is replaced by a session that holds every record.
+        if (p.useHistory && db === 'pubmed' && count > PUBMED_MAX_RECORDS) {
+          webEnv = undefined;
+          queryKey = undefined;
+        }
+
+        // 2) Summaries for the page. A failure here keeps the IDs; cancellation
+        // and the overall timeout still end the search.
+        let records: SearchRecord[] | undefined;
+        if (ids.length > SEARCH_SUMMARY_MAX_IDS) {
+          warnings.push(`Titles, authors, and years are not loaded for more than ${SEARCH_SUMMARY_MAX_IDS} results per page; only IDs are shown.`);
+        } else if (ids.length > 0) {
+          const summaryWarning = (reason: string): void => { warnings.push(`Titles, authors, and years are unavailable: ${reason}`); };
+          const out = await runPlan(request.requestId, buildSearchSummaryPlan(db, ids), timeoutMs, stdoutLimit, stderrLimit, session);
+          if ('error' in out) {
+            if (out.error.code === 'CANCELLED' || out.error.code === 'TIMEOUT') {
+              emitProgress(request.requestId, 'error', 'Command failed');
+              throw Object.assign(new Error(out.error.message), { normalized: await redactDeep(out.error) });
+            }
+            summaryWarning(`esummary could not start (${out.error.message}).`);
+          } else {
+            runs.push(out.run);
+            previews.push(out.preview);
+            if (out.run.cancelled || out.run.timedOut) await failFromRun(request.requestId, out.run, stdoutLimit, stderrLimit);
+            const raw = rawFromRun(out.run, stdoutLimit, stderrLimit);
+            const stdout = await redactText(raw.stdout);
+            if (!successRun(out.run)) {
+              summaryWarning(`esummary failed (${mapRunFailure(out.run, request.requestId).message}).`);
+            } else if (raw.stdoutTruncated) {
+              summaryWarning('esummary output exceeded the output limit.');
+            } else {
+              const upstream = detectUpstreamError(stdout);
+              if (upstream) {
+                summaryWarning(`esummary reported an error (${upstream.message}).`);
+              } else {
+                const outcome = extractSearchRecords(stdout, ids);
+                if (outcome.ok) records = outcome.records;
+                else summaryWarning(`${outcome.reason}.`);
+              }
+            }
+          }
+        }
+
+        // 3) NCBI history session when the request did not return a usable one.
+        if (p.useHistory && count > 0 && !(webEnv && queryKey !== undefined)) {
+          const hist = await mustRun(buildSearchHistoryPlan(p));
+          try {
+            const { root } = parseXmlSafe(hist.raw.stdout);
+            const w = root.children.find((c) => c.name === 'WebEnv')?.text;
+            const qk = root.children.find((c) => c.name === 'QueryKey')?.text;
+            if (w) webEnv = w;
+            if (qk && Number.isFinite(Number(qk))) queryKey = Number(qk);
+          } catch { /* history remains unavailable */ }
+          if (!(webEnv && queryKey !== undefined)) warnings.push('The NCBI history session could not be created.');
+        }
+
+        const preview: CommandPreview = {
+          display: previews.map((pv) => pv.display).join('\n'),
+          stages: previews.flatMap((pv) => pv.stages),
+          warnings: [],
+        };
+        let outcomeIndex = 0;
+        const combined = { stageOutcomes: runs.flatMap((r) => r.stageOutcomes).map((o) => ({ ...o, index: outcomeIndex++ })) };
+        const stderrBytes = runs.reduce((n, r) => n + r.stderr.length, 0);
+        const result: SearchResult = {
+          requestId: request.requestId,
+          warnings: clampWarnings(warnings),
+          execution: makeExecution(started, combined, first.raw.stdout.length, stderrBytes),
+          raw: first.raw,
+          preview,
+          db: p.db,
+          count,
+          retstart,
+          retmax,
+          ids,
+          ...(records ? { records } : {}),
+          ...(parsed.queryTranslation ? { queryTranslation: parsed.queryTranslation } : {}),
+          ...(webEnv ? { webEnv } : {}),
+          ...(queryKey !== undefined && !Number.isNaN(queryKey) ? { queryKey } : {}),
+        };
+        cacheResult(request.requestId, first.raw, result, 'xml');
+
+        if (p.useHistory && webEnv && queryKey !== undefined && !Number.isNaN(queryKey)) {
+          await ensureHistoryLoaded();
+          const entry: NcbiHistoryEntry = { id: request.requestId, label: p.term.slice(0, 120) || 'Search history', db: p.db, createdAt: nowIso(), lastUsedAt: nowIso(), kind: 'ncbi', webEnv, queryKey, count, query: p.term.slice(0, LIMITS.MAX_TERM_CHARS) };
+          await deps.historyStore.saveNcbi(entry);
+          emitEvent(getWin(), IPC_EVENT_CHANNELS.HISTORY_CHANGED, { reason: 'saved', historyId: entry.id } satisfies HistoryChangedEvent);
+        }
+
+        emitProgress(request.requestId, 'done', 'Done');
+        return result;
+      } finally {
+        inFlight.delete(request.requestId);
       }
-
-      const result: SearchResult = {
-        requestId: request.requestId,
-        warnings: parser.warnings,
-        execution: makeExecution(started, run, redactedRaw.stdout.length, redactedRaw.stderr.length),
-        raw: redactedRaw,
-        preview,
-        db: p.db,
-        count,
-        retstart,
-        retmax,
-        ids,
-        ...(queryTranslation ? { queryTranslation } : {}),
-        ...(webEnv ? { webEnv } : {}),
-        ...(queryKey !== undefined && !Number.isNaN(queryKey) ? { queryKey } : {}),
-      };
-      cacheResult(request.requestId, redactedRaw, result, 'text');
-
-      if (p.useHistory && webEnv && queryKey !== undefined && !Number.isNaN(queryKey)) {
-        await ensureHistoryLoaded();
-        const entry: NcbiHistoryEntry = { id: request.requestId, label: p.term.slice(0, 120) || 'Search history', db: p.db, createdAt: nowIso(), lastUsedAt: nowIso(), kind: 'ncbi', webEnv, queryKey, count, query: p.term.slice(0, LIMITS.MAX_TERM_CHARS) };
-        await deps.historyStore.saveNcbi(entry);
-        emitEvent(getWin(), IPC_EVENT_CHANNELS.HISTORY_CHANGED, { reason: 'saved', historyId: entry.id } satisfies HistoryChangedEvent);
-      }
-
-      emitProgress(request.requestId, 'done', 'Done');
-      return result;
     },
   });
 

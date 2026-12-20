@@ -180,8 +180,8 @@ describe('handler integration', () => {
 
   it('HISTORY-02: search WebEnv/queryKey round-trips through summary, fetch, and links without IDs', async () => {
     const fixtures: Record<string, string> = {
-      esearch: loadCoreFixture('esearch.history.xml'),
-      esummary: loadCoreFixture('esummary.success.xml'),
+      nquire: loadCoreFixture('esearch.nquire.xml'),
+      esummary: loadCoreFixture('esummary.pubmed.xml'),
       efetch: loadCoreFixture('efetch.pubmed.xml'),
       elink: loadCoreFixture('elink.success.xml'),
     };
@@ -219,8 +219,8 @@ describe('handler integration', () => {
     await routes.get(IPC_REQUEST_CHANNELS.LINKS_RUN)!.handler!(linksPayload, req('req_h2_links', linksPayload));
 
     expect(calls.map((c) => c.stages.map((s) => path.basename(String(s.command.argv[0]))))).toEqual([
-      ['esearch'], // count
-      ['esearch', 'efetch'], // UID page
+      ['nquire'], // count, ordered page, and the NCBI session in one request
+      ['esummary'], // titles, authors, and years of the page
       ['efetch', 'esummary'],
       ['efetch'],
       ['elink'],
@@ -540,7 +540,7 @@ describe('handler integration', () => {
     expect(spawnCalls).toBe(0);
   });
 
-  it('EXEC-15: diagnostics lists seven tools with source/kind/usable and redacts the home directory', async () => {
+  it('EXEC-15: diagnostics lists eight tools (seven Free Command tools and nquire) with source/kind/usable and redacts the home directory', async () => {
     const home = makeTmpDir('entrez-gui-home-');
     const binDir = path.join(home, 'bin');
     const originalHome = process.env.HOME;
@@ -548,7 +548,7 @@ describe('handler integration', () => {
     try {
       const fs = await import('node:fs');
       fs.mkdirSync(binDir, { recursive: true });
-      for (const tool of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract']) {
+      for (const tool of ['esearch', 'esummary', 'efetch', 'elink', 'einfo', 'epost', 'xtract', 'nquire']) {
         const file = path.join(binDir, tool);
         fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
         fs.chmodSync(file, 0o755);
@@ -560,7 +560,7 @@ describe('handler integration', () => {
         {},
         req('req_diag00001', {}),
       )) as DiagnosticsReport;
-      expect(report.binaries).toHaveLength(7);
+      expect(report.binaries).toHaveLength(8);
       for (const binary of report.binaries) {
         expect(binary.source).toBe('configuredDirectory');
         expect(binary.kind).toBe('script');

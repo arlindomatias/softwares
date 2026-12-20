@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { buildSearchPlan, buildSummaryPlan, buildFetchPlan, buildLinksPlan, buildEpostPlan } from '../../../src/core/commands/builders';
+import { buildSearchNquirePlan, buildSearchSummaryPlan, buildSearchHistoryPlan, buildSummaryPlan, buildFetchPlan, buildLinksPlan, buildEpostPlan } from '../../../src/core/commands/builders';
 import { FREE_COMMAND_OPTION_ALLOWLIST, parseFreeCommand } from '../../../src/core/freeCommand/parser';
 
 const readHelp = (tool: string): string =>
@@ -15,7 +15,8 @@ const UNDOCUMENTED_OPTIONS: Record<string, readonly string[]> = { xtract: ['-rec
 describe('PLAT-06 / ADR-006 flag adapter', () => {
   it('every flag emitted by builders appears in the corresponding help fixture', () => {
     const cases: Array<{ tool: string; argv: string[] }> = [
-      { tool: 'esearch', argv: buildSearchPlan({ db: 'pubmed', term: 'cancer', useHistory: true, retmax: 1, retstart: 0, sort: 'relevance', datetype: 'pdat', mindate: '2020', maxdate: '2021', webEnv: 'W', queryKey: 1 }).stages[0].argv },
+      { tool: 'esearch', argv: buildSearchHistoryPlan({ db: 'pubmed', term: 'cancer', useHistory: true, retmax: 1, retstart: 0, sort: 'relevance', datetype: 'pdat', mindate: '2020', maxdate: '2021', webEnv: 'W', queryKey: 1 }).stages[0].argv },
+      { tool: 'esummary', argv: buildSearchSummaryPlan('pubmed', ['1', '2']).stages[0].argv },
       { tool: 'esummary', argv: buildSummaryPlan({ db: 'pubmed', ids: ['1'], retmax: 1, retstart: 0, webEnv: 'W', queryKey: 1 }).stages[0].argv },
       { tool: 'efetch', argv: buildFetchPlan({ db: 'pubmed', ids: ['1'], format: 'xml', retmax: 1, retstart: 0, webEnv: 'W', queryKey: 1 }).stages[0].argv },
       { tool: 'elink', argv: buildLinksPlan({ db: 'pubmed', mode: 'target', ids: ['1'], targetDb: 'gene', webEnv: 'W', queryKey: 1 }).stages[0].argv },
@@ -31,6 +32,15 @@ describe('PLAT-06 / ADR-006 flag adapter', () => {
         expect(help, `${c.tool} help missing ${flag}`).toContain(flag);
       }
     }
+  });
+
+  it('nquire: -url is documented; the ESearch parameters are exactly the expected set', () => {
+    const plan = buildSearchNquirePlan({ db: 'pubmed', term: 'cancer', retmax: 1, retstart: 0, sort: 'relevance', datetype: 'pdat', mindate: '2020', maxdate: '2021', webEnv: 'W', queryKey: 1 }, { useHistory: true });
+    const argv = plan.stages[0].argv;
+    const flags = extractFlags(argv);
+    expect(readHelp('nquire')).toContain('-url');
+    // nquire forwards every other -name value pair to ESearch as a parameter.
+    expect(flags).toEqual(['-url', '-db', '-term', '-retstart', '-retmax', '-sort', '-datetype', '-mindate', '-maxdate', '-WebEnv', '-query_key', '-usehistory']);
   });
 
   it('every Free Command allowlisted option appears in the corresponding tool help fixture', () => {

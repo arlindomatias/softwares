@@ -105,14 +105,26 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Commands run: typecheck, lint, and build -> 0; unit -> 283 passed; integration -> 37 passed; E2E -> 17/17 passed; EXEC-09 and EXEC-10 repeated 10 times each -> 20/20 passed.
 - Next action: see the pending work below.
 
+## Search through nquire record
+- Date: 2026-12-20
+- Change: Search sends one direct ESearch request through `nquire` (count, IDs in NCBI order, query translation, warnings, optional history session) and one `esummary` for the page, so the table shows UID, title, authors, and year. The old flow ran two or three `esearch` calls and `efetch -format uid`, which sorted the IDs numerically. See `docs/adr/008-nquire-search.md`.
+- UI: page size 10, 20, 50, or 100 (default 20) and Previous/Next with "Showing X-Y of N" replace the retmax and retstart inputs; page changes rerun the last executed search at a new offset and create no new history session; PubMed stops at 9,999 records and the view says so; sort options are Default, relevance, pub date, Author, and Journal.
+- Limits: one cancellation controller and one deadline cover every step of a search; a failure of the `esummary` step keeps the IDs and adds a warning; for a PubMed result of more than 9,999 records the history session still uses `esearch | efetch | epost`.
+- Isolation: `nquire` is internal to Search (constant URL), part of binary discovery and diagnostics (eight tools), and rejected by Free Command with `FORBIDDEN_EXECUTABLE`.
+- Docs: `docs/architecture.md`, `docs/contracts.md`, and `docs/acceptance.md` (SEARCH-04 to SEARCH-07) updated as approved; new ADR-008; user guide, troubleshooting, README, development guide, and QA report updated.
+- Live NCBI checks (manual, outside the test suite): fewer than 10 requests, all with generic terms. They confirmed the `nquire` parameters, the escaping of a leading `-` and `\`, the accent handling, the session parameters (`-WebEnv`, `-query_key`), and the `esummary` document shape.
+- Commands run: typecheck, lint, and build -> 0; unit -> 331 passed (37 files); integration -> 74 passed (5 files); E2E -> 23/23 passed.
+- Live GUI check on Linux (isolated profile, generic contact email, no API key): sort by date and relevance, Next/Previous, history session, accented term, rejected non-ASCII term, `gene` and `protein` databases, and 100 results per page all worked in about 2 s each. It showed UIDs and years wrapping inside the number; those columns now stay on one line.
+- Known limitation: a history session for a PubMed search with more than 9,999 results downloads every ID. With 10,284 results the search took 28.5 s of the default 30 s timeout, so larger ones can end in `TIMEOUT`. Raise the timeout in Settings or leave the history option off.
+- Not verified: the other views of the GUI against live NCBI, macOS, and Windows (including the `nquire.cmd` wrapper).
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
-1. Show title, authors, and year in search results, with previous/next page.
-2. Reduce the 2-3 `esearch` calls made by each search.
-3. Split `src/main/handlers.ts` into smaller files.
-4. Test the GUI against live NCBI, and test macOS and Windows.
-5. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
+1. Split `src/main/handlers.ts` into smaller files.
+2. Test the other GUI views (Summary, Fetch, Links, Free Command) against live NCBI, and test macOS and Windows.
+3. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

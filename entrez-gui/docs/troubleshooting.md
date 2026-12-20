@@ -32,6 +32,8 @@
 
 3. **PATH not include EDirect** — Ensure `esearch`, `efetch`, etc. are in your PATH.
 
+4. **Only Search fails** — Search needs `nquire`, which ships with Entrez Direct. Check Settings → Diagnostics: if `nquire` is missing, reinstall Entrez Direct or point the binary directory to a copy that has it. The other views do not use it.
+
 ### Search Returns No Results
 
 **Symptom**: Search yields 0 results even for known queries.
@@ -43,6 +45,24 @@
 2. **Query syntax** — Use Entrez query syntax. See NCBI documentation for valid operators.
 
 3. **Rate limiting** — If using many requests quickly, add a delay between requests.
+
+4. **Accents or other characters** — Accents are removed before the term is sent (`café` is searched as `cafe`). A term that still has non-ASCII characters is rejected with a validation message.
+
+5. **Warnings from NCBI** — The result lists NCBI's own messages (for example "No items found." or a phrase it did not find). They usually name the cause.
+
+### Search Shows IDs Without Titles
+
+**Symptom**: The table has only the UID column and a warning that titles, authors, and years are unavailable.
+
+**Cause**: Search reads the titles with a second request (`esummary`) for the current page. That request failed, timed out of its own accord, or returned data that did not match the page. The IDs are still valid; try again or use **Summarize selected**. Pages of more than 100 results (only possible in old saved searches) never load titles.
+
+### PubMed Stops at 9,999 Records
+
+**Symptom**: **Next** is disabled before the end of a large PubMed result.
+
+**Cause**: PubMed serves only the first 9,999 records of a search. Narrow the query or add a date range.
+
+With **Use NCBI history server** selected, a search above this limit also downloads every matching ID and can reach the timeout. Raise the timeout in Settings or clear that option.
 
 ### Export Format Issues
 
@@ -136,7 +156,7 @@
 
 **Possible causes and fixes**:
 
-1. **Large result sets** — Limit `retmax` in search queries to avoid huge ID lists.
+1. **Large result sets** — Choose a smaller **Results per page** in Search. The timeout in Settings covers the whole search (the ESearch request, the summaries, and any history step together), not each step.
 
 2. **Network latency** — If NCBI servers are slow, consider adding delays between stages.
 

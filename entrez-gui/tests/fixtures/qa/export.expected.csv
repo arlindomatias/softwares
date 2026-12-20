@@ -1,2 +1,3 @@
-12345
-67890
+uid,title,authors,year
+12345,Example cancer study,"[""Smith J"",""Doe A""]",2024
+67890,Example title 67890,"[""Roe B""]",2023

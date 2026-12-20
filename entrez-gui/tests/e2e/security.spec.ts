@@ -188,11 +188,11 @@ test('SEC-08: sentinel API key and email never appear in UI, IPC results, progre
   const sentinelEmail = 'SENTINEL_EMAIL_E2E_DO_NOT_LEAK@example.invalid';
   const profile = createProfile();
   installFakeTools(profile, {
-    esearch: [
+    nquire: [
       `printf '<?xml version="1.0" encoding="UTF-8"?>\\n<eSearchResult>\\n<Count>1</Count>\\n<RetMax>1</RetMax>\\n<RetStart>0</RetStart>\\n<IdList><Id>12345</Id></IdList>\\n<QueryTranslation>key=%s email=%s</QueryTranslation>\\n</eSearchResult>\\n' "$NCBI_API_KEY" "$EMAIL"`,
     ].join('\n'),
-    // The UID page comes from efetch, so leak the environment there as well.
-    efetch: `cat > /dev/null\nprintf 'key=%s email=%s\\n' "$NCBI_API_KEY" "$EMAIL"`,
+    // The page summaries come from esummary, so leak the environment there as well.
+    esummary: `printf '<DocumentSummarySet>\\n<DocumentSummary>\\n<Id>12345</Id>\\n<Title>key=%s email=%s</Title>\\n</DocumentSummary>\\n</DocumentSummarySet>\\n' "$NCBI_API_KEY" "$EMAIL"`,
   });
   writeSettings(profile, { binaryDirectory: profile.binDir });
   const session = await launchApp(profile);
@@ -249,7 +249,7 @@ test('SEC-08: sentinel API key and email never appear in UI, IPC results, progre
 
     // Failing command: normalized error details also redact the sentinel values.
     installFakeTools(profile, {
-      esearch: [
+      nquire: [
         `printf 'partial key=%s\\n' "$NCBI_API_KEY"`,
         `printf 'stderr email=%s\\n' "$EMAIL" >&2`,
         'exit 1',
@@ -366,7 +366,16 @@ test('SEC-12: script-like fixture text renders inert as escaped text with no scr
   const profile = createProfile();
   const scriptLike = `<script>window.__xss=1;alert('xss')</script><img src="http://127.0.0.1:9/pixel.png" onerror="window.__xss=2">`;
   installFakeTools(profile, {
-    esearch: `cat <<'EOF'
+    // Script-like text arrives both in the query translation and in a title.
+    esummary: `cat <<'EOF'
+<DocumentSummarySet>
+  <DocumentSummary>
+    <Id>12345</Id>
+    <Title><![CDATA[${scriptLike}]]></Title>
+  </DocumentSummary>
+</DocumentSummarySet>
+EOF`,
+    nquire: `cat <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <eSearchResult>
   <Count>1</Count>
@@ -408,6 +417,13 @@ EOF`,
     expect(scriptCount).toBe(0);
     const imgCount = await searchView.locator('.query-translation img').count();
     expect(imgCount).toBe(0);
+
+    // The title cell shows the same text inertly.
+    const titleCell = searchView.getByRole('cell', { name: /window\.__xss=1/ });
+    await expect(titleCell).toBeVisible();
+    expect(await titleCell.evaluate((el) => el.innerHTML)).not.toContain('<img');
+    expect(await searchView.locator('table img').count()).toBe(0);
+    expect(await searchView.locator('table script').count()).toBe(0);
 
     await page.waitForTimeout(300);
     const xss = await page.evaluate(() => (window as unknown as { __xss?: unknown }).__xss);
