@@ -182,10 +182,21 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: macOS and Windows.
 - Next action: see the pending work below.
 
+## Search titles record
+- Date: 2026-12-20
+- Problem: search results for `sra`, `gds`, `assembly`, `taxonomy`, `pccompound`, `gap`, and `clinvar` listed only the UID, because their summaries keep the title under other names.
+- Change: `src/core/parser/searchResults.ts` has a table with the title field of each of these databases. `assembly` joins the assembly name and the organism; `pccompound` uses the first synonym, then the IUPAC name, then the formula; `gap` depends on the object type (study, dataset, variable, document, analysis) and never uses the parent study's name. Other databases keep the previous fields. No extra NCBI request, and no contract change.
+- Tests: 10 new unit tests and 1 new integration test, with fixtures trimmed from real summaries.
+- Commands run: typecheck, lint, and build -> 0; unit -> 432 passed (42 files); integration -> 87 passed (7 files); E2E -> 30/30 passed.
+- Live check on Linux (generic contact email, no API key): the seven databases show titles; `gene`, `protein`, and `pmc` still work.
+- Limitation: the first `pccompound` synonym comes from depositors and can be a trade or catalog name.
+- Not verified: macOS and Windows.
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
-1. Show a title in search results for more databases: `sra`, `gds`, `assembly`, `taxonomy`, `pccompound`, `gap`, and `clinvar` list only the UID.
+1. Show titles in search results for the remaining databases, with the same table in `src/core/parser/searchResults.ts`. Title fields seen in real summaries on 2026-12-20: `mesh` `DS_MeshTerms/string`; `bioproject` `Project_Title`; `structure` `PdbDescr`; `gtr` `TestName`; `pcassay` `AssayName`; `pcsubstance` `SynonymList/string` (the first one can be a registry number); `geoprofiles` and `grasp` `title`; `protfam` `DispProductName/string`; `proteinclusters` `Definition`; `biocollections` `iname`; `orgtrack` `TITLE`; `annotinfo` `AnnotName`. `snp` and `dbvar` have no clear title field, and `genome` was not sampled.
 2. Test macOS and Windows.
 
 ## Configuration baseline

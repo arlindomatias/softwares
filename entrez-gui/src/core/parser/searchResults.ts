@@ -115,12 +115,72 @@ function yearOf(doc: XmlNode): string | undefined {
   return undefined;
 }
 
-function titleOf(doc: XmlNode): string | undefined {
-  for (const field of ['Title', 'Description', 'Name', 'Caption']) {
-    const t = clean(nodeText(child(doc, field)));
-    if (t) return t.slice(0, 1024);
+/**
+ * Where the display title lives, for databases whose DocumentSummary has none of
+ * the generic fields. Each entry is an ordered list of candidate paths below
+ * DocumentSummary (first non-empty value wins). Databases not listed keep the
+ * generic fields only.
+ */
+type TitleRule =
+  | { paths: string[] }
+  /** Several values joined with " · " (those that exist). */
+  | { join: string[] }
+  /** The path depends on the value of d_object_type; other types get no title here. */
+  | { byObjectType: Record<string, string[]> };
+
+const TITLE_RULES: Record<string, TitleRule> = {
+  sra: { paths: ['ExpXml/Summary/Title'] },
+  // Lower case on purpose: the nested Samples/Sample/Title is a sample title, not the series title.
+  gds: { paths: ['title'] },
+  clinvar: { paths: ['title'] },
+  taxonomy: { paths: ['ScientificName'] },
+  assembly: { join: ['AssemblyName', 'Organism'] },
+  pccompound: { paths: ['SynonymList/string', 'IUPACName', 'MolecularFormula'] },
+  // Never the parent's name (d_*_parent/.../d_parent_name): that is the study, not the record.
+  gap: {
+    byObjectType: {
+      study: ['d_study_results/d_study_name'],
+      dataset: ['d_dataset_results/d_dataset_name'],
+      variable: ['d_variable_results/d_variable_name'],
+      document: ['d_document_results/d_document_name'],
+      analysis: ['d_analysis_results/d_analysis_name'],
+    },
+  },
+};
+
+const GENERIC_TITLE_FIELDS = ['Title', 'Description', 'Name', 'Caption'];
+const TITLE_JOINER = ' \u00b7 ';
+
+/** Cleaned texts of every node reached by a slash-separated path below `doc`, in document order. */
+function textsAt(doc: XmlNode, path: string): string[] {
+  let nodes: XmlNode[] = [doc];
+  for (const segment of path.split('/')) nodes = nodes.flatMap((n) => childrenNamed(n, segment));
+  return nodes.map((n) => clean(nodeText(n))).filter(Boolean);
+}
+
+function firstAt(doc: XmlNode, paths: string[]): string | undefined {
+  for (const path of paths) {
+    const [first] = textsAt(doc, path);
+    if (first) return first;
   }
   return undefined;
+}
+
+function titleOf(doc: XmlNode, db: string): string | undefined {
+  const rule = Object.hasOwn(TITLE_RULES, db) ? TITLE_RULES[db] : undefined;
+  let found: string | undefined;
+  if (rule && 'paths' in rule) {
+    found = firstAt(doc, rule.paths);
+  } else if (rule && 'join' in rule) {
+    const parts = rule.join.map((path) => firstAt(doc, [path])).filter((v): v is string => Boolean(v));
+    found = parts.length > 0 ? parts.join(TITLE_JOINER) : undefined;
+  } else if (rule) {
+    const type = clean(nodeText(child(doc, 'd_object_type')));
+    const paths = Object.hasOwn(rule.byObjectType, type) ? rule.byObjectType[type] : undefined;
+    found = paths ? firstAt(doc, paths) : undefined;
+  }
+  if (!found) found = firstAt(doc, GENERIC_TITLE_FIELDS);
+  return found ? found.slice(0, 1024) : undefined;
 }
 
 function authorsOf(doc: XmlNode): string[] {
@@ -143,8 +203,8 @@ function authorsOf(doc: XmlNode): string[] {
 }
 
 /** Title, authors, and year of one DocumentSummary. Missing fields are omitted, never invented. */
-export function extractSearchRecordFields(doc: XmlNode): Omit<SearchRecord, 'uid'> {
-  const title = titleOf(doc);
+export function extractSearchRecordFields(doc: XmlNode, db: string): Omit<SearchRecord, 'uid'> {
+  const title = titleOf(doc, db);
   const authors = authorsOf(doc);
   const year = yearOf(doc);
   return {
@@ -163,7 +223,7 @@ export type SearchRecordsOutcome =
  * IDs and adds a warning) when the XML is invalid or the summaries do not
  * cover exactly the IDs of the page.
  */
-export function extractSearchRecords(xml: string, ids: string[]): SearchRecordsOutcome {
+export function extractSearchRecords(xml: string, ids: string[], db: string): SearchRecordsOutcome {
   let root: XmlNode;
   try {
     root = parseXmlSafe(xml).root;
@@ -181,5 +241,5 @@ export function extractSearchRecords(xml: string, ids: string[]): SearchRecordsO
   if (missing.length > 0 || byUid.size !== ids.length) {
     return { ok: false, reason: `summaries cover ${byUid.size} of ${ids.length} IDs` };
   }
-  return { ok: true, records: ids.map((uid) => ({ uid, ...extractSearchRecordFields(byUid.get(uid) as XmlNode) })) };
+  return { ok: true, records: ids.map((uid) => ({ uid, ...extractSearchRecordFields(byUid.get(uid) as XmlNode, db) })) };
 }

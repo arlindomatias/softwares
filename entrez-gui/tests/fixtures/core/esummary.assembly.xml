@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261219-2145.1</DbBuild>
+  <DocumentSummary>
+    <Id>103969278</Id>
+    <AssemblyAccession>GCA_062124856.1</AssemblyAccession>
+    <AssemblyName>ASM62124856v1</AssemblyName>
+    <Taxid>11320</Taxid>
+    <Organism>Influenza A virus (viruses)</Organism>
+    <SpeciesName>Alphainfluenzavirus influenzae</SpeciesName>
+    <AssemblyStatus>Complete Genome</AssemblyStatus>
+  </DocumentSummary>
+</DocumentSummarySet>
