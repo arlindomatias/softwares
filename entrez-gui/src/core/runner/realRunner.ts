@@ -6,6 +6,8 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { closeFd, createOsPipe } from './osPipe';
+import { createTaskkill, isSignalablePid, trackGroup, untrackGroup } from './processGroups';
+import type { KillFn, TaskkillFn } from './processGroups';
 import type { ProcessCommandInput, ProcessRunOptions, ProcessRunResult, ProcessRunner, ProcessStageOutcome } from './types';
 
 export interface SpawnLike {
@@ -14,6 +16,14 @@ export interface SpawnLike {
 
 export interface RealRunnerDeps {
   spawn?: SpawnLike;
+  /** Platform used for the termination strategy; defaults to process.platform at run time. */
+  platform?: NodeJS.Platform;
+  /** Replacement for process.kill, used to signal process groups on POSIX. */
+  kill?: KillFn;
+  /** Replacement for the Windows `taskkill /pid <pid> /T /F` tree kill. */
+  taskkill?: TaskkillFn;
+  /** Time to wait after the forced kill before giving up on a stage that has not closed. Default 500 ms. */
+  forceSettleMs?: number;
 }
 
 class CapCollect {
@@ -74,6 +84,9 @@ const resolveSpawnCommand = (
 
 export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
   const spawnFn: SpawnLike = deps.spawn ?? ((command, args, options) => nodeSpawn(command, args, options as never));
+  const killFn: KillFn = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
+  const taskkillFn: TaskkillFn = deps.taskkill ?? createTaskkill();
+  const forceSettleMs = deps.forceSettleMs ?? 500;
 
   return {
     async run(options: ProcessRunOptions): Promise<ProcessRunResult> {
@@ -88,28 +101,66 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         killedBy: 'none',
       }));
 
-      const handles: Array<{
+      const isWindows = (deps.platform ?? process.platform) === 'win32';
+
+      interface Handle {
         index: number;
         child: ChildProcess;
+        /** Process-group leader pid on POSIX; undefined when the spawn failed or the pid is unusable. */
+        pid: number | undefined;
         stdoutCap: CapCollect;
         stderrCap: CapCollect;
         done: Promise<void>;
+        /** True once the stage has fully closed (or been given up on); its group is never signalled again. */
         finished: boolean;
-      }> = [];
+        finish: () => void;
+      }
+
+      const handles: Handle[] = [];
 
       let timedOut = false;
       let cancelled = false;
       let outputLimited = false;
       let settled = false;
 
-      const killAll = (signal: NodeJS.Signals): void => {
-        for (const h of handles) {
+      // Signals one stage. POSIX: the whole process group (the stage is its leader),
+      // so shell-script descendants die too, even when the leader already exited but
+      // they still hold its pipes. Windows: taskkill /T /F. Without a usable pid (spawn
+      // failure, test doubles) it falls back to child.kill().
+      const signalStage = (h: Handle, signal: NodeJS.Signals): void => {
+        if (h.finished) return;
+        const fallback = (): void => {
           try {
             h.child.kill(signal);
           } catch {
             /* already gone */
           }
+        };
+        if (!isSignalablePid(h.pid)) {
+          fallback();
+          return;
         }
+        if (isWindows) {
+          void taskkillFn(h.pid).then(
+            (ok) => {
+              if (!ok && !h.finished) fallback();
+            },
+            () => {
+              if (!h.finished) fallback();
+            },
+          );
+          return;
+        }
+        try {
+          killFn(-h.pid, signal);
+        } catch (err) {
+          // ESRCH: the group is already gone. Anything else (EPERM): try the leader alone.
+          if ((err as NodeJS.ErrnoException).code !== 'ESRCH') fallback();
+        }
+      };
+
+      const signalAll = (signal: NodeJS.Signals): void => {
+        for (const h of handles) signalStage(h, signal);
       };
 
       const markUnfinished = (reason: 'timeout' | 'cancel' | 'output-limit'): void => {
@@ -119,6 +170,49 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
             outcome.killedBy = reason;
           }
         }
+      };
+
+      let killTimer: NodeJS.Timeout | undefined;
+      let forceTimer: NodeJS.Timeout | undefined;
+      let terminating = false;
+
+      // Gives up on stages that still have not closed after the forced kill (a
+      // descendant left the group, for example through setsid, and keeps the pipes
+      // open): destroy our ends of their stdio so the run settles with the outcome
+      // that was already marked.
+      const forceSettle = (): void => {
+        for (const h of handles) {
+          if (h.finished) continue;
+          const outcome = stageOutcomes[h.index];
+          if (outcome.signal === null) outcome.signal = 'SIGKILL';
+          for (const stream of [h.child.stdin, h.child.stdout, h.child.stderr]) {
+            try {
+              stream?.destroy();
+            } catch {
+              /* ignore */
+            }
+          }
+          h.finish();
+        }
+      };
+
+      // The single termination path for timeout, cancel and output limit: idempotent,
+      // SIGTERM now, SIGKILL after the grace period, give up shortly afterwards.
+      const terminate = (reason: 'timeout' | 'cancel' | 'output-limit'): void => {
+        if (settled) return;
+        markUnfinished(reason);
+        if (terminating) return;
+        terminating = true;
+        signalAll('SIGTERM');
+        killTimer = setTimeout(() => {
+          killTimer = undefined;
+          if (settled) return;
+          signalAll('SIGKILL');
+          forceTimer = setTimeout(() => {
+            forceTimer = undefined;
+            if (!settled) forceSettle();
+          }, forceSettleMs);
+        }, options.killGraceMs ?? 2_000);
       };
 
       // Only the final stage's stdout is the pipeline result. Intermediate stdout
@@ -143,11 +237,19 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
             shell: false,
             stdio: [stdinFd ?? 'pipe', osPipe?.writeFd ?? 'pipe', 'pipe'],
             windowsHide: true,
+            // POSIX: each stage leads its own process group so that the whole tree can
+            // be signalled. Never unref'd; Windows uses taskkill /T instead.
+            detached: !isWindows,
             env: { ...(process.env as Record<string, string>), ...(stage.command.env ?? {}) },
             cwd: stage.command.cwd,
           });
         } catch (err) {
           closeFd(nextStdinFd);
+          // Do not leave the stages that did start running unattended.
+          for (const started of handles) {
+            signalStage(started, 'SIGKILL');
+            started.finish();
+          }
           throw err;
         } finally {
           // The children own their copies; keeping ours open would hide EOF.
@@ -157,16 +259,31 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         const stdoutCap = new CapCollect(maxStdout);
         const stderrCap = new CapCollect(maxStderr);
 
-        const handle = { index: stage.index, child, stdoutCap, stderrCap, done: Promise.resolve(), finished: false };
+        const pid = isSignalablePid(child.pid) ? child.pid : undefined;
+        if (!isWindows && pid !== undefined) trackGroup(pid);
+        let resolveDone: () => void = () => undefined;
+        const handle: Handle = {
+          index: stage.index,
+          child,
+          pid,
+          stdoutCap,
+          stderrCap,
+          done: new Promise<void>((resolve) => {
+            resolveDone = resolve;
+          }),
+          finished: false,
+          finish: () => {
+            if (handle.finished) return;
+            handle.finished = true;
+            untrackGroup(pid);
+            resolveDone();
+          },
+        };
 
         const triggerLimitKill = (): void => {
           if (settled || outputLimited) return;
           outputLimited = true;
-          markUnfinished('output-limit');
-          killAll('SIGTERM');
-          setTimeout(() => {
-            if (!settled) killAll('SIGKILL');
-          }, options.killGraceMs ?? 2_000);
+          terminate('output-limit');
         };
 
         // A child may exit before reading all of its input (or fail to spawn).
@@ -174,6 +291,9 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         // is reported by the 'close'/'error' events, so it must not surface as
         // an uncaught exception in the main process.
         child.stdin?.on('error', () => undefined);
+        // Late errors on our ends of the pipes (for example after a forced destroy) are not failures.
+        child.stdout?.on('error', () => undefined);
+        child.stderr?.on('error', () => undefined);
 
         if (stage === finalStage) {
           child.stdout?.on('data', (chunk: Buffer | string) => {
@@ -188,32 +308,30 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
           if (!before && stderrCap.truncated) triggerLimitKill();
         });
 
-        handle.done = new Promise<void>((resolve) => {
-          child.on('error', (err) => {
-            const outcome = stageOutcomes[stage.index];
-            outcome.exitCode = null;
-            outcome.signal = null;
+        child.on('error', (err) => {
+          if (handle.finished) return;
+          const outcome = stageOutcomes[stage.index];
+          outcome.exitCode = null;
+          outcome.signal = null;
+          outcome.killedBy = 'pipeline-error';
+          const code = (err as NodeJS.ErrnoException).code;
+          if (typeof code === 'string') outcome.spawnErrorCode = code;
+          // Prefix with stage index for aggregation.
+          stderrCap.push(Buffer.from(`[stage ${stage.index}] ${String(code ?? err.message)}`));
+          handle.finish();
+        });
+        child.on('close', (code, signal) => {
+          if (handle.finished) return;
+          const outcome = stageOutcomes[stage.index];
+          outcome.exitCode = code;
+          outcome.signal = signal;
+          if (signal) {
+            // Keep timeout/cancel/output-limit if already marked by controller.
+            if (outcome.killedBy === 'none') outcome.killedBy = 'pipeline-error';
+          } else if (code !== 0 && outcome.killedBy === 'none') {
             outcome.killedBy = 'pipeline-error';
-            const code = (err as NodeJS.ErrnoException).code;
-            if (typeof code === 'string') outcome.spawnErrorCode = code;
-            // Prefix with stage index for aggregation.
-            stderrCap.push(Buffer.from(`[stage ${stage.index}] ${String(code ?? err.message)}`));
-            handle.finished = true;
-            resolve();
-          });
-          child.on('close', (code, signal) => {
-            const outcome = stageOutcomes[stage.index];
-            outcome.exitCode = code;
-            outcome.signal = signal;
-            if (signal) {
-              // Keep timeout/cancel/output-limit if already marked by controller.
-              if (outcome.killedBy === 'none') outcome.killedBy = 'pipeline-error';
-            } else if (code !== 0 && outcome.killedBy === 'none') {
-              outcome.killedBy = 'pipeline-error';
-            }
-            handle.finished = true;
-            resolve();
-          });
+          }
+          handle.finish();
         });
 
         handles.push(handle);
@@ -256,11 +374,7 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
         abortHandler = () => {
           if (settled) return;
           cancelled = true;
-          markUnfinished('cancel');
-          killAll('SIGTERM');
-          setTimeout(() => {
-            if (!settled) killAll('SIGKILL');
-          }, options.killGraceMs ?? 2_000);
+          terminate('cancel');
         };
         if (options.signal.aborted) {
           abortHandler();
@@ -273,29 +387,14 @@ export function createRealRunner(deps: RealRunnerDeps = {}): ProcessRunner {
       const timeout = setTimeout(() => {
         if (settled) return;
         timedOut = true;
-        markUnfinished('timeout');
-        killAll('SIGTERM');
-        setTimeout(() => {
-          if (!settled) killAll('SIGKILL');
-        }, options.killGraceMs ?? 2_000);
+        terminate('timeout');
       }, timeoutMs);
-
-      // Enforce output limit by killing (backup poll; primary trigger is in data handlers).
-      const limitWatch = setInterval(() => {
-        if (settled) return;
-        if (outputLimited) {
-          markUnfinished('output-limit');
-          killAll('SIGTERM');
-          setTimeout(() => {
-            if (!settled) killAll('SIGKILL');
-          }, options.killGraceMs ?? 2_000);
-        }
-      }, 25);
 
       await Promise.all(handles.map((h) => h.done));
       settled = true;
       clearTimeout(timeout);
-      clearInterval(limitWatch);
+      if (killTimer) clearTimeout(killTimer);
+      if (forceTimer) clearTimeout(forceTimer);
       if (abortHandler && options.signal) {
         options.signal.removeEventListener('abort', abortHandler);
       }

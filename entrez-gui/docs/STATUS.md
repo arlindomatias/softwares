@@ -119,12 +119,27 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: the other views of the GUI against live NCBI, macOS, and Windows (including the `nquire.cmd` wrapper).
 - Next action: see the pending work below.
 
+## Process-tree kill record
+- Date: 2026-12-20
+- Defect: the runner killed only each stage's direct child. Entrez Direct tools are shell scripts that start other processes (`curl`, `ecollect`, `xtract`, `sleep`); those survived, kept the stage pipes open, and the runner waited for them. Timeout, Cancel, and the output limit therefore did not take effect in time. Offline reproduction: a stage `sleep 8; echo done` with a 1 s timeout returned after 8.0 s, while `exec sleep 8` returned after 1.0 s (the fakes used `exec`, which hid the problem). A live pipeline with a 30 s timeout ended after 117 s.
+- Fix (POSIX): each stage is spawned as the leader of its own process group (`detached: true`, `shell: false`, never `unref`) and the group is signalled with `process.kill(-pid, signal)`: SIGTERM, then SIGKILL after `killGraceMs` (default 2,000 ms). A stage whose leader exited but whose descendants still hold its pipes is still killed; a stage that already closed is never signalled; pids that are not integers above 1 are never passed to `process.kill` (`child.kill` is used instead). Timeout, cancel, and output limit share one idempotent termination path (the 25 ms limit-watch interval and its repeated kill timers are gone).
+- Fix (Windows, not run on Windows): no `detached`; the tree is killed with `taskkill /pid <pid> /T /F` (argument array, `shell: false`, `windowsHide: true`, absolute path under `SystemRoot`), with `child.kill` as fallback. Platform and kill functions are injectable in `RealRunnerDeps`, and the Windows path is covered only by unit tests with a mocked platform and a mocked `taskkill`.
+- Safety net: a stage still not closed 500 ms after SIGKILL (a descendant left the group, for example with `setsid`) has our ends of its stdio destroyed and the run settles with the outcome already marked; that descendant is not killed.
+- App exit: `src/core/runner/processGroups.ts` tracks the live stage groups; `src/main/index.ts` SIGKILLs them synchronously on `will-quit` and `exit`, and on SIGINT/SIGTERM/SIGHUP (then re-raises the signal), because detached groups no longer receive terminal signals and the app may exit before the grace period ends.
+- Files: `src/core/runner/realRunner.ts`, `src/core/runner/processGroups.ts` (new), `src/main/index.ts`, `tests/unit/core/realRunnerKillTree.test.ts` (new, 28 tests), `tests/integration/process-tree.test.ts` (new, 2 tests), `tests/e2e/process-tree.spec.ts` (new, TREE-01 to TREE-05).
+- New tests: real processes that are not exec'ed (shell with background and foreground grandchildren, a tree that ignores SIGTERM, a three-stage pipeline, a leader that already exited, a `setsid` escapee) check prompt return, flags and outcomes, and that the reported PIDs are gone; the integration tests do the same through the handlers; the E2E tests cover Cancel, timeout, window close, quit, and SIGINT of the app. Against the previous runner 17 of the 28 new unit tests fail (the real-process ones by running for the full 30 s of the child), and TREE-01 to TREE-03 fail; with the app-exit hooks removed TREE-03 and TREE-04 fail.
+- Commands run: typecheck, lint, and build -> 0; unit -> 359 passed (38 files); integration -> 76 passed (6 files); E2E -> 28/28 passed; the new real-process unit and integration tests repeated 10 times each -> 10/10 passed.
+- Live check on Linux: the "Search and summarize" and "Extract article titles" presets now end in `TIMEOUT` after 30.1 s and 30.4 s (limit 30 s); Cancel took effect in 0.1 s; a small pipeline, a search with a history session, Summary, and Fetch worked afterwards; no Entrez Direct process was left behind.
+- Not verified: Windows (taskkill only with mocks), macOS, and descendants that leave the process group (they are abandoned, not killed).
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
 1. Split `src/main/handlers.ts` into smaller files.
-2. Test the other GUI views (Summary, Fetch, Links, Free Command) against live NCBI, and test macOS and Windows.
-3. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
+2. Fix the minor defects found in the live test of the other views on 2026-12-20: Summary repeats the `uid` column and shows authors as JSON; Fetch counts two FASTA records as "1 of 2" and shows an unknown ID as a result; Free Command repeats warnings, keeps an old preview error on screen, and two of its four presets are too slow to finish.
+3. Test macOS and Windows.
+4. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

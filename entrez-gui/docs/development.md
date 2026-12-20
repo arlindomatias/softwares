@@ -73,7 +73,7 @@ Runs the vitest unit tests offline, with no network access.
 npm run test:integration
 ```
 
-Runs the handlers against a fake `ProcessRunner`.
+Runs the handlers against a fake `ProcessRunner`. `tests/integration/process-tree.test.ts` is the exception: it uses the real runner with fake tools that do not `exec` (POSIX only).
 
 ```bash
 # E2E tests
@@ -81,6 +81,8 @@ npm run test:e2e
 ```
 
 Runs the Playwright tests against the built app (`npm run build` first) and the fake Entrez Direct tools. A display is required; on a headless machine use `xvfb-run -a npm run test:e2e`.
+
+The process-tree tests (`tests/unit/core/realRunnerKillTree.test.ts`, `tests/integration/process-tree.test.ts`, `tests/e2e/process-tree.spec.ts`) start real shell scripts with `sleep` children, record their PIDs in a temp file, and check that the PIDs are gone after Cancel, timeout, output limit, window close, quit, and SIGINT. They are skipped on Windows, wait on conditions, and kill only the PIDs they recorded.
 
 The GitHub Actions workflow `.github/workflows/entrez-gui.yml`, at the root of the `projects` repository, runs all of these checks on Linux.
 
