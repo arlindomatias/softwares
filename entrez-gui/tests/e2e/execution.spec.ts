@@ -50,9 +50,10 @@ test('EXEC-09: cancelling a slow search kills the run quickly, returns CANCELLED
     await expect(searchView.locator('.loading-block')).toHaveCount(0);
     await expect(searchView.locator('section[aria-label="Search result"]')).toHaveCount(0);
 
-    const events = await readProgressEvents<ProgressEvent>(page);
-    expect(events.some((event) => event.phase === 'error')).toBe(true);
-    expect(events.some((event) => event.phase === 'running')).toBe(true);
+    // Progress events and the command reply have no guaranteed order, so wait for the events.
+    await expect
+      .poll(async () => (await readProgressEvents<ProgressEvent>(page)).map((event) => event.phase))
+      .toEqual(expect.arrayContaining(['running', 'error']));
 
     // App remains usable: replace the slow tool with the normal fixture and run again.
     installFakeTools(profile);
@@ -90,6 +91,13 @@ test('EXEC-10: slow command exceeding timeout returns TIMEOUT, shows Retry, clea
     await expect(searchView.locator('.loading-block')).toHaveCount(0);
     await expect(searchView.locator('section[aria-label="Search result"]')).toHaveCount(0);
 
+    // Progress events and the command reply have no guaranteed order, so wait for the final 'error' phase.
+    await expect
+      .poll(async () => {
+        const phases = (await readProgressEvents<ProgressEvent>(page)).map((event) => event.phase);
+        return phases[phases.length - 1];
+      })
+      .toBe('error');
     const events = await readProgressEvents<ProgressEvent>(page);
     const phases = events.map((event) => event.phase);
     expect(phases).toContain('validating');

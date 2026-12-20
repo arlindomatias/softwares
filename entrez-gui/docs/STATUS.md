@@ -98,15 +98,21 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Merged into `main` as pull request 7; CI passed on `main`.
 - Next action: see the pending work below.
 
+## E2E progress event record
+- Date: 2026-12-20
+- Test fix: EXEC-09 and EXEC-10 wait for the progress events instead of reading them once, because the events and the command reply have no guaranteed order. No product code changed.
+- Files inspected: `tests/e2e/execution.spec.ts`, `tests/e2e/security.spec.ts`, `tests/e2e/helpers.ts`.
+- Commands run: typecheck, lint, and build -> 0; unit -> 283 passed; integration -> 37 passed; E2E -> 17/17 passed; EXEC-09 and EXEC-10 repeated 10 times each -> 20/20 passed.
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
-1. Make E2E tests EXEC-09 and EXEC-10 wait for progress events instead of reading them once (same possible race as the one fixed in SETTINGS-01).
-2. Show title, authors, and year in search results, with previous/next page.
-3. Reduce the 2-3 `esearch` calls made by each search.
-4. Split `src/main/handlers.ts` into smaller files.
-5. Test the GUI against live NCBI, and test macOS and Windows.
-6. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
+1. Show title, authors, and year in search results, with previous/next page.
+2. Reduce the 2-3 `esearch` calls made by each search.
+3. Split `src/main/handlers.ts` into smaller files.
+4. Test the GUI against live NCBI, and test macOS and Windows.
+5. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.
