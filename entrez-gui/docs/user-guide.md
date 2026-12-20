@@ -46,12 +46,16 @@ Notes:
 - Enter one or more UIDs (comma-separated or from search results)
 - Click **Summary** to retrieve record information
 - View UID-keyed rows with fields like title, authors, PMID
+- The `uid` column is shown once; the `Id` column is hidden when it equals the UID in every row
+- Authors are shown as readable text (for example `Yao J, Eyamie J, Henderson SB`); exports and the raw output keep the original data
 
 ### Fetch
 
 - Select UIDs and a format (PubMed XML, GenBank, FASTA, etc.)
 - Click **Fetch** to retrieve the data
 - Results can be exported in multiple formats
+- The result line counts the records for FASTA and GenBank (for example `2 records`) and shows `N of M records` for table formats; for plain text formats (abstract, medline, apa, text) it shows no count, because the app cannot know it
+- If NCBI returns no record (for example an unknown ID), the view shows a warning and an empty state instead of a result. When some IDs of a PubMed XML request are missing from the answer, a warning names up to 10 of them
 
 ### Links
 
@@ -72,6 +76,8 @@ Notes:
 - Use `|` to join stages
 - Options like `-input`, `-output`, `-save` are rejected
 - Use **Dry-run** to preview without executing
+- Each distinct warning is shown once per result; editing the text or choosing a preset clears an earlier preview and its error
+- The presets finish in about 3 to 5 s. A broad search downloads its whole ID list before the next stage starts and can reach the timeout, so narrow it (for example with `-datetype pdat -mindate 2024/01 -maxdate 2024/01`) and limit the records with `-start` and `-stop`
 
 ## Export
 

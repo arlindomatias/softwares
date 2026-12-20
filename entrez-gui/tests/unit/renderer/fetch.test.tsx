@@ -149,4 +149,107 @@ describe('FetchView', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: /^IDs/ })).toHaveValue('111');
   });
+
+  async function runFetch(result: ReturnType<typeof fetchResult>): Promise<void> {
+    api.fetch.run.mockResolvedValue(ok(result));
+    render(<FetchView />);
+    fireEvent.change(screen.getByRole('textbox', { name: /^IDs/ }), { target: { value: '111' } });
+    submitFrom(screen.getByRole('button', { name: 'Run fetch' }));
+    await screen.findByLabelText('Fetch result');
+  }
+
+  it('counts the records of a raw FASTA result instead of the display rows', async () => {
+    await runFetch(
+      fetchResult({
+        format: 'fasta',
+        raw: raw({ stdout: '>a\nAC\n>b\nGT\n' }),
+        parser: { schema: 'fasta', view: { kind: 'raw', format: 'fasta', preview: '>a\nAC\n>b\nGT\n' }, recordCount: 2, warnings: [] },
+        records: [{ raw: '>a\nAC\n>b\nGT\n' }],
+        totalRecords: 2,
+      }),
+    );
+    expect(screen.getByText(/records · format fasta/)).toHaveTextContent('2 records · format fasta · schema fasta');
+    expect(screen.queryByText(/1 of 2/)).not.toBeInTheDocument();
+  });
+
+  it('counts GenBank records and uses the singular for one', async () => {
+    await runFetch(
+      fetchResult({
+        format: 'gb',
+        parser: { schema: 'genbank', view: { kind: 'raw', format: 'genbank', preview: 'LOCUS A\n//\n' }, recordCount: 1, warnings: [] },
+        records: [{ raw: 'LOCUS A\n//\n' }],
+        totalRecords: 1,
+      }),
+    );
+    expect(screen.getByText(/record · format gb/)).toHaveTextContent('1 record · format gb · schema genbank');
+  });
+
+  it('does not claim a count for plain text formats', async () => {
+    await runFetch(
+      fetchResult({
+        format: 'abstract',
+        raw: raw({ stdout: '1. Title\n\nAbstract text.\n' }),
+        parser: { schema: 'text', view: { kind: 'raw', format: 'text', preview: '1. Title' }, recordCount: 1, warnings: [] },
+        records: [{ raw: '1. Title' }],
+        totalRecords: 1,
+      }),
+    );
+    const line = document.querySelector('.result-count');
+    expect(line).toHaveTextContent('format abstract · schema text');
+    expect(line?.textContent).not.toMatch(/record/);
+  });
+
+  it('keeps "N of M" for table formats', async () => {
+    await runFetch(
+      fetchResult({
+        format: 'xml',
+        parser: { schema: 'efetch-pubmed', view: { kind: 'table', table: { columns: ['pmid'], rows: [{ pmid: '1' }, { pmid: '2' }], truncated: false } }, recordCount: 2, warnings: [] },
+        records: [{ pmid: '1' }, { pmid: '2' }],
+        totalRecords: 2,
+      }),
+    );
+    expect(screen.getByText(/of 2 records/)).toHaveTextContent('2 of 2 records · format xml · schema efetch-pubmed');
+  });
+
+  it('shows a warning and an empty state, not a fake record, when NCBI returned no records', async () => {
+    await runFetch(
+      fetchResult({
+        format: 'abstract',
+        warnings: ['NCBI returned no records for this request. Check the IDs and the database.'],
+        raw: raw({ stdout: '1. \n' }),
+        parser: { schema: 'text', view: { kind: 'raw', format: 'text', preview: '1. \n' }, recordCount: 0, warnings: [] },
+        records: [],
+        totalRecords: 0,
+      }),
+    );
+    expect(screen.getByText('NCBI returned no records for this request. Check the IDs and the database.')).toBeInTheDocument();
+    expect(screen.getByText('No records were returned.')).toBeInTheDocument();
+    expect(document.querySelector('.result-count')).toHaveTextContent('0 records · format abstract · schema text');
+    expect(screen.queryByRole('group', { name: 'Output view' })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('raw-output')).not.toBeInTheDocument();
+  });
+
+  it('shows readable authors in a docsum table', async () => {
+    await runFetch(
+      fetchResult({
+        format: 'docsum',
+        parser: {
+          schema: 'esummary',
+          view: {
+            kind: 'table',
+            table: {
+              columns: ['uid', 'Authors'],
+              rows: [{ uid: '1', Authors: { Author: [{ Name: 'Yao J', AuthType: 'Author' }, { Name: 'Eyamie J', AuthType: 'Author' }] } }],
+              truncated: false,
+            },
+          },
+          recordCount: 1,
+          warnings: [],
+        },
+        records: [{ uid: '1' }],
+        totalRecords: 1,
+      }),
+    );
+    expect(screen.getByRole('cell', { name: 'Yao J, Eyamie J' })).toBeInTheDocument();
+  });
 });

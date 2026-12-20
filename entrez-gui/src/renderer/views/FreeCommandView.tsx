@@ -28,34 +28,7 @@ import { CommandMeta } from '../components/CommandMeta';
 import { ParserOutputPanel } from '../components/ParserOutputPanel';
 import { ExportControls } from '../components/ExportControls';
 
-interface Preset {
-  id: string;
-  label: string;
-  text: string;
-}
-
-const PRESETS: readonly Preset[] = [
-  {
-    id: 'summarize',
-    label: 'Search and summarize',
-    text: 'esearch -db pubmed -query asthma | efetch -format uid -start 1 -stop 20 | esummary -db pubmed',
-  },
-  {
-    id: 'fasta',
-    label: 'Fetch FASTA records',
-    text: 'esearch -db protein -query insulin | efetch -db protein -format fasta -start 1 -stop 5',
-  },
-  {
-    id: 'titles',
-    label: 'Extract article titles',
-    text: 'esearch -db pubmed -query asthma | efetch -format uid -start 1 -stop 10 | esummary -db pubmed | xtract -pattern DocumentSummary -element Title',
-  },
-  {
-    id: 'links',
-    label: 'List available links',
-    text: 'einfo -db pubmed',
-  },
-];
+import { PRESETS } from '../lib/freeCommandPresets';
 
 function argvText(argv: string[]): string {
   return argv
@@ -63,7 +36,7 @@ function argvText(argv: string[]): string {
     .join(' ');
 }
 
-function PreviewPanel({ preview }: { preview: FreeCommandPreview }): JSX.Element {
+function PreviewPanel({ preview, showWarnings = true }: { preview: FreeCommandPreview; showWarnings?: boolean }): JSX.Element {
   return (
     <section className="card" aria-label="Command preview">
       <h3>Command preview</h3>
@@ -83,7 +56,7 @@ function PreviewPanel({ preview }: { preview: FreeCommandPreview }): JSX.Element
         <span className="field-label">Display string</span>
         <pre className="output-pre">{preview.display}</pre>
       </div>
-      <WarningsList warnings={preview.warnings} />
+      {showWarnings && <WarningsList warnings={preview.warnings} />}
     </section>
   );
 }
@@ -96,7 +69,7 @@ export function FreeCommandView(): JSX.Element {
 
   const [text, setText] = useState(PRESETS[0].text);
   const [formError, setFormError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<FreeCommandPreview | null>(null);
+  const [preview, setPreview] = useState<{ text: string; value: FreeCommandPreview } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState<NormalizedError | null>(null);
   const [saving, setSaving] = useState(false);
@@ -107,9 +80,16 @@ export function FreeCommandView(): JSX.Element {
   // Recall a saved Free Command draft from local history.
   useEffect(() => {
     if (!draft || activeView !== 'free') return;
-    if (draft.params && typeof draft.params.text === 'string') setText(draft.params.text);
+    if (draft.params && typeof draft.params.text === 'string') changeText(draft.params.text);
     consumeDraft();
   }, [draft, activeView, consumeDraft]);
+
+  /** Replaces the pipeline text and drops the preview and preview error that belong to the old text. */
+  function changeText(next: string): void {
+    setText(next);
+    setPreview(null);
+    setPreviewError(null);
+  }
 
   const textCheck = FreeCommandPreviewPayloadSchema.safeParse({ text });
   const valid = textCheck.success;
@@ -117,6 +97,7 @@ export function FreeCommandView(): JSX.Element {
   async function runPreview(): Promise<void> {
     setFormError(null);
     setPreviewError(null);
+    setPreview(null);
     const parsed = FreeCommandPreviewPayloadSchema.safeParse({ text });
     if (!parsed.success) {
       setFormError(firstSchemaIssue(parsed.error));
@@ -125,7 +106,7 @@ export function FreeCommandView(): JSX.Element {
     setPreviewBusy(true);
     try {
       const res = await window.entrezGui.free.preview(envelope({ text }));
-      if (res.ok) setPreview(res.data);
+      if (res.ok) setPreview({ text, value: res.data });
       else setPreviewError(res.error);
     } catch {
       setPreviewError({
@@ -148,11 +129,13 @@ export function FreeCommandView(): JSX.Element {
       return;
     }
     setFormError(null);
+    setPreviewError(null);
     lastPayloadRef.current = parsed.data;
     void run.execute(parsed.data);
   }
 
   function retry(): void {
+    setPreviewError(null);
     if (lastPayloadRef.current) void run.execute(lastPayloadRef.current);
   }
 
@@ -225,7 +208,7 @@ export function FreeCommandView(): JSX.Element {
             defaultValue=""
             onChange={(event) => {
               const preset = PRESETS.find((entry) => entry.id === event.target.value);
-              if (preset) setText(preset.text);
+              if (preset) changeText(preset.text);
             }}
           >
             <option value="">Choose a preset…</option>
@@ -247,7 +230,7 @@ export function FreeCommandView(): JSX.Element {
             value={text}
             aria-describedby="free-text-hint"
             aria-invalid={!valid}
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => changeText(event.target.value)}
           />
           <span className="field-hint" id="free-text-hint">
             {text.length} / {LIMITS.MAX_FREE_COMMAND_CHARS} characters · pipe-separated stages, maximum{' '}
@@ -259,6 +242,11 @@ export function FreeCommandView(): JSX.Element {
             </span>
           )}
         </label>
+
+        <p className="field-hint" id="free-timeout-hint">
+          A broad search downloads its whole ID list before the next stage starts and can reach the timeout.
+          Narrow it, for example with a date range, and limit the records with -start and -stop.
+        </p>
 
         {formError && (
           <p className="field-error" role="alert">
@@ -291,13 +279,13 @@ export function FreeCommandView(): JSX.Element {
 
       {previewBusy && <LoadingBlock message="Building preview (no processes are spawned)…" />}
       {previewError && <ErrorBanner error={previewError} />}
-      {preview && !result && <PreviewPanel preview={preview} />}
+      {preview && preview.text === text && !result && <PreviewPanel preview={preview.value} />}
 
       {run.loading && (
         <LoadingBlock message={run.progress?.message || 'Running pipeline…'} percent={run.progress?.percent} />
       )}
       {run.error && <ErrorBanner error={run.error} onRetry={retry} />}
-      {showEmpty && !preview && (
+      {showEmpty && !(preview && preview.text === text) && (
         <EmptyState message="Write a pipeline or pick a preset, preview it, then run it." />
       )}
 
@@ -307,7 +295,8 @@ export function FreeCommandView(): JSX.Element {
           <p className="success-note" role="status">
             The pipeline parsed successfully. No process was spawned.
           </p>
-          <PreviewPanel preview={result.preview} />
+          <WarningsList warnings={[...result.warnings, ...result.preview.warnings]} />
+          <PreviewPanel preview={result.preview} showWarnings={false} />
         </section>
       )}
 
@@ -318,7 +307,7 @@ export function FreeCommandView(): JSX.Element {
             warnings={[...executed.warnings, ...executed.preview.warnings, ...truncationWarnings(executed.raw)]}
           />
           <CommandMeta execution={executed.execution} raw={executed.raw} />
-          <PreviewPanel preview={executed.preview} />
+          <PreviewPanel preview={executed.preview} showWarnings={false} />
           <ParserOutputPanel parser={executed.parser} raw={executed.raw} />
           <div className="action-row">
             <button

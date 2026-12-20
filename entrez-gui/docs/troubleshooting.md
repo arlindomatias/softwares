@@ -64,6 +64,16 @@
 
 With **Use NCBI history server** selected, a search above this limit also downloads every matching ID and can reach the timeout. Raise the timeout in Settings or clear that option.
 
+### Fetch Shows a Warning and No Records
+
+**Symptom**: Fetch shows "NCBI returned no records for this request. Check the IDs and the database." and an empty state.
+
+**Causes and fixes**:
+
+1. **Unknown ID or wrong database** — NCBI answered without error but with no record (for an unknown PubMed ID, the `abstract` format returns only `1.` and the `xml` format only an XML declaration). Check the IDs and the database.
+2. **Some IDs missing** — When only some IDs of a PubMed `xml` request come back, the result lists the records found and a warning names up to 10 missing IDs.
+3. **Real failures** — Formats such as `medline` end with an error (`EMPTY RESULT`, `QUERY FAILURE`) for an unknown ID; that is shown as an error, not as this warning.
+
 ### Export Format Issues
 
 **Symptom**: Exported format doesn't match expected output.
@@ -156,7 +166,7 @@ With **Use NCBI history server** selected, a search above this limit also downlo
 
 **Possible causes and fixes**:
 
-1. **Large result sets** — Choose a smaller **Results per page** in Search. The timeout in Settings covers the whole search (the ESearch request, the summaries, and any history step together), not each step.
+1. **Large result sets** — In Free Command, a broad `esearch` downloads its whole ID list before the next stage starts; narrow it with a date range and limit the records with `-start` and `-stop` (the presets do this and finish in 3 to 5 s). Choose a smaller **Results per page** in Search. The timeout in Settings covers the whole search (the ESearch request, the summaries, and any history step together), not each step.
 
 2. **Network latency** — If NCBI servers are slow, consider adding delays between stages.
 
