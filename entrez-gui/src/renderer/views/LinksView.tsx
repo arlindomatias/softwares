@@ -7,12 +7,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { LinkMode, LinksPayload, LinksResult } from '../../shared/domain';
 import { LinksPayloadSchema } from '../../shared/schemas';
-import { DATABASE_HINTS } from '../lib/databases';
 import { truncationWarnings } from '../lib/format';
 import { checkDb, firstSchemaIssue, normalizeDb } from '../lib/validation';
 import { useCommandRun } from '../hooks/useCommandRun';
 import { useIdsOrHistoryForm } from '../hooks/useIdsOrHistoryForm';
 import { useUiStore } from '../stores/uiStore';
+import { DatabaseField } from '../components/DatabaseField';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { WarningsList } from '../components/WarningsList';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -161,28 +161,14 @@ export function LinksView(): JSX.Element {
 
       <form className="card form-grid" onSubmit={onSubmit} noValidate>
         <div className="form-row">
-          <label className="field" htmlFor="links-db">
-            <span className="field-label">Source database (dbfrom)</span>
-            <input
-              id="links-db"
-              className="field-input"
-              list="links-db-hints"
-              value={db}
-              aria-invalid={dbTouched && !dbCheck.ok}
-              onChange={(event) => setDb(event.target.value)}
-              onBlur={() => setDbTouched(true)}
-            />
-            <datalist id="links-db-hints">
-              {DATABASE_HINTS.map((hint) => (
-                <option key={hint} value={hint} />
-              ))}
-            </datalist>
-            {dbTouched && !dbCheck.ok && (
-              <span className="field-error" role="alert">
-                {dbCheck.message}
-              </span>
-            )}
-          </label>
+          <DatabaseField
+            id="links-db"
+            label="Source database (dbfrom)"
+            value={db}
+            onChange={setDb}
+            onBlur={() => setDbTouched(true)}
+            error={dbTouched && !dbCheck.ok ? (dbCheck.message ?? null) : null}
+          />
 
           <label className="field" htmlFor="links-mode">
             <span className="field-label">Relationship</span>
@@ -201,28 +187,14 @@ export function LinksView(): JSX.Element {
           </label>
 
           {mode === 'target' && (
-            <label className="field" htmlFor="links-target">
-              <span className="field-label">Target database (dbto)</span>
-              <input
-                id="links-target"
-                className="field-input"
-                list="links-target-hints"
-                value={targetDb}
-                aria-invalid={targetTouched && !targetCheck.ok}
-                onChange={(event) => setTargetDb(event.target.value)}
-                onBlur={() => setTargetTouched(true)}
-              />
-              <datalist id="links-target-hints">
-                {DATABASE_HINTS.map((hint) => (
-                  <option key={hint} value={hint} />
-                ))}
-              </datalist>
-              {targetTouched && !targetCheck.ok && (
-                <span className="field-error" role="alert">
-                  {targetCheck.message ?? 'Target database is required.'}
-                </span>
-              )}
-            </label>
+            <DatabaseField
+              id="links-target"
+              label="Target database (dbto)"
+              value={targetDb}
+              onChange={setTargetDb}
+              onBlur={() => setTargetTouched(true)}
+              error={targetTouched && !targetCheck.ok ? (targetCheck.message ?? 'Target database is required.') : null}
+            />
           )}
         </div>
 

@@ -157,11 +157,25 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: macOS and Windows.
 - Next action: see the pending work below.
 
+## Database picker record
+- Date: 2026-12-20
+- Problem: the Database field in Search, Summary, Fetch, and Links (source and target) was an `<input list>` with a `<datalist>`. The browser filtered the suggestions by the current text, so with the default `pubmed` users saw only "pubmed" and could not tell that other databases exist. The hint list was also outdated.
+- Change: new `DatabaseField` component (WAI-ARIA editable combobox with a list popup) replaces the five inputs and datalists. Opening it (click, arrow button, ArrowDown or Alt+ArrowDown) shows every database whatever the field holds, with the current one marked (`aria-selected`) and scrolled into view; filtering by name or label starts only after the user types, and typing preselects nothing, so Enter submits the name as typed. Arrow keys move, Enter chooses (and does not submit the form while an option is active), Escape closes without changing the value, Tab and an outside click close; keyboard focus alone does not open it. Free text stays valid; when nothing matches, a message says the typed name will be used as is. Ids (`search-db`, `summary-db`, `fetch-db`, `links-db`, `links-target`), labels, `aria-invalid`, blur validation, and error messages are kept; the error is now linked to the field with `aria-describedby` and no longer sits inside the `<label>`. The popup uses the existing CSS variables (both themes), is limited to 260 px with scrolling, and is positioned absolutely.
+- Hint list: replaced with NCBI's current list (`einfo -dbs`, 2026-12-20; 38 databases) as `{ name, label }` entries, common ones first, the rest alphabetical. Removed (no longer in NCBI's list): `geo`, `homologene`, `popset`, `probe`, `unigene`, `uniprot`. Added: `annotinfo`, `assembly`, `biocollections`, `blastdbinfo`, `dbvar`, `gap`, `geoprofiles`, `grasp`, `gtr`, `ipg`, `orgtrack`, `pcassay`, `pccompound`, `pcsubstance`, `proteinclusters`, `protfam`, `seqannot`.
+- Files: `src/renderer/components/DatabaseField.tsx` (new), `src/renderer/lib/databases.ts`, `src/renderer/styles.css`, `src/renderer/views/{SearchView,SummaryView,FetchView,LinksView}.tsx`, `docs/user-guide.md`, `docs/STATUS.md`.
+- Tests: `tests/unit/renderer/databaseField.test.tsx` (new, 24 tests: component behaviour, hint list, and a chosen database reaching the request payload in all four views including the empty Links target), `tests/e2e/database-picker.spec.ts` (new, 2 tests, light and dark theme: opens by mouse with more than 30 options while the field says `pubmed`, popup inside the window, picks `gene`, runs a search with the fake binaries and checks the `nquire` arguments). No existing test file changed.
+- Commands run: typecheck, lint, and build -> 0; unit -> 422 passed (42 files); integration -> 86 passed (7 files); E2E -> 30/30 passed.
+- Live check on Linux (generic contact email, no API key): databases picked from the list worked in Search (`gene`, `protein`, `sra`, `gds`, `assembly`, `taxonomy`, `pccompound`, `gap`, `clinvar`, `pmc`), Summary (`taxonomy`), Fetch (`nuccore`), and Links (`gene` to `protein`). The removed name `geo`, typed, is sent as typed and NCBI rejects it with a clear message.
+- Found, not changed: search results for seven of these databases list only the UID (see the pending work).
+- Not verified: macOS and Windows; screen readers.
+- Next action: see the pending work below.
+
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
-1. Test macOS and Windows.
-2. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
+1. Show a title in search results for more databases: `sra`, `gds`, `assembly`, `taxonomy`, `pccompound`, `gap`, and `clinvar` list only the UID.
+2. Test macOS and Windows.
+3. Review the 13 remaining `npm audit` findings in the packaging tools when compatible fixes appear.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

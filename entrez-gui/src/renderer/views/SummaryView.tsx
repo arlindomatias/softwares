@@ -7,13 +7,13 @@ import type { FormEvent } from 'react';
 import type { SummaryPayload, SummaryResult } from '../../shared/domain';
 import { SummaryPayloadSchema } from '../../shared/schemas';
 import { LIMITS } from '../../shared/limits';
-import { DATABASE_HINTS } from '../lib/databases';
 import { truncationWarnings } from '../lib/format';
 import { authorsCellText } from '../lib/authors';
 import { checkDb, checkInt, firstSchemaIssue, normalizeDb, toInt } from '../lib/validation';
 import { useCommandRun } from '../hooks/useCommandRun';
 import { useIdsOrHistoryForm } from '../hooks/useIdsOrHistoryForm';
 import { useUiStore } from '../stores/uiStore';
+import { DatabaseField } from '../components/DatabaseField';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { WarningsList } from '../components/WarningsList';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -152,28 +152,14 @@ export function SummaryView(): JSX.Element {
       <h2>Summary (esummary)</h2>
 
       <form className="card form-grid" onSubmit={onSubmit} noValidate>
-        <label className="field" htmlFor="summary-db">
-          <span className="field-label">Database</span>
-          <input
-            id="summary-db"
-            className="field-input"
-            list="summary-db-hints"
-            value={db}
-            aria-invalid={dbTouched && !dbCheck.ok}
-            onChange={(event) => setDb(event.target.value)}
-            onBlur={() => setDbTouched(true)}
-          />
-          <datalist id="summary-db-hints">
-            {DATABASE_HINTS.map((hint) => (
-              <option key={hint} value={hint} />
-            ))}
-          </datalist>
-          {dbTouched && !dbCheck.ok && (
-            <span className="field-error" role="alert">
-              {dbCheck.message}
-            </span>
-          )}
-        </label>
+        <DatabaseField
+          id="summary-db"
+          label="Database"
+          value={db}
+          onChange={setDb}
+          onBlur={() => setDbTouched(true)}
+          error={dbTouched && !dbCheck.ok ? (dbCheck.message ?? null) : null}
+        />
 
         <IdsOrHistoryFields idPrefix="summary" form={source} />
 

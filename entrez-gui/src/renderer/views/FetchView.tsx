@@ -8,13 +8,13 @@ import type { FetchPayload, FetchResult } from '../../shared/domain';
 import type { FetchFormat } from '../../shared/app';
 import type { SafeValue } from '../../shared/errors';
 import { FetchPayloadSchema } from '../../shared/schemas';
-import { DATABASE_HINTS } from '../lib/databases';
 import { fetchCountText, truncationWarnings } from '../lib/format';
 import { checkDb, checkInt, firstSchemaIssue, normalizeDb, toInt } from '../lib/validation';
 import { useCommandRun } from '../hooks/useCommandRun';
 import { useIdsOrHistoryForm } from '../hooks/useIdsOrHistoryForm';
 import { useUiStore } from '../stores/uiStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { DatabaseField } from '../components/DatabaseField';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { WarningsList } from '../components/WarningsList';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -135,28 +135,14 @@ export function FetchView(): JSX.Element {
 
       <form className="card form-grid" onSubmit={onSubmit} noValidate>
         <div className="form-row">
-          <label className="field" htmlFor="fetch-db">
-            <span className="field-label">Database</span>
-            <input
-              id="fetch-db"
-              className="field-input"
-              list="fetch-db-hints"
-              value={db}
-              aria-invalid={dbTouched && !dbCheck.ok}
-              onChange={(event) => setDb(event.target.value)}
-              onBlur={() => setDbTouched(true)}
-            />
-            <datalist id="fetch-db-hints">
-              {DATABASE_HINTS.map((hint) => (
-                <option key={hint} value={hint} />
-              ))}
-            </datalist>
-            {dbTouched && !dbCheck.ok && (
-              <span className="field-error" role="alert">
-                {dbCheck.message}
-              </span>
-            )}
-          </label>
+          <DatabaseField
+            id="fetch-db"
+            label="Database"
+            value={db}
+            onChange={setDb}
+            onBlur={() => setDbTouched(true)}
+            error={dbTouched && !dbCheck.ok ? (dbCheck.message ?? null) : null}
+          />
 
           <label className="field" htmlFor="fetch-format">
             <span className="field-label">Output format</span>
