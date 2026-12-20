@@ -196,7 +196,8 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 ## Pending work
 Proposed on 2026-12-19; each stage needs the owner's approval.
 
-1. Test macOS and Windows.
+1. Show titles in search results for the remaining databases, with the same table in `src/core/parser/searchResults.ts`. Title fields seen in real summaries on 2026-12-20: `mesh` `DS_MeshTerms/string`; `bioproject` `Project_Title`; `structure` `PdbDescr`; `gtr` `TestName`; `pcassay` `AssayName`; `pcsubstance` `SynonymList/string` (the first one can be a registry number); `geoprofiles` and `grasp` `title`; `protfam` `DispProductName/string`; `proteinclusters` `Definition`; `biocollections` `iname`; `orgtrack` `TITLE`; `annotinfo` `AnnotName`. `snp` and `dbvar` have no clear title field, and `genome` was not sampled.
+2. Test macOS and Windows.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.
