@@ -9,7 +9,6 @@ import type { FormEvent } from 'react';
 import type { SearchPayload, SearchRecord, SearchResult } from '../../shared/domain';
 import type { NewLocalHistoryEntry } from '../../shared/history';
 import { SearchPayloadSchema } from '../../shared/schemas';
-import { DATABASE_HINTS } from '../lib/databases';
 import { truncationWarnings } from '../lib/format';
 import {
   checkDb,
@@ -22,6 +21,7 @@ import {
 import { useCommandRun } from '../hooks/useCommandRun';
 import { useUiStore } from '../stores/uiStore';
 import { envelope } from '../lib/request';
+import { DatabaseField } from '../components/DatabaseField';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { WarningsList } from '../components/WarningsList';
 import { LoadingBlock } from '../components/LoadingBlock';
@@ -270,28 +270,14 @@ export function SearchView(): JSX.Element {
 
       <form className="card form-grid" onSubmit={onSubmit} noValidate>
         <div className="form-row">
-          <label className="field" htmlFor="search-db">
-            <span className="field-label">Database</span>
-            <input
-              id="search-db"
-              className="field-input"
-              list="search-db-hints"
-              value={db}
-              aria-invalid={dbTouched && !dbCheck.ok}
-              onChange={(event) => setDb(event.target.value)}
-              onBlur={() => setDbTouched(true)}
-            />
-            <datalist id="search-db-hints">
-              {DATABASE_HINTS.map((hint) => (
-                <option key={hint} value={hint} />
-              ))}
-            </datalist>
-            {dbTouched && !dbCheck.ok && (
-              <span className="field-error" role="alert">
-                {dbCheck.message}
-              </span>
-            )}
-          </label>
+          <DatabaseField
+            id="search-db"
+            label="Database"
+            value={db}
+            onChange={setDb}
+            onBlur={() => setDbTouched(true)}
+            error={dbTouched && !dbCheck.ok ? (dbCheck.message ?? null) : null}
+          />
 
           <label className="field" htmlFor="search-page-size">
             <span className="field-label">Results per page</span>

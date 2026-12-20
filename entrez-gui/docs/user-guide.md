@@ -24,7 +24,7 @@ On first launch, the app will use default settings. You can configure:
 
 ### Search
 
-1. Select a database from the dropdown (default: `pubmed`)
+1. Choose a database (default: `pubmed`). Click the field or its arrow (or press the Down arrow key) to open the list of all NCBI databases, each with its name and description; the current one is marked. Pick one with the mouse, or with the arrow keys and Enter; Escape closes the list. Once you start typing, the list shows only the matches (by name or description). You can also type any other database name; if nothing matches, the name is used as typed. The same field is used in Summary, Fetch, and Links (source and target).
 2. Enter your query in the search box
 3. Optionally choose **Sort** (Default, relevance, pub date, Author, or Journal), a date filter, and **Results per page** (10, 20, 50, or 100; the default is 20)
 4. Click **Run search**
