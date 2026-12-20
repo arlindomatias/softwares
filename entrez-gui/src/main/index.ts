@@ -14,6 +14,7 @@ import { LocalHistoryStore } from '../core/history/localHistoryStore';
 import { ResultCache } from '../core/cache/resultCache';
 import type { AppSettings } from '../shared/app';
 import { APP_SCHEME_ORIGIN, createMainWindow } from './window';
+import { installExitCleanup, killTrackedGroupsSync } from '../core/runner/processGroups';
 
 function resolveRendererDir(): string {
   const candidates = [
@@ -75,6 +76,12 @@ function registerAppProtocol(): void {
     }
   });
 }
+
+// Stage process groups are detached, so they no longer receive terminal signals and
+// may outlive the app. Kill whatever is still running when the app exits, including
+// the case of a quit that comes before a run's SIGTERM-to-SIGKILL grace period ends.
+installExitCleanup();
+app.on('will-quit', () => killTrackedGroupsSync());
 
 async function main(): Promise<void> {
   await app.whenReady();

@@ -162,6 +162,8 @@ With **Use NCBI history server** selected, a search above this limit also downlo
 
 3. **Resource caps** — Check configured output limits in Settings.
 
+4. **Cancel and timeouts** — Cancel, the timeout, and the output limit end every process a stage started (on Linux and macOS the whole process group, on Windows the whole tree with `taskkill`): SIGTERM first, then a forced kill after 2 seconds. A process that left its group on its own (for example with `setsid`) cannot be reached; the run still ends about half a second after the forced kill, but that process keeps running until it finishes.
+
 ### High Memory Usage
 
 **Symptom**: App consumes excessive memory during fetch/export.
