@@ -4,11 +4,13 @@
 
 ### Launching the App
 
-After installing, launch `entrez-gui` from your applications menu or by running:
+In the project folder, run:
 
 ```bash
-npm run dev
+npm start
 ```
+
+This builds the app and opens it. See the [README](../README.md) for the installation.
 
 The app will open in a window with the Entrez search interface.
 
@@ -61,7 +63,7 @@ Notes:
 
 - Use **elink** to find relationships between databases
 - Use **einfo** (mode `available`) to explore available link targets for a database
-- Modes: `available`, `target`, `neighbors`
+- Modes: **Neighbors** (related records), **Target database**, **Cited by**, **Citations**, and **Available link targets**
 
 ### History
 
@@ -75,7 +77,7 @@ Notes:
 - Construct pipelines with allowlisted executables only
 - Use `|` to join stages
 - Options like `-input`, `-output`, `-save` are rejected
-- Use **Dry-run** to preview without executing
+- Use **Preview (dry run)** to preview without executing
 - Each distinct warning is shown once per result; editing the text or choosing a preset clears an earlier preview and its error
 - The presets finish in about 3 to 5 s. A broad search downloads its whole ID list before the next stage starts and can reach the timeout, so narrow it (for example with `-datetype pdat -mindate 2024/01 -maxdate 2024/01`) and limit the records with `-start` and `-stop`
 
@@ -103,15 +105,5 @@ Configure application settings via the **Settings** panel:
 
 ## Keyboard Shortcuts
 
-- `Ctrl+/` / `Cmd+/` — Toggle help
-- `Esc` — Close modals and dialogs
-
-## Packaging
-
-The app can be packaged for distribution:
-
-- **Linux** — `npm run package` produces AppImage and Debian packages
-- **macOS** — Produces DMG and ZIP archives
-- **Windows** — Produces NSIS installers and portable ZIPs
-
-See `electron-builder.yml` for packaging configuration details.
+- `Esc` — Close dialogs and the database list
+- `Down arrow` in a Database field — Open the list of databases

@@ -12,3 +12,4 @@ This directory records non-obvious decisions for `entrez-gui`. Each ADR is immut
 | [ADR-006](006-edirect-flag-adapter.md) | Centralized EDirect flag adapter verified against pinned help output | Accepted in Stage 0 |
 | [ADR-007](007-result-cache-for-export.md) | Bounded main-side result cache for export and history save | Accepted in Stage 0 |
 | [ADR-008](008-nquire-search.md) | Search uses one direct ESearch request through `nquire` | Accepted on 2026-12-20 |
+| [ADR-009](009-run-from-source.md) | The app runs from source, without installers | Accepted on 2026-12-20 |

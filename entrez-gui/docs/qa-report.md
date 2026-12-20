@@ -91,9 +91,9 @@
 | **EXPORT-02** | Export safety | PASS | integration: `tests/integration/export-and-ipc.test.ts:151-196` cancellation returns `EXPORT_CANCELLED`; traversal and secret‑bearing fields absent from exports |
 | **SETTINGS-01** | Settings lifecycle | PASS | E2E: `tests/e2e/settings.spec.ts:151-307` and integration: `tests/integration/settings-and-secrets.test.ts:31-139` defaults load on first run; update validates and emits `settings:changed`; reset restores defaults; import/export excludes secrets; v0→v1 migration; v1 unchanged; future rejected |
 | **UI-01** | Typed renderer | PASS | unit: renderer tests build against `window.entrezGui` only; component tests render tables, tree, raw view, progress, and normalized errors from typed props |
-| **PLAT-01** | Linux packaging | SKIP | G4 deferred to Stage 4: `electron-builder` Linux target config exists; artifact build or config inspection covers AppImage and Debian package (owner: `docs-engineer` / `core-engineer`) |
-| **PLAT-02** | macOS packaging | SKIP | G4 deferred to Stage 4: macOS config declares dmg and zip targets, entitlements, and signing/notarization hooks (owner: `docs-engineer` / `core-engineer`) |
-| **PLAT-03** | Windows packaging | SKIP | G4 deferred to Stage 4: Windows config declares NSIS and portable targets with signing hook and wrapper handling documented (owner: `docs-engineer` / `core-engineer`) |
+| **PLAT-01** | Linux packaging | WITHDRAWN | Withdrawn by the owner on 2026-12-20: no installers (ADR-009) |
+| **PLAT-02** | macOS packaging | WITHDRAWN | Withdrawn by the owner on 2026-12-20: no installers (ADR-009) |
+| **PLAT-03** | Windows packaging | WITHDRAWN | Withdrawn by the owner on 2026-12-20: no installers (ADR-009) |
 | **PLAT-04** | Missing Entrez Direct | PASS | integration, E2E: `tests/e2e/settings.spec.ts:95` and `tests/integration/handlers.test:492-513` clearing configured paths and PATH yields `BINARY_NOT_FOUND` with checked sources and a Settings hint |
 | **PLAT-05** | Non‑executable script | PASS | unit: `tests/unit/core/handlers.exec.test.ts:166` configured non‑executable Unix script yields `BINARY_NOT_EXECUTABLE` with hint; app does not attempt fallback interpreter |
 | **PLAT-06** | EDirect flag adapter | PASS | unit: `flagAdapter.test` every flag emitted by builders appears in the corresponding `help/*.help.txt` fixture; unknown flags fail closed |
@@ -154,7 +154,6 @@ No defects were left unfixed. All 4 issues were resolved within the combined sco
 | Live smoke test with real Entrez Direct binaries | Not performed (requires `ENTREZ_LIVE_TEST=1` and locally installed EDirect). See `docs/acceptance.md` §6 for manual steps. |
 | Platform‑specific binary detection (Windows cmd wrappers) | Verified by fixture inspection; no live Windows environment available for automated run. |
 | `epost` real‑Internet behavior with actual NCBI history | Deferred to live smoke test opt‑in. |
-| Packaging artifacts (AppImage, Debian, DMG, NSIS portable) | Deferred to Stage 4 G4; owners `docs-engineer` / `core-engineer` to produce and verify artifacts. |
 | macOS/Windows runtime E2E | Not available in this Linux test harness; covered by unit/integration/fixture inspection only. |
 | `docs/user-guide.md` | Not yet created; Stage 4 deliverable (`docs-engineer`). |
 

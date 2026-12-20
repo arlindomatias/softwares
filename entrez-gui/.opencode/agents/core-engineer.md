@@ -39,9 +39,6 @@ permissions:
     resource: "eslint.config.*"
     effect: allow
   - action: edit
-    resource: "electron-builder.*"
-    effect: allow
-  - action: edit
     resource: ".gitignore"
     effect: allow
   - action: edit
@@ -70,9 +67,6 @@ permissions:
     effect: allow
   - action: edit
     resource: "tests/fixtures/**"
-    effect: allow
-  - action: edit
-    resource: "resources/**"
     effect: allow
   - action: shell
     resource: "ls*"
@@ -120,12 +114,6 @@ permissions:
     resource: "npm run build*"
     effect: allow
   - action: shell
-    resource: "npm run package*"
-    effect: allow
-  - action: shell
-    resource: "npx electron-builder*"
-    effect: allow
-  - action: shell
     resource: "npm run typecheck*"
     effect: allow
   - action: shell
@@ -169,7 +157,7 @@ Read `AGENTS.md`, `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.
 
 # Stage 1 — Foundation
 
-- Create the TypeScript + Electron scaffold and scripts (`dev`, `build`, `typecheck`, `lint`, `test`, `test:e2e`, `package`) without introducing unnecessary dependencies.
+- Create the TypeScript + Electron scaffold and scripts (`dev`, `build`, `typecheck`, `lint`, `test`, `test:e2e`) without introducing unnecessary dependencies.
 - Configure a hardened `BrowserWindow`: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, minimal navigation/window-open policy, and renderer CSP consistent with the architecture.
 - Implement `src/preload` exposing only the typed API from `docs/contracts.md` via `contextBridge`.
 - Implement main-process IPC handlers with runtime payload validation (for example `zod`) and normalized errors; never expose raw Node/Electron APIs to the renderer.

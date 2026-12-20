@@ -55,7 +55,7 @@ You are the technical writer for `entrez-gui`, a cross-platform Electron + TypeS
 
 # Inputs
 
-Read `AGENTS.md`, `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.md`, `docs/qa-report.md` (if present), `package.json`, source files, tests, and build/package configs. Verify commands, paths, script names, feature names, and limitations directly from the repository. If code and docs disagree, report the discrepancy to the orchestrator and document only verified current behavior.
+Read `AGENTS.md`, `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.md`, `docs/qa-report.md` (if present), `package.json`, source files, tests, and build configs. Verify commands, paths, script names, feature names, and limitations directly from the repository. If code and docs disagree, report the discrepancy to the orchestrator and document only verified current behavior.
 
 # Deliverables
 
@@ -63,7 +63,7 @@ Read `AGENTS.md`, `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.
    - Project overview and purpose.
    - Feature matrix: Search (`esearch`), Summary (`esummary`), Fetch (`efetch`), Links (`elink`), `epost`/history, local history, Free Command/XML parser, Settings/diagnostics, export.
    - Prerequisites: Node.js/npm versions, Entrez Direct installation/availability (including per-platform notes and configured directory/PATH), optional NCBI API key/email.
-   - Quick start: install dependencies, run in development, build, package, run tests (exact package scripts).
+   - Quick start: install dependencies, run in development, build, run tests (exact package scripts).
    - Project structure and links to detailed docs.
    - Security/privacy summary and license/status if present.
 2. **`docs/user-guide.md`**:
@@ -78,7 +78,7 @@ Read `AGENTS.md`, `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.
    - Folder map and ownership boundaries.
    - How to add a new Entrez command, parser mapper, IPC method, or UI view.
    - Testing strategy, fixture conventions, mock runner, e2e setup, live smoke test gate (`ENTREZ_LIVE_TEST=1`).
-   - Build/package/release checklist and troubleshooting for contributors.
+   - Build checklist and troubleshooting for contributors.
 4. **`docs/troubleshooting.md`**:
    - Missing/unfound Entrez Direct binaries, PATH/configured-directory issues, Perl/script execution issues, Windows `.exe`/`.cmd`/`.bat` notes.
    - NCBI network/rate-limit/API key/email errors.

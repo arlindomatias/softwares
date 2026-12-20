@@ -14,11 +14,11 @@ Cross-platform Electron + TypeScript desktop GUI for NCBI Entrez Direct command-
 - Never commit secrets, API keys, or personal data. Do not log environment dumps.
 
 ## Ownership
-- `orchestrator`: `docs/PLAN.md`, `docs/STATUS.md`, `docs/validation/**`.
+- `orchestrator`: `docs/archive/PLAN.md`, `docs/STATUS.md`, `docs/archive/validation/**`.
 - `architect`: `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.md`, `docs/adr/**`.
-- `core-engineer`: `package.json`, build/TS config, `src/main/**`, `src/preload/**`, `src/shared/**`, `src/core/**`, `tests/unit/core/**`, `tests/fixtures/core/**`, `resources/**`.
+- `core-engineer`: `package.json`, build/TS config, `src/main/**`, `src/preload/**`, `src/shared/**`, `src/core/**`, `tests/unit/core/**`, `tests/fixtures/core/**`.
 - `ui-engineer`: `src/renderer/**`, `tests/unit/renderer/**`.
 - `qa-engineer`: `tests/e2e/**`, `tests/integration/**`, `tests/fixtures/qa/**`, `playwright.config.ts`, `docs/qa-report.md`.
 - `docs-engineer`: `README.md`, `docs/user-guide.md`, `docs/development.md`, `docs/troubleshooting.md`.
-- `reviewer`: read-only on product code; may write `docs/reviews/**`.
+- `reviewer`: read-only on product code; may write `docs/archive/reviews/**`.
 - `docs/architecture.md`, `docs/contracts.md`, and `docs/acceptance.md` are frozen after the spec gate; changes require orchestrator approval and `architect` ownership.

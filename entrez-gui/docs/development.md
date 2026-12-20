@@ -5,21 +5,18 @@
 ### Prerequisites
 
 - Node.js 22.12 or later (CI uses Node.js 24)
-- pnpm or npm
+- npm
 - Git
 
 ### Installing
 
 ```bash
 # Clone the repository
-git clone <repository-url>
+git clone https://github.com/arlindomatias/entrez-gui.git
 cd entrez-gui
 
-# Install dependencies
-npm install
-
-# Or using pnpm
-pnpm install
+# Install the exact versions of package-lock.json
+npm ci
 ```
 
 ### Development Mode
@@ -84,7 +81,7 @@ Runs the Playwright tests against the built app (`npm run build` first) and the 
 
 The process-tree tests (`tests/unit/core/realRunnerKillTree.test.ts`, `tests/integration/process-tree.test.ts`, `tests/e2e/process-tree.spec.ts`) start real shell scripts with `sleep` children, record their PIDs in a temp file, and check that the PIDs are gone after Cancel, timeout, output limit, window close, quit, and SIGINT. They are skipped on Windows, wait on conditions, and kill only the PIDs they recorded.
 
-The GitHub Actions workflow `.github/workflows/entrez-gui.yml`, at the root of the `projects` repository, runs all of these checks on Linux.
+The GitHub Actions workflow `.github/workflows/ci.yml` runs all of these checks on Linux.
 
 ```bash
 # Specific test suites
@@ -144,8 +141,6 @@ entrez-gui/
 │   ├── unit/          # Unit tests (vitest, no network)
 │   ├── integration/   # Integration tests (fake ProcessRunner)
 │   └── e2e/           # End-to-end (playwright)
-├── scripts/           # Build and CI scripts
-├── electron-builder.yml  # Packaging configuration
 └── package.json       # Project metadata and scripts
 ```
 
@@ -181,39 +176,11 @@ All IPC messages go through Zod schemas validation in `src/shared/ipc/`. The flo
 
 | Script | Description |
 |---|---|
-| `npm run dev` | Start app in development mode |
+| `npm start` | Build the app and open it |
+| `npm run dev` | Start app in development mode with hot reload |
 | `npm run build` | Build Electron app |
 | `npm run typecheck` | Type-check TypeScript configs |
 | `npm run lint` | Lint with ESLint |
 | `npm test` | Run vitest unit tests |
 | `npm run test:integration` | Run vitest integration tests |
 | `npm run test:e2e` | Run Playwright E2E tests |
-| `npm run package` | Package the app for the current platform |
-
-## Packaging
-
-### Linux
-
-```bash
-npm run build && npx electron-builder --linux dir --config electron-builder.yml
-```
-
-Produces AppImage and Debian packages. Set `electronDist` to local Electron if download is blocked.
-
-### macOS
-
-```bash
-npm run build && npx electron-builder --mac app --config electron-builder.yml
-```
-
-Produces DMG and ZIP archives. Notarization requires `NOTARIZE=1` with `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`.
-
-### Windows
-
-```bash
-npm run build && npx electron-builder --win nsis --config electron-builder.yml
-```
-
-Produces NSIS installer and portable ZIP. Code signing requires `CSC_LINK` / `CSC_KEY_PASSWORD` env vars.
-
-See `electron-builder.yml` for detailed platform configuration.

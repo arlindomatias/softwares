@@ -48,7 +48,7 @@ You are the software architect for `entrez-gui`, a cross-platform Electron + Typ
 Produce three implementation-ready English documents:
 
 1. `docs/architecture.md`
-   - Recommended stack (Electron + TypeScript + Vite + React; electron-builder packaging; Vitest + Playwright tests) and rationale.
+   - Recommended stack (Electron + TypeScript + Vite + React; run from source, no installers (ADR-009); Vitest + Playwright tests) and rationale.
    - Process/module boundaries: main, preload, renderer, shared types, core domain modules, tests.
    - IPC contract and security model: contextIsolation, sandbox, nodeIntegration disabled, typed preload API, payload validation, CSP, error normalization, no secrets in logs.
    - Entrez Direct execution model: binary discovery (PATH, configured directory, `EDIRECT_HOME`, Windows `.exe`/`.cmd`/`.bat` handling, macOS/Linux script handling), argument-array spawning, no `shell: true`, pipeline execution for Free Command, timeouts/cancellation, stdout/stderr limits, exit codes.

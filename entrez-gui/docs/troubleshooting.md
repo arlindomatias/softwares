@@ -8,14 +8,11 @@
 
 **Possible causes and fixes**:
 
-1. **Missing dependencies** — Run `npm install` to install all dependencies.
+1. **Missing dependencies** — Run `npm ci` in the project folder. It also downloads Electron.
 
-2. **Electron not found** — If `electronDist` is misconfigured, set it:
-   ```bash
-   electronDist=~/.cache/electron npm run build
-   ```
+2. **Old Node.js** — Node.js 22.12 or later is required; check with `node --version`.
 
-3. **Configuration error** — Check `electron-builder.yml` for correct platform targets.
+3. **The window opens but is out of date** — `npm start` rebuilds the app each time; `npx electron .` opens the last build.
 
 ### Binary Not Found
 
@@ -24,9 +21,8 @@
 **Possible causes and fixes**:
 
 1. **EDirect not installed** — NCBI Entrez Direct must be installed separately.
-   - Linux: `wget https://eutils.ncbi.nlm.nih.gov/entrez/utils/download/edirect.tar.gz && tar xzf edirect.tar.gz && export PATH="$PATH:$PWD/edirect"`
-   - macOS: `brew install edirect`
-   - Windows: Download from NCBI and add to PATH
+   - Linux and macOS: `sh -c "$(curl -fsSL https://ftp.ncbi.nlm.nih.gov/entrez/entrezdirect/install-edirect.sh)"`, which installs it in `~/edirect`
+   - Windows: see [NCBI's instructions](https://www.ncbi.nlm.nih.gov/books/NBK179288/); the app has not been tested on Windows
 
 2. **Binary directory misconfigured** — Set the correct path in Settings → Binary Directory.
 
@@ -133,30 +129,6 @@ With **Use NCBI history server** selected, a search above this limit also downlo
 2. **Inline scripts** — Remove any inline `<script>` tags from HTML.
 
 3. **Remote origins** — Ensure all resources are local; no external URLs in production build.
-
-### macOS Gatekeeper Issues
-
-**Symptom**: App is blocked by Gatekeeper on macOS.
-
-**Possible causes and fixes**:
-
-1. **Hardened runtime** — The app uses `hardenedRuntime: true` in packaging config. This may block some operations.
-
-2. **Entitlements** — Check `resources/entitlements.mac.plist` for required entitlements.
-
-3. **Notarization** — For distribution, enable notarization with `NOTARIZE=1` and Apple credentials.
-
-### Windows Signing Issues
-
-**Symptom**: Installer fails signature verification or SmartScreen warning.
-
-**Possible causes and fixes**:
-
-1. **Code signing** — Electron-builder requires `CSC_LINK` or `WIN_CSC_LINK` for signing.
-
-2. **Force code sign** — Set `forceCodeSigning: false` to allow unsigned builds for testing.
-
-3. **Portable mode** — Use the portable ZIP instead of NSIS installer for unsigned distribution.
 
 ## Performance
 

@@ -6,7 +6,7 @@ Status: Stage 0 specification. This document is normative for Stage 0 through St
 
 Each criterion has a stable ID, a primary gate, a verification method, and an expected artifact. A criterion passes only when the observable behavior matches the stated criterion and the evidence is recorded in `docs/STATUS.md` with files inspected, commands run, and results.
 
-Gate sequence follows `docs/PLAN.md`:
+Gate sequence follows `docs/archive/PLAN.md`:
 
 | Gate | Name | Owner(s) |
 |---|---|---|
@@ -14,7 +14,7 @@ Gate sequence follows `docs/PLAN.md`:
 | G1 | Foundation | `core-engineer` |
 | G2 | Core + UI | `core-engineer`, `ui-engineer` |
 | G3 | QA | `qa-engineer` |
-| G4 | Docs + Packaging | `docs-engineer`, `core-engineer` |
+| G4 | Docs | `docs-engineer`, `core-engineer` |
 | G5 | Review | `reviewer` |
 | G6 | Final Validation | `orchestrator` |
 
@@ -174,9 +174,9 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 
 | ID | Gate | Requirement | Testable criterion | Method | Evidence |
 |---|---|---|---|---|---|
-| PLAT-01 | G4 | Linux packaging | `electron-builder` Linux target config exists; artifact build or config inspection covers AppImage and Debian package | inspection, E2E | build config, artifact log |
-| PLAT-02 | G4 | macOS packaging | macOS config declares dmg and zip targets, entitlements, and signing/notarization hooks | inspection | build config |
-| PLAT-03 | G4 | Windows packaging | Windows config declares NSIS and portable targets with signing hook and wrapper handling documented | inspection | build config |
+| PLAT-01 | - | Linux packaging | Withdrawn by the owner on 2026-12-20: the app runs from source, without installers (ADR-009) | - | ADR-009 |
+| PLAT-02 | - | macOS packaging | Withdrawn by the owner on 2026-12-20: the app runs from source, without installers (ADR-009) | - | ADR-009 |
+| PLAT-03 | - | Windows packaging | Withdrawn by the owner on 2026-12-20: the app runs from source, without installers (ADR-009) | - | ADR-009 |
 | PLAT-04 | G2, G3 | Missing Entrez Direct | Clearing configured paths and PATH fixture yields `BINARY_NOT_FOUND` with checked sources and a Settings action | integration, E2E | missing-binary test |
 | PLAT-05 | G2 | Non-executable script | Unix fixture without execute bit yields `BINARY_NOT_EXECUTABLE` and a hint; app does not attempt a fallback interpreter | unit | script failure test |
 | PLAT-06 | G2 | EDirect flag adapter | Every flag emitted by builders appears in the corresponding `help/*.help.txt` fixture; unknown flags fail closed | unit, inspection | flag adapter test |
@@ -193,19 +193,19 @@ Each stage requires a `docs/STATUS.md` entry with: owner, date, files inspected,
 
 | Gate | Definition of done | Required evidence |
 |---|---|---|
-| G0 Specification | `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.md`, and `docs/adr/**` exist; English-only; SPEC-01..03 pass; orchestrator confirms no contradictions with `docs/PLAN.md` and `AGENTS.md` | File list, consistency checklist, STATUS entry |
+| G0 Specification | `docs/architecture.md`, `docs/contracts.md`, `docs/acceptance.md`, and `docs/adr/**` exist; English-only; SPEC-01..03 pass; orchestrator confirms no contradictions with `docs/archive/PLAN.md` and `AGENTS.md` | File list, consistency checklist, STATUS entry |
 | G1 Foundation | Scaffold builds; typecheck and lint pass; secure BrowserWindow flags asserted; preload surface exact; sender validation and strict envelope/payload validation implemented; unit tests pass; no renderer Node access | Commands and outputs for typecheck, lint, unit, build; SEC-01..07, SEC-10, TEST-01 |
 | G2 Core + UI | Domain modules, command builders, pipeline runner, XML mappers, Free Command parser, history, settings, secrets, export, and React views implemented; all core/renderer unit and integration tests pass; injection vectors rejected; no overlapping-path edits between core and UI engineers | Test outputs; coverage of EXEC/FREE/FEATURE/SEC-08..13 criteria; file list |
 | G3 QA | `playwright.config.ts`, E2E scenarios, traceability matrix, and `docs/qa-report.md` complete; full offline suite passes; defects routed to owners and revalidated | `docs/qa-report.md`; E2E command output; TEST-01..03, SEC-08, EXEC-09..10, FREE-09, HISTORY-02..03, EXPORT-01 |
-| G4 Docs + Packaging | `README.md`, `docs/user-guide.md`, `docs/development.md`, `docs/troubleshooting.md` match behavior; English-only; Linux/macOS/Windows packaging configs complete; build artifacts or config inspection recorded | Docs file list; build logs; PLAT-01..03 |
-| G5 Review | `docs/reviews/review-<stage>-<yyyymmdd>.md` exists per reviewed stage; no open Blocker or High findings; required fixes revalidated by QA and reviewer | Review docs; revalidation log; STATUS entry |
+| G4 Docs | `README.md`, `docs/user-guide.md`, `docs/development.md`, `docs/troubleshooting.md` match behavior; English-only | Docs file list; build logs |
+| G5 Review | `docs/archive/reviews/review-<stage>-<yyyymmdd>.md` exists per reviewed stage; no open Blocker or High findings; required fixes revalidated by QA and reviewer | Review docs; revalidation log; STATUS entry |
 | G6 Final Validation | Every criterion is PASS or explicitly documented as SKIP with justification; all available checks run; `git diff` reviewed; live smoke recorded as PASS or SKIP based on `ENTREZ_LIVE_TEST=1` | Final STATUS entry; validation evidence; orchestrator report |
 
 ## 6. Opt-in live smoke procedure
 
 Live smoke is never required for automated pass. To run it:
 
-1. Set `ENTREZ_LIVE_TEST=1` in the shell that launches the test harness or the packaged app.
+1. Set `ENTREZ_LIVE_TEST=1` in the shell that launches the test harness or the app.
 2. Use a real, locally installed Entrez Direct version and record its version/help hint.
 3. Use small, read-only queries only; no bulk downloads and no personal identifiers.
 4. Do not configure real API keys or email in fixtures, logs, screenshots, or reports. If the user chooses to use them interactively, the report must record only presence, never values.

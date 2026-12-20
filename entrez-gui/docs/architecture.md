@@ -9,7 +9,7 @@ Status: Stage 0 specification. This document, `docs/contracts.md`, and `docs/acc
 - Search (`nquire` plus `esummary`), Summary (`esummary`), Fetch (`efetch`), Links (`elink`, `einfo`), and History (`epost` plus NCBI WebEnv/query_key and local history).
 - XML parsing with known Entrez mappers plus generic tree/table and raw views.
 - An allowlisted, pipe-only Free Command mode.
-- Settings, binary diagnostics, export, and packaging for Linux, macOS, and Windows.
+- Settings, binary diagnostics, and export. The app runs from source; there are no installers (ADR-009).
 
 Normative types, channel names, limits, and validation rules live in `docs/contracts.md`. Testable criteria and stage gates live in `docs/acceptance.md`. Non-obvious trade-offs are recorded in `docs/adr/`.
 
@@ -42,7 +42,7 @@ External references consulted for this specification:
 | UI | React + React DOM with Zustand for small UI state | Declarative views for tables/trees/raw output; minimal state boilerplate; no server dependency. | Heavyweight state container or remote-component framework. |
 | Runtime validation | Zod schemas colocated with types in `src/shared` | One source of truth for compile-time types and main-process payload validation; strict unknown-key rejection. | Manual `typeof` checks scattered across IPC handlers. |
 | XML parsing | `fast-xml-parser` in core with DTD/entity expansion disabled, plus small hand-written Entrez mappers | Predictable node limits and no external entity resolution; generic tree/table fallback remains available for unknown schemas. | Parsing XML in the renderer with browser DOM APIs; permissive parsers that resolve entities. |
-| Packaging | `electron-builder` | Mature Linux/macOS/Windows targets, code-signing hooks, and artifacts without adding paid services. | Electron Forge (viable but not the selected contract); unsigned auto-update services. |
+| Distribution | Run from source: `npm start` builds and opens the app (ADR-009) | The users already work with the command line and install Entrez Direct themselves; no signing, installers, or packaging dependencies to maintain. | `electron-builder` installers (configured until 2026-12-20, never released). |
 | Unit/component tests | Vitest + Testing Library + jsdom | Fast, offline, TypeScript-native; suitable for core and React component tests. | Jest with extra TypeScript transform configuration. |
 | Integration/E2E | Playwright driving Electron with fixture binaries and a temporary `userData` directory | Tests real IPC and window behavior without network; same traceability tooling across stages. | Ad hoc shell scripts or live NCBI calls in CI. |
 | Logging | Small structured main-process logger with key-based and value-based redaction | Avoids secret leakage; no external or paid log service. | Dumping `process.env`, raw stderr, or stack traces to the renderer. |
@@ -67,7 +67,6 @@ tests/
   e2e/                 Playwright Electron scenarios with fixture binaries
   fixtures/core/       core-engineer-owned fixtures
   fixtures/qa/         qa-engineer-owned fixtures
-resources/        icons, entitlements, production HTML/CSP shell
 ```
 
 Dependency direction is one-way:
@@ -404,10 +403,9 @@ Rules:
 | Area | Concern | Required behavior |
 |---|---|---|
 | Windows | `.exe` vs `.cmd`/`.bat`; case-insensitive PATH; spaces in paths | Prefer `.exe`; narrow fixed-argv adapter for wrappers; quote paths through one tested function; never use `shell: true`. |
-| Windows | Package signing and SmartScreen | `electron-builder` NSIS/portable artifacts with signing hooks; unsigned dev builds documented as local-only. |
-| macOS | Gatekeeper quarantine, Keychain prompts, code signing/notarization | Document expected first-run flow; `safeStorage` requires consistent signing identity. |
+| macOS | Keychain prompts | Document expected first-run flow; `safeStorage` may ask for Keychain access. |
 | macOS/Linux | Scripts without execute bit or missing shebang/interpreter | Diagnostics reports `BINARY_NOT_EXECUTABLE` or missing interpreter; no silent `sh script` fallback. |
-| Linux | No secret service; Wayland; AppImage sandbox | `safeStorage` fallback detected and memory-only; window sizing behavior documented; diagnostics distinguishes environment limits from app bugs. |
+| Linux | No secret service; Wayland | `safeStorage` fallback detected and memory-only; window sizing behavior documented; diagnostics distinguishes environment limits from app bugs. |
 | All | Missing Entrez Direct | `BINARY_NOT_FOUND` listing tool alias and discovery sources checked; Settings opens binary configuration. |
 | All | Invalid or oversized XML | `INVALID_XML` or `PARSER_LIMIT_EXCEEDED`; raw text still available in raw view; no renderer parse. |
 | All | Non-zero exit or signal | `COMMAND_FAILED` / `COMMAND_TERMINATED` with stage index and bounded stderr preview; partial output marked incomplete. |
