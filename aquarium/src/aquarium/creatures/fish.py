@@ -360,9 +360,9 @@ def _harlequin(p: _Painter) -> None:
 def _panda_flank(p: _Painter, U: np.ndarray, Y: np.ndarray) -> np.ndarray:
     sp, V = p.sp, p.V
     col = np.empty((*U.shape, 3), dtype=np.float32)
-    col[:] = (244, 222, 206)
-    col = blend(col, (200, 168, 146), smoothstep(-0.15, -0.85, V))
-    col = blend(col, sp.colors["belly"], smoothstep(0.28, 0.80, V))
+    col[:] = (226, 196, 168)
+    col = blend(col, (150, 122, 98), smoothstep(-0.05, -0.80, V))
+    col = blend(col, (236, 216, 194), smoothstep(0.35, 0.90, V))
     col = blend(col, (238, 188, 172), smoothstep(0.55, 0.80, U) * smoothstep(0.85, 0.2, V)
                 * smoothstep(0.0, 0.35, V) * 0.7)
     col = blend(col, (214, 200, 178), np.exp(-((V + 0.15) / 0.35) ** 2) * p.noise(U, Y, 8.0, 1) * 0.40)
@@ -375,7 +375,7 @@ def _panda_flank(p: _Painter, U: np.ndarray, Y: np.ndarray) -> np.ndarray:
     slant = np.where(V < 0.05, (V - 0.05) * 0.040, -(V - 0.05) * 0.040)
     f = ((U - slant) / step) % 1.0
     col *= (1.0 - 0.17 * np.exp(-((f - 0.5) / 0.09) ** 2) * env)[..., None]
-    col = blend(col, (250, 244, 232), np.exp(-((f - 0.70) / 0.10) ** 2) * env * 0.28)
+    col = blend(col, (244, 226, 200), np.exp(-((f - 0.70) / 0.10) ** 2) * env * 0.28)
     col *= (1.0 - 0.20 * np.exp(-((V - 0.05) / 0.035) ** 2) * env)[..., None]
 
     black = blend(np.broadcast_to(rgbf(sp.colors["mask"]), col.shape), (66, 70, 70),
@@ -386,10 +386,10 @@ def _panda_flank(p: _Painter, U: np.ndarray, Y: np.ndarray) -> np.ndarray:
     a = du * 0.82 - dy * 0.57
     b = du * 0.57 + dy * 0.82
     d = np.hypot(a / 0.075, b / 0.148) + ragged * 0.22
-    col = blend(col, black, smoothstep(1.16, 0.86, d) * 0.97)
+    col = blend(col, black, smoothstep(1.22, 0.78, d) * 0.94)
     # Blotch on the caudal peduncle.
     d = np.hypot((U - 0.075) / 0.092, Y / 0.105) + ragged * 0.30
-    col = blend(col, black, smoothstep(1.18, 0.80, d) * 0.96)
+    col = blend(col, black, smoothstep(1.30, 0.62, d) * 0.92)
     # Dark base under the dorsal fin.
     d = np.hypot((U - 0.555) / 0.095, (Y + 0.245) / 0.060) + ragged * 0.25
     col = blend(col, black, smoothstep(1.25, 0.75, d) * 0.85)
@@ -403,9 +403,9 @@ def _panda(p: _Painter) -> None:
     spots = smoothstep(0.62, 0.78, p.noise(c.U, c.Y, 26.0, 8))
     c.over((92, 82, 76), spots * tail * (c.U < -0.03) * 0.38)
     p.fin([p.top(0.64, 0.03), p.top(0.46, 0.02)],
-          [p.top(0.64, 0.03), (0.575, -0.400), (0.500, -0.502), (0.465, -0.430), (0.435, -0.310), p.top(0.46, 0.02)],
-          black, 0.90, rays=8, tip=(62, 62, 68), ray_color=(120, 116, 116), ray_alpha=0.34)
-    c.over((48, 44, 46), c.lines([[p.top(0.64), (0.575, -0.400), (0.500, -0.500)]], 0.011, taper=0.3) * 0.85)
+          [p.top(0.64, 0.03), (0.575, -0.375), (0.505, -0.455), (0.465, -0.395), (0.435, -0.300), p.top(0.46, 0.02)],
+          black, 0.84, rays=8, tip=(92, 90, 92), ray_color=(120, 116, 116), ray_alpha=0.34)
+    c.over((48, 44, 46), c.lines([[p.top(0.64), (0.575, -0.375), (0.505, -0.453)]], 0.011, taper=0.3) * 0.85)
     p.fin([p.top(0.22), p.top(0.16)], [p.top(0.22), (0.125, -0.150), (0.105, -0.125), p.top(0.16)],
           (190, 176, 160), 0.6, rays=2)
     p.fin([p.bot(0.30), p.bot(0.19)], [p.bot(0.30), (0.215, 0.212), (0.15, 0.180), p.bot(0.19)], fin, 0.40, rays=5)

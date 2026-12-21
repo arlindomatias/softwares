@@ -22,9 +22,23 @@ V = pygame.Vector2
 
 FLICK_TIME = 0.15
 FLICK_LENGTHS = 2.6             # body lengths covered by one tail flick
+DIVER_MARGIN = 14.0             # px each side of the diver where corys never settle
 
 
 # ====================================================================== cory
+def _off_diver(sys: "BehaviorSystem", x: float, side: float = 0.0) -> float | None:
+    """Nearest column clear of the diver if ``x`` is over it (``side``: leave that way), else None."""
+    (bx, _), _, r = sys.world.terrain.diver
+    reach = r + DIVER_MARGIN
+    if abs(x - bx) >= reach:
+        return None
+    side = side or (1.0 if x >= bx else -1.0)
+    out = bx + side * (reach + 6.0)
+    if not senses.SAND_X[0] <= out <= senses.SAND_X[1]:
+        out = bx - side * (reach + 6.0)
+    return out
+
+
 def _cory_move(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, tx: float, speed: float,
                state: str, lift: float = 0.0, pitch: float | None = None,
                face: float | None = None, response: float = 6.0, beat: float = 1.0) -> None:
@@ -44,8 +58,16 @@ def _cory_move(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, tx: float, sp
         vy = min(vy, 70.0)
     if vy < -20.0 and abs(vx) > 1.0:    # a rock ahead: go up before going on
         vx *= 0.4
+    (bx, _), (_, by), r = terrain.diver
+    if abs(x - bx) < r + m.length * 0.6 and (tx - bx) * (x - bx) < 0.0:
+        over = by - r - m.half_h - 5.0  # crossing the diver: rise above the helmet first
+        if f.pos.y > over + 4.0:
+            vx = math.copysign(18.0, x - bx) if abs(x - bx) < r + DIVER_MARGIN else 0.0
+        vy = motion.clamp((over - f.pos.y) * 4.0, -climb, climb)
     crowd = sys.flock.space.get(f.id)
-    if crowd is not None:               # keep about a body length from the other corys
+    # Keep about a body length from the other corys, but not while hopping over the
+    # diver: two that meet there would hold each other on the helmet.
+    if crowd is not None and _off_diver(sys, x) is None:
         vx += crowd[0] * m.cruise * 3.2
     away = sys.siphon_away(f)
     if away is not None:
@@ -71,6 +93,8 @@ def _cory_neighbour_x(sys: "BehaviorSystem", f: Fish) -> float:
         else:
             x = f.pos.x + rng.uniform(-450.0, 450.0)
         x = motion.clamp(x, *senses.SAND_X)
+        clear = _off_diver(sys, x)
+        x = x if clear is None else clear
         if all(abs(x - ox) > gap for ox in others):
             break
     return x
@@ -161,6 +185,9 @@ def cory(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
             m.depth_target = motion.clamp(m.depth_target + rng.uniform(-0.2, 0.2), 0.25, 0.92)
 
     side = 1.0 if f.facing >= 0 else -1.0
+    clear = _off_diver(sys, f.pos.x, side)
+    if clear is not None and (m.mode != "move" or _off_diver(sys, m.target.x) is not None):
+        m.mode, m.mode_until, m.target = "move", now + 3.0, V(clear, 0.0)
     if m.mode == "rest":
         _cory_move(sys, f, m, dt, f.pos.x, 0.0, "rest", pitch=0.04, face=side, beat=0.25)
     elif m.mode == "sift":
@@ -280,6 +307,16 @@ def _shrimp_walk(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, speed: floa
                    math.atan(slope * face), 0.5)
 
 
+def _shrimp_neighbour(sys: "BehaviorSystem", f: Fish, m: Mind) -> float | None:
+    """Direction away from a shrimp that touches this one, if any."""
+    for o in sys.fish:
+        if o is not f and o.species.kind == "shrimp":
+            dx = f.pos.x - o.pos.x
+            if abs(dx) < m.length * 1.15 and abs(f.pos.y - o.pos.y) < 14.0:
+                return 1.0 if dx > 0.0 or (dx == 0.0 and f.id > o.id) else -1.0
+    return None
+
+
 def shrimp(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     terrain = sys.world.terrain
     rng = sys.rng
@@ -355,6 +392,11 @@ def shrimp(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         _shrimp_feed(sys, f, m, dt, food)
         return
 
+    if now >= m.space_at:                   # look around now and then: do not queue up
+        m.space_at = now + rng.uniform(0.6, 1.4)
+        away = _shrimp_neighbour(sys, f, m)
+        if away is not None:
+            m.mode, m.mode_until, m.direction = "walk", now + rng.uniform(1.5, 3.0), away
     if now >= m.mode_until:
         roll = rng.random()
         if roll < 0.07:

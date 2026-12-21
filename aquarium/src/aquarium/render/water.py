@@ -451,6 +451,7 @@ class Surface:
         glint = np.concatenate([glint, glint])
         self.glint = surface_rgb(np.tile(glint[None, :, None] * np.array([132.0, 170, 160]), (24, 1, 1)))
         self.tone = pygame.Surface((W, 24)).convert()
+        self.rim = pygame.Surface((W, 24)).convert()
         self.tick = -1
         self.h = np.zeros(len(self.x), np.float32)
         self.ys = TOP + self.h
@@ -524,10 +525,10 @@ class Surface:
             screen.blit(self.film, (int(6 * math.sin(t * 0.11)) - 0, TOP - 2))
 
         ys = TOP + h
-        # Thin dark edge of the meniscus above the bright line.
-        pygame.draw.lines(screen, (30, 42, 40), False, list(zip(self.x.tolist(), (ys - 1.6).tolist())))
         if fresh:
             self._draw_line(ys, light, film, t)
+        # Thin edge of the meniscus above the bright line: it dims what is behind, never black.
+        screen.blit(self.rim, (0, TOP - 8), special_flags=pygame.BLEND_MULT)
         screen.blit(self.line, (0, TOP - 8), special_flags=ADD)
 
     def _draw_line(self, ys: np.ndarray, light: float, film: float, t: float) -> None:
@@ -535,6 +536,8 @@ class Surface:
         line.fill((0, 0, 0))
         local = ys - TOP + 8.0
         xs = self.x.tolist()
+        self.rim.fill((255, 255, 255))
+        pygame.draw.aalines(self.rim, (138, 156, 152), False, list(zip(xs, (local - 1.6).tolist())))
         # Faint far edge of the surface, then the bright meniscus and its soft underside.
         back = 8.0 + 6.0 - (local - 8.0) * 0.8
         pygame.draw.lines(line, (30, 30, 30), False, list(zip(xs, back.tolist())))

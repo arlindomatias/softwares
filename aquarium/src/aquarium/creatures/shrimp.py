@@ -23,8 +23,8 @@ _BOT = ((0.07, 0.045), (0.16, 0.022), (0.27, -0.012), (0.37, 0.022), (0.47, 0.05
 class _Look:
     """Colours that are not in the species table, and how see-through the shell is."""
 
-    body_gain: tuple[float, float, float] = (1.10, 1.30, 1.25)
-    shell_gain: tuple[float, float, float] = (1.06, 1.20, 1.20)
+    body_gain: tuple[float, float, float] = (0.96, 1.62, 1.58)
+    shell_gain: tuple[float, float, float] = (1.00, 1.50, 1.55)
     glow: tuple[int, int, int] = (240, 150, 128)      # light mottling
     shine: tuple[int, int, int] = (255, 214, 200)     # highlight of the upper edge
     joint: tuple[int, int, int] = (250, 180, 160)     # pale edge of every segment

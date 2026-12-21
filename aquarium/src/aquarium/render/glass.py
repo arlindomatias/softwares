@@ -172,6 +172,9 @@ class Lighting:
         moon = np.exp(-(((x - 930) / 620.0) ** 2 + ((y - 60) / 520.0) ** 2))
         m = np.clip((0.78 + 0.55 * moon) * (1.0 - 0.30 * edge), 0, 1.2)[:, :, None]
         self.night = np.array([66.0, 94, 146]) * m
+        # Low evening light through the room window: warm on the wall and the upper water.
+        self.dusk = (np.array([104.0, 40, -18]) * (1.0 - smoothstep(y, 60, 470))[:, :, None]
+                     * (0.55 + 0.45 * x / W)[:, :, None])
         self.level = -1
         self.age = 0  # frames since the map was rebuilt
         self.map: pygame.Surface | None = None
@@ -184,9 +187,10 @@ class Lighting:
             self.level = level
             self.age = 0
             k = level / 48.0
-            # Red fades first at dusk, so the sunset passes through blue.
+            # Red fades first in the lamp; the warm window light peaks half way and is gone at night.
             curve = np.array([k ** 1.35, k ** 1.1, k ** 0.9])
             rgb = self.night + (self.day - self.night) * curve
+            rgb = np.clip(rgb + self.dusk * (4.0 * k * (1.0 - k)) ** 1.5, 0.0, 255.0)
             small = surface_rgb(rgb + 0.5)
             self.map = pygame.transform.scale(small, (W, H))  # 4 px blocks of a smooth gradient
         # Algae and murk go under the multiply, so they darken with the night.

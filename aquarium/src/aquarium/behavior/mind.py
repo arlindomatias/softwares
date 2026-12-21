@@ -63,6 +63,7 @@ class Mind:
     direction: float = 1.0
     gulp_at: float = 0.0
     act_at: float = 0.0           # next small action (probe, creep, pick)
+    space_at: float = 0.0         # shrimp: next look for a neighbour that is too close
     spot: int = -1                # otocinclus cling spot index
 
     # new species (milestone 2)

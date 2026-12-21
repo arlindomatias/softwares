@@ -141,3 +141,8 @@ feeding) can keep the 72 h scale; the health response needs a separate, slower s
 
 The re-balance asked for above is done: hunger keeps the 72 h scale and `Fish.energy` is the slower
 starvation clock (17 days of reserves; the health suffers from about day 9, death at about day 20).
+
+### Visual QA round 3 (2026-12-21)
+
+- [x] W2, W3, W8, W9, W14 (`docs/qa/round-3.md`)
+- [ ] W1, W5, W10, W11, W12, W13

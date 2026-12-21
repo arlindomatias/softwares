@@ -384,3 +384,46 @@ def test_young_stay_fed_with_normal_feeding(world):
     assert peak < 0.7
     adult = next(f for f in world.fish if f.species.id == "neon_tetra" and f not in fry)
     assert vitals.progress(adult) == 1.0
+
+
+def _seconds_on_diver(world, species_id: str, seconds: float) -> float:
+    """Longest stay (s) of one animal of a species above the diver's column."""
+    module = build(world)
+    (bx, _), _, r = world.terrain.diver
+    animals = [f for f in world.fish if f.species.id == species_id]
+    stay = dict.fromkeys((f.id for f in animals), 0.0)
+    longest = 0.0
+    dt = 1.0 / 30.0
+    for _ in range(int(seconds / dt)):
+        world.advance_clock(dt)
+        for system in module.systems:
+            system.update(world, dt)
+        for f in animals:
+            stay[f.id] = stay[f.id] + dt if abs(f.pos.x - bx) < r + 8 else 0.0
+            longest = max(longest, stay[f.id])
+    return longest
+
+
+def test_corys_do_not_linger_on_the_diver(world):
+    """They may swim over the helmet, but never rest, sift or get stuck there."""
+    for f in world.fish:                    # full: only the wandering is under test
+        f.hunger = 0.0
+    assert _seconds_on_diver(world, "panda_cory", 180.0) < 8.0
+
+
+def test_shrimp_do_not_stay_end_to_end(world):
+    module = build(world)
+    shrimp = [f for f in world.fish if f.species.id == "cherry_shrimp"]
+    for f in shrimp:
+        f.hunger = 0.0
+    dt = 1.0 / 30.0
+    close = 0
+    for i in range(int(90 / dt)):
+        world.advance_clock(dt)
+        for system in module.systems:
+            system.update(world, dt)
+        if i * dt > 10:
+            close += sum(abs(p.pos.x - q.pos.x) < p.length_px * 0.9 and abs(p.pos.y - q.pos.y) < 12
+                         for n, p in enumerate(shrimp) for q in shrimp[n + 1:])
+    pairs = len(shrimp) * (len(shrimp) - 1) / 2
+    assert close / (80 / dt) < 0.02 * pairs
