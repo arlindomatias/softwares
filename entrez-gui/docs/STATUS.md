@@ -205,10 +205,16 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: macOS and Windows.
 - Next action: see the pending work below.
 
-## Pending work
-Each stage needs the owner's approval.
+## Linux-only decision record
+- Date: 2026-12-21
+- Decision (owner): support Linux only for now; macOS and Windows are paused. Pull request 3 was closed without merging, and its branch `ci-macos-windows` is kept.
+- What that branch has: CI on the three systems, portable tests, and Windows fixes in the product (the `cmd.exe` command line was escaped twice, wrapper arguments with line breaks were accepted, and paths mixed separators). None of this is in `main`.
+- Last complete CI run of the branch, with fake tools: Linux passed; macOS passed unit and integration tests and 28 of 30 E2E tests; Windows passed 25 E2E tests (5 skipped), with 39 unit and integration failures because the tests compared tool names without `.exe`. The later commit that addresses the remaining failures was not confirmed on macOS or Windows.
+- Windows finding: NCBI's Entrez Direct archives contain shell scripts and no `.exe`, `.cmd`, or `.bat` tools, so the app would not find a standard installation. Options if this is resumed: a Docker mode or running the scripts through bash. The `ncbi/edirect` image on Docker Hub stopped at version 20.6 (November 2023, amd64 only), so a Docker mode would need its own image.
+- Not verified: real Entrez Direct on macOS and Windows.
 
-1. Test macOS and Windows.
+## Pending work
+None.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

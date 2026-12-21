@@ -21,8 +21,8 @@
 **Possible causes and fixes**:
 
 1. **EDirect not installed** — NCBI Entrez Direct must be installed separately.
-   - Linux and macOS: `sh -c "$(curl -fsSL https://ftp.ncbi.nlm.nih.gov/entrez/entrezdirect/install-edirect.sh)"`, which installs it in `~/edirect`
-   - Windows: see [NCBI's instructions](https://www.ncbi.nlm.nih.gov/books/NBK179288/); the app has not been tested on Windows
+   - `sh -c "$(curl -fsSL https://ftp.ncbi.nlm.nih.gov/entrez/entrezdirect/install-edirect.sh)"`, which installs it in `~/edirect`
+   - Linux is the only supported system; macOS and Windows are not supported for now
 
 2. **Binary directory misconfigured** — Set the correct path in Settings → Binary Directory.
 
