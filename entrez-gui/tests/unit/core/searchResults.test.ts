@@ -204,6 +204,32 @@ describe('titles of databases without a generic title field', () => {
     expect(fieldsOf(wrap('<d_object_type>other</d_object_type><d_study_results><d_study_name>S</d_study_name></d_study_results>'), 'gap')).toEqual({});
   });
 
+  it.each([
+    ['mesh', '68001250', 'Asthma, Exercise-Induced'],
+    ['bioproject', '1564951', 'Characterization of Nasal Polyposis with or without asthma by a multi-omics approach'],
+    ['structure', '289546', 'Human CI-M6PR/IGF2R (cation-independent mannose-6-phosphate receptor) cryo-EM structure low pH conformation'],
+    ['gtr', '586766', 'Asthma, nocturnal, susceptibility to, 600807, Autosomal dominant (ADRB2 gene) (Sequence Analysis-All Coding Exons) (Postnatal)'],
+    ['pcassay', '1805022', 'Cell adhesion assay to SW480 from US Patent US10836720-B2: "Inhibitors of integrin alpha 5 beta 1 and methods of use"'],
+    ['pcsubstance', '534375184', 'Aspirin Trelamine'],
+    ['geoprofiles', '120895654', 'Lung eosinophil response to allergen challenge'],
+    ['grasp', '7860345', 'Identification of IL6R and chromosome 11q13.5 as risk loci for asthma.'],
+    ['protfam', '517013', 'phosphatidylinositol transfer family protein'],
+    ['proteinclusters', '6124605', 'guanylate kinase'],
+    ['nlmcatalog', '272407', 'The Washington manual pulmonary medicine subspecialty consult'],
+    ['orgtrack', '506671', 'PrimBio Research Institute'],
+    ['annotinfo', '468494', 'RS_2023_10 \u00b7 Homo sapiens'],
+  ])('%s: the title of a real summary', (db, uid, title) => {
+    expect(records(db, db, [uid])).toEqual([{ uid, title }]);
+  });
+
+  it('biocollections: institution and collection, once when they are equal', () => {
+    expect(records('biocollections', 'biocollections', ['107890', '107861']).map((r) => r.title)).toEqual([
+      'University of California, Riverside \u00b7 Earth Sciences Museum',
+      'Essig Museum of Entomology, University of California at Berkeley \u00b7 Essig Museum of Entomology',
+    ]);
+    expect(fieldsOf(wrap('<iname>Museum</iname><cname>Museum</cname>'), 'biocollections').title).toBe('Museum');
+  });
+
   it('falls back to the generic fields when the specific path is empty, then omits the title', () => {
     expect(fieldsOf(wrap('<ScientificName></ScientificName><Description>D</Description>'), 'taxonomy').title).toBe('D');
     expect(fieldsOf(wrap('<title> </title><Title>T</Title>'), 'clinvar').title).toBe('T');

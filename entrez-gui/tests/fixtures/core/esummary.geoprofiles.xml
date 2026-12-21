@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build160819-1300.331</DbBuild>
+  <DocumentSummary>
+    <Id>120895654</Id>
+    <GDS>5289</GDS>
+    <GPL>6246</GPL>
+    <title>Lung eosinophil response to allergen challenge</title>
+    <taxon>Mus musculus</taxon>
+    <idref>10344610</idref>
+  </DocumentSummary>
+</DocumentSummarySet>

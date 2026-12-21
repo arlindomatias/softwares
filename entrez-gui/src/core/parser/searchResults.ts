@@ -123,7 +123,7 @@ function yearOf(doc: XmlNode): string | undefined {
  */
 type TitleRule =
   | { paths: string[] }
-  /** Several values joined with " · " (those that exist). */
+  /** Several values joined with " · " (those that exist, without repeats). */
   | { join: string[] }
   /** The path depends on the value of d_object_type; other types get no title here. */
   | { byObjectType: Record<string, string[]> };
@@ -136,6 +136,23 @@ const TITLE_RULES: Record<string, TitleRule> = {
   taxonomy: { paths: ['ScientificName'] },
   assembly: { join: ['AssemblyName', 'Organism'] },
   pccompound: { paths: ['SynonymList/string', 'IUPACName', 'MolecularFormula'] },
+  mesh: { paths: ['DS_MeshTerms/string'] },
+  bioproject: { paths: ['Project_Title'] },
+  structure: { paths: ['PdbDescr'] },
+  gtr: { paths: ['TestName'] },
+  pcassay: { paths: ['AssayName'] },
+  pcsubstance: { paths: ['SynonymList/string'] },
+  geoprofiles: { paths: ['title'] },
+  // The title of the paper that reported the association.
+  grasp: { paths: ['publication/title'] },
+  protfam: { paths: ['DispProductName/string'] },
+  proteinclusters: { paths: ['Definition'] },
+  // Institution and collection: one institution can have several collections.
+  biocollections: { join: ['iname', 'cname'] },
+  nlmcatalog: { paths: ['TitleMainList/TitleMain/Title'] },
+  orgtrack: { paths: ['TITLE'] },
+  // The annotation name alone (for example RS_2023_10) does not say which organism it is.
+  annotinfo: { join: ['AnnotName', 'Organism'] },
   // Never the parent's name (d_*_parent/.../d_parent_name): that is the study, not the record.
   gap: {
     byObjectType: {
@@ -173,7 +190,7 @@ function titleOf(doc: XmlNode, db: string): string | undefined {
     found = firstAt(doc, rule.paths);
   } else if (rule && 'join' in rule) {
     const parts = rule.join.map((path) => firstAt(doc, [path])).filter((v): v is string => Boolean(v));
-    found = parts.length > 0 ? parts.join(TITLE_JOINER) : undefined;
+    found = parts.length > 0 ? Array.from(new Set(parts)).join(TITLE_JOINER) : undefined;
   } else if (rule) {
     const type = clean(nodeText(child(doc, 'd_object_type')));
     const paths = Object.hasOwn(rule.byObjectType, type) ? rule.byObjectType[type] : undefined;

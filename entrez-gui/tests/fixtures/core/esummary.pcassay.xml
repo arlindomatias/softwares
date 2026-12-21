@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261209-0437m.1</DbBuild>
+  <DocumentSummary>
+    <Id>1805022</Id>
+    <AssayName>Cell adhesion assay to SW480 from US Patent US10836720-B2: "Inhibitors of integrin alpha 5 beta 1 and methods of use"</AssayName>
+    <SourceNameList>
+      <string>BindingDB</string>
+    </SourceNameList>
+    <AID>1805022</AID>
+    <ProteinTargetList>
+      <ProteinTarget>
+        <Name>Integrin alpha-V</Name>
+        <GI>143811408</GI>
+        <CddId>0</CddId>
+      </ProteinTarget>
+      <ProteinTarget>
+        <Name>Integrin beta-1</Name>
+        <GI>218563324</GI>
+        <CddId>0</CddId>
+      </ProteinTarget>
+    </ProteinTargetList>
+  </DocumentSummary>
+</DocumentSummarySet>

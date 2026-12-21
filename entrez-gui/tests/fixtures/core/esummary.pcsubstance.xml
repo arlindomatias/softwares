@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261220-1650m.1</DbBuild>
+  <DocumentSummary>
+    <Id>534375184</Id>
+    <SID>534375184</SID>
+    <SourceNameList>
+      <string>959</string>
+      <string>MedChemexpress MCE</string>
+    </SourceNameList>
+    <SourceID>HY-112042</SourceID>
+    <SynonymList>
+      <string>Aspirin Trelamine</string>
+      <string>7194-12-9</string>
+    </SynonymList>
+  </DocumentSummary>
+</DocumentSummarySet>

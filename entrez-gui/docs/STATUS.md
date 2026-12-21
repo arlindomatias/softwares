@@ -193,11 +193,22 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Not verified: macOS and Windows.
 - Next action: see the pending work below.
 
-## Pending work
-Proposed on 2026-12-19; each stage needs the owner's approval.
+## Remaining search titles record
+- Date: 2026-12-21
+- Change: `TITLE_RULES` in `src/core/parser/searchResults.ts` now covers 14 more databases: `mesh`, `bioproject`, `structure`, `gtr`, `pcassay`, `pcsubstance`, `geoprofiles`, `grasp`, `protfam`, `proteinclusters`, `biocollections`, `orgtrack`, `annotinfo`, and `nlmcatalog`. `annotinfo` joins the annotation name and the organism; `biocollections` joins the institution and the collection; joined values that are equal show once. No extra NCBI request, and no contract change.
+- Corrections to the earlier field list: the `grasp` title is `publication/title` (the paper that reported the association), and `nlmcatalog`, which was not on the list, also showed only the UID (its title is `TitleMainList/TitleMain/Title`).
+- Tests: 14 new unit tests, with fixtures trimmed from real summaries.
+- Commands run: typecheck, lint, and build -> 0; unit -> 446 passed (42 files); integration -> 87 passed (7 files); E2E -> 30/30 passed.
+- Live check on Linux (generic terms and contact email, no API key): the parser was run on real summaries, up to four records per database, and every covered database gave a title. `biosample`, `blastdbinfo`, `books`, `cdd`, `ipg`, `medgen`, `omim`, and `seqannot` already had one. The GUI itself was not run against live NCBI for this change.
+- Still without a title: `snp` and `dbvar`, which have no title field. `genome` searches returned no IDs from NCBI (two terms tried), so it has no rule.
+- Limitations: the first `pcsubstance` synonym can be a registry number; several `geoprofiles` or `grasp` records can share one title, because it belongs to the dataset or the paper.
+- Not verified: macOS and Windows.
+- Next action: see the pending work below.
 
-1. Show titles in search results for the remaining databases, with the same table in `src/core/parser/searchResults.ts`. Title fields seen in real summaries on 2026-12-20: `mesh` `DS_MeshTerms/string`; `bioproject` `Project_Title`; `structure` `PdbDescr`; `gtr` `TestName`; `pcassay` `AssayName`; `pcsubstance` `SynonymList/string` (the first one can be a registry number); `geoprofiles` and `grasp` `title`; `protfam` `DispProductName/string`; `proteinclusters` `Definition`; `biocollections` `iname`; `orgtrack` `TITLE`; `annotinfo` `AnnotName`. `snp` and `dbvar` have no clear title field, and `genome` was not sampled.
-2. Test macOS and Windows.
+## Pending work
+Each stage needs the owner's approval.
+
+1. Test macOS and Windows.
 
 ## Configuration baseline
 - OpenCode V2 (v2.4.4), project config `opencode.json`.

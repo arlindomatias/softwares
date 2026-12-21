@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261217-0310.1</DbBuild>
+  <DocumentSummary>
+    <Id>68001250</Id>
+    <DS_YearIntroduced>1991(1979)</DS_YearIntroduced>
+    <DS_MeshTerms>
+      <string>Asthma, Exercise-Induced</string>
+      <string>Asthma, Exercise Induced</string>
+    </DS_MeshTerms>
+    <DS_PreviousIndexing>
+      <string>Asthma (1966-1978)</string>
+      <string>Bronchial Spasm (1966-1978)</string>
+    </DS_PreviousIndexing>
+  </DocumentSummary>
+</DocumentSummarySet>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build240510-1455.1</DbBuild>
+  <DocumentSummary>
+    <Id>107861</Id>
+    <iname>Essig Museum of Entomology, University of California at Berkeley</iname>
+    <cname>Essig Museum of Entomology</cname>
+    <icode>EMEC</icode>
+    <ccode>EMEC:EMEC</ccode>
+    <coltype>museum</coltype>
+  </DocumentSummary>
+  <DocumentSummary>
+    <Id>107890</Id>
+    <iname>University of California, Riverside</iname>
+    <cname>Earth Sciences Museum</cname>
+    <icode>UCR&lt;USA-CA&gt;</icode>
+    <ccode>UCR&lt;USA-CA&gt;:ESM</ccode>
+    <coltype>museum</coltype>
+  </DocumentSummary>
+</DocumentSummarySet>
