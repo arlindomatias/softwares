@@ -1,7 +1,7 @@
 # Task: sunken shipwreck ornament (hardscape + creatures)
 
 User request 2026-12-13: on the left side, a sunken-ship ornament like the user's reference photo
-(`/home/arlindo/Desktop/images.jpeg`): a small wooden sailing ship lying tilted on the sand, hull
+(`~/Desktop/images.jpeg`): a small wooden sailing ship lying tilted on the sand, hull
 broken open with exposed ribs and planks, a stern castle with a railing and broken window frames,
 one or two masts (one broken, one tilted) with rigging lines and a spar, everything weathered
 dark brown/grey wood and **heavily overgrown with moss** (bright green clumps on the top surfaces,
