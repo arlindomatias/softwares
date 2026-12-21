@@ -1,7 +1,7 @@
 # entrez-gui — Stage Status
 
 ## Current stage
-Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record below)
+Complete: Stage 6 passed on 2026-12-21 for version 0.1.0, on Linux (see the final Stage 6 gate record below)
 
 ## Gate log
 | Stage | Status | Owner(s) | Evidence | Next action |
@@ -12,7 +12,7 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 | 3 — QA | PASS | `qa-engineer` | Validation in `docs/archive/validation/stage3-gate.md`; `docs/qa-report.md` full 78-ID matrix; integration 4 files / 36 tests; E2E 17/17 passed; defects in QA fixtures/tests and modal dialog CSS fixed and revalidated | Advance to Stage 4 |
 | 4 — Docs + Packaging | PASS | `docs-engineer`, `core-engineer` | Documentation files created: `README.md`, `docs/user-guide.md`, `docs/development.md`, `docs/troubleshooting.md`; `electron-builder.yml` packaging config verified; reviewer sign-off at `docs/archive/reviews/review-stage4-20261217.md`; typecheck/lint/build pass | Advance to Stage 5 |
 | 5 — Review | PASS | `reviewer` | Review completed at `docs/archive/reviews/review-stage4-20261217.md`; no Blockers/High findings; all documentation English-only; packaging config covers all three platforms | Advance to Stage 6 |
-| 6 — Final Validation | RUNNING | `orchestrator` | Validating all criteria PASS/SKIP; `git diff` reviewed; live smoke status recorded | Completion |
+| 6 — Final Validation | PASS | `orchestrator` | Reopened 2026-12-19 and closed 2026-12-21; full suite passed on a clean clone; LIVE-01..05 PASS on Linux; evidence in the final Stage 6 gate record | None |
 
 ## Stage 0 gate record
 - Date: 2026-12-16
@@ -212,6 +212,21 @@ Stage 6 — Final Validation (reopened 2026-12-19; see the remediation record be
 - Last complete CI run of the branch, with fake tools: Linux passed; macOS passed unit and integration tests and 28 of 30 E2E tests; Windows passed 25 E2E tests (5 skipped), with 39 unit and integration failures because the tests compared tool names without `.exe`. The later commit fixed those 39 failures (unit and integration tests passed on the three systems); its CI run was cancelled before the E2E tests finished on macOS and Windows, so the fix for the two macOS E2E failures is not confirmed.
 - Windows finding: NCBI's Entrez Direct archives contain shell scripts and no `.exe`, `.cmd`, or `.bat` tools, so the app would not find a standard installation. Options if this is resumed: a Docker mode or running the scripts through bash. The `ncbi/edirect` image on Docker Hub stopped at version 20.6 (November 2023, amd64 only), so a Docker mode would need its own image.
 - Not verified: real Entrez Direct on macOS and Windows.
+
+## Final Stage 6 gate record — version 0.1.0
+- Date: 2026-12-21
+- Scope: Linux, run from source (no installers, ADR-009).
+- Files inspected: `docs/STATUS.md`, `docs/qa-report.md`, `docs/acceptance.md`, `README.md`, `package.json`.
+- Commands run, on a clean clone of `main` (`87bbdb8`): `npm ci` -> 0 vulnerabilities; typecheck, lint, and build -> 0; unit -> 446 passed (42 files); integration -> 87 passed (7 files); E2E -> 30/30 passed.
+- Live check (Entrez Direct on Linux, isolated profile, placeholder contact email, no API key). A temporary script called the running app through its preload API; it did not click through the views:
+  - LIVE-01 PASS: diagnostics found the eight tools, with no issues.
+  - LIVE-02 PASS: a PubMed search returned IDs with titles, and Summary and Fetch returned those records.
+  - LIVE-03 PASS: `einfo` returned 26 link targets and `elink` returned a link group for two IDs.
+  - LIVE-04 PASS: `epost` created a session that appears in History, and Fetch returned both records from it.
+  - LIVE-05 PASS: the preview of a two-stage pipeline matched the executed command, which returned IDs.
+- Gate decision: PASS. This replaces the decision of 2026-12-17.
+- Not verified: macOS and Windows (not supported), screen readers, and descendants that leave the process group (abandoned, not killed). The titles of the 14 databases added last were checked with real summaries in the parser, not in the views.
+- Known limitations: `elink` links for several IDs come back as one combined list; `snp`, `dbvar`, and `genome` show no title.
 
 ## Pending work
 None.
