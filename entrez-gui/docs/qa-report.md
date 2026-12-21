@@ -26,7 +26,7 @@
 | **SPEC-03** | Trade-offs recorded | PASS | inspection: `docs/adr/**` exists ADR files for Windows wrappers, pipeline runner, Free Command grammar, secrets, CSP/protocol, EDirect flags, result cache |
 | **TEST-01** | Automated tests are offline | PASS | integration, E2E: `npm test` exit 0 with `ENTREZ_LIVE_TEST` unset; 36/36 test files, 276/276 tests passed; all suites use fixtures/mocks, no live NCBI calls |
 | **TEST-02** | Traceability complete | PASS | inspection: This `docs/qa-report.md` now includes every criterion ID (SPEC-01..03, TEST-01..03, SEC-01..13, EXEC-01..15, FREE-01..10, SEARCH-01..07, SUMMARY-01..02, FETCH-01..04, LINKS-01..02, HISTORY-01..04, PARSER-01..03, EXPORT-01..02, SETTINGS-01, UI-01, PLAT-01..07, LIVE-01..05) with PASS/FAIL/SKIP and evidence |
-| **TEST-03** | Evidence recorded | SKIP | G6 final validation pending; `docs/STATUS.md` not yet finalized for Stage 6 |
+| **TEST-03** | Evidence recorded | PASS | inspection: final Stage 6 gate record in `docs/STATUS.md` (2026-12-21) |
 | **SEC-01** | Secure BrowserWindow | PASS | E2E: `tests/e2e/security.spec.ts:38` verifies `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, `webSecurity: true`, `allowRunningInsecureContent: false` |
 | **SEC-02** | Custom protocol, no `file://` | PASS | E2E: `tests/e2e/security.spec.ts:73-100` verifies app loads at `app://entrez-gui/`; new-window creation and navigation to other origins denied |
 | **SEC-03** | Production CSP | PASS | E2E: `tests/e2e/security.spec.ts:60-67` verifies exact CSP `default-src 'none'; ...; script-src 'self'; style-src 'self'`; built HTML contains CSP; no `unsafe-eval`, `unsafe-inline`, remote origins |
@@ -98,11 +98,11 @@
 | **PLAT-05** | Non‑executable script | PASS | unit: `tests/unit/core/handlers.exec.test.ts:166` configured non‑executable Unix script yields `BINARY_NOT_EXECUTABLE` with hint; app does not attempt fallback interpreter |
 | **PLAT-06** | EDirect flag adapter | PASS | unit: `flagAdapter.test` every flag emitted by builders appears in the corresponding `help/*.help.txt` fixture; unknown flags fail closed |
 | **PLAT-07** | Rate limit and network errors | PASS | integration: `tests/integration/handlers.test:77-89` error‑document fixtures map to `RATE_LIMITED` or `NETWORK_ERROR`; retryable is false for rate limit and true only where specified |
-| **LIVE-01** | Live discovery | SKIP | G6 opt‑in manual live smoke not run because `ENTREZ_LIVE_TEST` unset; no real EDirect binaries or network used in this environment |
-| **LIVE-02** | Live PubMed flow | SKIP | same reason: `ENTREZ_LIVE_TEST` unset; no real NCBI calls |
-| **LIVE-03** | Live links | SKIP | same reason |
-| **LIVE-04** | Live history | SKIP | same reason |
-| **LIVE-05** | Live Free Command | SKIP | same reason |
+| **LIVE-01** | Live discovery | PASS | manual live smoke, Linux, 2026-12-21: diagnostics found the eight real tools; see the final Stage 6 gate record in `docs/STATUS.md` |
+| **LIVE-02** | Live PubMed flow | PASS | manual live smoke, Linux, 2026-12-21: search, summary, and fetch returned PubMed records; see the final Stage 6 gate record in `docs/STATUS.md` |
+| **LIVE-03** | Live links | PASS | manual live smoke, Linux, 2026-12-21: `einfo` targets and `elink` groups returned; see the final Stage 6 gate record in `docs/STATUS.md` |
+| **LIVE-04** | Live history | PASS | manual live smoke, Linux, 2026-12-21: `epost` session listed in History and used by Fetch; see the final Stage 6 gate record in `docs/STATUS.md` |
+| **LIVE-05** | Live Free Command | PASS | manual live smoke, Linux, 2026-12-21: two-stage pipeline matched its preview and produced output; see the final Stage 6 gate record in `docs/STATUS.md` |
 
 ## Command Results and Validation Evidence
 
@@ -151,7 +151,7 @@ No defects were left unfixed. All 4 issues were resolved within the combined sco
 
 | Gap | Action / Owner |
 |---|---|
-| Live smoke test with real Entrez Direct binaries | Not performed (requires `ENTREZ_LIVE_TEST=1` and locally installed EDirect). See `docs/acceptance.md` §6 for manual steps. |
+| Live smoke test with real Entrez Direct binaries | Performed on Linux with Entrez Direct 27.0 on 2026-12-21; see the final Stage 6 gate record in `docs/STATUS.md`. |
 | Platform‑specific binary detection (Windows cmd wrappers) | Verified by fixture inspection; no live Windows environment available for automated run. |
 | `epost` real‑Internet behavior with actual NCBI history | Deferred to live smoke test opt‑in. |
 | macOS/Windows runtime E2E | Not available in this Linux test harness; covered by unit/integration/fixture inspection only. |
@@ -164,8 +164,8 @@ No defects were left unfixed. All 4 issues were resolved within the combined sco
 - All acceptance criteria in `docs/acceptance.md` section 4 have a recorded status (PASS, FAIL, or SKIP with justification) in the traceability matrix above.
 - G0/G1/G2 criteria with automated evidence all pass.
 - G3 criteria (TEST-01, TEST-02, SEC-08, SEC-11, SEC-12, EXEC-09, EXEC-10, EXEC-13, EXEC-14, EXEC-15, FREE-09, HISTORY-02, HISTORY-03, EXPORT-01, PLAT-04, SETTINGS-01) are all PASS once TEST-02 traceability is established — which this report fulfills.
-- PLAT-01..03 are SKIP, deferred to Stage 4 as documented.
-- LIVE-01..05 are SKIP: `ENTREZ_LIVE_TEST` unset; no real EDirect binaries or network used (opt‑in manual smoke defined in `docs/acceptance.md` §6).
+- PLAT-01..03 are WITHDRAWN (ADR-009).
+- LIVE-01..05 are PASS on Linux (2026-12-21); macOS and Windows are not supported.
 - All automated suites pass: 36/36 test files / 276/276 unit tests, 4/4 integration test files / 36/36 tests, 17/17 e2e tests.
 - Lint and typecheck pass with 0 errors (only pre‑existing Node MODULE_TYPELESS warning).
 - Security baseline confirmed: BrowserWindow isolation, CSP, typed preload surface, sender/payload validation, secret redaction, export path control, XSS inert rendering, no environment dumps.
