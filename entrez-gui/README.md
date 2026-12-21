@@ -21,7 +21,7 @@ Rows selected in one view can be sent to the next one, and results can be export
 
 ## Requirements
 
-- **Linux.** This is the only system where the app has been tested. The code also covers macOS and Windows, but nobody has checked it there.
+- **Linux.** This is the only supported system. macOS and Windows are not supported for now.
 - **Node.js 22.12 or later** (24 is recommended; see `.nvmrc`) and Git.
 - **Entrez Direct 27.** To install it in `~/edirect`:
 
