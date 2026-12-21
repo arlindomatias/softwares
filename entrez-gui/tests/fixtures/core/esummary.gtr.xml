@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261221-0110.1</DbBuild>
+  <DocumentSummary>
+    <Id>586766</Id>
+    <Accession>GTR000586766</Accession>
+    <TestName>Asthma, nocturnal, susceptibility to, 600807, Autosomal dominant (ADRB2 gene) (Sequence Analysis-All Coding Exons) (Postnatal)</TestName>
+    <ConditionList>
+      <Condition>
+        <Name>Inherited susceptibility to asthma</Name>
+        <CUI>C1869116</CUI>
+      </Condition>
+    </ConditionList>
+  </DocumentSummary>
+</DocumentSummarySet>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build171204-1005.1</DbBuild>
+  <DocumentSummary>
+    <Id>6124605</Id>
+    <ACCN>PCLA_6124605</ACCN>
+    <Definition>guanylate kinase</Definition>
+    <CommonTaxonomy>Corynebacterium</CommonTaxonomy>
+  </DocumentSummary>
+</DocumentSummarySet>

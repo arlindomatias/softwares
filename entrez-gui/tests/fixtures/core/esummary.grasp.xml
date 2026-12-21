@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build260825-1230.1</DbBuild>
+  <DocumentSummary>
+    <Id>7860345</Id>
+    <source>NHLBI-GRASP</source>
+    <publication>
+      <pmid>21907864</pmid>
+      <pub_date>2011/09/10 00:00</pub_date>
+      <journal>Lancet</journal>
+      <title>Identification of IL6R and chromosome 11q13.5 as risk loci for asthma.</title>
+      <location_within_paper>TableS11</location_within_paper>
+      <phenotype_desc>Asthma</phenotype_desc>
+    </publication>
+  </DocumentSummary>
+</DocumentSummarySet>
