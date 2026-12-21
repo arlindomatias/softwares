@@ -151,7 +151,7 @@ No defects were left unfixed. All 4 issues were resolved within the combined sco
 
 | Gap | Action / Owner |
 |---|---|
-| Live smoke test with real Entrez Direct binaries | Not performed (requires `ENTREZ_LIVE_TEST=1` and locally installed EDirect). See `docs/acceptance.md` §6 for manual steps. |
+| Live smoke test with real Entrez Direct binaries | Performed on Linux with Entrez Direct 27.0 on 2026-12-21; see the final Stage 6 gate record in `docs/STATUS.md`. |
 | Platform‑specific binary detection (Windows cmd wrappers) | Verified by fixture inspection; no live Windows environment available for automated run. |
 | `epost` real‑Internet behavior with actual NCBI history | Deferred to live smoke test opt‑in. |
 | macOS/Windows runtime E2E | Not available in this Linux test harness; covered by unit/integration/fixture inspection only. |
