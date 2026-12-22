@@ -20,7 +20,8 @@ import pygame
 
 from aquarium.core import config as C
 
-from .plants_draw import RGB, Canvas, Sprite, jitter, leaf, mix, ovate, ribbon, shade, spine
+from .plants_draw import RGB, Canvas, Sprite, jitter, leaf, mix, ovate, shade, spine
+from .plants_species import BLADE_SS, ribbon_blade
 
 UP = -math.pi / 2
 SURF = C.WATER_TOP
@@ -125,54 +126,14 @@ def ribbon_shape(it: dict, g: float) -> tuple[float, float]:
 
 def ribbon_sprite(it: dict, g: float, nrng) -> tuple[pygame.Surface, int, int]:
     """One vallisneria ribbon at growth g (geometry and shading of ``plants_species.vallisneria``)."""
-    x, y, width = it["bx"], it["y"], it["w"]
-    col = tuple(it["col"])
+    x, y = it["bx"], it["y"]
     rise, lie = ribbon_shape(it, g)
     top_y = y - rise
-    total = rise + lie
     left = 170 + lie
     cy0 = int(top_y) - 14
-    cv = Canvas(x - left, cy0, left + 90, it["floor"] - cy0 + 16, (70, 120, 50))
-    n = 64
-    bend, freq, wig, turn = it["bend"], it["freq"], it["wig"], it["turn"]
-    fan_out = it["fan"]
-    mid: list[tuple[float, float]] = []
-    for i in range(n + 1):
-        s = total * i / n
-        if s < rise - turn or lie <= 0:
-            u = min(1.0, s / max(1.0, rise))
-            mid.append((x + fan_out * u ** 1.3 + bend * math.sin(u * freq) * u
-                        + 3.5 * math.sin(u * 9 + wig) * u - 34 * u ** 3, y - s))
-        else:
-            px, py = mid[-1]
-            k = min(1.0, (s - (rise - turn)) / (turn * 1.7))
-            a = UP - k * math.pi / 2
-            step = total / n
-            ny = py + math.sin(a) * step
-            if k >= 1.0:
-                ny = py + (top_y - py) * 0.12 + 1.1 * math.sin(s * 0.06 + wig)
-            mid.append((px + math.cos(a) * step, ny))
-    left_e, right_e = [], []
-    for i, (px, py) in enumerate(mid):
-        t = i / n
-        qx, qy = mid[min(n, i + 1)]
-        rx, ry = mid[max(0, i - 1)]
-        d = math.hypot(qx - rx, qy - ry) or 1.0
-        nx, ny = -(qy - ry) / d, (qx - rx) / d
-        twist = 0.72 + 0.28 * math.cos(t * 17 + wig)
-        half = width * 0.5 * ribbon(t) * twist
-        left_e.append((px + nx * half, py + ny * half))
-        right_e.append((px - nx * half, py - ny * half))
-    base = mix(shade(col, 0.78), (60, 120, 50), 0.45)
-    tip = mix(col, (150, 205, 95), 0.5)
-    for i in range(n):
-        t = i / n
-        c = mix(base, tip, t ** 0.8)
-        gl = 0.9 + 0.14 * math.cos(t * 17 + wig + 1.2)
-        cv.poly([mid[i], left_e[i], left_e[i + 1], mid[i + 1]], (*shade(c, gl * 1.1), 215))
-        cv.poly([mid[i], right_e[i], right_e[i + 1], mid[i + 1]], (*shade(c, gl * 0.86), 215))
-    cv.line(mid[:-3], (*mix(tip, (200, 226, 150), 0.5), 185), 0.7)
-    cv.line(left_e[:-2], (*shade(base, 0.75), 190), 0.5)
+    cv = Canvas(x - left, cy0, left + 90, it["floor"] - cy0 + 16, (70, 120, 50), ss=BLADE_SS)
+    ribbon_blade(cv, x, y, rise, lie, top_y, it["w"], tuple(it["col"]), it["fan"], it["bend"], it["freq"],
+                 it["wig"], it["turn"])
     return cv.bake(nrng)
 
 

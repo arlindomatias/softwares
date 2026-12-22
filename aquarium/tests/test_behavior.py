@@ -427,3 +427,48 @@ def test_shrimp_do_not_stay_end_to_end(world):
                          for n, p in enumerate(shrimp) for q in shrimp[n + 1:])
     pairs = len(shrimp) * (len(shrimp) - 1) / 2
     assert close / (80 / dt) < 0.02 * pairs
+
+
+def _pinches(world, hunger: float, seconds: float):
+    """Two pinches on the still surface; returns the upper-water fish, their bites and,
+    per frame after the first second, the number of body pairs that merge on screen."""
+    module = build(world)
+    fish = [f for f in world.fish if not f.species.bottom_dweller and not f.species.grazer]
+    for f in fish:
+        f.hunger = hunger
+    bites = dict.fromkeys((f.id for f in fish), 0)
+
+    def bitten(pos, fish_id):
+        if fish_id in bites:
+            bites[fish_id] += 1
+
+    world.events.on(E.FOOD_EATEN, bitten)
+    y = world.terrain.water_top + 2
+    for x in (880, 1000):
+        world.food.extend(Food(pos=V(x - 24 + i * 3, y), vel=V(), seed=x + i) for i in range(16))
+        world.events.emit(E.FEED, pos=V(x, y), amount=16)
+    merged = []
+    for step in range(int(seconds * 30)):
+        world.advance_clock(1 / 30)
+        for system in module.systems:
+            system.update(world, 1 / 30)
+        if step >= 30:
+            merged.append(sum((a.pos.x - b.pos.x) ** 2 + (a.pos.y - b.pos.y) ** 2
+                              < (0.36 * (a.length_px + b.length_px) / 2) ** 2
+                              for i, a in enumerate(fish) for b in fish[i + 1:]))
+        assert all(f.pos.y > world.terrain.water_top and not world.terrain.solid(*f.pos) for f in fish)
+    return fish, bites, merged
+
+
+def test_feeding_rush_keeps_bodies_apart(world):
+    fish, _, merged = _pinches(world, 0.75, 8.0)
+    assert sum(merged) / len(merged) < 1.2              # 1.6 and more when everyone piles up
+    assert max(merged) < 7
+
+
+def test_taking_turns_still_feeds_the_school(world):
+    fish, bites, _ = _pinches(world, 0.75, 12.0)
+    assert sum(bites.values()) >= 16                    # half of the flakes within 12 s
+    assert sum(n > 0 for n in bites.values()) >= 0.5 * len(fish)
+    for species in {f.species.id for f in fish}:
+        assert any(bites[f.id] for f in fish if f.species.id == species)

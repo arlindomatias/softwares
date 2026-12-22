@@ -100,17 +100,33 @@ def _feed(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, food: Food) -> Non
     dist = offset.length()
     excited = m.cruise * (2.0 + 1.4 * f.hunger)
     speed = min(excited, dist * 6.0 + 4.0)
-    crowd = sys.flock.space.get(f.id)
-    if crowd is not None:                # stagger around the food, never stack up
-        offset += V(crowd) * (m.length * 3.0)
-        dist = offset.length()
-    if sys.now < m.bite_at:              # just snapped: swing away, then come back
+    if sys.now < m.bite_at:              # snapped and missed: swing away, then come back
         offset = V(-side, 0.6 if food.pos.y < sys.world.terrain.water_top + 40 else 0.1)
         speed, near, pitch = m.cruise * 1.6, False, None
     m.depth_target = 0.5 + 0.3 * math.sin(f.id * 2.3)
     sys.swim(f, m, dt, offset, speed, "feed", response=9.0, current=0.15,
              avoid=not near, face=side if near else None, pitch=pitch, beat=1.15)
     sys.try_bite(f, m, food)
+
+
+def _wait(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, foods: list[Food]) -> None:
+    """Hang below and beside the food, watching it, until there is room to dart in."""
+    terrain = sys.world.terrain
+    col, top = senses.column(terrain), terrain.water_top
+    centre = sum(x.pos.x for x in foods) / len(foods)
+    # A stable place of its own: an R2 sequence spreads the ids over the area.
+    x = motion.clamp(centre + ((f.id * 0.7549) % 1.0 - 0.5) * 380.0, 30.0, C.WIDTH - 30.0)
+    deepest = max(50.0, (f.species.depth_band[1] + 0.2) * col - 20.0)
+    y = top + min(deepest, 40.0 + (f.id * 0.5698) % 1.0 * 140.0)
+    sway = sys.now * 1.7 + f.id * 2.1
+    offset = V(x + 14.0 * math.sin(sway) - f.pos.x, y + 7.0 * math.sin(sway * 1.6) - f.pos.y)
+    dist = offset.length()
+    face = None
+    if dist < m.length * 1.5:
+        face = 1.0 if centre >= f.pos.x else -1.0
+    m.depth_target = 0.5 + 0.3 * math.sin(f.id * 2.3)
+    sys.swim(f, m, dt, offset, min(m.cruise * 1.8, dist * 2.0 + 4.0), "feed", response=4.0,
+             current=0.1, face=face, pitch=-0.15 if face else None, beat=0.8)
 
 
 def _common(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
@@ -135,9 +151,12 @@ def _common(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
             high = [x for x in sys.food_settled if x.pos.y < limit]
             if high:
                 foods = foods + high
-        food = sys.seek_food(f, m, foods)
-        if food is not None:
-            _feed(sys, f, m, dt, food)
+        if sys.seek_food(f, m, foods) is not None:       # noticed the food
+            food = sys.rush.join(f, m, foods)
+            if food is not None:
+                _feed(sys, f, m, dt, food)
+            else:
+                _wait(sys, f, m, dt, foods)
             return True
     if not awake:
         _rest(sys, f, m, dt)

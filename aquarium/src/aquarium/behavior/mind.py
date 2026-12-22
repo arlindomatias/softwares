@@ -39,6 +39,7 @@ class Mind:
     food: Food | None = None
     retarget_at: float = -1.0
     bite_at: float = -1.0         # earliest next bite
+    queued_at: float = 0.0        # start of the wait for a turn at the food
 
     # rest
     wake_level: float = 0.3       # sleeps while activity is below this

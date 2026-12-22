@@ -193,7 +193,7 @@ def paint_diver(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette) ->
     swin = P.window(fx - 60, fy - 14, fx + 70, fy + 20)
     sx, sy = P.grid(swin)
     d = np.sqrt(((sx - fx - 5) / 46.0) ** 2 + ((sy - fy - 3) / 11.0) ** 2)
-    shade = (0.72 * P.clip01((1.45 - d) / 0.8)).astype(np.float32)
+    shade = (0.48 * P.clip01((1.45 - d) / 0.8)).astype(np.float32)
     cv.over(swin, np.zeros(shade.shape + (3,), np.float32), shade)
 
     base = [(fx - 30, fy + 8), (fx - 27, fy - 1), (fx - 13, fy - 4), (fx + 6, fy - 2),

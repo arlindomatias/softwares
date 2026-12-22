@@ -23,8 +23,8 @@ from aquarium.core.cache import cached_surfaces
 from aquarium.core.layout import Layout
 from aquarium.core.protocols import Module
 
-from . import (hardscape_back_paint, hardscape_backdrop, hardscape_caves, hardscape_diver, hardscape_land,
-               hardscape_wood, hardscape_wreck)
+from . import (hardscape_back_paint, hardscape_backdrop, hardscape_bed, hardscape_caves, hardscape_diver,
+               hardscape_land, hardscape_wood, hardscape_wreck)
 from . import hardscape_paint as P
 
 W, H = C.WIDTH, C.HEIGHT
@@ -234,11 +234,21 @@ def _paint(world) -> dict[str, pygame.Surface]:
     for item_id, ri in (("stone_big", 0), ("stone_small", 1)):
         cv = P.Canvas()
         hardscape_land.paint_rock(cv, noise, terrain, palette, T.ROCKS[ri], ri)
+        left, right = min(p[0] for p in T.ROCKS[ri]), max(p[0] for p in T.ROCKS[ri])
+        hardscape_bed.bank(cv, noise, terrain, canvas.color, left - 24, right + 28,
+                           ((left + 4, 22.0, 4.0), (right - 2, 26.0, 5.0)), 0.5, 20.0, 471.0 + ri)
         sprite(item_id, cv)
     cv = P.Canvas()
     hardscape_diver.paint_diver(cv, noise, terrain, palette)
+    fx = float(C.DIVER_BASE[0])
+    hardscape_bed.bank(cv, noise, terrain, canvas.color, fx - 48, fx + 52,
+                       ((fx - 30, 18.0, 4.0), (fx + 28, 20.0, 5.0)), 2.0, 20.0, 481.0)
     sprite("diver", cv)
-    sprite("wreck", hardscape_wreck.paint_wreck(noise, terrain, palette))
+    cv = hardscape_wreck.paint_wreck(noise, terrain, palette)
+    hardscape_bed.bank(cv, noise, terrain, canvas.color, C.WRECK_BOX[0], C.WRECK_BOX[2],
+                       ((124.0, 46.0, 5.0), (332.0, 74.0, 6.0), (508.0, 52.0, 8.0)), 5.0, 46.0, 491.0,
+                       limit=C.WRECK_BOX[3] + 11.0)
+    sprite("wreck", cv)
 
     return {"backdrop": backdrop.convert(), "terrain": full(canvas),
             "wet": _wet_overlay(noise, canvas.color, canvas.alpha).convert_alpha(),

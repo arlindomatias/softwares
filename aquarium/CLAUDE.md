@@ -321,3 +321,12 @@ Status 2026-12-18: items 1-4 done, reviewed, committed and pushed (`d85b945`, wi
 - Corys crossing the diver must rise above the helmet before moving sideways (`bottom._cory_move`), or the
   rounded shoulder of the collision capsule holds them.
 - The full suite takes 78 s in four parallel `pytest` parts against 139 s in one. Measure budgets alone, after the tests.
+
+## Session 7 (2026-12-22): visual QA round 4
+
+- Wave of 4 Sonnet medium agents closed W1, W5, W10-W13. Status and open items: `docs/qa/round-4.md`.
+- New files: `behavior/rush.py` (turns at the food), `render/pipes.py`, `scenery/hardscape_bed.py` (sand against movable items).
+- `Sprite.fine` (plants) = thin blades with half-pixel sway. Use it for any new thin plant.
+- Scenery has almost no budget left (3.45 of 3.5 ms): new scenery art needs an optimisation first.
+- With 79 animals behavior takes 2.3 ms calm and 2.9 ms while feeding (budget 2).
+- Give each agent its own scratchpad subfolder: two agents overwrote each other's scripts.

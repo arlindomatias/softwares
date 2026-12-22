@@ -145,4 +145,4 @@ starvation clock (17 days of reserves; the health suffers from about day 9, deat
 ### Visual QA round 3 (2026-12-21)
 
 - [x] W2, W3, W8, W9, W14 (`docs/qa/round-3.md`)
-- [ ] W1, W5, W10, W11, W12, W13
+- [x] W1, W5, W10, W11, W12, W13 (2026-12-22, `docs/qa/round-4.md`)

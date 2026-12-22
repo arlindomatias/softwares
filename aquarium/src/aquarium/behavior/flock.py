@@ -19,12 +19,15 @@ class Flock:
         #: fish id -> (x, y) push away from animals that crowd its personal space
         #: (bottom dwellers keep a body length apart, feeding fish stagger)
         self.space: dict[int, tuple[float, float]] = {}
+        #: fish id -> (x, y), length <= 1: away from the bodies of other feeding swimmers
+        self.room: dict[int, tuple[float, float]] = {}
 
     def update(self, fish: list[Fish], minds: list[Mind], now: float) -> None:
         n = len(fish)
         self.rows = {}
         self.overlaps = []
         self.space = {}
+        self.room = {}
         if n < 2:
             return
         data = np.array([
@@ -85,6 +88,19 @@ class Flock:
             np.fill_diagonal(glued, False)
             px = px + np.where(glued, np.sign(np.arange(n)[:, None] - np.arange(n)[None, :]), 0.0).sum(axis=1)
             self.space = {f.id: (a, b) for f, a, b in zip(fish, px.tolist(), py.tolist()) if a or b}
+        # Feeding swimmers keep their bodies apart (an ellipse per pair, sized by both).
+        idx = [i for i, f in enumerate(fish) if f.state == "feed" and not f.species.bottom_dweller]
+        if len(idx) > 1:
+            body = length[idx]
+            high = body * np.array([fish[i].species.body_ratio for i in idx])
+            ux = dx[np.ix_(idx, idx)] / (0.55 * (body[:, None] + body[None, :]))
+            uy = dy[np.ix_(idx, idx)] / (0.9 * (high[:, None] + high[None, :]))
+            q = np.hypot(ux, uy)
+            w = np.where((q > 0.01) & (q < 1.0), (1.0 - q) / np.maximum(q, 0.01), 0.0)
+            px, py = (ux * w).sum(axis=1), (uy * w).sum(axis=1)
+            norm = np.maximum(np.hypot(px, py), 1.0)
+            self.room = {fish[i].id: (a, b) for i, a, b in zip(idx, (px / norm).tolist(),
+                                                              (py / norm).tolist()) if a or b}
         close = (np.abs(dx) < 26.0) & (np.abs(dy) < 18.0)
         i, j = np.nonzero(np.triu(close, 1))
         self.overlaps = list(zip(i.tolist(), j.tolist()))

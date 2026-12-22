@@ -326,6 +326,18 @@ class Caustics:
         _draw_capsule(diver, *terrain.diver)
         solid &= ~((pygame.surfarray.array_red(diver).T > 0) & (np.arange(H)[:, None] < sub[None, :] - 2))
         weight = np.clip(weight * 1.05 - 0.05, 0.0, 1.0) * solid  # faint tail cut: smaller blits
+        # Deep, steep flanks of the land mass turn away from the lamp: dim there, or the net reads as mist.
+        land = pygame.Surface((W, H))
+        pygame.draw.polygon(land, (255, 255, 255), terrain.land_polygon)
+        land = pygame.surfarray.array_red(land).T > 0
+        steep = smoothstep(np.abs(np.gradient(np.argmax(land, axis=0).astype(np.float32))), 0.8, 1.6)
+        deep = smoothstep(np.arange(H, dtype=np.float32), 330.0, 430.0)[:, None]
+        flank = land & ~on_sand
+        for rock in terrain.rocks:   # a stone moved onto the flank keeps its light
+            stone = pygame.Surface((W, H))
+            pygame.draw.polygon(stone, (255, 255, 255), rock)
+            flank &= pygame.surfarray.array_red(stone).T == 0
+        weight *= 1.0 - 0.55 * deep * steep[None, :] * flank
         soft = surface_rgb(np.repeat(weight[:, :, None] * 255.0, 3, axis=2))
         return pygame.transform.box_blur(soft, 1)
 

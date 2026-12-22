@@ -459,7 +459,7 @@ def _finish(cv: P.Canvas, noise: P.Noise, terrain: Terrain) -> None:
     ground = np.zeros((H, W), np.float32)
     for cx, rx in ((198.0, 100.0), (318.0, 70.0), (445.0, 122.0)):
         d = np.sqrt(((x - cx) / rx) ** 2 + ((y - 661.0) / 10.0) ** 2)
-        ground = np.maximum(ground, 0.55 * P.clip01((1.35 - d) / 0.7))
+        ground = np.maximum(ground, 0.30 * P.clip01((1.35 - d) / 0.7))
     ground *= P.clip01(y - sand + 2.0)
     # ... and a faint one falling on the wall behind, to lift the silhouette.
     cast = np.zeros_like(ground)

@@ -1,4 +1,4 @@
-"""WATER_FRONT: filter pipes, god rays, particles, bubbles, waterfall."""
+"""WATER_FRONT: god rays, particles, bubbles, waterfall."""
 
 from __future__ import annotations
 
@@ -270,62 +270,11 @@ class Waterfall:
         screen.fblits([(self.drop[i & 1], (x, y)) for i, (x, y) in enumerate(zip(xs, ys)) if y < TOP])
 
 
-def filter_pipes() -> list[tuple[pygame.Surface, tuple[int, int]]]:
-    """Glass lily pipes of the canister filter: outlet (spray) and intake strainer."""
-    s = 3
-    ox, oy = C.FILTER_OUTLET
-    ix, iy = C.FILTER_INTAKE
-
-    def tube(points, radius, size, origin):
-        surf = pygame.Surface((size[0] * s, size[1] * s), pygame.SRCALPHA)
-        pts = [((x - origin[0]) * s, (y - origin[1]) * s) for x, y in points]
-        for col, rad, dx in (((150, 196, 196, 105), radius, 0.0), ((96, 134, 138, 52), radius - 1.4, 0.0),
-                             ((228, 244, 244, 150), 0.8, -radius * 0.45),
-                             ((200, 228, 228, 80), 0.6, radius * 0.6)):
-            layer = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
-            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
-                n = int(math.hypot(bx - ax, by - ay) / 2) + 1
-                for i in range(n + 1):
-                    px, py = ax + (bx - ax) * i / n + dx * s, ay + (by - ay) * i / n
-                    pygame.draw.circle(layer, col, (px, py), max(1.0, rad * s))
-            surf.blit(layer, (0, 0))
-        return surf
-
-    out_origin = (ox - 12, 0)
-    top_x = ox + 40
-    path = [(top_x, 0), (top_x, oy - 24)]
-    for i in range(1, 9):
-        a = i / 8 * math.pi / 2
-        path.append((top_x - 22 * (1 - math.cos(a)), oy - 24 + 24 * math.sin(a)))
-    path += [(ox + 7, oy)]
-    a = tube(path, 4.0, (top_x - ox + 24, oy + 16), out_origin)
-    # Flared nozzle.
-    lip = [((x - out_origin[0]) * s, y * s) for x, y in
-           ((ox + 10, oy - 4), (ox, oy - 8), (ox + 1, oy + 8), (ox + 10, oy + 4))]
-    pygame.draw.polygon(a, (170, 208, 208, 90), lip)
-    pygame.draw.lines(a, (226, 244, 244, 150), False, lip[:3], s)
-
-    in_origin = (ix - 12, 0)
-    b = tube([(ix + 12, 0), (ix + 12, iy - 62), (ix, iy - 44), (ix, iy + 12)], 3.6, (40, iy + 24), in_origin)
-    for k in range(9):
-        y = (iy - 16 + k * 4) * s
-        pygame.draw.line(b, (30, 44, 46, 190), ((ix - 3 - in_origin[0]) * s, y),
-                         ((ix + 3 - in_origin[0]) * s, y), s)
-    out = []
-    for surf, origin in ((a, out_origin), (b, in_origin)):
-        size = (surf.get_width() // s, surf.get_height() // s)
-        small = pygame.transform.smoothscale(surf, size).convert_alpha()
-        small.set_alpha(255, pygame.RLEACCEL)
-        out.append((small, origin))
-    return out
-
-
 class WaterFront:
     z = Z.WATER_FRONT
 
     def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
         self.state = state
-        self.pipes = filter_pipes()
         self.rays = Rays(world.seed + 13, assets)
         self.fall = Waterfall(state, world, assets)
         # Particle sprites: 0..2 far / blurred, 3..5 in focus.
@@ -341,9 +290,6 @@ class WaterFront:
         st = self.state
         t = st.t
         turb = world.water.turbidity
-
-        for surf, pos in self.pipes:
-            screen.blit(surf, pos)
 
         self.rays.draw(screen, t, world.light, max(0.25, 1.0 - 0.9 * turb))
 

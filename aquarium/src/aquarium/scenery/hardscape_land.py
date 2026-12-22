@@ -368,6 +368,8 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
     # Gentle dunes (+-2.5 px) on top of the fine wobble.
     xr = x[:1]
     dunes = 1.6 * np.sin(xr / 118.0 + 0.7) + 1.1 * np.sin(xr / 47.0 + 2.1) + 0.5 * np.sin(xr / 23.0)
+    # Irregular back edge: without it the sand meets the wall in a ruled line.
+    wobble = wobble * 1.5 + (noise.fbm(x[:1], y[:1] * 0, 13.0, 2, offset=173.0) - 0.5) * 4.0
     surf_y = surface[None, :] + wobble + dunes
     grain_n = rng.random(x.shape, dtype=np.float32)
     d = y - surf_y
@@ -390,7 +392,7 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
     # Dune crests catch light, troughs fall into shade.
     col *= (1.0 + 0.05 * np.sin(x / 118.0 + 0.7 - 1.5) * np.exp(-np.clip(d, 0, None) / 30.0))[:, :, None]
     # Surface seen at a grazing angle: shaded back edge, then a lit crest.
-    col *= (1.0 - 0.30 * np.exp(-np.clip(d, 0, None) / 3.0))[:, :, None]
+    col *= (1.0 - 0.18 * np.exp(-np.clip(d, 0, None) / 3.0))[:, :, None]
     col *= (1.0 + 0.16 * np.exp(-(((d - 9.0) / 7.0) ** 2)))[:, :, None]
     # Front glass cross-section: darker coarse layer, then dark soil.
     line1 = 700.0 + (noise.fbm(x[:1], y[:1] * 0, 90.0, 3, offset=191.0) - 0.5) * 16.0
@@ -430,6 +432,15 @@ def paint_substrate(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette
         c = underwater(c[None, None, :] * pal.tint, np.float32(py)[None, None], 0.16)[0, 0]
         P.clump(cv, noise, px, py, r, r * float(rng.uniform(0.55, 0.8)), c.astype(np.float32),
                 rough=0.14, shadow=0.34, fuzz=0.16)
+    # Loose grains across the back edge.
+    for _ in range(300):
+        px = float(rng.uniform(0, W))
+        py = float(surface[int(px)]) + float(rng.uniform(-2.5, 4.0))
+        r = float(rng.uniform(1.0, 2.6))
+        c = P.rgb(*tones[int(rng.integers(len(tones)))]) * float(rng.uniform(0.6, 0.95))
+        c = underwater(c[None, None, :] * pal.tint, np.float32(py)[None, None], 0.16)[0, 0]
+        P.clump(cv, noise, px, py, r, r * 0.65, c.astype(np.float32), rough=0.14, shadow=0.3,
+                fuzz=0.16)
     # A scatter of rubble where the wall meets the sand.
     for i in range(26):
         px = float(rng.uniform(420, 730)) if i % 3 else float(rng.uniform(0, 640))
@@ -457,8 +468,8 @@ def paint_rock(cv: P.Canvas, noise: P.Noise, terrain: Terrain, pal: Palette, roc
     swin = P.window(x0 - 34, y1 - 30, x1 + 40, y1 + 24)
     sx, sy = P.grid(swin)
     sd = np.sqrt(((sx - (x0 + x1) / 2 - 7) / ((x1 - x0) * 0.60)) ** 2 + ((sy - y1 + 1) / 11.0) ** 2)
-    shade = (0.68 * P.clip01((1.45 - sd) / 0.75)).astype(np.float32)
-    cv.over(swin, np.zeros(shade.shape + (3,), np.float32), shade)
+    shade = (0.45 * P.clip01((1.45 - sd) / 0.75)).astype(np.float32)
+    cv.over(swin, np.broadcast_to(P.rgb(14, 22, 18), shade.shape + (3,)), shade)
 
     _stone(cv, noise, rock, pal, P.rgb(108, 117, 124), P.rgb(126, 118, 104),
            veins=1.0, seed_off=float(ri), wet=0.16)

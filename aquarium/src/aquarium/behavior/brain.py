@@ -17,6 +17,7 @@ from ..core.world import Fish, Food, World
 from . import bodies, bottom, caves, crawl, fishnew, grazer, motion, senses, swimmers, vitals
 from .flock import Flock
 from .mind import Mind, mind_of
+from .rush import Rush
 
 V = pygame.Vector2
 
@@ -37,6 +38,8 @@ TAP_WINDOW = 6.0            # s, taps counted for hiding
 SIPHON_RADIUS = 60.0        # animals keep this far from the tube
 SIPHON_LIFE = 0.35          # s an emitted SIPHON keeps pushing animals
 PROP_MARGIN = 0.03          # depth gap kept from the wreck plane while overlapping it
+YIELD_SPEED = 140.0         # px/s, how fast feeding fish that fully overlap move apart
+TURN_YIELD = 0.35           # share of it for the fish whose turn it is
 
 STYLES = {
     "burst_glide": swimmers.school,
@@ -87,6 +90,7 @@ class BehaviorSystem:
         self.fish: list[Fish] = []
         self.minds: list[Mind] = []
         self.flock = Flock()
+        self.rush = Rush()
         self._flock_key: list[int] = []     # animals of the last neighbour update
         self._flock_skip = False
         #: food split by where it is: in the water column / resting on a surface
@@ -211,6 +215,7 @@ class BehaviorSystem:
             if len(swimmers_) != len(self.fish):
                 self.flock.overlaps = [(swimmers_[i], swimmers_[j]) for i, j in self.flock.overlaps]
         self.feeders = [(f.pos.x, f.pos.y, f.id) for f in self.fish if f.state == "feed"]
+        self.rush.assign(now, world.terrain)
         self.food_water, self.food_settled = [], []
         for food in world.food:
             if not food.eaten:
@@ -238,6 +243,7 @@ class BehaviorSystem:
                 grazed = min(graze_step, f.hunger)
                 f.hunger -= grazed
                 f.gut += grazed
+        self._make_room(move_dt)
         for f in dead:
             bodies.sink(self, f, move_dt)
         if timelapse and (self.food_water or self.food_settled):
@@ -304,6 +310,22 @@ class BehaviorSystem:
             f.pos = terrain.random_water_point(self.rng, terrain.water_top + 20.0)
         f.vel = V()
         f.pitch = 0.0
+
+    def _make_room(self, dt: float) -> None:
+        """Feeding fish that crowd each other ease apart, never into solids or out of the water."""
+        room = self.flock.room
+        if not room:
+            return
+        terrain = self.world.terrain
+        for f, m in zip(self.fish, self.minds):
+            push = room.get(f.id)
+            if push is None or f.state != "feed":
+                continue
+            step = YIELD_SPEED * dt * (TURN_YIELD if f.id in self.rush.turns else 1.0)
+            x, y = f.pos.x + push[0] * step, f.pos.y + push[1] * step
+            top = min(f.pos.y, terrain.water_top + m.half_h + 1.5)
+            if motion.free(terrain, x, y, top):
+                f.pos.update(x, y)
 
     def _spread_depth(self, dt: float) -> None:
         """Animals that overlap on screen separate in depth, then depth is applied."""
@@ -410,6 +432,7 @@ class BehaviorSystem:
     def _swallow(self, f: Fish, m: Mind, food: Food) -> None:
         food.eaten = True
         m.food = None
+        self.rush.turns.pop(f.id, None)
         # Chews before the next one; the less hungry, the longer.
         m.bite_at = self.now + self.rng.uniform(1.2, 3.0) * (1.6 - f.hunger)
         f.hunger = max(0.0, f.hunger - FLAKE_HUNGER)

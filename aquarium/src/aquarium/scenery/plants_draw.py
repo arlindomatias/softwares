@@ -57,7 +57,7 @@ def strap(t: float) -> float:
 
 
 def ribbon(t: float) -> float:
-    return min(1.0, 0.7 + t) * min(1.0, (1.0 - t) * 9.0) ** 0.5
+    return min(1.0, 0.75 + 2.0 * t) * (1.0 - 0.93 * max(0.0, (t - 0.35) / 0.65) ** 1.7)
 
 
 def fan(t: float) -> float:
@@ -67,34 +67,35 @@ def fan(t: float) -> float:
 class Canvas:
     """Supersampled SRCALPHA canvas addressed in screen coordinates."""
 
-    def __init__(self, x0: float, y0: float, w: float, h: float, ground: RGB) -> None:
+    def __init__(self, x0: float, y0: float, w: float, h: float, ground: RGB, ss: int = SS) -> None:
+        self.ss = ss
         self.x0, self.y0 = int(x0), int(y0)
         self.w, self.h = max(2, int(w)), max(2, int(h))
-        self.surf = pygame.Surface((self.w * SS, self.h * SS), pygame.SRCALPHA)
+        self.surf = pygame.Surface((self.w * ss, self.h * ss), pygame.SRCALPHA)
         # Transparent pixels carry the plant colour, so smoothscale makes no dark fringe.
         self.surf.fill((*ground, 0))
 
     def p(self, x: float, y: float) -> Point:
-        return ((x - self.x0) * SS, (y - self.y0) * SS)
+        return ((x - self.x0) * self.ss, (y - self.y0) * self.ss)
 
     def poly(self, pts: Sequence[Point], col: Sequence[int]) -> None:
         pygame.draw.polygon(self.surf, col, [self.p(x, y) for x, y in pts])
 
     def line(self, pts: Sequence[Point], col: Sequence[int], width: float = 1.0) -> None:
-        pygame.draw.lines(self.surf, col, False, [self.p(x, y) for x, y in pts], max(1, round(width * SS)))
+        pygame.draw.lines(self.surf, col, False, [self.p(x, y) for x, y in pts], max(1, round(width * self.ss)))
 
     def stroke(self, pts: Sequence[Point], col: Sequence[int], w0: float, w1: float) -> None:
         """Tapering line with rounded joints (stems, roots)."""
         n = len(pts) - 1
         for i in range(n):
-            w = max(1, round((w0 + (w1 - w0) * i / max(1, n - 1)) * SS))
+            w = max(1, round((w0 + (w1 - w0) * i / max(1, n - 1)) * self.ss))
             a, b = self.p(*pts[i]), self.p(*pts[i + 1])
             pygame.draw.line(self.surf, col, a, b, w)
             if w > 2:
                 pygame.draw.circle(self.surf, col, b, w / 2)
 
     def dot(self, x: float, y: float, r: float, col: Sequence[int]) -> None:
-        pygame.draw.circle(self.surf, col, self.p(x, y), max(1.0, r * SS))
+        pygame.draw.circle(self.surf, col, self.p(x, y), max(1.0, r * self.ss))
 
     def bake(self, nrng: np.random.Generator, grain: float = 0.12, top: float = 1.08,
              bottom: float = 0.90, haze: tuple[RGB, float] | None = None, dark: float = 1.0,
@@ -198,6 +199,23 @@ class Sprite:
     power: float = 1.6
     slice_h: int = 10
     group: str = ""          # layout placement id this sprite moves with ("" = fixed)
+    fine: bool = False       # thin blades: short slices and half-pixel sway (no stair steps)
+
+
+def _shifted(piece: pygame.Surface, f: float) -> pygame.Surface:
+    """``piece`` moved ``f`` px to the right (0 < f < 1) on a canvas one pixel wider."""
+    w, h = piece.get_size()
+    out = pygame.Surface((w + 1, h), pygame.SRCALPHA)
+    a = np.zeros((w + 1, h), dtype=np.float32)
+    rgb = np.zeros((w + 1, h, 3), dtype=np.float32)
+    src_a = pygame.surfarray.pixels_alpha(piece).astype(np.float32)
+    src = pygame.surfarray.pixels3d(piece) * src_a[:, :, None]  # premultiplied: no dark fringe
+    for off, k in ((0, 1.0 - f), (1, f)):
+        a[off:off + w] += src_a * k
+        rgb[off:off + w] += src * k
+    pygame.surfarray.pixels3d(out)[:] = (rgb / np.maximum(a, 1.0)[:, :, None] + 0.5).astype(np.uint8)
+    pygame.surfarray.pixels_alpha(out)[:] = (a + 0.5).astype(np.uint8)
+    return out
 
 
 def _segments(band: pygame.Surface, gap: int = 48) -> list[pygame.Rect]:
@@ -238,10 +256,12 @@ class SwayLayer:
 
     @staticmethod
     def slice_sprite(s: Sprite) -> list[tuple]:
-        """Cut one sprite into row slices (the unit that is sheared): (surf, x, y, t, hp, w, h) each."""
+        """Cut one sprite into row slices (the unit that is sheared): (surf, x, y, t, hp, w, h, alt) each.
+
+        ``alt`` is None, or for ``fine`` sprites the same slice half a pixel further right."""
         out = []
         w, h = s.surf.get_size()
-        step = s.slice_h if s.amp or s.current else 64
+        step = (10 if s.fine else s.slice_h) if s.amp or s.current else 64
         for top in range(0, h, step):
             band = s.surf.subsurface((0, top, w, min(step, h - top)))
             for part in _segments(band):
@@ -251,19 +271,24 @@ class SwayLayer:
                 y = s.y + top + r.y
                 t = min(1.2, abs(s.base_y - (s.y + top + band.get_height() / 2)) / max(1.0, s.span))
                 piece = band.subsurface(r).convert_alpha()
+                alt = None
+                if s.fine:
+                    piece, alt = _shifted(piece, 0.25), _shifted(piece, 0.75)
+                    alt.set_alpha(255, pygame.RLEACCEL)
                 piece.set_alpha(255, pygame.RLEACCEL)  # skip transparent runs when blitting
                 out.append((piece, s.x + r.x, y, t, t ** s.power if s.amp or s.current else 0.0,
-                            r.width, r.height))
+                            piece.get_width(), r.height, alt))
         return out
 
     def assemble(self) -> None:
         """(Re)build the per-piece arrays from the per-sprite slices (start-up and growth changes)."""
         sprites = self.sprites
-        surfs, xs, ys, hp, hh, owner, pgrp, pw, ph = [], [], [], [], [], [], [], [], []
+        surfs, alts, xs, ys, hp, hh, owner, pgrp, pw, ph = [], [], [], [], [], [], [], [], [], []
         for i, (s, pieces) in enumerate(zip(sprites, self.pieces)):
             g = self.gindex.get(s.group, 0)
-            for piece, x, y, t, h, w, hgt in pieces:
+            for piece, x, y, t, h, w, hgt, alt in pieces:
                 surfs.append(piece)
+                alts.append(alt)
                 xs.append(x)
                 ys.append(y)
                 hh.append(t)
@@ -278,7 +303,10 @@ class SwayLayer:
         self.ys0 = np.array(ys, dtype=np.int32)
         self.ys = ys
         self.pg = np.array(pgrp, dtype=np.intp)
+        self.alts = alts
         self.base_surfs = list(self.surfs)
+        self.base_alts = alts
+        self.fine = np.array([j for j, a in enumerate(alts) if a is not None], dtype=np.intp)
         self.flip_surfs: dict[int, pygame.Surface] = {}
         self.gstate: tuple = ()
         self.gpieces = {g: np.flatnonzero(self.pg == self.gindex[g]) for g in self.group_ids}
@@ -366,6 +394,7 @@ class SwayLayer:
         xs = self.xs0.copy()
         ys = self.ys0.copy()
         surfs = list(self.base_surfs)
+        alts = list(self.base_alts)
         for g, (x, flip) in zip(self.group_ids, state):
             p = layout.items.get(g)
             if p is None:
@@ -374,10 +403,14 @@ class SwayLayer:
             dy = int(round(terrain.substrate_y(x) - terrain.substrate_y(p.default_x)))
             if flip:
                 for j in idx.tolist():
-                    f = self.flip_surfs.get(j)
-                    if f is None:
-                        f = self.flip_surfs[j] = pygame.transform.flip(self.base_surfs[j], True, False)
-                    surfs[j] = f
+                    pair = self.flip_surfs.get(j)
+                    if pair is None:
+                        a, b = self.base_surfs[j], self.base_alts[j]
+                        # mirroring swaps the two half-pixel phases
+                        pair = self.flip_surfs[j] = tuple(
+                            None if s is None else pygame.transform.flip(s, True, False)
+                            for s in ((a, None) if b is None else (b, a)))
+                    surfs[j], alts[j] = pair
                 # mirror around the anchor (default x), then move by dx
                 xs[idx] = 2.0 * p.default_x - (self.xs0[idx] + self.pw[idx]) + (x - p.default_x)
             else:
@@ -386,6 +419,7 @@ class SwayLayer:
         self.xs = xs
         self.ys = ys.tolist()
         self.surfs = surfs
+        self.alts = alts
         if self.mv.size:
             self.mv_cx = self.xs[self.mv] + self.pw[self.mv] * 0.5
             self.mv_cy = ys[self.mv].astype(np.float32) + self.ph[self.mv] * 0.5
@@ -415,5 +449,13 @@ class SwayLayer:
                 env = np.where(arg > 0, np.exp(-2.2 * np.maximum(arg, 0)), 0.0)
                 push = push + st * 3.2 * env * np.sin(9.0 * arg)
         dx = self.hp * (self.amp[o] * sway + self.cur[o] + push)
-        xs = np.rint(self.xs + dx).astype(np.int32).tolist()
-        screen.fblits(list(zip(self.surfs, zip(xs, self.ys))))
+        pos = self.xs + dx
+        xs = np.rint(pos).astype(np.int32)
+        surfs = self.surfs
+        if self.fine.size:
+            half = np.floor(pos[self.fine] * 2.0).astype(np.int32)
+            xs[self.fine] = half >> 1
+            surfs = list(surfs)
+            for j in self.fine[(half & 1).astype(bool)].tolist():
+                surfs[j] = self.alts[j]
+        screen.fblits(list(zip(surfs, zip(xs.tolist(), self.ys))))

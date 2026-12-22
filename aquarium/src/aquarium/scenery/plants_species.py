@@ -8,10 +8,14 @@ from __future__ import annotations
 import math
 import random
 
+import numpy as np
+import pygame
+
 from .plants_draw import (RGB, Canvas, fan, jitter, lance, leaf, mix, ovate, ribbon, rounded,
                           shade, spine, strap)
 
 UP = -math.pi / 2
+BLADE_SS = 3  # supersampling of the ribbon canvases (smoother edges than the usual 2x)
 
 
 # ------------------------------------------------------------------ underwater
@@ -82,20 +86,28 @@ def vallisneria(cv: Canvas, rng: random.Random, x: float, y: float, surface_y: f
     top = surface_y + rng.uniform(5, 26)
     if lie <= 0:
         top = y - (y - top) * rng.uniform(0.3, 0.93)
-    rise = y - top
-    total = rise + lie
-    n = 64
     bend = rng.uniform(-24, 20)
     freq = rng.uniform(1.6, 4.6)
     wig = rng.uniform(0, 6.28)
     turn = rng.uniform(40.0, 95.0)  # how gently the ribbon bends under the surface
+    ribbon_blade(cv, x, y, y - top, lie, top, width, col, fan_out, bend, freq, wig, turn)
+
+
+def ribbon_blade(cv: Canvas, x: float, y: float, rise: float, lie: float, top: float, width: float,
+                 col: RGB, fan_out: float, bend: float, freq: float, wig: float, turn: float) -> None:
+    """Geometry and shading of one vallisneria ribbon: tapered, bowed at mid height, lighter upward."""
+    total = rise + lie
+    n = 64
+    # A bend at mid height of its own size and side for every blade (derived, no extra random draws).
+    bow = (11.0 + 15.0 * ((wig * 1.7) % 1.0)) * (1.0 if math.sin(wig * 3.1) > 0 else -1.0)
+    bow *= min(1.0, rise / 260.0)
     mid: list[tuple[float, float]] = []
     for i in range(n + 1):
         s = total * i / n
         if s < rise - turn or lie <= 0:
-            u = s / rise
-            mid.append((x + fan_out * u ** 1.3 + bend * math.sin(u * freq) * u
-                        + 3.5 * math.sin(u * 9 + wig) * u - 34 * u ** 3, y - s))
+            u = min(1.0, s / max(1.0, rise))
+            mid.append((x + fan_out * u ** 1.3 + bend * math.sin(u * freq) * u + bow * math.sin(math.pi * u)
+                        + 1.5 * math.sin(u * 9 + wig) * u - 34 * u ** 3, y - s))
         else:
             px, py = mid[-1]
             k = min(1.0, (s - (rise - turn)) / (turn * 1.7))
@@ -112,20 +124,18 @@ def vallisneria(cv: Canvas, rng: random.Random, x: float, y: float, surface_y: f
         rx, ry = mid[max(0, i - 1)]
         d = math.hypot(qx - rx, qy - ry) or 1.0
         nx, ny = -(qy - ry) / d, (qx - rx) / d
-        twist = 0.72 + 0.28 * math.cos(t * 17 + wig)
-        half = width * 0.5 * ribbon(t) * twist
+        half = width * 0.56 * ribbon(t) * (0.86 + 0.14 * math.cos(t * 9 + wig))
         left.append((px + nx * half, py + ny * half))
         right.append((px - nx * half, py - ny * half))
-    base = mix(shade(col, 0.78), (60, 120, 50), 0.45)
-    tip = mix(col, (150, 205, 95), 0.5)
+    base = mix(shade(col, 0.6), (30, 78, 38), 0.4)
+    tip = mix(col, (168, 212, 104), 0.62)
     for i in range(n):
         t = i / n
-        c = mix(base, tip, t ** 0.8)
-        g = 0.9 + 0.14 * math.cos(t * 17 + wig + 1.2)
-        cv.poly([mid[i], left[i], left[i + 1], mid[i + 1]], (*shade(c, g * 1.1), 215))
-        cv.poly([mid[i], right[i], right[i + 1], mid[i + 1]], (*shade(c, g * 0.86), 215))
-    cv.line(mid[:-3], (*mix(tip, (200, 226, 150), 0.5), 185), 0.7)
-    cv.line(left[:-2], (*shade(base, 0.75), 190), 0.5)
+        c = mix(base, tip, t ** 0.9)
+        g = 0.95 + 0.07 * math.cos(t * 9 + wig + 1.2)
+        cv.poly([mid[i], left[i], left[i + 1], mid[i + 1]], (*shade(c, g * 1.08), 222))
+        cv.poly([mid[i], right[i], right[i + 1], mid[i + 1]], (*shade(c, g * 0.9), 222))
+    cv.line(mid[:int(n * 0.72)], (*mix(mix(base, tip, 0.7), (196, 224, 150), 0.4), 200), 0.7)
 
 
 def crypt(cv: Canvas, rng: random.Random, x: float, y: float, size: float,
@@ -197,6 +207,25 @@ def moss(cv: Canvas, rng: random.Random, x: float, y: float, rx: float, ry: floa
         cv.line([(px, py), (ex, ey)], (*c, 245), 0.9)
         cv.dot(ex, ey, rng.uniform(0.5, 1.0), (*shade(c, 1.18), 235))
         cv.dot(px, py, 1.1, (*shade(c, 0.85), 250))
+
+
+def slope_tuft(cv: Canvas, rng: random.Random, x: float, y: float, col: RGB) -> None:
+    """Small shrub on the rock slope: open fern fronds and narrow pointed leaves at varied angles."""
+    for _ in range(rng.randint(3, 4)):
+        ang = UP + rng.uniform(-1.5, 1.5)
+        c = jitter(col, rng, 0.16)
+        if rng.random() < 0.5:  # frond: few narrow leaflets, gaps between them
+            rib = spine(x, y, ang, rng.uniform(17, 24), 0.0, 10, rng.uniform(0.3, 1.1))
+            cv.stroke([p[:2] for p in rib], (*shade(c, 0.8), 245), 1.0, 0.5)
+            for i in range(2, 11, 2):
+                px, py, a = rib[i]
+                size = 9.0 - 0.45 * i
+                for side in ((-1, 1) if i < 10 else (0,)):
+                    leaf(cv, px, py, a + side * 0.95, size, size * 0.27, shade(c, 0.9 + 0.025 * i), n=6)
+        else:
+            ln = rng.uniform(13, 22)
+            leaf(cv, x + rng.uniform(-4, 3), y + rng.uniform(-4, 4), ang, ln, ln * rng.uniform(0.17, 0.27), c,
+                 curve=rng.uniform(-0.8, 0.8), droop=0.3, alpha=245, midrib=shade(c, 1.3), n=10)
 
 
 def carpet_tuft(cv: Canvas, rng: random.Random, x: float, y: float, height: float, dim: float) -> None:
@@ -289,51 +318,73 @@ def frogbit_leaves(cv: Canvas, rng: random.Random, x: float, y: float, radius: f
             a = i / 18 * 6.283
             ex, ey = math.cos(a) * w * 0.5, math.sin(a) * h * 0.5
             outline.append((cx + ex, cy + ey + ex * tilt))
-        cv.poly([(px, py + 1.6) for px, py in outline], (*shade(col, 0.55), 250))
-        cv.poly(outline, (*col, 255))
-        cv.poly([(cx + (px - cx) * 0.65, cy - 0.6 + (py - cy) * 0.55) for px, py in outline],
-                (*shade(col, 1.16), 255))
+        cv.poly(outline, (*mix(col, (188, 214, 128), 0.45), 250))
+        cv.poly([(cx + (px - cx) * 0.84, cy + 0.1 + (py - cy) * 0.74) for px, py in outline], (*col, 255))
+        cv.poly([(cx + (px - cx) * 0.55, cy - 0.6 + (py - cy) * 0.45) for px, py in outline],
+                (*shade(col, 1.14), 255))
         cv.line([(cx - w * 0.35, cy - w * 0.35 * tilt), (cx + w * 0.3, cy + w * 0.3 * tilt)],
                 (*shade(col, 0.85), 255), 0.6)
 
 
 def salvinia_leaves(cv: Canvas, rng: random.Random, x: float, y: float, radius: float) -> None:
-    """Salvinia mat: paired round leaves, folded along the midline, crowded on the surface."""
-    pairs = sorted(((rng.uniform(-radius, radius), rng.uniform(-6.0, 0.5)) for _ in range(int(radius / 1.5) + 3)),
-                   key=lambda p: p[1])
-    for dx, dy in pairs:
-        w = rng.uniform(10, 15)
-        h = w * rng.uniform(0.6, 0.8)
-        col = mix((94, 150, 58), (132, 186, 82), rng.random())
-        tilt = rng.uniform(-0.25, 0.25)
-        for side in (-1, 1):
-            cx, cy = x + dx + side * w * 0.46, y + dy - side * tilt * 2
-            ring = [(cx + math.cos(a * 0.349) * w * 0.5, cy + math.sin(a * 0.349) * h * 0.5) for a in range(18)]
-            cv.poly([(px, py + 1.2) for px, py in ring], (*shade(col, 0.5), 255))
-            cv.poly(ring, (*shade(col, 0.92 if side < 0 else 1.05), 255))
-            cv.poly([(cx + (px - cx) * 0.6, cy - 0.5 + (py - cy) * 0.5) for px, py in ring],
-                    (*shade(col, 1.2), 255))
-            for _ in range(3):  # water-repellent hairs
-                cv.dot(cx + rng.uniform(-w, w) * 0.3, cy + rng.uniform(-h, h) * 0.25, 0.5, (*shade(col, 1.45), 255))
-        cv.line([(x + dx, y + dy - h * 0.4), (x + dx, y + dy + h * 0.4)], (*shade(col, 0.6), 255), 0.6)
+    """Salvinia mat: small overlapping oval leaves, ragged outline, lighter rim."""
+    leaves = []
+    for _ in range(int(radius / 2.0) + 4):
+        dx = rng.uniform(-radius, radius)
+        crowd = 1.0 - abs(dx) / (radius + 1.0)  # the middle of a mat piles up higher
+        leaves.append((dx, rng.uniform(-3.0 - 6.0 * crowd, 0.0)))
+    leaves.sort(key=lambda p: p[1])
+    for dx, dy in leaves:
+        w = rng.uniform(8.5, 14.0)
+        h = w * rng.uniform(0.46, 0.62)
+        col = jitter(mix((66, 112, 46), (128, 170, 74), rng.random()), rng, 0.08)
+        _pad(cv, x + dx, y + dy, w, h, rng.uniform(-0.45, 0.45), col)
+        for _ in range(2):  # water-repellent hairs
+            cv.dot(x + dx + rng.uniform(-w, w) * 0.25, y + dy + rng.uniform(-h, h) * 0.2, 0.4,
+                   (*shade(col, 1.35), 255))
 
 
-def roots(cv: Canvas, rng: random.Random, x: float, y: float, spread: float, length: float) -> None:
-    """Fine dangling roots of floating plants."""
+def _pad(cv: Canvas, cx: float, cy: float, w: float, h: float, tilt: float, col: RGB) -> None:
+    """One floating leaf: thin light rim, shaded body, midrib."""
+    ct, st = math.cos(tilt), math.sin(tilt)
+
+    def ring(k: float, lift: float) -> list[tuple[float, float]]:
+        out = []
+        for i in range(20):
+            a = i / 20 * 6.283
+            ex, ey = math.cos(a) * w * 0.5 * k, math.sin(a) * h * 0.5 * k
+            out.append((cx + ex * ct - ey * st, cy - lift + ex * st + ey * ct))
+        return out
+
+    cv.poly(ring(1.0, 0.0), (*mix(col, (188, 214, 128), 0.5), 250))
+    cv.poly(ring(0.8, -0.2), (*col, 255))
+    cv.poly(ring(0.5, 0.6), (*shade(col, 1.12), 255))
+    cv.line([(cx - w * 0.34 * ct, cy - w * 0.34 * st), (cx + w * 0.3 * ct, cy + w * 0.3 * st)],
+            (*shade(col, 0.76), 255), 0.5)
+
+
+def soften_under(cv: Canvas, y: float) -> None:
+    """Fade what hangs below the water line ``y``: no hard lower edge on the floating mats."""
+    pa = pygame.surfarray.pixels_alpha(cv.surf)
+    ys = np.arange(pa.shape[1], dtype=np.float32) / cv.ss + cv.y0
+    pa[:] = (pa * np.clip(1.0 - (ys - y) / 6.0, 0.25, 1.0)[None, :]).astype(np.uint8)
+    del pa
+
+
+def roots(cv: Canvas, rng: random.Random, x: float, y: float, spread: float) -> None:
+    """Fine dangling roots of floating plants: 10 to 45 px, curved, translucent."""
     for _ in range(int(spread / 2.6)):
         sx = x + rng.uniform(-spread, spread)
-        ln = length * rng.uniform(0.35, 1.0)
-        pts = [(sx, y + 1)]
-        for i in range(1, 9):
-            px, py = pts[-1]
-            pts.append((px + rng.uniform(-1.8, 1.4), py + ln / 8))
-        col = jitter((170, 158, 128), rng, 0.15)
-        cv.line(pts, (*col, 150), 0.8)
-        for px, py in pts[1:]:
-            for side in (-1, 1):
-                if rng.random() < 0.6:
-                    cv.line([(px, py), (px + side * rng.uniform(2, 5), py + rng.uniform(1, 4))],
-                            (*col, 90), 0.5)
+        ln = rng.uniform(10.0, 45.0)
+        bow = rng.uniform(-10.0, 8.0)
+        col = jitter((168, 164, 122), rng, 0.15)
+        alpha = rng.randint(120, 170)
+        pts = [(sx + bow * (i / 8) ** 1.6 + rng.uniform(-0.6, 0.6), y + 1 + ln * i / 8) for i in range(9)]
+        cv.stroke(pts, (*col, alpha), 1.1, 0.5)
+        for px, py in pts[1:-1]:
+            if rng.random() < 0.4:
+                side = rng.choice((-1, 1))
+                cv.line([(px, py), (px + side * rng.uniform(2, 4), py + rng.uniform(1, 4))], (*col, 90), 0.5)
 
 
 # --------------------------------------------------------------------- emersed

@@ -96,7 +96,7 @@ def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float,
         ln = 0.0 if young else rng.uniform(*lie)
         bx = x + side * 20 + rng.uniform(-6, 6)
         left = 170 + ln
-        cv = Canvas(bx - left, SURF - 4, left + 90, floor - SURF + 16, (70, 120, 50))
+        cv = Canvas(bx - left, SURF - 4, left + 90, floor - SURF + 16, (70, 120, 50), ss=P.BLADE_SS)
         y0 = floor + rng.uniform(-3, 3)
         width = rng.uniform(5.0, 8.5)
         fan = side * 90 + rng.uniform(-14, 14)
@@ -110,7 +110,7 @@ def _val_clump(b: _Builder, x: float, count: int, haze: float, lie: tuple[float,
                                  "turn": turn})
         P.vallisneria(cv, rng, bx, y0, SURF + (i % 3) * 4, width, col, ln, fan)
         b.add(b.back, cv, base_y=floor, span=floor - SURF, amp=rng.uniform(5, 11),
-              speed=rng.uniform(0.5, 0.95), wave=rng.uniform(2.0, 3.2), current=12.0, power=1.5, slice_h=30)
+              speed=rng.uniform(0.5, 0.95), wave=rng.uniform(1.4, 2.4), current=12.0, power=1.5, fine=True)
 
 
 def _rosette(b: _Builder, layer: list[Sprite], paint, x: float, y: float, size: float,
@@ -168,15 +168,12 @@ def _plant_underwater(b: _Builder) -> None:
     cv = Canvas(410, SURF + 4, 320, 690 - SURF, (60, 96, 46))
     y = 196.0
     while y < 640:
-        x = _land_edge_x(terrain, y) - rng.uniform(3, 9)
+        x = _land_edge_x(terrain, y) - rng.uniform(5, 11)
         depth = (y - SURF) / 480
-        col = mix((82, 116, 52), WATER, 0.18 + 0.28 * depth + rng.uniform(-0.1, 0.1))
-        P.moss(cv, rng, x, y, rng.uniform(10, 20), rng.uniform(9, 16), col, density=0.95, fuzz=4.0)
-        # Second cushion hugs the first one: no detached specks drifting out over the wreck.
-        if rng.random() < 0.45:
-            P.moss(cv, rng, x - rng.uniform(5, 12), y + rng.uniform(-6, 10), rng.uniform(9, 16),
-                   rng.uniform(7, 12), shade(col, 0.88), density=0.9)
-        y += rng.uniform(9, 24)
+        col = mix((40, 84, 48), WATER, 0.06 + 0.3 * depth + rng.uniform(-0.1, 0.1))
+        P.moss(cv, rng, x - 3, y, rng.uniform(7, 12), rng.uniform(6, 9), shade(col, 0.85), density=0.6)
+        P.slope_tuft(cv, rng, x, y, col)
+        y += rng.uniform(11, 22)
     b.add(b.back, cv)
     for y, size in ((318, 30), (452, 36), (574, 30)):
         _rosette(b, b.back, P.anubias, _land_edge_x(terrain, y) + 2, y, size, 0.8)
@@ -240,16 +237,17 @@ def _plant_floating(b: _Builder) -> None:
     for x, radius, root_len, kind in ((868, 26, 46, "frog"), (922, 17, 30, "salv"), (990, 36, 60, "frog"),
                                       (1050, 20, 34, "salv"), (1104, 22, 38, "frog"), (1152, 16, 30, "frog"),
                                       (1192, 15, 24, "salv")):
-        cv = Canvas(x - radius - 14, SURF, radius * 2 + 28, root_len + 8, (150, 140, 110))
-        P.roots(cv, rng, x, SURF + 2, radius * 0.9, root_len)
+        cv = Canvas(x - radius - 18, SURF, radius * 2 + 36, 54, (150, 150, 110))
+        P.roots(cv, rng, x, SURF + 2, radius * 0.9)
         phase = rng.uniform(0, 6.283)
         b.add(b.front, cv, base_y=SURF, span=root_len, amp=3.5, speed=0.9, current=6.0, power=1.2,
               slice_h=10, phase=phase)
-        cv = Canvas(x - radius - 14, SURF - 12, radius * 2 + 28, 24, (90, 130, 56))
+        cv = Canvas(x - radius - 18, SURF - 14, radius * 2 + 36, 24, (90, 130, 56), ss=3)
         if kind == "frog":
             P.frogbit_leaves(cv, rng, x, SURF + 1, radius)
         else:
             P.salvinia_leaves(cv, rng, x, SURF, radius)
+        P.soften_under(cv, SURF)
         # The pads drift as one piece: a single slice with a very slow sway.
         b.add(b.front, cv, base_y=SURF + 60, span=60, amp=2.0, speed=rng.uniform(0.2, 0.32), wave=0.0,
               power=1.0, slice_h=40, phase=phase)
@@ -273,10 +271,10 @@ def _plant_foreground(b: _Builder) -> None:
     for bx, h in ((668, 300), (690, 220)):
         floor = terrain.substrate_y(bx) + 8
         col = mix(jitter((96, 142, 54), rng, 0.1), WATER, 0.1)
-        cv = Canvas(bx - 60, floor - h - 10, 130, h + 24, (70, 120, 50))
+        cv = Canvas(bx - 60, floor - h - 10, 130, h + 24, (70, 120, 50), ss=P.BLADE_SS)
         P.vallisneria(cv, rng, bx, floor, floor - h, 6.5, col, 0.0, rng.uniform(-8, 8))
         b.add(b.front, cv, base_y=floor, span=h, amp=rng.uniform(5, 8), speed=rng.uniform(0.55, 0.9),
-              wave=2.4, current=10.0, power=1.5, slice_h=30)
+              wave=1.8, current=10.0, power=1.5, fine=True)
 
 
 # --------------------------------------------------------------------- emersed
@@ -493,7 +491,7 @@ class _Droplets:
 
 
 _LAYERS = (("far", Z.BACK_FAR), ("mid", Z.BACK_MID), ("back", Z.PLANTS_BACK), ("front", Z.PLANTS_FRONT))
-_FIELDS = ("x", "y", "base_y", "span", "amp", "speed", "phase", "wave", "current", "power", "slice_h", "group")
+_FIELDS = ("x", "y", "base_y", "span", "amp", "speed", "phase", "wave", "current", "power", "slice_h", "group", "fine")
 
 
 def _paint_all(world) -> dict[str, pygame.Surface]:

@@ -12,6 +12,7 @@ from aquarium.core.protocols import Module
 from .air import Mist
 from .fx import Rays, Waterfall, WaterFront
 from .glass import Glass, Grime, Lighting
+from .pipes import FilterPipes
 from .state import RenderState
 from .water import Caustics, Room, RockHaze, Surface, WaterBack, caustic_frames
 
@@ -37,6 +38,6 @@ def build(world) -> Module:
     return Module(
         systems=[state],
         layers=[Room(assets), WaterBack(world.terrain), Caustics(state, world, assets),
-                WaterFront(state, world, assets), Surface(state), Mist(state, world, assets),
+                FilterPipes(), WaterFront(state, world, assets), Surface(state), Mist(state, world, assets),
                 Lighting(world, assets), Glass(world)],
     )
