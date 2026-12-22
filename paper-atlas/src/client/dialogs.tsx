@@ -256,7 +256,8 @@ export function ExportDialog({ folderName, selected, onExport, onClose }: {
   )
 }
 
-const join = (dir: string, name: string) => `${dir.replace(/\/$/, '')}/${name}`
+// A Windows drive such as C:\ is already a full path.
+const join = (dir: string, name: string) => /^[A-Z]:\\$/.test(name) ? name : `${dir.replace(/\/$/, '')}/${name}`
 
 export function LibraryDialog({ onChanged, onClose }: { onChanged: () => void; onClose: () => void }) {
   const [current, setCurrent] = useState<LibraryInfo | string | null>(null)

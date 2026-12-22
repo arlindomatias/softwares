@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
@@ -7,6 +6,7 @@ import { serve } from '@hono/node-server'
 // Registers the PDF worker on globalThis: an executable cannot load it from a file.
 import 'pdfjs-dist/legacy/build/pdf.worker.mjs'
 import { createApp } from './app.ts'
+import { systemOpen } from './opener.ts'
 
 const PORT = 4317
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css' }
@@ -14,7 +14,7 @@ const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 't
 function openBrowser(port: number) {
   const url = `http://127.0.0.1:${port}`
   console.log(`Paper Atlas: ${url}`)
-  spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref()
+  systemOpen(url).catch(() => {})
 }
 
 async function alreadyRunning(): Promise<boolean> {

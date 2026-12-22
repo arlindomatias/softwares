@@ -1,9 +1,17 @@
-import { readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { Hono } from 'hono'
 import type { Deps } from '../app.ts'
 import { bad, Fail } from '../errors.ts'
 import { jsonBody } from '../input.ts'
+
+/** Windows only: stands for the list of drives, above C:\ and the others. */
+const DRIVES = 'Unidades'
+
+function drives() {
+  const directories = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((letter) => `${letter}:\\`).filter((drive) => existsSync(drive))
+  return { dir: DRIVES, parent: null, directories, libraries: [] }
+}
 
 function browse(dir: string) {
   let entries
@@ -30,7 +38,8 @@ function browse(dir: string) {
   }
   const byName = (a: string, b: string) => a.localeCompare(b, 'pt-BR')
   const parent = dirname(dir)
-  return { dir, parent: parent === dir ? null : parent, directories: directories.sort(byName), libraries: libraries.sort(byName) }
+  const top = process.platform === 'win32' ? DRIVES : null
+  return { dir, parent: parent === dir ? top : parent, directories: directories.sort(byName), libraries: libraries.sort(byName) }
 }
 
 export function libraryRoutes({ library, homeDir }: Deps) {
@@ -47,6 +56,7 @@ export function libraryRoutes({ library, homeDir }: Deps) {
 
   routes.get('/fs', (c) => {
     const dir = c.req.query('dir') || homeDir
+    if (process.platform === 'win32' && dir === DRIVES) return c.json(drives())
     if (!isAbsolute(dir)) throw bad('Informe o caminho completo da pasta.')
     return c.json(browse(resolve(dir)))
   })

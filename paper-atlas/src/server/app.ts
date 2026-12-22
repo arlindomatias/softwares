@@ -1,10 +1,10 @@
-import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { Hono } from 'hono'
 import { bad, Fail } from './errors.ts'
 import { createLibrary } from './library.ts'
 import type { Library } from './library.ts'
+import { systemOpen } from './opener.ts'
 import { articleRoutes } from './routes/articles.ts'
 import { libraryRoutes } from './routes/library.ts'
 import { organizeRoutes } from './routes/organize.ts'
@@ -31,17 +31,6 @@ export interface Deps {
   opener: (path: string) => Promise<void>
 }
 
-function xdgOpen(path: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = spawn('xdg-open', [path], { detached: true, stdio: 'ignore' })
-    child.once('error', reject)
-    child.once('spawn', () => {
-      child.unref()
-      resolve()
-    })
-  })
-}
-
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1)(:\d+)?$/i
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i
 
@@ -53,7 +42,7 @@ export function createApp(options: AppOptions = {}) {
     fetch: options.fetch ?? fetch,
     cacheDir: options.cacheDir ?? join(homeDir, '.cache/paper-atlas'),
     homeDir,
-    opener: options.opener ?? xdgOpen,
+    opener: options.opener ?? systemOpen,
   }
   const app = new Hono()
 

@@ -36,3 +36,10 @@ export function safeName(name: string): string {
   while (Buffer.byteLength(stem) > 200) stem = stem.slice(0, -1)
   return `${stem.toWellFormed() || 'artigo'}.pdf`
 }
+
+/** Windows rejects some characters and device names that are valid elsewhere. */
+export function diskName(name: string, platform: string = process.platform): string {
+  const safe = safeName(name)
+  if (platform !== 'win32') return safe
+  return safe.replace(/[<>:"|?*]/g, '_').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.)/i, '_$1')
+}

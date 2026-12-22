@@ -9,7 +9,7 @@ import { fetchByDoi } from '../crossref.ts'
 import { bad, Fail } from '../errors.ts'
 import { articleFields, emptyArticle, formBody, isObject, jsonBody, toId, toIds } from '../input.ts'
 import { transaction } from '../library.ts'
-import { isPdf, pdfText, safeName } from '../pdf.ts'
+import { diskName, isPdf, pdfText, safeName } from '../pdf.ts'
 import {
   assertNewDoi, findByDoi, getArticle, getPdf, insertArticle, listArticles, setPdf, updateArticle,
 } from '../store.ts'
@@ -260,12 +260,12 @@ export function articleRoutes(deps: Deps) {
     const { filename, data } = getPdf(library.db(), id)
     // Named by content, so annotations saved in the copy survive the next opening.
     const directory = join(cacheDir, createHash('sha256').update(data).digest('hex').slice(0, 16))
-    const file = join(directory, safeName(filename))
+    const file = join(directory, diskName(filename))
     mkdirSync(directory, { recursive: true, mode: 0o700 })
     if (!existsSync(file)) writeFileSync(file, data, { mode: 0o600 })
     const path = target === 'viewer' ? file : directory
     await opener(path).catch(() => {
-      throw new Fail('internal', 'Não foi possível abrir o arquivo com o xdg-open.')
+      throw new Fail('internal', 'Não foi possível abrir o arquivo no sistema.')
     })
     return c.json({ path })
   })

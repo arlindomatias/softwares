@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
@@ -50,13 +50,13 @@ describe('library', () => {
     expect(failed.status).toBe(409)
     expect(failed.json.message).toContain(path)
     expect((await app.send('GET', '/library')).json).toEqual({ path, sizeBytes: 0 })
-    expect((await app.send('GET', `/fs?dir=${dir}`)).status).toBe(200)
+    expect((await app.send('GET', `/fs?dir=${encodeURIComponent(dir)}`)).status).toBe(200)
     expect(existsSync(path)).toBe(false)
 
     // The folder appears later, for example after mounting.
     mkdirSync(join(dir, 'cloud'))
     await send('POST', '/library', { path: join(dir, 'other.sqlite'), mode: 'create' })
-    renameSync(join(dir, 'other.sqlite'), path)
+    copyFileSync(join(dir, 'other.sqlite'), path)
     expect((await app.send('GET', '/counts')).status).toBe(200)
   })
 
@@ -68,7 +68,7 @@ describe('library', () => {
     writeFileSync(join(dir, 'x.txt'), '')
     const listing = (await send('GET', `/fs?dir=${encodeURIComponent(dir)}`)).json
     expect(listing).toMatchObject({ dir, directories: ['b'], libraries: ['x.sqlite'] })
-    expect((await send('GET', '/fs?dir=/')).json.parent).toBeNull()
+    expect((await send('GET', '/fs?dir=/')).json.parent).toBe(process.platform === 'win32' ? 'Unidades' : null)
     expect((await send('GET', '/fs?dir=relative')).status).toBe(400)
   })
 })

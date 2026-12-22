@@ -7,7 +7,14 @@ import type { AppOptions } from '../../src/server/app.ts'
 
 const temporary: string[] = []
 afterEach(() => {
-  for (const dir of temporary.splice(0)) rmSync(dir, { recursive: true, force: true })
+  for (const dir of temporary.splice(0)) {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch (error) {
+      // Windows cannot remove a database that the app still has open.
+      if (process.platform !== 'win32') throw error
+    }
+  }
 })
 
 

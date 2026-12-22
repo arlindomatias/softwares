@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { safeName } from '../../src/server/pdf.ts'
+import { diskName, safeName } from '../../src/server/pdf.ts'
 import { fileForm, makePdf, setup } from './helpers.ts'
 
 describe('pdf', () => {
@@ -71,6 +71,9 @@ describe('pdf', () => {
     expect(safeName('/etc/passwd')).toBe('passwd.pdf')
     expect(safeName('..\\..\\.bashrc')).toBe('bashrc.pdf')
     expect(safeName('..')).toBe('artigo.pdf')
+    expect(diskName('a: b?.pdf', 'linux')).toBe('a: b?.pdf')
+    expect(diskName('a: b?.pdf', 'win32')).toBe('a_ b_.pdf')
+    expect(diskName('NUL.pdf', 'win32')).toBe('_NUL.pdf')
     expect(Buffer.byteLength(safeName('é'.repeat(500)))).toBeLessThanOrEqual(204)
   })
 })
