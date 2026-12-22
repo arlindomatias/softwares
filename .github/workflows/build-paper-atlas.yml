@@ -34,9 +34,8 @@ jobs:
           cache: npm
           cache-dependency-path: paper-atlas/package-lock.json
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run package
+      - name: Type check, test and package
+        run: npx concurrently npm:typecheck npm:test npm:package
       - run: npm run smoke
         timeout-minutes: 3
       # The tarball keeps the executable bit.

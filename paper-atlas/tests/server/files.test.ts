@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { diskName, safeName } from '../../src/server/pdf.ts'
 import { fileForm, makePdf, setup } from './helpers.ts'
@@ -53,7 +53,7 @@ describe('pdf', () => {
 
     const file: string = (await send('POST', `/articles/${id}/open`, { target: 'viewer' })).json.path
     expect(dirname(dirname(file))).toBe(join(options.cacheDir!))
-    expect(file).toMatch(/\/x\.desktop\.pdf$/)
+    expect(basename(file)).toBe('x.desktop.pdf')
     expect(new Uint8Array(readFileSync(file))).toEqual(bytes)
     await send('POST', `/articles/${id}/open`, { target: 'directory' })
     expect(opener.mock.calls).toEqual([[file], [dirname(file)]])
