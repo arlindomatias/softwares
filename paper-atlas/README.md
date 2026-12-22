@@ -22,6 +22,17 @@ cp data/example.sqlite /tmp/example.sqlite
 PAPER_ATLAS_DB=/tmp/example.sqlite npm start
 ```
 
+## Portable version
+
+`npm run package` builds `release/paper-atlas`, one file of about 125 MB.
+It runs on 64-bit Intel or AMD Linux with glibc 2.28 or newer. Node is not needed there.
+
+- Open the file. It starts the server and shows the library in the browser.
+- Open it again to return to a running library.
+- **Sair** stops the program. Closing the tab does not.
+- A `library.sqlite` in the same folder is used first, so both can travel together.
+- After a copy, the file may need permission to run: `chmod +x paper-atlas`.
+
 ## Library file
 
 - The first run creates `~/.local/share/paper-atlas/library.sqlite`.
@@ -45,6 +56,7 @@ PAPER_ATLAS_DB=/tmp/example.sqlite npm start
 |---|---|
 | `npm run dev` | Server and Vite with reload, on port 5173 |
 | `npm test` | All tests |
+| `npm run package` | Portable executable |
 | `npm run typecheck` | Type check |
 
 | Path | Contents |

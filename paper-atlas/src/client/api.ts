@@ -89,6 +89,8 @@ export const api = {
     const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') ?? '')?.[1]
     return { blob: await res.blob(), name: name ?? `biblioteca.${format === 'bibtex' ? 'bib' : 'ris'}` }
   },
+  app: () => call<{ canQuit: boolean }>('GET', '/app'),
+  quit: () => call<void>('POST', '/quit'),
   library: (signal: AbortSignal) => call<LibraryInfo>('GET', '/library', undefined, signal),
   setLibrary: (path: string, mode: 'open' | 'create' | 'move') => call<LibraryInfo>('POST', '/library', { path, mode }),
   fs: (dir: string | null, signal: AbortSignal) =>

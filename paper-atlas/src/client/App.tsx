@@ -67,6 +67,8 @@ export function App() {
   const [exporting, setExporting] = useState(false)
   const [library, setLibrary] = useState(false)
   const [manualCopy, setManualCopy] = useState<string | null>(null)
+  const [canQuit, setCanQuit] = useState(false)
+  const [closed, setClosed] = useState(false)
   const [dropping, setDropping] = useState(false)
   const [sideWidth, setSideWidth] = useState(() => (innerWidth < 1200 ? 180 : 220))
   const [detailsWidth, setDetailsWidth] = useState(() => (innerWidth < 1200 ? 280 : 330))
@@ -161,6 +163,10 @@ export function App() {
   }, [singleId, version])
 
   useEffect(() => setViewer(null), [query.scope])
+
+  useEffect(() => {
+    api.app().then((a) => setCanQuit(a.canQuit), () => {})
+  }, [])
 
   function upload(files: File[]) {
     setAddTab('pdf')
@@ -344,6 +350,8 @@ export function App() {
 
   const folder = folders.find((f) => query.scope === `folder:${f.id}`)
 
+  if (closed) return <p className="closed" role="status">O Paper Atlas foi encerrado. Você já pode fechar esta aba.</p>
+
   return (
     <div className="app">
       <header className="toolbar">
@@ -369,6 +377,7 @@ export function App() {
         <button onClick={() => importInput.current!.click()}><Icon name="import" />Importar</button>
         <button onClick={() => setExporting(true)}><Icon name="export" />Exportar</button>
         <button onClick={() => setLibrary(true)}><Icon name="database" />Biblioteca</button>
+        {canQuit && <button onClick={() => api.quit().then(() => setClosed(true), fail)}><Icon name="close" />Sair</button>}
         <input ref={importInput} type="file" accept=".bib,.ris" hidden onChange={(e) => {
           const file = e.target.files?.[0]
           if (file) importFile(file)

@@ -10,6 +10,7 @@
 | PDFs | Stored as BLOBs in the database, in their own table |
 | Library location | `~/.config/paper-atlas/config.json`, `PAPER_ATLAS_DB` overrides it |
 | Client | React and Vite, plain CSS, no router or state library |
+| Portable version | Node single executable, built by `scripts/package.mjs`. Not in git |
 | In git | Only `data/example.sqlite`, with open access articles |
 | Agents | Sonnet, medium effort, at most 3 in parallel |
 

@@ -10,6 +10,7 @@
     "dev": "concurrently -k \"node --watch src/server/main.ts\" \"vite\"",
     "build": "vite build",
     "start": "vite build && node src/server/main.ts",
+    "package": "vite build && node scripts/package.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
@@ -26,6 +27,8 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
     "concurrently": "^10.1.0",
+    "postject": "^1.0.0-alpha.6",
+    "rolldown": "^1.5.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"

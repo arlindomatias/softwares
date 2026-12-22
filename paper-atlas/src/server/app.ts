@@ -19,6 +19,8 @@ export interface AppOptions {
   /** Root of the default library and start folder of /fs. */
   homeDir?: string
   opener?: (path: string) => Promise<void>
+  /** Set only when the interface may stop the program. */
+  quit?: () => void
 }
 
 export interface Deps {
@@ -68,6 +70,13 @@ export function createApp(options: AppOptions = {}) {
   app.route('/api', organizeRoutes(deps))
   app.route('/api', transferRoutes(deps))
   app.route('/api', libraryRoutes(deps))
+  app.get('/api/app', (c) => c.json({ name: 'paper-atlas', canQuit: !!options.quit }))
+  app.post('/api/quit', (c) => {
+    if (!options.quit) throw new Fail('not_found', 'Recurso não encontrado.')
+    // Lets the response leave first.
+    setTimeout(options.quit, 50)
+    return c.body(null, 204)
+  })
   app.all('/api/*', () => {
     throw new Fail('not_found', 'Recurso não encontrado.')
   })

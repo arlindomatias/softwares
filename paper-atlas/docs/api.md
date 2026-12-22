@@ -26,6 +26,8 @@ Errors return `ApiError` with status 400, 404, 409 (duplicate, conflict), 502 (n
 | POST `/citations` | `{ids, style}` | `{text}`, in the order of `ids` |
 | POST `/import` | multipart, one `file` (.bib or .ris) | `ImportSummary` |
 | POST `/export` | `{format, ids}` or `{format, scope}` | attachment |
+| GET `/app` | | `{name, canQuit}` |
+| POST `/quit` | | 204. Stops the program after open requests end. 404 unless `canQuit` |
 | GET `/library` | | `LibraryInfo` |
 | POST `/library` | `{path, mode: "open" \| "create" \| "move"}` | `LibraryInfo` |
 | GET `/fs` | `dir`, default home | `{dir, parent, directories: string[], libraries: string[]}` (names) |

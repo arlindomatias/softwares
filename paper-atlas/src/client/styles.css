@@ -217,3 +217,5 @@ fieldset input { accent-color: var(--accent); }
   display: flex; align-items: flex-end; justify-content: center; padding-bottom: 40px;
   border: 3px dashed var(--accent); color: var(--accent); font-size: 16px; font-weight: 600;
 }
+
+.closed { padding: 80px 20px; text-align: center; }
