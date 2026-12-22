@@ -1,0 +1,7 @@
+node_modules/
+dist/
+release/
+# Libraries hold copyrighted PDFs. Only the example is versioned.
+*.sqlite
+*.sqlite-journal
+!data/example.sqlite
