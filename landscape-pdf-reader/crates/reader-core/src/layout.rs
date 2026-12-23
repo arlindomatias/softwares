@@ -13,7 +13,8 @@ pub const TILE_SIZE: u32 = 512;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor {
     pub page: u32,
-    /// Points from the left edge of the page.
+    /// Points from the left edge of the widest page. It does not change when
+    /// scrolling moves to a page of another width.
     pub x: f64,
     /// Points from the top of the page.
     pub y: f64,

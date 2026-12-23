@@ -1,0 +1,60 @@
+//! The windows of the reader. The binary and the live check share this code.
+
+mod app;
+pub mod backend;
+pub mod state;
+mod tiles;
+mod view;
+mod viewer;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use eframe::egui::{Context, ViewportBuilder};
+
+use crate::app::App;
+use crate::backend::Backend;
+use crate::state::Shared;
+use crate::viewer::Bench;
+
+/// winit prefers Wayland under the same condition.
+fn is_wayland() -> bool {
+    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+}
+
+/// Runs the windows until the user quits. `started` runs before the first frame.
+pub fn run(
+    backend: Backend,
+    file: Option<PathBuf>,
+    bench: bool,
+    started: impl FnOnce(&Context, &Arc<Shared>) + 'static,
+) -> eframe::Result {
+    let wayland = is_wayland();
+    let options = eframe::NativeOptions {
+        // The hidden panel is transparent on Wayland. See `Shared::show_panel`.
+        viewport: ViewportBuilder::default()
+            .with_title("Control Panel")
+            .with_inner_size([440.0, 260.0])
+            .with_transparent(wayland),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "landscape-pdf-reader",
+        options,
+        Box::new(move |cc| {
+            // Ctrl with plus and minus zooms the page, not the interface.
+            (cc.egui_ctx).options_mut(|options| options.zoom_with_keyboard = false);
+            let shared = Arc::new(Shared::new(backend.sender, wayland));
+            shared.listen(&cc.egui_ctx, backend.receiver);
+            let viewer = shared.lock().workspace.target();
+            if let (Some(viewer), Some(file)) = (viewer, file) {
+                shared.open(&cc.egui_ctx, viewer, file);
+            }
+            started(&cc.egui_ctx, &shared);
+            let bench = viewer.filter(|_| bench).map(Bench);
+            Ok(Box::new(App::new(shared, bench)))
+        }),
+    )
+}
