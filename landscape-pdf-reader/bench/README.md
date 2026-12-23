@@ -3,14 +3,16 @@
 | File | Purpose |
 |---|---|
 | `first_page.py` | Times a reader from launch to its first readable page |
-| `interaction.py` | Times subtab switches and scrolling |
+| `interaction.py` | Times subtab switches, scrolling and selection |
+| `network_check.py` | Fails if a program uses the network |
+| `network_reader.txt` | Input script of that check for our reader |
 | `make_fixture.py` | Writes the example paper `Methods.pdf` |
 | `x11_input.py` | Sends real input to a program off screen |
 | `off_screen.py` | Runs any program off screen |
 
 They need Python 3.11 or newer and Linux. They use only the standard library.
 
-Run the tests from this folder. They take about 30 seconds and open no window:
+Run the tests from this folder. They take about 35 seconds and open no window:
 
 ```bash
 python3 -m unittest
@@ -46,6 +48,9 @@ python3 bench/interaction.py --display wayland --pdf Methods.pdf -- target/relea
 
 It sets `READER_BENCH=interaction` and reads the lines defined in `agent-tasks.md`.
 It reports median, p95 and maximum for subtab switches. The target is a p95 of 100 ms.
+It reports the same for selections, with the same target.
+A selection runs from mouse release to the panel frame with the new excerpt.
+Builds before milestone 3 print no selection lines. The report then says `NOT MEASURED`.
 It reports the share of frames within 16.7 ms. The target is 95%.
 It also counts frames above 25 ms, which are lost frames at 60 Hz.
 
@@ -59,6 +64,56 @@ A missed target is not a failed run. The text says `MISSED` and the exit code is
 - The JSON lists the GPU devices that the program held open.
 - `--real-desktop` measures the user's desktop. It opens a window and prints a warning.
 - Record the GPU clock for real desktop runs. A GPU that saves power loses frames in every program.
+
+## Network check
+
+```bash
+python3 bench/network_check.py -- target/release/reader-desktop Methods.pdf
+```
+
+It runs the program on a private X11 display and sends real input.
+`strace` records the socket calls of the program, its threads and its children.
+The exit code is 0 without network use, else 1.
+
+The default script is `network_reader.txt`. It selects and copies text on four pages.
+It also switches subtabs and closes the reader. It needs `Methods.pdf` from `make_fixture.py`.
+Each `copied` line proves that a selection worked. A moved button therefore fails the run.
+Use `--script FILE` for another program. The script must end the program.
+
+| Seen | Result |
+|---|---|
+| `connect`, `bind` or a send with an internet address | Fails. Loopback is marked |
+| Any other family, such as Bluetooth | Fails |
+| DNS on port 53, or through the sockets of systemd-resolved or Avahi | Fails |
+| `xdg-open` | Fails. An empty stub runs in its place |
+| `io_uring` | Fails, because it can hide connections |
+| Local and netlink sockets | Allowed and listed |
+| An internet socket without an address | Allowed and listed |
+| A crash, a timeout or a failed script line | Fails, because the run is incomplete |
+
+The positive control tries closed ports on this computer only:
+
+```bash
+python3 bench/network_check.py --script /dev/null -- python3 bench/network_stub.py connect
+```
+
+This must print `FAILED`. The modes `ipv6`, `thread`, `child`, `orphan` and `send` must fail too.
+
+Limits:
+
+- It proves only what the script did. Other buttons stay untested.
+- It cannot see programs that already ran, such as the system D-Bus service.
+  The report lists each local socket that could reach one.
+- The private display has no portals. A portal could open a browser on a real desktop.
+- A send on a connected socket is not counted again. Its `connect` already failed the run.
+- A lookup through `nscd` counts as a local socket.
+- Only an `xdg-open` found through `PATH` is replaced. Do not test buttons that open a browser.
+- Programs run without setuid rights and a little slower.
+- It covers X11 only.
+
+The report has no typed text, page text or program arguments. Strings are cut from the trace.
+The trace is deleted after the run.
+It needs `strace` 6.6 or newer.
 
 ## Input driver
 
@@ -93,6 +148,7 @@ END
 | `key ctrl+shift+Tab` | Press a key by its X keysym name |
 | `type TEXT` | Type text, accents included |
 | `sleep SECONDS` | Wait |
+| `copied` | Expect text on the clipboard, then empty it. Needs `tkinter` |
 | `shot FILE.png` | Save the whole screen |
 | `exited [SECONDS]` | Expect the program to end with code 0 |
 

@@ -93,6 +93,15 @@ class PrivateServer(unittest.TestCase):
     def test_two_screens(self):
         self.exercise(2, 1500)
 
+    def test_copied(self):
+        with x11_input.App([*STUB, str(self.log)], FIRST) as app:
+            app.focus(FIRST)
+            app.key("ctrl+c")
+            time.sleep(0.2)
+            app.copied()
+            with self.assertRaisesRegex(first_page.BenchError, "clipboard has no text"):
+                app.copied()
+
     def test_unmarked_server_is_refused(self):
         with (mock.patch.object(first_page, "PRIVATE_MARK", b"OTHER"),
               first_page.PrivateDisplay() as display):

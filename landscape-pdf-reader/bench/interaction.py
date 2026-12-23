@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Time subtab switches and scrolling with the script built into reader-desktop. See README.md."""
+"""Time subtab switches, scrolling and selection with the script built into reader-desktop.
+
+See README.md.
+"""
 import argparse
 import json
 import math
@@ -18,7 +21,9 @@ from first_page import (BenchError, PrivateDisplay, environment, percentile, scr
 
 SWITCHES = 30  # exact number of lines
 FRAMES = 300  # smallest number of lines
+SELECTIONS = 30  # exact number of lines, or none from builds before milestone 3
 SWITCH_TARGET_MS = 100
+SELECTION_TARGET_MS = 100
 FRAME_TARGET_MS = 16.7
 FRAME_TARGET_SHARE = 0.95
 LOST_FRAME_MS = 25  # one and a half intervals at 60 Hz
@@ -30,8 +35,8 @@ DISPLAYS = {
 
 
 def parse(text):
-    """Return the switch and frame times. Any departure from the contract is an error."""
-    times = {"subtab_switch": [], "frame": []}
+    """Return the switch, frame and selection times. Any departure from the contract is an error."""
+    times = {"subtab_switch": [], "frame": [], "selection": []}
     lines = text.splitlines()
     for number, line in enumerate(lines, 1):
         try:
@@ -44,8 +49,7 @@ def parse(text):
             break
         ms = record.get("ms") if isinstance(record, dict) else None
         if (type(ms) not in (int, float) or not math.isfinite(ms) or ms < 0
-                or set(record) != {"event", "ms"} or record["event"] not in
-                ("subtab_switch", "frame")):
+                or set(record) != {"event", "ms"} or record["event"] not in times):
             raise BenchError(f"line {number} breaks the contract: {line[:80]!r}")
         times[record["event"]].append(ms)
     else:
@@ -54,23 +58,28 @@ def parse(text):
         raise BenchError(f"{len(times['subtab_switch'])} subtab_switch lines, expected {SWITCHES}")
     if len(times["frame"]) < FRAMES:
         raise BenchError(f"{len(times['frame'])} frame lines, expected at least {FRAMES}")
+    if len(times["selection"]) not in (0, SELECTIONS):
+        raise BenchError(f"{len(times['selection'])} selection lines, expected {SELECTIONS}")
     return times
 
 
+def latency(samples, target):
+    p95 = percentile(samples, 95)
+    return {"n": len(samples), "median_ms": statistics.median(samples), "p95_ms": p95,
+            "max_ms": max(samples), "target": f"p95 at most {target} ms", "met": p95 <= target}
+
+
 def summarize(times):
-    switches, frames = times["subtab_switch"], times["frame"]
+    frames, selections = times["frame"], times["selection"]
     share = sum(ms <= FRAME_TARGET_MS for ms in frames) / len(frames)
-    p95 = percentile(switches, 95)
     return {
-        "subtab_switch": {"n": len(switches), "median_ms": statistics.median(switches),
-                          "p95_ms": p95, "max_ms": max(switches),
-                          "target": f"p95 at most {SWITCH_TARGET_MS} ms",
-                          "met": p95 <= SWITCH_TARGET_MS},
+        "subtab_switch": latency(times["subtab_switch"], SWITCH_TARGET_MS),
         "frame": {"n": len(frames), "share_within_16_7_ms": share,
                   "p95_ms": percentile(frames, 95), "max_ms": max(frames),
                   "over_25_ms": sum(ms > LOST_FRAME_MS for ms in frames),
                   "target": f"at least {FRAME_TARGET_SHARE:.0%} within {FRAME_TARGET_MS} ms",
                   "met": share >= FRAME_TARGET_SHARE},
+        "selection": latency(selections, SELECTION_TARGET_MS) if selections else None,
     }
 
 
@@ -156,6 +165,12 @@ def rendering(observed):
     return "unknown, no GPU device and no llvmpipe thread was seen"
 
 
+def latency_lines(name, summary):
+    return [f"{name}, {summary['n']} samples: median {summary['median_ms']:.1f} ms, "
+            f"p95 {summary['p95_ms']:.1f} ms, max {summary['max_ms']:.1f} ms",
+            f"  Target {summary['target']}: {'met' if summary['met'] else 'MISSED'}"]
+
+
 def text_summary(report):
     lines = [f"Program: {' '.join(report['command'])}", f"PDF: {report['pdf']['name']}",
              f"Display: {report['environment']['display']}", f"Note: {report['note'] or 'none'}",
@@ -163,15 +178,15 @@ def text_summary(report):
     if report["error"]:
         lines.append(f"FAILED: {report['error']}. No statistics.")
     else:
-        switch, frame = report["summary"]["subtab_switch"], report["summary"]["frame"]
+        frame, selection = report["summary"]["frame"], report["summary"]["selection"]
         lines += [
-            f"Subtab switch, {switch['n']} samples: median {switch['median_ms']:.1f} ms, "
-            f"p95 {switch['p95_ms']:.1f} ms, max {switch['max_ms']:.1f} ms",
-            f"  Target {switch['target']}: {'met' if switch['met'] else 'MISSED'}",
+            *latency_lines("Subtab switch", report["summary"]["subtab_switch"]),
             f"Frames, {frame['n']} samples: {frame['share_within_16_7_ms']:.1%} within "
             f"{FRAME_TARGET_MS} ms, p95 {frame['p95_ms']:.1f} ms, max {frame['max_ms']:.1f} ms",
             f"  Target {frame['target']}: {'met' if frame['met'] else 'MISSED'}",
             f"  Above {LOST_FRAME_MS} ms, a lost frame at 60 Hz: {frame['over_25_ms']}",
+            *(latency_lines("Selection", selection) if selection else
+              ["Selection: NOT MEASURED. The program printed no selection lines."]),
             f"Percentile: {report['percentile_method']}.",
         ]
     lines.append("PDF unchanged." if report["pdf"]["unchanged"] else "ERROR: THE PDF CHANGED.")
@@ -179,7 +194,7 @@ def text_summary(report):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pdf", required=True)
     parser.add_argument("--timeout", type=float, default=120, help="seconds for the whole run")
     where = parser.add_mutually_exclusive_group()
