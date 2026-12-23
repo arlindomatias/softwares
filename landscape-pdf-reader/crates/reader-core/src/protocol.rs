@@ -9,17 +9,19 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{DocumentId, PageSize, RequestId, Revision};
+use crate::{Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision, Rotation};
 
 pub const MAX_FRAME: usize = 64 * 1024 * 1024;
 
 /// A pixel rectangle of a page rendered at `scale` pixels per point.
-/// The origin is the top left corner of the page.
+/// The origin is the top left corner of the page after `rotation`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TileKey {
     pub document: DocumentId,
     pub revision: Revision,
     pub page: u32,
+    pub rotation: Rotation,
+    pub colors: Colors,
     /// Physical pixels per point, times 1000. An integer keeps the key hashable.
     pub scale_milli: u32,
     pub x: u32,
@@ -45,14 +47,42 @@ pub enum ToWorker {
     Close {
         document: DocumentId,
     },
-    /// Requests run in the order received.
+    /// Renders run in the order received, before any waiting background work.
+    /// `Outline`, `Links` and `Search` are background work. A search yields to
+    /// renders after every page.
     Render {
         request: RequestId,
         tile: TileKey,
     },
-    /// Drop a queued request. The worker still answers with `Dropped`,
+    /// Drop a queued render. The worker still answers with `Dropped`,
     /// or with `Rendered` if the work had already finished.
     Cancel {
+        request: RequestId,
+    },
+    /// Answered with `Outline`.
+    Outline {
+        document: DocumentId,
+        revision: Revision,
+    },
+    /// Answered with `Links`.
+    Links {
+        document: DocumentId,
+        revision: Revision,
+        page: u32,
+    },
+    /// Find `query` in every page, starting at `first_page` and wrapping around.
+    /// Case is ignored. Answered with `Found` for each page that has matches,
+    /// then with `SearchDone`. A new search replaces the running one, which
+    /// then gets no `SearchDone`.
+    Search {
+        request: RequestId,
+        document: DocumentId,
+        revision: Revision,
+        query: String,
+        first_page: u32,
+    },
+    /// Stop the running search if it has this ID. There is no answer.
+    StopSearch {
         request: RequestId,
     },
 }
@@ -83,6 +113,63 @@ pub enum FromWorker {
     Dropped {
         request: RequestId,
     },
+    /// Both lists are empty for a document without them or a stale revision.
+    Outline {
+        document: DocumentId,
+        revision: Revision,
+        items: Vec<OutlineItem>,
+        /// One printed label per page, or empty if the PDF defines none.
+        labels: Vec<String>,
+    },
+    Links {
+        document: DocumentId,
+        revision: Revision,
+        page: u32,
+        links: Vec<Link>,
+    },
+    Found {
+        request: RequestId,
+        page: u32,
+        matches: Vec<Match>,
+    },
+    SearchDone {
+        request: RequestId,
+        /// Pages without a usable text layer, such as scans.
+        pages_without_text: u32,
+        /// The search stopped early because it found `MAX_MATCHES`.
+        limited: bool,
+    },
+}
+
+/// The most matches one search reports.
+pub const MAX_MATCHES: usize = 5000;
+
+/// One line of the chapter tree, in reading order.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OutlineItem {
+    pub title: String,
+    /// Zero for the top level.
+    pub depth: u32,
+    pub destination: Option<Destination>,
+}
+
+/// A link to a place in the same document. Other links are not reported.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Link {
+    pub rect: PageRect,
+    pub destination: Destination,
+    /// The text under the link on one line. It can be empty.
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Match {
+    /// One rectangle per line the match covers.
+    pub rects: Vec<PageRect>,
+    /// Text around the match on one line.
+    pub before: String,
+    pub text: String,
+    pub after: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,6 +227,8 @@ mod tests {
             document: DocumentId(1),
             revision: Revision(2),
             page: 3,
+            rotation: Rotation::default(),
+            colors: Colors::Original,
             scale_milli: 1500,
             x: 0,
             y: 512,

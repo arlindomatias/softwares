@@ -5,10 +5,11 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use crate::layout::{Anchor, Layout};
-use crate::protocol::OpenError;
-use crate::{DocumentId, PageSize, Revision, SubtabId, ViewerId};
+use crate::layout::{Anchor, Layout, PageMode};
+use crate::protocol::{OpenError, OutlineItem};
+use crate::{Destination, DocumentId, PageSize, Revision, Rotation, SubtabId, ViewerId};
 
 pub const MIN_ZOOM: f64 = 0.1;
 pub const MAX_ZOOM: f64 = 16.0;
@@ -16,10 +17,13 @@ pub const MAX_ZOOM: f64 = 16.0;
 /// Logical pixels per point at 100% zoom.
 pub const PIXELS_PER_POINT: f64 = 96.0 / 72.0;
 
-#[derive(Clone, Debug)]
+/// Jumps kept for Back in each subtab.
+const MAX_HISTORY: usize = 100;
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum DocumentState {
     Loading,
-    Ready(Layout),
+    Ready,
     Failed(OpenError),
 }
 
@@ -28,24 +32,158 @@ pub struct Document {
     pub path: PathBuf,
     pub revision: Revision,
     pub state: DocumentState,
+    /// Page sizes before any rotation chosen by the reader.
+    pub pages: Vec<PageSize>,
+    /// `None` until the worker answers.
+    pub outline: Option<Vec<OutlineItem>>,
+    /// Printed page labels, one per page, or empty.
+    pub labels: Vec<String>,
 }
 
+impl Document {
+    /// The page that a typed label or number names, as a zero-based index.
+    /// Printed labels win over plain numbers.
+    pub fn find_page(&self, text: &str) -> Option<u32> {
+        let text = text.trim();
+        let label = self
+            .labels
+            .iter()
+            .position(|label| label.eq_ignore_ascii_case(text));
+        let number = || {
+            let number: usize = text.parse().ok()?;
+            (1..=self.pages.len()).contains(&number).then(|| number - 1)
+        };
+        label.or_else(number).map(|page| page as u32)
+    }
+
+    /// The outline line of the chapter that contains the anchor.
+    pub fn current_chapter(&self, anchor: Anchor) -> Option<usize> {
+        let place = |d: Destination| (d.page, f64::from(d.top.unwrap_or(0.0)));
+        let items = self.outline.as_ref()?.iter().enumerate();
+        items
+            .filter_map(|(index, item)| Some((index, place(item.destination?))))
+            // A jump lands exactly on the heading, so allow for rounding.
+            .filter(|(_, place)| *place <= (anchor.page, anchor.y + 1.0))
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(index, _)| index)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Zoom {
+    /// 1.0 is 100%.
+    Factor(f64),
+    FitPage,
+    FitWidth,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Hand,
+    SelectText,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NightMode {
+    #[default]
+    Off,
+    /// Dark panel, dark background and dark pages.
+    On,
+    /// Dark panel and background, with the original page colors.
+    OriginalPages,
+}
+
+/// An independent reading position in a document.
 #[derive(Clone, Debug)]
 pub struct Subtab {
     pub document: DocumentId,
+    /// A name chosen by the reader or taken from a link.
+    pub name: Option<String>,
     /// The document position at the top left of the viewer.
     pub anchor: Anchor,
-    pub zoom: f64,
+    pub zoom: Zoom,
+    pub tool: Tool,
+    /// Holds the page mode and the rotation. Empty until the document is ready.
+    pub layout: Arc<Layout>,
+    back: Vec<Anchor>,
+    forward: Vec<Anchor>,
+    /// Larger means used later.
+    used: u64,
+}
+
+impl Subtab {
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    /// The anchor for a destination, limited to the document.
+    fn place(&self, destination: Destination) -> Anchor {
+        let last = self.layout.pages().len().saturating_sub(1) as u32;
+        let page = destination.page.min(last);
+        let height = |size: &PageSize| f64::from(size.height);
+        let height = self.layout.pages().get(page as usize).map_or(0.0, height);
+        // The height on the page is only known in its original orientation.
+        let top = match destination.top {
+            Some(top) if self.layout.rotation() == Rotation::default() => f64::from(top),
+            _ => 0.0,
+        };
+        Anchor {
+            page,
+            x: self.anchor.x,
+            y: if top.is_finite() {
+                top.clamp(0.0, height)
+            } else {
+                0.0
+            },
+        }
+    }
+
+    /// Moves and remembers the old position for Back.
+    fn jump(&mut self, anchor: Anchor) -> bool {
+        if anchor == self.anchor {
+            return false;
+        }
+        if self.back.len() == MAX_HISTORY {
+            self.back.remove(0);
+        }
+        self.back.push(self.anchor);
+        self.forward.clear();
+        self.anchor = anchor;
+        true
+    }
+
+    fn set_layout(&mut self, pages: &[PageSize], mode: PageMode, rotation: Rotation) {
+        if rotation != self.layout.rotation() {
+            // Heights do not carry over to a turned page.
+            self.anchor = Anchor::page_top(self.anchor.page);
+            for anchor in self.back.iter_mut().chain(&mut self.forward) {
+                *anchor = Anchor::page_top(anchor.page);
+            }
+        }
+        self.layout = Arc::new(Layout::new(pages, mode, rotation));
+        let last = pages.len().saturating_sub(1) as u32;
+        self.anchor.page = self.anchor.page.min(last);
+        self.back.retain(|anchor| anchor.page <= last);
+        self.forward.retain(|anchor| anchor.page <= last);
+    }
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Viewer {
     pub subtab: Option<SubtabId>,
+    /// Subtabs shown before, the latest last.
+    previous: Vec<SubtabId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// `path` must be canonical. The same path reuses its document.
+    /// `path` must be canonical. A file that is already open shows its last-used
+    /// subtab instead.
     Open {
         viewer: ViewerId,
         path: PathBuf,
@@ -61,14 +199,58 @@ pub enum Command {
         revision: Revision,
         error: OpenError,
     },
-    /// Zero-based page index, limited to the document.
-    GoToPage {
+    OutlineLoaded {
+        document: DocumentId,
+        revision: Revision,
+        items: Vec<OutlineItem>,
+        labels: Vec<String>,
+    },
+
+    /// Focuses the viewer that shows the subtab, or shows it in `viewer`.
+    ShowSubtab {
         viewer: ViewerId,
-        page: u32,
+        subtab: SubtabId,
+    },
+    /// The same for the last-used subtab of a document.
+    ShowDocument {
+        viewer: ViewerId,
+        document: DocumentId,
+    },
+    /// Copies `from` and shows the copy in `viewer`, at `destination` if given.
+    NewSubtab {
+        viewer: ViewerId,
+        from: SubtabId,
+        destination: Option<Destination>,
+        name: Option<String>,
+    },
+    /// Shows the subtab in a new window. A visible subtab, or one that needs a
+    /// `destination`, is copied and stays where it is.
+    OpenInNewViewer {
+        subtab: SubtabId,
+        destination: Option<Destination>,
+        name: Option<String>,
+    },
+    MoveToNewViewer(SubtabId),
+    /// An empty name restores the default one.
+    RenameSubtab {
+        subtab: SubtabId,
+        name: String,
+    },
+    /// Closing the last subtab closes the document.
+    CloseSubtab(SubtabId),
+    CloseDocument(DocumentId),
+
+    /// Follows a link, an outline line or a search result. Back returns.
+    GoTo {
+        viewer: ViewerId,
+        destination: Destination,
     },
     NextPage(ViewerId),
     PreviousPage(ViewerId),
-    /// Points, positive to the right and down.
+    Back(ViewerId),
+    Forward(ViewerId),
+    /// Points, positive to the right and down. The caller keeps the view inside
+    /// `Layout::band`.
     ScrollBy {
         viewer: ViewerId,
         dx: f64,
@@ -76,8 +258,22 @@ pub enum Command {
     },
     SetZoom {
         viewer: ViewerId,
-        zoom: f64,
+        zoom: Zoom,
     },
+    SetPageMode {
+        viewer: ViewerId,
+        mode: PageMode,
+    },
+    SetRotation {
+        viewer: ViewerId,
+        rotation: Rotation,
+    },
+    SetTool {
+        viewer: ViewerId,
+        tool: Tool,
+    },
+    SetNightMode(NightMode),
+
     FocusViewer(ViewerId),
     OpenViewer,
     CloseViewer(ViewerId),
@@ -96,6 +292,8 @@ pub enum Effect {
         revision: Revision,
         path: PathBuf,
     },
+    /// Ask the worker to close it and free everything kept for it.
+    CloseDocument(DocumentId),
     RepaintViewer(ViewerId),
     RepaintPanel,
     Quit,
@@ -104,12 +302,15 @@ pub enum Effect {
 #[derive(Debug)]
 pub struct Workspace {
     pub documents: BTreeMap<DocumentId, Document>,
+    /// In the order they were created, which is also the tab order.
     pub subtabs: BTreeMap<SubtabId, Subtab>,
     pub viewers: BTreeMap<ViewerId, Viewer>,
     pub panel_visible: bool,
+    pub night: NightMode,
     /// Open viewers, most recently used last. The last one is the target.
     recent: Vec<ViewerId>,
     next_id: u64,
+    clock: u64,
 }
 
 impl Default for Workspace {
@@ -126,8 +327,10 @@ impl Workspace {
             subtabs: BTreeMap::new(),
             viewers: BTreeMap::new(),
             panel_visible: true,
+            night: NightMode::Off,
             recent: Vec::new(),
             next_id: 1,
+            clock: 0,
         };
         workspace.apply(Command::OpenViewer);
         workspace
@@ -143,6 +346,32 @@ impl Workspace {
         Some((subtab, self.documents.get(&subtab.document)?))
     }
 
+    pub fn viewer_of(&self, subtab: SubtabId) -> Option<ViewerId> {
+        self.viewers
+            .iter()
+            .find(|(_, viewer)| viewer.subtab == Some(subtab))
+            .map(|(id, _)| *id)
+    }
+
+    pub fn subtabs_of(&self, document: DocumentId) -> impl Iterator<Item = (SubtabId, &Subtab)> {
+        self.subtabs
+            .iter()
+            .filter(move |(_, subtab)| subtab.document == document)
+            .map(|(id, subtab)| (*id, subtab))
+    }
+
+    /// Viewers that show any subtab of the document.
+    pub fn viewers_of(&self, document: DocumentId) -> Vec<ViewerId> {
+        self.viewers
+            .keys()
+            .copied()
+            .filter(|viewer| {
+                self.view(*viewer)
+                    .is_some_and(|(subtab, _)| subtab.document == document)
+            })
+            .collect()
+    }
+
     pub fn apply(&mut self, command: Command) -> Vec<Effect> {
         match command {
             Command::Open { viewer, path } => self.open(viewer, path),
@@ -150,34 +379,148 @@ impl Workspace {
                 document,
                 revision,
                 pages,
-            } => self.finish_open(document, revision, DocumentState::Ready(Layout::new(pages))),
+            } => self.finish_open(document, revision, Ok(pages)),
             Command::OpenFailed {
                 document,
                 revision,
                 error,
-            } => self.finish_open(document, revision, DocumentState::Failed(error)),
-            Command::GoToPage { viewer, page } => {
-                self.move_view(viewer, |layout, _| page_anchor(layout, page))
-            }
-            Command::NextPage(viewer) => self.move_view(viewer, |layout, anchor| {
-                let next = anchor.page.saturating_add(1);
-                if next as usize >= layout.pages().len() {
-                    return anchor;
-                }
-                page_anchor(layout, next)
-            }),
-            Command::PreviousPage(viewer) => self.move_view(viewer, |layout, anchor| {
-                page_anchor(layout, anchor.page.saturating_sub(1))
-            }),
-            Command::ScrollBy { viewer, dx, dy } => self.move_view(viewer, |layout, anchor| {
-                layout.anchor_at(anchor.x + dx, layout.offset(anchor) + dy)
-            }),
-            Command::SetZoom { viewer, zoom } => {
-                let Some(subtab) = self.subtab_mut(viewer) else {
+            } => self.finish_open(document, revision, Err(error)),
+            Command::OutlineLoaded {
+                document,
+                revision,
+                items,
+                labels,
+            } => {
+                let Some(document) = self.current(document, revision) else {
                     return Vec::new();
                 };
-                subtab.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
-                vec![Effect::RepaintViewer(viewer), Effect::RepaintPanel]
+                document.outline = Some(items);
+                if labels.len() == document.pages.len() {
+                    document.labels = labels;
+                }
+                vec![Effect::RepaintPanel]
+            }
+            Command::ShowSubtab { viewer, subtab } => self.show_subtab(viewer, subtab),
+            Command::ShowDocument { viewer, document } => match self.last_used(document) {
+                Some(subtab) => self.show_subtab(viewer, subtab),
+                None => Vec::new(),
+            },
+            Command::NewSubtab {
+                viewer,
+                from,
+                destination,
+                name,
+            } => {
+                if !self.viewers.contains_key(&viewer) {
+                    return Vec::new();
+                }
+                match self.copy_subtab(from, destination, name) {
+                    Some(subtab) => self.show_subtab(viewer, subtab),
+                    None => Vec::new(),
+                }
+            }
+            Command::OpenInNewViewer {
+                subtab,
+                destination,
+                name,
+            } => {
+                let copy = destination.is_some() || self.viewer_of(subtab).is_some();
+                let subtab = if copy {
+                    self.copy_subtab(subtab, destination, name)
+                } else {
+                    Some(subtab).filter(|id| self.subtabs.contains_key(id))
+                };
+                match subtab {
+                    Some(subtab) => self.show_in_new_viewer(subtab),
+                    None => Vec::new(),
+                }
+            }
+            Command::MoveToNewViewer(subtab) => {
+                if !self.subtabs.contains_key(&subtab) {
+                    return Vec::new();
+                }
+                let origin = self.viewer_of(subtab);
+                if let Some(viewer) = origin.and_then(|id| self.viewers.get_mut(&id)) {
+                    viewer.subtab = None;
+                }
+                let mut effects = self.show_in_new_viewer(subtab);
+                if let Some(origin) = origin {
+                    self.restore_previous(origin);
+                    effects.push(Effect::RepaintViewer(origin));
+                }
+                effects
+            }
+            Command::RenameSubtab { subtab, name } => {
+                let Some(subtab) = self.subtabs.get_mut(&subtab) else {
+                    return Vec::new();
+                };
+                subtab.name = clean_name(Some(name));
+                vec![Effect::RepaintPanel]
+            }
+            Command::CloseSubtab(subtab) => self.close_subtabs(&[subtab]),
+            Command::CloseDocument(document) => {
+                let subtabs: Vec<_> = self.subtabs_of(document).map(|(id, _)| id).collect();
+                self.close_subtabs(&subtabs)
+            }
+            Command::GoTo {
+                viewer,
+                destination,
+            } => self.change_ready(viewer, |subtab| subtab.jump(subtab.place(destination))),
+            Command::NextPage(viewer) => self.change_ready(viewer, |subtab| {
+                let next = subtab.layout.next_page(subtab.anchor.page);
+                move_to_page(subtab, next)
+            }),
+            Command::PreviousPage(viewer) => self.change_ready(viewer, |subtab| {
+                let previous = subtab.layout.previous_page(subtab.anchor.page);
+                move_to_page(subtab, previous.or(Some(0)))
+            }),
+            Command::Back(viewer) => self.change_ready(viewer, |subtab| {
+                let Some(anchor) = subtab.back.pop() else {
+                    return false;
+                };
+                subtab.forward.push(subtab.anchor);
+                subtab.anchor = anchor;
+                true
+            }),
+            Command::Forward(viewer) => self.change_ready(viewer, |subtab| {
+                let Some(anchor) = subtab.forward.pop() else {
+                    return false;
+                };
+                subtab.back.push(subtab.anchor);
+                subtab.anchor = anchor;
+                true
+            }),
+            Command::ScrollBy { viewer, dx, dy } => self.change_ready(viewer, |subtab| {
+                let offset = subtab.layout.offset(subtab.anchor) + dy;
+                let anchor = subtab.layout.anchor_at(subtab.anchor.x + dx, offset);
+                std::mem::replace(&mut subtab.anchor, anchor) != anchor
+            }),
+            Command::SetZoom { viewer, zoom } => self.change(viewer, |subtab, _| {
+                let zoom = match zoom {
+                    Zoom::Factor(factor) => Zoom::Factor(factor.clamp(MIN_ZOOM, MAX_ZOOM)),
+                    fit => fit,
+                };
+                std::mem::replace(&mut subtab.zoom, zoom) != zoom
+            }),
+            Command::SetPageMode { viewer, mode } => self.change(viewer, |subtab, document| {
+                let rotation = subtab.layout.rotation();
+                let changed = mode != subtab.layout.mode();
+                subtab.set_layout(&document.pages, mode, rotation);
+                changed
+            }),
+            Command::SetRotation { viewer, rotation } => self.change(viewer, |subtab, document| {
+                let changed = rotation != subtab.layout.rotation();
+                subtab.set_layout(&document.pages, subtab.layout.mode(), rotation);
+                changed
+            }),
+            Command::SetTool { viewer, tool } => self.change(viewer, |subtab, _| {
+                std::mem::replace(&mut subtab.tool, tool) != tool
+            }),
+            Command::SetNightMode(night) => {
+                self.night = night;
+                let mut effects = vec![Effect::RepaintPanel];
+                effects.extend(self.viewers.keys().map(|id| Effect::RepaintViewer(*id)));
+                effects
             }
             Command::FocusViewer(viewer) => {
                 if !self.viewers.contains_key(&viewer) || self.target() == Some(viewer) {
@@ -187,9 +530,7 @@ impl Workspace {
                 vec![Effect::RepaintPanel]
             }
             Command::OpenViewer => {
-                let viewer = ViewerId(self.new_id());
-                self.viewers.insert(viewer, Viewer::default());
-                self.focus(viewer);
+                let viewer = self.new_viewer();
                 vec![Effect::RepaintViewer(viewer), Effect::RepaintPanel]
             }
             Command::CloseViewer(viewer) => {
@@ -224,8 +565,13 @@ impl Workspace {
             .iter()
             .find(|(_, document)| document.path == path)
             .map(|(id, _)| *id);
-        if let Some(document) = existing {
-            return self.show_document(viewer, document);
+        if let Some(id) = existing {
+            let mut effects = match self.last_used(id) {
+                Some(subtab) => self.show_subtab(viewer, subtab),
+                None => Vec::new(),
+            };
+            effects.extend(self.retry(id));
+            return effects;
         }
         let document = DocumentId(self.new_id());
         let subtab = SubtabId(self.new_id());
@@ -236,128 +582,225 @@ impl Workspace {
                 path: path.clone(),
                 revision,
                 state: DocumentState::Loading,
+                pages: Vec::new(),
+                outline: None,
+                labels: Vec::new(),
             },
         );
         self.subtabs.insert(
             subtab,
             Subtab {
                 document,
+                name: None,
                 anchor: Anchor::page_top(0),
-                zoom: 1.0,
+                zoom: Zoom::Factor(1.0),
+                tool: Tool::default(),
+                layout: Arc::default(),
+                back: Vec::new(),
+                forward: Vec::new(),
+                used: 0,
             },
         );
-        self.viewers.insert(
-            viewer,
-            Viewer {
-                subtab: Some(subtab),
-            },
-        );
-        self.focus(viewer);
-        vec![
-            Effect::LoadDocument {
-                document,
-                revision,
-                path,
-            },
-            Effect::RepaintViewer(viewer),
-            Effect::RepaintPanel,
-        ]
+        let mut effects = self.show_subtab(viewer, subtab);
+        effects.push(Effect::LoadDocument {
+            document,
+            revision,
+            path,
+        });
+        effects
     }
 
-    /// Focuses the viewer that shows the document, or shows it in `viewer`.
-    /// A failed document is loaded again under a new revision.
-    fn show_document(&mut self, viewer: ViewerId, id: DocumentId) -> Vec<Effect> {
-        let Some(subtab) = self
-            .subtabs
-            .iter()
-            .find(|(_, subtab)| subtab.document == id)
-            .map(|(subtab, _)| *subtab)
-        else {
-            return Vec::new();
-        };
-        let shown = self
-            .viewers
-            .iter()
-            .find(|(_, v)| v.subtab == Some(subtab))
-            .map(|(viewer, _)| *viewer);
-        let viewer = shown.unwrap_or(viewer);
-        self.viewers.insert(
-            viewer,
-            Viewer {
-                subtab: Some(subtab),
-            },
-        );
-        self.focus(viewer);
-
-        let mut effects = vec![Effect::RepaintViewer(viewer), Effect::RepaintPanel];
-        if let Some(document) = self.documents.get_mut(&id)
-            && matches!(document.state, DocumentState::Failed(_))
-        {
-            document.revision.0 += 1;
-            document.state = DocumentState::Loading;
-            effects.push(Effect::LoadDocument {
-                document: id,
-                revision: document.revision,
-                path: document.path.clone(),
-            });
+    /// Loads a failed document again under a new revision.
+    fn retry(&mut self, id: DocumentId) -> Option<Effect> {
+        let document = self.documents.get_mut(&id)?;
+        if !matches!(document.state, DocumentState::Failed(_)) {
+            return None;
         }
-        effects
+        document.revision.0 += 1;
+        document.state = DocumentState::Loading;
+        Some(Effect::LoadDocument {
+            document: id,
+            revision: document.revision,
+            path: document.path.clone(),
+        })
     }
 
     fn finish_open(
         &mut self,
         id: DocumentId,
         revision: Revision,
-        state: DocumentState,
+        result: Result<Vec<PageSize>, OpenError>,
     ) -> Vec<Effect> {
-        let Some(document) = self.documents.get_mut(&id) else {
+        let Some(document) = self.current(id, revision) else {
             return Vec::new();
         };
-        if document.revision != revision {
-            return Vec::new();
+        match result {
+            Ok(pages) => {
+                document.state = DocumentState::Ready;
+                document.pages = pages.clone();
+                for subtab in self.subtabs.values_mut().filter(|s| s.document == id) {
+                    let (mode, rotation) = (subtab.layout.mode(), subtab.layout.rotation());
+                    subtab.set_layout(&pages, mode, rotation);
+                }
+            }
+            Err(error) => document.state = DocumentState::Failed(error),
         }
-        document.state = state;
-        let mut effects: Vec<_> = self
-            .viewers
-            .keys()
-            .filter(|viewer| self.view(**viewer).is_some_and(|(s, _)| s.document == id))
-            .map(|viewer| Effect::RepaintViewer(*viewer))
-            .collect();
+        let viewers = self.viewers_of(id).into_iter();
+        let mut effects: Vec<_> = viewers.map(Effect::RepaintViewer).collect();
         effects.push(Effect::RepaintPanel);
         effects
     }
 
-    fn move_view(
+    fn current(&mut self, id: DocumentId, revision: Revision) -> Option<&mut Document> {
+        self.documents
+            .get_mut(&id)
+            .filter(|document| document.revision == revision)
+    }
+
+    fn last_used(&self, document: DocumentId) -> Option<SubtabId> {
+        self.subtabs_of(document)
+            .max_by_key(|(_, subtab)| subtab.used)
+            .map(|(id, _)| id)
+    }
+
+    fn copy_subtab(
+        &mut self,
+        from: SubtabId,
+        destination: Option<Destination>,
+        name: Option<String>,
+    ) -> Option<SubtabId> {
+        let mut copy = self.subtabs.get(&from)?.clone();
+        copy.name = clean_name(name);
+        copy.back.clear();
+        copy.forward.clear();
+        if let Some(destination) = destination {
+            copy.anchor = copy.place(destination);
+        }
+        let id = SubtabId(self.new_id());
+        self.subtabs.insert(id, copy);
+        Some(id)
+    }
+
+    fn show_subtab(&mut self, viewer: ViewerId, subtab: SubtabId) -> Vec<Effect> {
+        if !self.subtabs.contains_key(&subtab) {
+            return Vec::new();
+        }
+        let viewer = self.viewer_of(subtab).unwrap_or(viewer);
+        let Some(shown) = self.viewers.get_mut(&viewer) else {
+            return Vec::new();
+        };
+        if let Some(displaced) = shown.subtab.replace(subtab)
+            && displaced != subtab
+        {
+            shown.previous.retain(|id| *id != displaced);
+            shown.previous.push(displaced);
+        }
+        self.focus(viewer);
+        vec![Effect::RepaintViewer(viewer), Effect::RepaintPanel]
+    }
+
+    fn show_in_new_viewer(&mut self, subtab: SubtabId) -> Vec<Effect> {
+        let viewer = self.new_viewer();
+        self.show_subtab(viewer, subtab)
+    }
+
+    /// Fills an empty viewer with the last subtab it showed that is still open
+    /// and hidden, or else with the last-used hidden one.
+    fn restore_previous(&mut self, viewer: ViewerId) {
+        let hidden = |id: &SubtabId| self.subtabs.contains_key(id) && self.viewer_of(*id).is_none();
+        let Some(shown) = self.viewers.get(&viewer) else {
+            return;
+        };
+        let previous = shown.previous.iter().rev().copied().find(hidden);
+        let last_used = || {
+            let subtabs = self.subtabs.iter().filter(|(id, _)| hidden(id));
+            subtabs.max_by_key(|(_, s)| s.used).map(|(id, _)| *id)
+        };
+        let subtab = previous.or_else(last_used);
+        if let Some(shown) = self.viewers.get_mut(&viewer) {
+            shown.previous.retain(|id| Some(*id) != subtab);
+            shown.subtab = subtab;
+        }
+    }
+
+    fn close_subtabs(&mut self, closing: &[SubtabId]) -> Vec<Effect> {
+        let mut emptied = Vec::new();
+        for id in closing {
+            let viewer = self.viewer_of(*id);
+            if self.subtabs.remove(id).is_none() {
+                continue;
+            }
+            for viewer in self.viewers.values_mut() {
+                viewer.previous.retain(|previous| previous != id);
+            }
+            if let Some(viewer) = viewer
+                && let Some(shown) = self.viewers.get_mut(&viewer)
+            {
+                shown.subtab = None;
+                emptied.push(viewer);
+            }
+        }
+        // The target chooses first.
+        emptied.sort_by_key(|id| std::cmp::Reverse(self.recent.iter().position(|v| v == id)));
+        let mut effects = vec![Effect::RepaintPanel];
+        for viewer in emptied {
+            self.restore_previous(viewer);
+            effects.push(Effect::RepaintViewer(viewer));
+        }
+        let subtabs = &self.subtabs;
+        let closed = self
+            .documents
+            .extract_if(.., |id, _| !subtabs.values().any(|s| s.document == *id));
+        effects.extend(closed.map(|(id, _)| Effect::CloseDocument(id)));
+        effects
+    }
+
+    /// Changes the subtab shown in a viewer. `change` tells if anything changed.
+    fn change(
         &mut self,
         viewer: ViewerId,
-        change: impl FnOnce(&Layout, Anchor) -> Anchor,
+        change: impl FnOnce(&mut Subtab, &Document) -> bool,
     ) -> Vec<Effect> {
-        let Some((subtab, document)) = self.view(viewer) else {
+        let shown = self.viewers.get(&viewer).and_then(|v| v.subtab);
+        let Some(subtab) = shown.and_then(|id| self.subtabs.get_mut(&id)) else {
             return Vec::new();
         };
-        let DocumentState::Ready(layout) = &document.state else {
+        let Some(document) = self.documents.get(&subtab.document) else {
             return Vec::new();
         };
-        if layout.pages().is_empty() {
+        if !change(subtab, document) {
             return Vec::new();
-        }
-        let anchor = change(layout, subtab.anchor);
-        if anchor == subtab.anchor {
-            return Vec::new();
-        }
-        if let Some(subtab) = self.subtab_mut(viewer) {
-            subtab.anchor = anchor;
         }
         vec![Effect::RepaintViewer(viewer), Effect::RepaintPanel]
     }
 
-    fn subtab_mut(&mut self, viewer: ViewerId) -> Option<&mut Subtab> {
-        self.subtabs.get_mut(&self.viewers.get(&viewer)?.subtab?)
+    /// The same for changes that need the pages.
+    fn change_ready(
+        &mut self,
+        viewer: ViewerId,
+        change: impl FnOnce(&mut Subtab) -> bool,
+    ) -> Vec<Effect> {
+        self.change(viewer, |subtab, document| {
+            let ready = document.state == DocumentState::Ready && !document.pages.is_empty();
+            ready && change(subtab)
+        })
+    }
+
+    fn new_viewer(&mut self) -> ViewerId {
+        let viewer = ViewerId(self.new_id());
+        self.viewers.insert(viewer, Viewer::default());
+        self.focus(viewer);
+        viewer
     }
 
     fn focus(&mut self, viewer: ViewerId) {
         self.recent.retain(|v| *v != viewer);
         self.recent.push(viewer);
+        self.clock += 1;
+        let shown = self.viewers.get(&viewer).and_then(|v| v.subtab);
+        if let Some(subtab) = shown.and_then(|id| self.subtabs.get_mut(&id)) {
+            subtab.used = self.clock;
+        }
     }
 
     fn new_id(&mut self) -> u64 {
@@ -367,22 +810,34 @@ impl Workspace {
     }
 }
 
-fn page_anchor(layout: &Layout, page: u32) -> Anchor {
-    Anchor::page_top(page.min(layout.pages().len() as u32 - 1))
+fn move_to_page(subtab: &mut Subtab, page: Option<u32>) -> bool {
+    let Some(page) = page else {
+        return false;
+    };
+    let anchor = Anchor {
+        x: subtab.anchor.x,
+        ..Anchor::page_top(page)
+    };
+    std::mem::replace(&mut subtab.anchor, anchor) != anchor
+}
+
+fn clean_name(name: Option<String>) -> Option<String> {
+    name.map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const PAGES: usize = 30;
+
     fn pages() -> Vec<PageSize> {
-        vec![
-            PageSize {
-                width: 600.0,
-                height: 800.0
-            };
-            5
-        ]
+        let page = PageSize {
+            width: 600.0,
+            height: 800.0,
+        };
+        vec![page; PAGES]
     }
 
     fn open(workspace: &mut Workspace, viewer: ViewerId, path: &str) -> DocumentId {
@@ -399,14 +854,97 @@ mod tests {
         document
     }
 
-    fn two_viewers() -> (Workspace, ViewerId, ViewerId) {
+    fn one_viewer() -> (Workspace, ViewerId, DocumentId) {
         let mut workspace = Workspace::new();
-        let first = workspace.target().unwrap();
+        let viewer = workspace.target().unwrap();
+        let document = open(&mut workspace, viewer, "/a.pdf");
+        (workspace, viewer, document)
+    }
+
+    fn two_viewers() -> (Workspace, ViewerId, ViewerId) {
+        let (mut workspace, first, _) = one_viewer();
         workspace.apply(Command::OpenViewer);
         let second = workspace.target().unwrap();
-        open(&mut workspace, first, "/a.pdf");
         open(&mut workspace, second, "/b.pdf");
         (workspace, first, second)
+    }
+
+    fn shown(workspace: &Workspace, viewer: ViewerId) -> SubtabId {
+        workspace.viewers[&viewer].subtab.unwrap()
+    }
+
+    fn anchor(workspace: &Workspace, viewer: ViewerId) -> Anchor {
+        workspace.view(viewer).unwrap().0.anchor
+    }
+
+    fn go_to(workspace: &mut Workspace, viewer: ViewerId, page: u32, top: Option<f32>) {
+        let destination = Destination { page, top };
+        workspace.apply(Command::GoTo {
+            viewer,
+            destination,
+        });
+    }
+
+    /// The primary reading workflow of the plan.
+    #[test]
+    fn a_figure_opens_beside_the_text_and_both_stay_independent() {
+        let (mut workspace, first, _) = one_viewer();
+        go_to(&mut workspace, first, 11, Some(300.0));
+        let zoom = Zoom::Factor(1.25);
+        workspace.apply(Command::SetZoom {
+            viewer: first,
+            zoom,
+        });
+        let reading = shown(&workspace, first);
+        let before = anchor(&workspace, first);
+
+        workspace.apply(Command::NewSubtab {
+            viewer: first,
+            from: reading,
+            destination: Some(Destination {
+                page: 27,
+                top: None,
+            }),
+            name: Some(" Figure 4 ".into()),
+        });
+        let figure = shown(&workspace, first);
+        assert_eq!(anchor(&workspace, first).page, 27);
+        assert_eq!(workspace.subtabs[&figure].name.as_deref(), Some("Figure 4"));
+        assert_eq!(workspace.subtabs[&figure].zoom, zoom);
+        assert_eq!(workspace.subtabs[&reading].anchor, before);
+
+        workspace.apply(Command::MoveToNewViewer(figure));
+        let second = workspace.target().unwrap();
+        assert_ne!(first, second);
+        assert_eq!(shown(&workspace, first), reading);
+        assert_eq!(shown(&workspace, second), figure);
+
+        workspace.apply(Command::SetZoom {
+            viewer: second,
+            zoom: Zoom::Factor(3.0),
+        });
+        workspace.apply(Command::ScrollBy {
+            viewer: second,
+            dx: 0.0,
+            dy: 50.0,
+        });
+        assert_eq!(workspace.subtabs[&reading].zoom, zoom);
+        assert_eq!(anchor(&workspace, first), before);
+        assert!(!workspace.subtabs[&figure].can_go_back());
+
+        workspace.apply(Command::NewSubtab {
+            viewer: first,
+            from: reading,
+            destination: Some(Destination {
+                page: 29,
+                top: None,
+            }),
+            name: None,
+        });
+        workspace.apply(Command::CloseSubtab(shown(&workspace, first)));
+        assert_eq!(shown(&workspace, first), reading);
+        assert_eq!(anchor(&workspace, first), before);
+        assert_eq!(shown(&workspace, second), figure);
     }
 
     #[test]
@@ -414,60 +952,208 @@ mod tests {
         let (mut workspace, first, second) = two_viewers();
         let command = Command::SetZoom {
             viewer: second,
-            zoom: 2.0,
+            zoom: Zoom::Factor(2.0),
         };
         workspace.apply(Command::FocusViewer(first));
         workspace.apply(command);
         assert_eq!(workspace.target(), Some(first));
-        assert_eq!(workspace.view(first).unwrap().0.zoom, 1.0);
-        assert_eq!(workspace.view(second).unwrap().0.zoom, 2.0);
+        assert_eq!(workspace.view(first).unwrap().0.zoom, Zoom::Factor(1.0));
+        assert_eq!(workspace.view(second).unwrap().0.zoom, Zoom::Factor(2.0));
+    }
+
+    #[test]
+    fn back_and_forward_follow_jumps_but_not_scrolling() {
+        let (mut workspace, viewer, _) = one_viewer();
+        workspace.apply(Command::ScrollBy {
+            viewer,
+            dx: 0.0,
+            dy: 100.0,
+        });
+        go_to(&mut workspace, viewer, 5, None);
+        go_to(&mut workspace, viewer, 9, Some(40.0));
+        workspace.apply(Command::Back(viewer));
+        assert_eq!(anchor(&workspace, viewer).page, 5);
+        workspace.apply(Command::Back(viewer));
+        assert_eq!(anchor(&workspace, viewer).y, 100.0);
+        assert!(workspace.apply(Command::Back(viewer)).is_empty());
+        workspace.apply(Command::Forward(viewer));
+        workspace.apply(Command::Forward(viewer));
+        let place = anchor(&workspace, viewer);
+        assert_eq!((place.page, place.y), (9, 40.0));
+        workspace.apply(Command::Back(viewer));
+        go_to(&mut workspace, viewer, 2, None);
+        assert!(workspace.apply(Command::Forward(viewer)).is_empty());
     }
 
     #[test]
     fn page_navigation_stays_inside_the_document() {
-        let (mut workspace, viewer, _) = two_viewers();
+        let (mut workspace, viewer, _) = one_viewer();
         assert!(workspace.apply(Command::PreviousPage(viewer)).is_empty());
-        workspace.apply(Command::GoToPage { viewer, page: 99 });
-        assert_eq!(workspace.view(viewer).unwrap().0.anchor.page, 4);
+        go_to(&mut workspace, viewer, 999, Some(f32::NAN));
+        let last = anchor(&workspace, viewer);
+        assert_eq!((last.page, last.y), (PAGES as u32 - 1, 0.0));
         workspace.apply(Command::ScrollBy {
             viewer,
             dx: 0.0,
             dy: 50.0,
         });
         assert!(workspace.apply(Command::NextPage(viewer)).is_empty());
-        assert_eq!(workspace.view(viewer).unwrap().0.anchor.y, 50.0);
+        assert_eq!(anchor(&workspace, viewer).y, 50.0);
+        go_to(&mut workspace, viewer, 0, Some(70.0));
+        workspace.apply(Command::PreviousPage(viewer));
+        assert_eq!(anchor(&workspace, viewer).y, 0.0);
     }
 
     #[test]
-    fn zoom_keeps_the_reading_position() {
-        let (mut workspace, viewer, _) = two_viewers();
-        workspace.apply(Command::ScrollBy {
+    fn mode_and_rotation_belong_to_the_subtab_and_keep_the_page() {
+        let (mut workspace, viewer, _) = one_viewer();
+        let first = shown(&workspace, viewer);
+        workspace.apply(Command::NewSubtab {
             viewer,
-            dx: 0.0,
-            dy: 1000.0,
+            from: first,
+            destination: None,
+            name: None,
         });
-        let before = workspace.view(viewer).unwrap().0.anchor;
-        assert_eq!((before.page, before.y), (1, 192.0));
-        workspace.apply(Command::SetZoom { viewer, zoom: 99.0 });
+        go_to(&mut workspace, viewer, 7, Some(200.0));
+        workspace.apply(Command::SetPageMode {
+            viewer,
+            mode: PageMode::Facing,
+        });
+        assert_eq!(anchor(&workspace, viewer).y, 200.0);
+        workspace.apply(Command::NextPage(viewer));
+        assert_eq!(anchor(&workspace, viewer).page, 8);
+        workspace.apply(Command::SetRotation {
+            viewer,
+            rotation: Rotation::new(1),
+        });
         let subtab = workspace.view(viewer).unwrap().0;
-        assert_eq!((subtab.anchor, subtab.zoom), (before, MAX_ZOOM));
+        assert_eq!(subtab.layout.pages()[0].width, 800.0);
+        assert_eq!((subtab.anchor.page, subtab.anchor.y), (8, 0.0));
+        assert_eq!(subtab.layout.mode(), PageMode::Facing);
+        let other = &workspace.subtabs[&first].layout;
+        assert_eq!(other.mode(), PageMode::Continuous);
+        assert_eq!(other.rotation(), Rotation::default());
     }
 
     #[test]
-    fn opening_the_same_file_focuses_its_viewer() {
+    fn zoom_keeps_the_reading_position_and_its_limits() {
+        let (mut workspace, viewer, _) = one_viewer();
+        go_to(&mut workspace, viewer, 1, Some(192.0));
+        let before = anchor(&workspace, viewer);
+        workspace.apply(Command::SetZoom {
+            viewer,
+            zoom: Zoom::Factor(99.0),
+        });
+        let subtab = workspace.view(viewer).unwrap().0;
+        assert_eq!(
+            (subtab.anchor, subtab.zoom),
+            (before, Zoom::Factor(MAX_ZOOM))
+        );
+    }
+
+    #[test]
+    fn opening_the_same_file_shows_its_last_used_subtab() {
         let (mut workspace, first, second) = two_viewers();
-        assert_eq!(workspace.target(), Some(second));
-        let effects = workspace.apply(Command::Open {
+        let original = shown(&workspace, first);
+        workspace.apply(Command::NewSubtab {
+            viewer: first,
+            from: original,
+            destination: None,
+            name: None,
+        });
+        let copy = shown(&workspace, first);
+        workspace.apply(Command::FocusViewer(second));
+        let open = Command::Open {
             viewer: second,
             path: "/a.pdf".into(),
-        });
-        assert!(
-            !effects
-                .iter()
-                .any(|e| matches!(e, Effect::LoadDocument { .. }))
-        );
+        };
+        let effects = workspace.apply(open);
+        let loads = |e: &Effect| matches!(e, Effect::LoadDocument { .. });
+        assert!(!effects.iter().any(loads));
         assert_eq!(workspace.target(), Some(first));
+        assert_eq!(shown(&workspace, first), copy);
         assert_eq!(workspace.documents.len(), 2);
+    }
+
+    #[test]
+    fn a_visible_subtab_is_never_shown_twice() {
+        let (mut workspace, first, second) = two_viewers();
+        let subtab = shown(&workspace, first);
+        workspace.apply(Command::ShowSubtab {
+            viewer: second,
+            subtab,
+        });
+        assert_eq!(workspace.target(), Some(first));
+        workspace.apply(Command::OpenInNewViewer {
+            subtab,
+            destination: None,
+            name: None,
+        });
+        let third = workspace.target().unwrap();
+        assert_ne!(shown(&workspace, third), subtab);
+        assert_eq!(shown(&workspace, first), subtab);
+        let visible: Vec<_> = workspace
+            .viewers
+            .values()
+            .filter_map(|v| v.subtab)
+            .collect();
+        let mut unique = visible.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(visible.len(), unique.len());
+    }
+
+    #[test]
+    fn a_hidden_subtab_opens_in_a_new_viewer_without_a_copy() {
+        let (mut workspace, first, _) = one_viewer();
+        let hidden = shown(&workspace, first);
+        open(&mut workspace, first, "/b.pdf");
+        workspace.apply(Command::OpenInNewViewer {
+            subtab: hidden,
+            destination: None,
+            name: None,
+        });
+        let second = workspace.target().unwrap();
+        assert_eq!(shown(&workspace, second), hidden);
+        assert_eq!(workspace.subtabs.len(), 2);
+    }
+
+    #[test]
+    fn closing_a_document_closes_its_views_and_shows_other_subtabs() {
+        let (mut workspace, first, second) = two_viewers();
+        let a = workspace.view(first).unwrap().0.document;
+        workspace.apply(Command::ShowDocument {
+            viewer: second,
+            document: a,
+        });
+        workspace.apply(Command::OpenInNewViewer {
+            subtab: shown(&workspace, first),
+            destination: None,
+            name: None,
+        });
+        assert_eq!(workspace.viewers_of(a).len(), 2);
+        let effects = workspace.apply(Command::CloseDocument(a));
+        assert!(effects.contains(&Effect::CloseDocument(a)));
+        assert!(workspace.viewers_of(a).is_empty());
+        assert_eq!(workspace.documents.len(), 1);
+        assert_eq!(workspace.viewers.len(), 3);
+        assert!(workspace.view(second).is_some());
+        assert!(workspace.viewers[&first].subtab.is_none());
+    }
+
+    #[test]
+    fn closing_the_last_subtab_closes_the_document() {
+        let (mut workspace, viewer, document) = one_viewer();
+        let effects = workspace.apply(Command::CloseSubtab(shown(&workspace, viewer)));
+        assert!(effects.contains(&Effect::CloseDocument(document)));
+        assert!(workspace.view(viewer).is_none());
+        let late = Command::OutlineLoaded {
+            document,
+            revision: Revision(1),
+            items: Vec::new(),
+            labels: Vec::new(),
+        };
+        assert!(workspace.apply(late).is_empty());
     }
 
     #[test]
@@ -485,15 +1171,19 @@ mod tests {
             revision: Revision(1),
             error: OpenError::Unreadable("gone".into()),
         });
-        workspace.apply(open);
+        let retried = workspace.apply(open);
+        assert!(retried.contains(&Effect::LoadDocument {
+            document,
+            revision: Revision(2),
+            path: "/a.pdf".into(),
+        }));
         let late = Command::Opened {
             document,
             revision: Revision(1),
             pages: pages(),
         };
         assert!(workspace.apply(late).is_empty());
-        let state = &workspace.documents[&document].state;
-        assert!(matches!(state, DocumentState::Loading));
+        assert_eq!(workspace.documents[&document].state, DocumentState::Loading);
     }
 
     #[test]
@@ -530,5 +1220,44 @@ mod tests {
             pages: Vec::new(),
         });
         assert!(workspace.apply(Command::NextPage(viewer)).is_empty());
+        go_to(&mut workspace, viewer, 3, None);
+        workspace.apply(Command::SetRotation {
+            viewer,
+            rotation: Rotation::new(3),
+        });
+    }
+
+    #[test]
+    fn pages_are_found_by_label_and_chapters_by_position() {
+        let (mut workspace, viewer, document) = one_viewer();
+        let line = |title: &str, depth, page, top| OutlineItem {
+            title: title.into(),
+            depth,
+            destination: Some(Destination { page, top }),
+        };
+        let mut labels: Vec<_> = (1..=PAGES).map(|n| n.to_string()).collect();
+        labels[0] = "i".into();
+        labels[1] = "1".into();
+        workspace.apply(Command::OutlineLoaded {
+            document,
+            revision: Revision(1),
+            items: vec![
+                line("Introduction", 0, 1, None),
+                line("Methods", 0, 4, Some(100.0)),
+                line("Samples", 1, 4, Some(500.0)),
+            ],
+            labels,
+        });
+        let document = workspace.view(viewer).unwrap().1;
+        assert_eq!(document.find_page("I"), Some(0));
+        assert_eq!(document.find_page("1"), Some(1));
+        assert_eq!(document.find_page("12"), Some(11));
+        assert_eq!(document.find_page("0"), None);
+        assert_eq!(document.find_page("99"), None);
+        let chapter = |page, y| document.current_chapter(Anchor { page, x: 0.0, y });
+        assert_eq!(chapter(0, 0.0), None);
+        assert_eq!(chapter(3, 0.0), Some(0));
+        assert_eq!(chapter(4, 100.0), Some(1));
+        assert_eq!(chapter(9, 0.0), Some(2));
     }
 }
