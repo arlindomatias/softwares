@@ -1,0 +1,13 @@
+# Local agent files
+CLAUDE*
+.claude/
+
+# Rust
+target/
+
+# Local files
+.env
+*.log
+*.pdf
+*.onnx
+*.safetensors
