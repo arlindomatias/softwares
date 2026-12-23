@@ -4,6 +4,7 @@ pub mod annotations;
 pub mod layout;
 pub mod protocol;
 pub mod selection;
+pub mod services;
 pub mod workspace;
 
 use serde::{Deserialize, Serialize};

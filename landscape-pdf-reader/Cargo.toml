@@ -9,6 +9,7 @@ rust-version = "1.95"
 
 [workspace.dependencies]
 reader-core = { path = "crates/reader-core" }
+reader-services = { path = "crates/reader-services" }
 reader-store = { path = "crates/reader-store" }
 eframe = "=0.38.1"
 # Without its icon fonts, egui searches every system font at startup.
@@ -20,3 +21,6 @@ rfd = "0.18"
 rusqlite = { version = "0.44", features = ["bundled"] }
 sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }
+keyring = "4.2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
