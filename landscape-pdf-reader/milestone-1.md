@@ -37,7 +37,8 @@ Both readers off screen, warm cache, 30 trials, no failures. Measured after the 
 - Evince is faster on the short paper. We are faster on the manual and the scan.
 - The long book is a tie.
 - This is not a like-for-like ranking. Evince used a smaller window and a lower zoom.
-- The off-screen display uses software rendering. Evince needed `GSK_RENDERER=cairo`.
+- The off-screen display is composed in software. Our reader itself still used the GPU there.
+- Evince drew in software, because it needed `GSK_RENDERER=cairo`.
 - The plan's reference laptop and Ubuntu 24.04 were not tested.
 
 ## Known limits
