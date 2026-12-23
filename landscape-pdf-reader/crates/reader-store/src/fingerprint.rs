@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
+use reader_core::protocol::FileId;
 use sha2::{Digest, Sha256};
 
 /// SHA-256 of the whole file.
@@ -18,6 +19,8 @@ pub struct Stamp {
     pub size: i64,
     /// Nanoseconds since 1970.
     pub mtime: i64,
+    /// The same for `ctime`, which programs cannot set.
+    pub changed: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,24 +35,32 @@ const ATTEMPTS: usize = 3;
 /// The coarsest file time in use is the two seconds of FAT.
 const SETTLED: Duration = Duration::from_secs(3);
 
-fn stamp(file: &Metadata) -> Stamp {
+fn nanoseconds(seconds: i64, rest: i64) -> i64 {
+    seconds.saturating_mul(1_000_000_000).saturating_add(rest)
+}
+
+pub fn stamp(file: &Metadata) -> Stamp {
     Stamp {
         size: file.size() as i64,
-        mtime: file
-            .mtime()
-            .saturating_mul(1_000_000_000)
-            .saturating_add(file.mtime_nsec()),
+        mtime: nanoseconds(file.mtime(), file.mtime_nsec()),
+        changed: nanoseconds(file.ctime(), file.ctime_nsec()),
     }
 }
 
-fn identity(file: &Metadata) -> (u64, u64, Stamp, i64, i64) {
-    let changed = (file.ctime(), file.ctime_nsec());
-    (file.dev(), file.ino(), stamp(file), changed.0, changed.1)
+pub fn file_id(file: &Metadata) -> FileId {
+    FileId {
+        device: file.dev(),
+        inode: file.ino(),
+        size: file.size(),
+        mtime: nanoseconds(file.mtime(), file.mtime_nsec()),
+    }
 }
 
-/// `known` is what the store recorded for this path.
+/// `shown` is the file that the reader sees, and `known` is what the store
+/// recorded for this path.
 pub fn recognize(
     path: &Path,
+    shown: FileId,
     known: Option<Fingerprint>,
     cancel: &AtomicBool,
 ) -> io::Result<Fingerprint> {
@@ -61,6 +72,11 @@ pub fn recognize(
         let started = SystemTime::now();
         let file = File::open(path)?;
         let before = file.metadata()?;
+        if file_id(&before) != shown {
+            return Err(io::Error::other(
+                "the file changed after it was opened. Close it and open it again",
+            ));
+        }
         if let Some(known) = known
             && known.stamp == Some(stamp(&before))
         {
@@ -68,8 +84,11 @@ pub fn recognize(
         }
         // The limit ends the reading of a file that grows.
         let hash = hash(file.take(before.len()), cancel)?;
-        if identity(&before) == identity(&fs::metadata(path)?) {
-            let age = started.duration_since(before.modified()?);
+        let after = fs::metadata(path)?;
+        if (file_id(&before), stamp(&before)) == (file_id(&after), stamp(&after)) {
+            let last = stamp(&before).mtime.max(stamp(&before).changed);
+            let last = Duration::from_nanos(u64::try_from(last).unwrap_or(0));
+            let age = started.duration_since(SystemTime::UNIX_EPOCH + last);
             let settled = age.is_ok_and(|age| age >= SETTLED);
             return Ok(Fingerprint {
                 hash,

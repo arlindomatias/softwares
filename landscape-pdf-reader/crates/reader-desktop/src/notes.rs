@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::Pos2;
 use reader_core::annotations::{Annotation, AnnotationId, Edit, FromStore, Ink, Kind, ToStore};
-use reader_core::protocol::Glyph;
+use reader_core::protocol::{FileId, Glyph};
 use reader_core::selection::{self, Selection};
 use reader_core::workspace::{Command, Document, Effect};
 use reader_core::{Destination, DocumentId, PageRect, Revision, SubtabId, ViewerId};
@@ -16,6 +16,8 @@ use crate::state::{State, page_label};
 
 /// Quitting shows that it waits for the store after this time.
 pub const PATIENCE: Duration = Duration::from_millis(300);
+/// The longest time that typed text exists only in memory.
+pub const AUTOSAVE: Duration = Duration::from_millis(1500);
 const STORE_LOST: &str = "The notes storage stopped. Restart the reader.";
 
 /// The notes of an open document. They exist from the moment the store is asked.
@@ -27,8 +29,10 @@ pub struct Notes {
     pub error: Option<String>,
     /// Notes of an earlier version of the file that wait for a decision.
     pub review: Vec<Annotation>,
-    /// The store moves them to this version and sends all of them again.
-    pub attaching: bool,
+    /// The store works on the decision and then sends all notes again.
+    pub deciding: bool,
+    /// The file that the worker opened.
+    pub file: FileId,
 }
 
 impl Notes {
@@ -44,6 +48,10 @@ pub struct Draft {
     pub document: DocumentId,
     pub id: AnnotationId,
     pub text: String,
+    /// When it got its first letter that is not stored.
+    pub changed: Option<Instant>,
+    /// The text that was stored while it was written.
+    pub stored: Option<String>,
 }
 
 /// The selection that the panel shows.
@@ -201,8 +209,8 @@ impl State {
         if notes.error.is_some() {
             return Err("The notes could not be loaded.");
         }
-        if notes.attaching {
-            return Err("The notes are being attached.");
+        if notes.deciding {
+            return Err("The decision about the earlier notes is being stored.");
         }
         let document = self.workspace.documents.get(&document);
         match document.is_some_and(|d| d.annotations.is_some()) {
@@ -272,7 +280,7 @@ impl State {
         self.selecting = None;
         let view = self.workspace.view(viewer);
         if view.is_some_and(|(subtab, _)| subtab.selection.is_some()) {
-            return self.choose(None);
+            return self.choose(None, None);
         }
         vec![Effect::RepaintPanel]
     }
@@ -350,8 +358,15 @@ impl State {
         (self.apply(Command::Annotate { document, edits }), Some(id))
     }
 
-    /// Shows an annotation in the panel. This ends the note being written.
-    pub fn choose(&mut self, chosen: Option<(DocumentId, AnnotationId)>) -> Vec<Effect> {
+    /// Shows an annotation in the panel while `viewer` keeps its subtab. This ends
+    /// the note being written.
+    pub fn choose(
+        &mut self,
+        viewer: Option<ViewerId>,
+        chosen: Option<(DocumentId, AnnotationId)>,
+    ) -> Vec<Effect> {
+        let viewer = viewer.and_then(|id| self.workspace.viewers.get(&id));
+        self.chosen_subtab = viewer.and_then(|viewer| viewer.subtab);
         let mut effects = self.finish_note();
         let old = std::mem::replace(&mut self.chosen, chosen);
         if old != chosen {
@@ -364,12 +379,12 @@ impl State {
         effects
     }
 
-    /// The chosen annotation, if it is in the document that a viewer shows.
+    /// The chosen annotation, if a viewer shows the subtab where it was chosen.
     pub fn chosen_in(&self, viewer: Option<ViewerId>) -> Option<(DocumentId, &Annotation)> {
         let (document, id) = self.chosen?;
-        let (subtab, _) = self.workspace.view(viewer?)?;
+        let subtab = self.workspace.viewers.get(&viewer?)?.subtab?;
         let annotation = self.annotation(document, id)?;
-        (subtab.document == document).then_some((document, annotation))
+        (self.chosen_subtab == Some(subtab)).then_some((document, annotation))
     }
 
     /// Chooses an annotation and scrolls to it if needed.
@@ -387,7 +402,7 @@ impl State {
             return Vec::new();
         };
         let (page, rect) = (annotation.page, annotation.rects.first().copied());
-        let mut effects = self.choose(Some((document, id)));
+        let mut effects = self.choose(Some(viewer), Some((document, id)));
         effects.extend(match rect {
             Some(rect) => self.reveal(viewer, page, rect),
             None => self.apply(Command::GoTo {
@@ -410,7 +425,38 @@ impl State {
             }
             return Vec::new();
         }
+        let old = self.annotation(draft.document, draft.id).cloned();
+        if let (Some(old), Some(stored)) = (old, &draft.stored)
+            && old.note == draft.text
+            && *stored != draft.text
+        {
+            // Nothing changed in the end, but the store has another text.
+            self.saving.save(draft.document, vec![Edit::Put(old)]);
+        }
         self.change_annotation(draft.document, draft.id, |a| a.note = draft.text)
+    }
+
+    /// Stores the text that is being written. It becomes one step to undo when it
+    /// is finished. Returns when to call this again.
+    pub fn autosave(&mut self) -> Option<Duration> {
+        let draft = self.draft.as_ref()?;
+        let wait = AUTOSAVE.saturating_sub(draft.changed?.elapsed());
+        if !wait.is_zero() {
+            return Some(wait);
+        }
+        // Failed edits wait for the reader, who sees the message.
+        if self.can_annotate(draft.document).is_err() || self.saving.failed.is_some() {
+            return Some(AUTOSAVE);
+        }
+        let (document, id) = (draft.document, draft.id);
+        let mut new = self.annotation(document, id)?.clone();
+        let draft = self.draft.as_mut()?;
+        draft.changed = None;
+        draft.stored = Some(draft.text.clone());
+        new.note.clone_from(&draft.text);
+        new.modified = now();
+        self.saving.save(document, vec![Edit::Put(new)]);
+        None
     }
 
     pub fn set_ink(&mut self, document: DocumentId, id: AnnotationId, ink: Ink) -> Vec<Effect> {
@@ -453,6 +499,7 @@ impl State {
             document,
             revision: opened.revision,
             path: opened.path.clone(),
+            file: self.notes.entry(document).or_default().file,
         });
         let notes = self.notes.entry(document).or_default();
         notes.error = (!sent).then(|| STORE_LOST.into());
@@ -481,7 +528,7 @@ impl State {
             && self.saving.send(ToStore::Review { document, attach })
         {
             notes.review.clear();
-            notes.attaching = attach;
+            notes.deciding = true;
         }
         effects.push(Effect::RepaintPanel);
         effects
@@ -506,6 +553,7 @@ impl State {
                 };
                 *notes = Notes {
                     review,
+                    file: notes.file,
                     ..Notes::default()
                 };
                 effects = self.apply_now(Command::AnnotationsLoaded {
@@ -524,7 +572,7 @@ impl State {
                     return Vec::new();
                 };
                 notes.error = Some(message);
-                notes.attaching = false;
+                notes.deciding = false;
             }
             FromStore::Saved => {
                 self.saving.waiting = false;
@@ -562,9 +610,9 @@ impl State {
         }
         for (id, notes) in &mut self.notes {
             let document = self.workspace.documents.get(id);
-            if notes.attaching || document.is_some_and(|d| d.annotations.is_none()) {
+            if notes.deciding || document.is_some_and(|d| d.annotations.is_none()) {
                 notes.error = Some(STORE_LOST.into());
-                notes.attaching = false;
+                notes.deciding = false;
             }
         }
         let mut effects = vec![Effect::RepaintPanel];

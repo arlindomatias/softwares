@@ -74,6 +74,7 @@ impl Files {
                 document,
                 revision,
                 path,
+                ..
             } => {
                 if named(&path, "slow") {
                     thread::sleep(Duration::from_secs(2));
@@ -112,13 +113,10 @@ impl Files {
                     return Vec::new();
                 };
                 self.decided.insert(path.clone());
-                if !attach {
-                    return Vec::new();
+                if attach {
+                    let notes = self.notes.entry(path.clone()).or_default();
+                    notes.extend(earlier());
                 }
-                self.notes
-                    .entry(path.clone())
-                    .or_default()
-                    .extend(earlier());
                 self.loaded(document).into_iter().collect()
             }
             ToStore::Close { document } => {

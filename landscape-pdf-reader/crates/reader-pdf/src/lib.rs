@@ -61,9 +61,10 @@ pub fn run(
                 revision,
                 path,
             }) => match documents.open(document, revision, &path) {
-                Ok(pages) => FromWorker::Opened {
+                Ok((file, pages)) => FromWorker::Opened {
                     document,
                     revision,
+                    file,
                     pages,
                 },
                 Err(error) => FromWorker::OpenFailed {

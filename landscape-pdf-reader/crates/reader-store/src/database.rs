@@ -18,7 +18,7 @@ use crate::fingerprint::{Fingerprint, Hash, Stamp};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-const VERSION: i64 = 1;
+const VERSION: i64 = 2;
 /// Another reader can hold the database for a moment.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -30,7 +30,8 @@ CREATE TABLE files (
     path BLOB PRIMARY KEY,
     content BLOB NOT NULL,
     size INTEGER,
-    mtime INTEGER
+    mtime INTEGER,
+    changed INTEGER
 ) WITHOUT ROWID;
 CREATE TABLE annotations (
     content BLOB NOT NULL,
@@ -51,7 +52,12 @@ CREATE TABLE reviews (
     decided INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (old, new)
 ) WITHOUT ROWID;
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
+";
+
+const UPGRADE_1: &str = "
+ALTER TABLE files ADD COLUMN changed INTEGER;
+PRAGMA user_version = 2;
 ";
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -88,6 +94,13 @@ pub fn open(path: &Path) -> Result<Connection> {
             change.commit()?;
         }
     }
+    if version(&connection)? == 1 {
+        let change = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if version(&change)? == 1 {
+            change.execute_batch(UPGRADE_1)?;
+            change.commit()?;
+        }
+    }
     check_version(&connection)?;
     // Also keeps a finished transaction through a power failure.
     connection.pragma_update(None, "synchronous", "EXTRA")?;
@@ -121,10 +134,14 @@ fn change(connection: &mut Connection) -> Result<Transaction<'_>> {
 
 /// What was recorded for a path.
 pub fn known(connection: &Connection, path: &Path) -> Result<Option<Fingerprint>> {
-    let query = "SELECT content, size, mtime FROM files WHERE path = ?1";
+    let query = "SELECT content, size, mtime, changed FROM files WHERE path = ?1";
     let known = connection.query_row(query, [path.as_os_str().as_bytes()], |row| {
-        let stamp = match (row.get(1)?, row.get(2)?) {
-            (Some(size), Some(mtime)) => Some(Stamp { size, mtime }),
+        let stamp = match (row.get(1)?, row.get(2)?, row.get(3)?) {
+            (Some(size), Some(mtime), Some(changed)) => Some(Stamp {
+                size,
+                mtime,
+                changed,
+            }),
             _ => None,
         };
         Ok(Fingerprint {
@@ -149,23 +166,29 @@ pub fn reviews(
             .query_map([new], |row| row.get(0))?
             .collect()
     };
-    let exists = |query: &str, hash: &Hash| -> rusqlite::Result<bool> {
-        connection.query_row(query, [hash], |row| row.get(0))
+    // Whether `new` lacks notes of the old content and nobody decided about it.
+    let asks = |old: &Hash| -> rusqlite::Result<bool> {
+        let query = "SELECT NOT EXISTS
+                (SELECT 1 FROM reviews WHERE old = ?1 AND new = ?2 AND decided = 1)
+            AND (?3 OR EXISTS (SELECT 1 FROM annotations WHERE content = ?1
+                AND id NOT IN (SELECT id FROM annotations WHERE content = ?2)))";
+        connection.query_row(query, params![old, new, pending(old)], |row| row.get(0))
     };
-    let mut old = undecided(new)?;
-    if !exists(
-        "SELECT EXISTS (SELECT 1 FROM contents WHERE hash = ?1)",
-        new,
-    )? && let Some(previous) = known(connection, path)?
+    let mut candidates = undecided(new)?;
+    if let Some(previous) = known(connection, path)?
+        && previous.hash != *new
     {
         // Replaced twice before a decision: the first notes are still offered.
-        old.extend(undecided(&previous.hash)?);
-        let noted = "SELECT EXISTS (SELECT 1 FROM annotations WHERE content = ?1)";
-        if pending(&previous.hash) || exists(noted, &previous.hash)? {
-            old.push(previous.hash);
+        candidates.extend(undecided(&previous.hash)?);
+        candidates.push(previous.hash);
+    }
+    candidates.sort();
+    candidates.dedup();
+    let mut old = Vec::new();
+    for candidate in candidates {
+        if candidate != *new && asks(&candidate)? {
+            old.push(candidate);
         }
-        old.sort();
-        old.dedup();
     }
     Ok(old)
 }
@@ -187,12 +210,14 @@ pub fn record(
     }
     change.execute("INSERT OR IGNORE INTO contents VALUES (?1)", [file.hash])?;
     change.execute(
-        "INSERT OR REPLACE INTO files (path, content, size, mtime) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT OR REPLACE INTO files (path, content, size, mtime, changed)
+            VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             path.as_os_str().as_bytes(),
             file.hash,
             file.stamp.map(|stamp| stamp.size),
             file.stamp.map(|stamp| stamp.mtime),
+            file.stamp.map(|stamp| stamp.changed),
         ],
     )?;
     change.commit()?;
@@ -210,7 +235,10 @@ pub fn decide(connection: &mut Connection, old: &[Hash], new: &Hash, attach: boo
         )?;
         if decided == 1 && attach {
             change.execute(
-                "UPDATE OR IGNORE annotations SET content = ?2 WHERE content = ?1",
+                "INSERT OR IGNORE INTO annotations
+                    (content, id, page, kind, ink, rects, text, note, created, modified)
+                    SELECT ?2, id, page, kind, ink, rects, text, note, created, modified
+                    FROM annotations WHERE content = ?1",
                 [old, new],
             )?;
         }
@@ -219,12 +247,51 @@ pub fn decide(connection: &mut Connection, old: &[Hash], new: &Hash, attach: boo
     Ok(())
 }
 
-pub fn save(connection: &mut Connection, content: &Hash, edits: &[Edit]) -> Result<()> {
+/// An edit, and the annotation as the reader saw it before.
+pub type Change = (Edit, Option<Annotation>);
+
+/// Adds what another reader did to the same annotation since it was loaded here.
+/// `None` means that the edit must not happen.
+pub fn merge((edit, seen): &Change, stored: Option<&Annotation>) -> Option<Edit> {
+    let Some(stored) = stored.filter(|stored| seen.as_ref() != Some(stored)) else {
+        return Some(edit.clone());
+    };
+    let seen_note = seen.as_ref().map_or("", |seen| &seen.note);
+    let Edit::Put(new) = edit else {
+        // The reader deletes a note without knowing its new text.
+        let known = stored.note.is_empty() || stored.note == seen_note;
+        return known.then(|| edit.clone());
+    };
+    let mut new = new.clone();
+    if seen.as_ref().is_some_and(|seen| seen.ink == new.ink) {
+        new.ink = stored.ink;
+    }
+    let nothing_new = seen.is_none() && stored.note.contains(&new.note);
+    if new.note == seen_note || nothing_new {
+        new.note.clone_from(&stored.note);
+    } else if stored.note != seen_note && stored.note != new.note {
+        // Both texts stay. The end can be an earlier state of this one.
+        let other = stored.note.strip_suffix(seen_note).unwrap_or(&stored.note);
+        new.note = format!("{}\n\n{}", other.trim_end(), new.note)
+            .trim()
+            .to_owned();
+    }
+    Some(Edit::Put(new))
+}
+
+pub fn save(connection: &mut Connection, content: &Hash, changes: &[Change]) -> Result<()> {
     let change = change(connection)?;
-    for edit in edits {
-        match edit {
-            Edit::Put(annotation) => put(&change, content, annotation)?,
-            Edit::Remove(id) => {
+    for edit in changes {
+        let stored = change
+            .prepare_cached(&format!("{SELECT} WHERE content = ?1 AND id = ?2"))?
+            .query_row(params![content, edit.0.id().0 as i64], |row| {
+                Ok(annotation(row))
+            })
+            .optional()?;
+        match merge(edit, stored.flatten().as_ref()) {
+            None => {}
+            Some(Edit::Put(annotation)) => put(&change, content, &annotation)?,
+            Some(Edit::Remove(id)) => {
                 change.execute(
                     "DELETE FROM annotations WHERE content = ?1 AND id = ?2",
                     params![content, id.0 as i64],
@@ -264,13 +331,13 @@ fn put(connection: &Connection, content: &Hash, annotation: &Annotation) -> rusq
     Ok(())
 }
 
+const SELECT: &str =
+    "SELECT id, page, kind, ink, rects, text, note, created, modified FROM annotations";
+
 /// Skips rows that cannot be understood. They stay in the database.
 pub fn annotations(connection: &Connection, content: &Hash) -> Result<Vec<Annotation>> {
     let annotations = connection
-        .prepare(
-            "SELECT id, page, kind, ink, rects, text, note, created, modified
-                FROM annotations WHERE content = ?1",
-        )?
+        .prepare(&format!("{SELECT} WHERE content = ?1"))?
         .query_map([content], |row| Ok(annotation(row)))?
         .filter_map(|row| row.transpose())
         .collect::<rusqlite::Result<_>>()?;

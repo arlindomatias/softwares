@@ -1,18 +1,19 @@
 //! Answers the requests. Only this thread uses the database connection. Files
 //! are read on threads of their own, so a large one delays nobody else.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{self, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 
-use reader_core::annotations::{Annotation, Annotations, Edit, FromStore, ToStore};
+use reader_core::annotations::{Annotation, AnnotationId, Annotations, Edit, FromStore, ToStore};
+use reader_core::protocol::FileId;
 use reader_core::{DocumentId, Revision};
 use rusqlite::Connection;
 
-use crate::database::{self, Result};
+use crate::database::{self, Change, Result};
 use crate::fingerprint::{self, Fingerprint, Hash};
 
 pub enum Event {
@@ -36,7 +37,9 @@ struct Load {
     /// Whether the database knows that this content is at this path.
     recorded: bool,
     /// Saves that came before the content was recognized.
-    waiting: Vec<Vec<Edit>>,
+    waiting: Vec<Vec<Change>>,
+    /// The annotations as the reader sees them.
+    seen: HashMap<AnnotationId, Annotation>,
     /// Old contents that were sent as `review`.
     review: Vec<Hash>,
 }
@@ -52,7 +55,7 @@ pub struct Worker {
     /// Replaced or closed while edits waited for them.
     detached: Vec<Load>,
     /// Saves that are not in the database yet, oldest first.
-    queue: VecDeque<(Hash, Vec<Edit>)>,
+    queue: VecDeque<(Hash, Vec<Change>)>,
     next_number: u64,
     /// Threads that read a file.
     reading: usize,
@@ -85,7 +88,8 @@ impl Worker {
                 document,
                 revision,
                 path,
-            }) => self.load(document, revision, path),
+                file,
+            }) => self.load(document, revision, path, file),
             Event::Request(ToStore::Save { document, edits }) => self.save(document, edits),
             Event::Request(ToStore::Retry) => self.store(),
             Event::Request(ToStore::Review { document, attach }) => self.review(document, attach),
@@ -126,7 +130,9 @@ impl Worker {
         result
     }
 
-    fn load(&mut self, document: DocumentId, revision: Revision, path: PathBuf) {
+    fn load(&mut self, document: DocumentId, revision: Revision, path: PathBuf, shown: FileId) {
+        let seen = self.loads.get_mut(&document);
+        let seen = seen.map(|load| std::mem::take(&mut load.seen));
         let waiting = self.detach(document);
         let path = path::absolute(&path).unwrap_or(path);
         // Without a database the content is still recognized, so that edits
@@ -140,7 +146,7 @@ impl Worker {
         thread::spawn({
             let (path, cancel, events) = (path.clone(), cancel.clone(), self.events.clone());
             move || {
-                let file = fingerprint::recognize(&path, known, &cancel);
+                let file = fingerprint::recognize(&path, shown, known, &cancel);
                 let _ = events.send(Event::Recognized(number, file.map_err(|e| e.to_string())));
             }
         });
@@ -154,6 +160,7 @@ impl Worker {
             file: None,
             recorded: false,
             waiting,
+            seen: seen.unwrap_or_default(),
             review: Vec::new(),
         };
         self.loads.insert(document, load);
@@ -161,7 +168,7 @@ impl Worker {
 
     /// Ends the current load of a document. Edits that wait for it are kept
     /// until the file was read. If that already failed, they are returned.
-    fn detach(&mut self, document: DocumentId) -> Vec<Vec<Edit>> {
+    fn detach(&mut self, document: DocumentId) -> Vec<Vec<Change>> {
         let Some(load) = self.loads.remove(&document) else {
             return Vec::new();
         };
@@ -261,11 +268,14 @@ impl Worker {
         };
         let annotations = self.annotations(&file.hash)?;
         let mut review = Vec::new();
+        let mut ids: HashSet<_> = annotations.iter().map(|a| a.id).collect();
         for old in &old {
-            review.extend(self.annotations(old)?);
+            let old = self.annotations(old)?.into_iter();
+            review.extend(old.filter(|a| ids.insert(a.id)));
         }
         if let Some(load) = self.loads.get_mut(&document) {
             load.review = old;
+            load.seen = annotations.iter().map(|a| (a.id, a.clone())).collect();
         }
         Ok((annotations, review))
     }
@@ -292,28 +302,40 @@ impl Worker {
     /// The stored annotations with the edits that still wait in the queue.
     fn annotations(&mut self, content: &Hash) -> Result<Vec<Annotation>> {
         let stored = self.with_database(|connection| database::annotations(connection, content))?;
-        let mut annotations = Annotations::new(stored);
-        for (hash, edits) in &self.queue {
-            if hash == content {
-                annotations.edit(edits);
+        let mut all: BTreeMap<_, _> = stored.into_iter().map(|a| (a.id, a)).collect();
+        let queued = self.queue.iter().filter(|(hash, _)| hash == content);
+        for change in queued.flat_map(|(_, changes)| changes) {
+            match database::merge(change, all.get(&change.0.id())) {
+                None => {}
+                Some(Edit::Put(annotation)) => drop(all.insert(annotation.id, annotation)),
+                Some(Edit::Remove(id)) => drop(all.remove(&id)),
             }
         }
-        Ok(annotations.in_page_order().into_iter().cloned().collect())
+        let all = Annotations::new(all.into_values().collect());
+        Ok(all.in_page_order().into_iter().cloned().collect())
     }
 
     fn save(&mut self, document: DocumentId, edits: Vec<Edit>) {
         let Some(load) = self.loads.get_mut(&document) else {
             return self.save_failed("the document is not loaded".into());
         };
+        let mut changes = Vec::new();
+        for edit in edits {
+            let seen = match &edit {
+                Edit::Put(new) => load.seen.insert(new.id, new.clone()),
+                Edit::Remove(id) => load.seen.remove(id),
+            };
+            changes.push((edit, seen));
+        }
         match load.file {
-            Some(file) => self.enqueue(file.hash, vec![edits]),
-            None if edits.is_empty() => {}
-            None => load.waiting.push(edits),
+            Some(file) => self.enqueue(file.hash, vec![changes]),
+            None if changes.is_empty() => {}
+            None => load.waiting.push(changes),
         }
         self.store();
     }
 
-    fn enqueue(&mut self, content: Hash, saves: Vec<Vec<Edit>>) {
+    fn enqueue(&mut self, content: Hash, saves: Vec<Vec<Change>>) {
         let saves = saves.into_iter().filter(|edits| !edits.is_empty());
         self.queue.extend(saves.map(|edits| (content, edits)));
     }
@@ -389,8 +411,6 @@ impl Worker {
             self.save_failed(format!("the decision was not stored: {error}"));
         }
         // After a failure this asks again.
-        if attach || decided.is_err() {
-            self.show(document);
-        }
+        self.show(document);
     }
 }

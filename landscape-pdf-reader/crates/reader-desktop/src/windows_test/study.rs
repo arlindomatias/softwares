@@ -6,7 +6,7 @@ use reader_core::annotations::{Annotation, AnnotationId, Ink, Kind};
 use reader_core::workspace::{NightMode, Tool, Zoom};
 use reader_core::{Destination, Rotation};
 
-use crate::notes::PATIENCE;
+use crate::notes::{AUTOSAVE, PATIENCE};
 use crate::translation::Step;
 
 const FIRST_LINE: &str = "The samples were collected at three sites during the same season.";
@@ -613,7 +613,7 @@ fn notes_of_an_earlier_version_wait_for_a_decision() {
         desk.click(PANEL, button);
         desk.wait(|state| state.error.is_some());
         desk.wait(|state| state.notes[&document].review.len() == 3);
-        assert!(desk.state(|state| loaded(state, document)));
+        desk.wait(|state| loaded(state, document));
         desk.shared.lock().error = None;
         desk.settle();
     }
@@ -625,6 +625,8 @@ fn notes_of_an_earlier_version_wait_for_a_decision() {
 
     let (mut desk, _, document) = open("/replaced.pdf");
     desk.click(PANEL, "Keep Separate");
+    desk.wait(|state| loaded(state, document));
+    desk.settle();
     assert!(!has(&desk, "Keep Separate"));
     assert!(notes(&desk, document).is_empty());
     desk.run(Command::CloseDocument(document));
@@ -850,4 +852,115 @@ fn a_typed_key_is_never_shown_or_kept_after_closing() {
     assert!(
         desk.state(|state| state.translator.key == Some(reader_core::services::KeyStatus::Missing))
     );
+}
+
+#[test]
+fn a_note_is_stored_while_it_is_written() {
+    let (mut desk, viewer, document) = open("/a.pdf");
+    select_words(&mut desk, viewer);
+    desk.click(PANEL, "Note");
+    desk.wait(saved);
+    for text in ["A long", " note"] {
+        desk.text(PANEL, text);
+        assert!(
+            desk.shared
+                .lock()
+                .autosave()
+                .is_some_and(|wait| wait <= AUTOSAVE)
+        );
+        assert!(desk.state(|state| !state.saving.waiting));
+        std::thread::sleep(AUTOSAVE);
+        desk.shared.autosave(&desk.ctx);
+        desk.wait(saved);
+        assert_eq!(desk.shared.lock().autosave(), None);
+    }
+    // The program ends without a chance to finish. The store has the text.
+    let stored = desk.state(|state| state.draft.as_ref().unwrap().stored.clone());
+    assert_eq!(stored.as_deref(), Some("A long note"));
+    desk.shared.lock().draft = None;
+    desk.shared.lock().load_notes(document);
+    desk.wait(|state| {
+        let annotations = state.workspace.documents[&document].annotations.as_ref();
+        annotations.is_some_and(|a| a.in_page_order()[0].note == "A long note")
+    });
+}
+
+#[test]
+fn a_stored_draft_is_one_step_to_undo() {
+    let (mut desk, viewer, document) = open("/a.pdf");
+    select_words(&mut desk, viewer);
+    desk.click(PANEL, "Note");
+    for text in ["One", " two"] {
+        desk.text(PANEL, text);
+        std::thread::sleep(AUTOSAVE);
+        desk.shared.autosave(&desk.ctx);
+    }
+    desk.click(PANEL, "Done");
+    assert_eq!(notes(&desk, document)[0].note, "One two");
+    desk.run(Command::Undo(document));
+    assert_eq!(notes(&desk, document)[0].note, "");
+    desk.run(Command::Undo(document));
+    assert!(notes(&desk, document).is_empty());
+}
+
+#[test]
+fn each_viewer_shows_its_own_selection_or_annotation() {
+    let (mut desk, first, _) = open("/a.pdf");
+    select_words(&mut desk, first);
+    desk.click(PANEL, "Highlight");
+    desk.click(PANEL, "New Subtab");
+    desk.menu(PANEL, "Page i, V1", "Move to New Viewer");
+    let second = desk.target();
+    select(&mut desk, second, (1, 0), (1, 9));
+    let place = letter(&mut desk, first, 0, 5);
+    desk.click_at(viewport_id(first), place, PointerButton::Primary);
+    assert_eq!(desk.target(), first);
+    assert!(has(&desk, "Delete") && !has(&desk, "Copy"));
+    desk.run(Command::FocusViewer(second));
+    desk.settle();
+    assert_eq!(excerpt(&desk).as_deref(), Some("Figure 4"));
+    assert!(has(&desk, "Copy") && !has(&desk, "Delete"));
+}
+
+#[test]
+fn notes_do_not_change_while_a_decision_is_stored() {
+    let (mut desk, viewer, document) = open("/replaced.pdf");
+    select_words(&mut desk, viewer);
+    set(&desk.faults.reviews, true);
+    set(&desk.faults.hold, true);
+    desk.click(PANEL, "Keep Separate");
+    desk.click(PANEL, "Highlight");
+    assert!(notes(&desk, document).is_empty());
+    set(&desk.faults.hold, false);
+    desk.wait(|state| state.error.is_some() && loaded(state, document));
+    desk.settle();
+    desk.click(PANEL, "Highlight");
+    assert_eq!(notes(&desk, document).len(), 1);
+}
+
+#[test]
+fn quitting_works_while_a_note_is_written() {
+    let (mut desk, viewer, document) = open("/a.pdf");
+    select_words(&mut desk, viewer);
+    desk.click(PANEL, "Note");
+    desk.text(PANEL, "Kept");
+    desk.command_key(PANEL, Key::Q);
+    desk.wait(|state| state.quitting);
+    assert_eq!(notes(&desk, document)[0].note, "Kept");
+}
+
+#[test]
+fn a_locked_password_store_is_asked_again() {
+    let (mut desk, viewer, _) = open("/a.pdf");
+    let unavailable = |state: &State| {
+        use reader_core::services::KeyStatus::Unavailable;
+        matches!(state.translator.key, Some(Unavailable(_)))
+    };
+    set(&desk.sent.locked, true);
+    select_words(&mut desk, viewer);
+    desk.shared.lock().ask_translation();
+    desk.wait(unavailable);
+    set(&desk.sent.locked, false);
+    desk.shared.lock().ask_translation();
+    desk.wait(|state| state.translator.key == Some(reader_core::services::KeyStatus::Missing));
 }

@@ -93,11 +93,22 @@ pub enum ToWorker {
     },
 }
 
+/// Names the file that the worker opened. Later its path can hold another one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileId {
+    pub device: u64,
+    pub inode: u64,
+    pub size: u64,
+    /// Nanoseconds since 1970.
+    pub mtime: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromWorker {
     Opened {
         document: DocumentId,
         revision: Revision,
+        file: FileId,
         pages: Vec<PageSize>,
     },
     OpenFailed {

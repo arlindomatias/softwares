@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use reader_core::annotations::{Annotation, AnnotationId, Edit, FromStore, Ink, Kind, ToStore};
+use reader_core::protocol::FileId;
 use reader_core::{DocumentId, PageRect, Revision};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
-use crate::fingerprint::recognize;
+use crate::fingerprint::{Fingerprint, file_id, recognize, stamp};
 use crate::worker::{Event, Worker};
 use crate::{Store, start};
 
@@ -53,11 +54,17 @@ impl Drop for Folder {
     }
 }
 
+/// The file at a path, as the PDF worker would report it.
+fn shown(path: &Path) -> FileId {
+    fs::metadata(path).map_or(FileId::default(), |file| file_id(&file))
+}
+
 fn load(document: DocumentId, path: &Path) -> ToStore {
     ToStore::Load {
         document,
         revision: Revision(7),
         path: path.into(),
+        file: shown(path),
     }
 }
 
@@ -240,8 +247,12 @@ fn notes_of_a_replaced_file_wait_for_the_decision_to_attach() {
 
     let store = start(folder.database());
     assert_eq!(store.load(A, &pdf), both);
+    // The old content keeps its own copy.
     let old = folder.file("old.pdf", "old");
-    assert_eq!(store.load(B, &old), (vec![], vec![]));
+    assert_eq!(store.load(B, &old), (vec![note(1, "old")], vec![]));
+    folder.file("a.pdf", "old");
+    let back = (vec![note(1, "old")], vec![note(2, "new")]);
+    assert_eq!(store.load(A, &pdf), back);
     store.end();
 }
 
@@ -258,7 +269,7 @@ fn notes_can_stay_with_the_old_content() {
         document: A,
         attach: false,
     };
-    store.sender.send(keep).unwrap();
+    assert_eq!(loaded(store.ask(keep)), (vec![], vec![]));
     assert_eq!(store.load(A, &pdf), (vec![], vec![]));
     store.end();
 
@@ -266,7 +277,7 @@ fn notes_can_stay_with_the_old_content() {
     assert_eq!(store.load(A, &pdf), (vec![], vec![]));
     let old = folder.file("old.pdf", "old");
     assert_eq!(store.load(B, &old), (vec![note(1, "old")], vec![]));
-    // Known content is never reviewed.
+    // The newer content has no notes to review.
     folder.file("a.pdf", "old");
     assert_eq!(store.load(A, &pdf), (vec![note(1, "old")], vec![]));
     store.end();
@@ -424,7 +435,7 @@ fn a_newer_database_is_not_changed() {
     fs::create_dir(folder.0.join("data")).unwrap();
     folder
         .sql()
-        .execute_batch("CREATE TABLE future (x); PRAGMA user_version = 2")
+        .execute_batch("CREATE TABLE future (x); PRAGMA user_version = 3")
         .unwrap();
     let before = fs::read(folder.database()).unwrap();
     let store = start(folder.database());
@@ -442,7 +453,7 @@ fn an_upgrade_by_another_reader_stops_the_saves() {
     store.load(A, &pdf);
     folder
         .sql()
-        .execute_batch("PRAGMA user_version = 2")
+        .execute_batch("PRAGMA user_version = 3")
         .unwrap();
     assert_eq!(unsaved(store.ask(put(A, &[note(1, "one")]))), 1);
     store.end();
@@ -531,20 +542,18 @@ fn a_save_right_before_the_end_is_stored() {
 fn an_unchanged_file_is_not_read_again() {
     let folder = Folder::new();
     let pdf = folder.file("a.pdf", "content");
-    let time = SystemTime::now() - Duration::from_secs(60);
-    let set_time = || {
-        let file = File::options().write(true).open(&pdf).unwrap();
-        file.set_modified(time).unwrap();
+    let mut known = Fingerprint {
+        hash: [7; 32],
+        stamp: Some(stamp(&fs::metadata(&pdf).unwrap())),
     };
-    set_time();
-    let store = start(folder.database());
-    store.load(A, &pdf);
-    store.ask(put(A, &[note(1, "one")]));
-    // Same size and time, so only reading the file would show the change.
-    fs::write(&pdf, "CONTENT").unwrap();
-    set_time();
-    assert_eq!(store.load(A, &pdf).0, [note(1, "one")]);
-    store.end();
+    let hash = |known| {
+        let file = recognize(&pdf, shown(&pdf), Some(known), &AtomicBool::new(false));
+        file.unwrap().hash
+    };
+    assert_eq!(hash(known), [7; 32]);
+    // Programs can set `mtime` back, but not `ctime`.
+    known.stamp.as_mut().unwrap().changed -= 1;
+    assert_ne!(hash(known), [7; 32]);
 }
 
 #[test]
@@ -594,11 +603,11 @@ fn a_file_that_changes_while_it_is_read_is_not_recognized() {
             }
         });
         wait.recv().unwrap();
-        let result = recognize(pdf, None, &AtomicBool::new(false));
+        let result = recognize(pdf, shown(pdf), None, &AtomicBool::new(false));
         stop.store(true, Ordering::Relaxed);
         assert!(result.is_err());
     });
-    assert!(recognize(&pdf, None, &AtomicBool::new(false)).is_ok());
+    assert!(recognize(&pdf, shown(&pdf), None, &AtomicBool::new(false)).is_ok());
 }
 
 /// Calls the worker without its thread, so that the test chooses when the
@@ -702,4 +711,98 @@ fn a_full_disk_keeps_the_edits() {
     steps.read_file();
     let (annotations, _) = loaded(steps.answers().remove(0));
     assert_eq!(annotations, [note(1, "one"), note(2, &long)]);
+}
+
+#[test]
+fn a_file_seen_before_can_replace_one_with_notes() {
+    let folder = Folder::new();
+    let pdf = folder.file("a.pdf", "old");
+    let newer = folder.file("download.pdf", "newer");
+    let store = start(folder.database());
+    store.load(A, &pdf);
+    store.ask(put(A, &[note(1, "mine")]));
+    store.load(B, &newer);
+    fs::rename(&newer, &pdf).unwrap();
+    assert_eq!(store.load(A, &pdf), (vec![], vec![note(1, "mine")]));
+    store.end();
+}
+
+/// PDFium has the old file open when the store starts to read.
+#[test]
+fn a_file_replaced_after_it_was_opened_is_refused() {
+    let folder = Folder::new();
+    let pdf = folder.file("a.pdf", "old");
+    let opened = load(A, &pdf);
+    fs::write(folder.0.join("new"), "new").unwrap();
+    fs::rename(folder.0.join("new"), &pdf).unwrap();
+    let store = start(folder.database());
+    for _ in 0..2 {
+        assert!(load_error(store.ask(opened.clone())).contains("changed after it was opened"));
+    }
+    assert_eq!(unsaved(store.ask(put(A, &[note(1, "on old")]))), 1);
+    assert_eq!(store.load(B, &pdf), (vec![], vec![]));
+    store.end();
+}
+
+#[test]
+fn two_readers_keep_the_changes_of_each_other() {
+    let folder = Folder::new();
+    let pdf = folder.file("a.pdf", "content");
+    let first = start(folder.database());
+    first.load(A, &pdf);
+    first.ask(put(A, &[note(1, "start"), note(2, "")]));
+    let second = start(folder.database());
+    second.load(A, &pdf);
+    let stored = || {
+        let third = start(folder.database());
+        let all = third.load(A, &pdf).0;
+        third.end();
+        all
+    };
+
+    // One writes, and the other only changes the color.
+    first.ask(put(A, &[note(1, "a long note")]));
+    let mut green = note(1, "start");
+    green.ink = Ink::Green;
+    green.modified = 7;
+    second.ask(put(A, &[green.clone()]));
+    assert_eq!(
+        (stored()[0].note.as_str(), stored()[0].ink),
+        ("a long note", Ink::Green)
+    );
+
+    // Both write. Autosave repeats the text, which must not pile up.
+    for text in ["mine", "mine is", "mine is longer"] {
+        green.note = text.into();
+        second.ask(put(A, &[green.clone()]));
+    }
+    assert_eq!(stored()[0].note, "a long note\n\nmine is longer");
+
+    // A note that one reader never saw is not deleted by it.
+    first.ask(put(A, &[note(2, "unseen")]));
+    let edits = vec![Edit::Remove(AnnotationId(2))];
+    second.ask(ToStore::Save { document: A, edits });
+    assert_eq!(stored()[1].note, "unseen");
+    let edits = vec![Edit::Remove(AnnotationId(2))];
+    first.ask(ToStore::Save { document: A, edits });
+    assert_eq!(stored().len(), 1);
+    first.end();
+    second.end();
+}
+
+#[test]
+fn a_database_of_version_1_is_upgraded() {
+    let folder = Folder::new();
+    let pdf = folder.file("a.pdf", "content");
+    let store = start(folder.database());
+    store.load(A, &pdf);
+    store.ask(put(A, &[note(1, "one")]));
+    store.end();
+    folder
+        .sql()
+        .execute_batch("ALTER TABLE files DROP COLUMN changed; PRAGMA user_version = 1")
+        .unwrap();
+    let store = start(folder.database());
+    assert_eq!(store.load(A, &pdf).0, [note(1, "one")]);
+    store.end();
 }

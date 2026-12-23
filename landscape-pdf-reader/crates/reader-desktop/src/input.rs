@@ -142,13 +142,13 @@ fn movement(key: Key, modifiers: Modifiers) -> Option<Action> {
 }
 
 /// The actions of the keys pressed in this frame. A focused text field keeps
-/// every key except those of the search and of the windows.
+/// every key except those of the search, of the windows and to quit.
 pub fn key_actions(ctx: &Context, side: Side) -> Vec<Action> {
     let typing = ctx.text_edit_focused();
     let allowed = |action: &Action| {
         let kept = matches!(
             action,
-            Action::Find | Action::SwitchWindow | Action::StepMatch { .. }
+            Action::Find | Action::SwitchWindow | Action::StepMatch { .. } | Action::Quit
         );
         !typing || kept
     };

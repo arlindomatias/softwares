@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use reader_core::protocol::{
-    FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker,
+    FileId, FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker,
 };
 use reader_core::{Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision};
 
@@ -104,6 +104,7 @@ impl Worker {
                         FromWorker::Opened {
                             document,
                             revision,
+                            file: FileId::default(),
                             pages: (0..fake.pages).map(page_size).collect(),
                         }
                     }

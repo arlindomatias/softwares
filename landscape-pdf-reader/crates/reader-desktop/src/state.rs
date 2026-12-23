@@ -99,6 +99,7 @@ pub struct State {
     pub notes: BTreeMap<DocumentId, Notes>,
     /// The annotation that the panel shows.
     pub chosen: Option<(DocumentId, AnnotationId)>,
+    pub chosen_subtab: Option<SubtabId>,
     pub draft: Option<Draft>,
     pub excerpt: Option<Excerpt>,
     /// The viewer where a selection is being dragged.
@@ -143,6 +144,7 @@ impl State {
             searches: BTreeMap::new(),
             notes: BTreeMap::new(),
             chosen: None,
+            chosen_subtab: None,
             draft: None,
             excerpt: None,
             selecting: None,
@@ -531,6 +533,7 @@ impl State {
             FromWorker::Opened {
                 document,
                 revision,
+                file,
                 pages,
             } => {
                 let mut effects = self.apply(Command::Opened {
@@ -545,6 +548,7 @@ impl State {
                     }
                 }
                 if self.is_current(document, revision) {
+                    self.notes.entry(document).or_default().file = file;
                     effects.extend(self.load_notes(document));
                 }
                 effects
@@ -811,6 +815,14 @@ impl Shared {
         });
     }
 
+    /// Also runs while the panel is covered.
+    pub fn autosave(&self, ctx: &Context) {
+        let wait = self.lock().autosave();
+        if let Some(wait) = wait {
+            ctx.request_repaint_after(wait);
+        }
+    }
+
     /// Opens a search in the browser. This can take a while, so a thread does it.
     pub fn search_web(self: &Arc<Self>, ctx: &Context, query: &str) {
         let (shared, ctx, url) = (Arc::clone(self), ctx.clone(), web::google(query));
@@ -833,7 +845,8 @@ impl Shared {
             let (mut effects, id) = make(state);
             made = id.filter(|id| state.annotation(document, *id).is_some());
             if let Some(id) = made {
-                effects.extend(state.choose(Some((document, id))));
+                let viewer = state.workspace.target();
+                effects.extend(state.choose(viewer, Some((document, id))));
             }
             effects
         });
@@ -1009,6 +1022,7 @@ pub fn viewport_id(viewer: ViewerId) -> ViewportId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reader_core::protocol::FileId;
     use reader_core::{PageSize, RequestId, Rotation};
     use reader_services::unbounded_channel;
     use std::sync::mpsc::channel;
@@ -1030,6 +1044,7 @@ mod tests {
         let effects = state.receive(FromWorker::Opened {
             document,
             revision: Revision(1),
+            file: FileId::default(),
             pages: vec![page],
         });
         assert!(effects.contains(&Effect::RepaintViewer(viewer)));

@@ -204,7 +204,7 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         } else {
             let document = shared.lock().workspace.view(viewer).map(|v| v.0.document);
             let chosen = document.zip(annotation_at(position));
-            shared.update(ctx, |state| state.choose(chosen));
+            shared.update(ctx, |state| state.choose(Some(viewer), chosen));
         }
     }
     let menu_point = surface.id.with("menu point");

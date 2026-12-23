@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::ptr;
 
 use pdfium_render::prelude::*;
-use reader_core::protocol::{MAX_FRAME, OpenError, TileKey};
+use reader_core::protocol::{FileId, MAX_FRAME, OpenError, TileKey};
 use reader_core::{Colors, Destination, DocumentId, PageSize, Revision};
 
 use crate::geometry::{PageBox, Target};
@@ -64,7 +65,7 @@ impl<'a> Documents<'a> {
         id: DocumentId,
         revision: Revision,
         path: &Path,
-    ) -> Result<Vec<PageSize>, OpenError> {
+    ) -> Result<(FileId, Vec<PageSize>), OpenError> {
         self.close(id);
         let unreadable = |e: std::io::Error| OpenError::Unreadable(e.to_string());
         // Checked before opening, because opening a named pipe would block.
@@ -72,6 +73,14 @@ impl<'a> Documents<'a> {
             return Err(OpenError::Unreadable("not a regular file".into()));
         }
         let file = File::open(path).map_err(unreadable)?;
+        let opened = file.metadata().map_err(unreadable)?;
+        let seconds = opened.mtime().saturating_mul(1_000_000_000);
+        let opened = FileId {
+            device: opened.dev(),
+            inode: opened.ino(),
+            size: opened.size(),
+            mtime: seconds.saturating_add(opened.mtime_nsec()),
+        };
         let (pdf, labels) = self.load(&file).map_err(open_error)?;
         let pages = pdf.pages();
         // A damaged page must not block the others. Rendering it fails later.
@@ -100,7 +109,7 @@ impl<'a> Documents<'a> {
                 pdf,
             },
         );
-        Ok(sizes)
+        Ok((opened, sizes))
     }
 
     /// PDFium's own file access is read-only. The labels are read here because

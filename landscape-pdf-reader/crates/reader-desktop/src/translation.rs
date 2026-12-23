@@ -123,7 +123,9 @@ impl State {
             text: excerpt.text.clone(),
             step: Step::Asking,
         });
-        if translator.key.is_none() {
+        // The store may have been unlocked since.
+        if matches!(translator.key, None | Some(KeyStatus::Unavailable(_))) {
+            translator.key = None;
             let _ = translator.sender.send(ToServices::CheckKey);
         }
         vec![Effect::RepaintPanel]

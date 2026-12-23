@@ -68,6 +68,7 @@ impl eframe::App for App {
     /// Also runs while the compositor sends the panel no frames.
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.shared.show_file_dialog(ctx, frame);
+        self.shared.autosave(ctx);
         let state = self.shared.lock();
         let slow = (state.leaving.as_ref()).is_some_and(|l| l.since.elapsed() >= PATIENCE);
         let unseen = slow && !state.workspace.panel_visible;

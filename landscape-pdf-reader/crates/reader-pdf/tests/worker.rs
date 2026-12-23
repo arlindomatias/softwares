@@ -76,6 +76,7 @@ impl Worker {
                 document: DOCUMENT,
                 revision: r,
                 pages,
+                ..
             } if r == revision => Ok(pages),
             FromWorker::OpenFailed {
                 document: DOCUMENT,

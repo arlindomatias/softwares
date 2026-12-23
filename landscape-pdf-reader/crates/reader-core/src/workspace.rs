@@ -570,7 +570,8 @@ impl Workspace {
                 let Some(document) = self.current(id, revision) else {
                     return Vec::new();
                 };
-                document.annotations = Some(Annotations::new(annotations));
+                let loaded = document.annotations.get_or_insert_default();
+                loaded.reload(annotations);
                 self.repaint(id)
             }
             Command::Annotate { document, edits } => self.annotate(document, |annotations| {

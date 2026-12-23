@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::protocol::FileId;
 use crate::{DocumentId, PageRect, Revision};
 
 /// Chosen at random by the interface, so that two running readers do not collide.
@@ -79,6 +80,14 @@ impl Annotations {
         Self {
             all: annotations.into_iter().map(|a| (a.id, a)).collect(),
             ..Self::default()
+        }
+    }
+
+    /// Keeps the history if these are the same annotations.
+    pub fn reload(&mut self, annotations: Vec<Annotation>) {
+        let new = Self::new(annotations);
+        if new.all != self.all {
+            *self = new;
         }
     }
 
@@ -175,20 +184,24 @@ pub enum ToStore {
         document: DocumentId,
         revision: Revision,
         path: PathBuf,
+        /// The file that is shown. The load fails if the path holds another one.
+        file: FileId,
     },
     /// Edits belong to the content that `Load` recognized, even if the file
     /// changed since. They are one transaction. Answered with `Saved` or
     /// `SaveFailed`. Edits that fail stay in the store, in order, and are tried
-    /// again with the next save.
+    /// again with the next save. If another reader changed the same annotation
+    /// since it was loaded here, both changes are kept.
     Save {
         document: DocumentId,
         edits: Vec<Edit>,
     },
     /// Tries the failed edits again. Answered like `Save`.
     Retry,
-    /// Decides about `Loaded::review`. `attach` moves these annotations to the
-    /// new content, and `Loaded` follows with all of them. Otherwise they stay
-    /// with the old content, and the reader is not asked again for this pair.
+    /// Decides about `Loaded::review`. `attach` copies these annotations to the
+    /// new content. The old content always keeps them, and the reader is not asked
+    /// again for this pair. `Loaded` follows with all annotations, also after a
+    /// failure, so nothing may be edited before it.
     Review { document: DocumentId, attach: bool },
     /// The document was closed. Failed edits are kept.
     Close { document: DocumentId },

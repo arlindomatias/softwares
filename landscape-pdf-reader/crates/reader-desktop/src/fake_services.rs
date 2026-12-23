@@ -18,6 +18,8 @@ pub struct Sent {
     pub canceled: Mutex<Vec<u64>>,
     /// Translations are not answered while this is set.
     pub hold: AtomicBool,
+    /// The password store cannot be read.
+    pub locked: AtomicBool,
 }
 
 pub fn start() -> (Services, Arc<Sent>) {
@@ -30,6 +32,9 @@ pub fn start() -> (Services, Arc<Sent>) {
         let mut status = KeyStatus::Missing;
         while let Some(message) = requests.blocking_recv() {
             let answer = match message {
+                ToServices::CheckKey if seen.locked.load(Ordering::Relaxed) => {
+                    FromServices::Key(KeyStatus::Unavailable("locked".into()))
+                }
                 ToServices::CheckKey => FromServices::Key(status.clone()),
                 ToServices::SetKey { key: new, remember } => {
                     key = Some(new.0);

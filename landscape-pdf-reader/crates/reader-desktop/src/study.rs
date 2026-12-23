@@ -1,6 +1,8 @@
 //! The lowest part of the panel: the selected text or the chosen annotation, and
 //! what can be done with it.
 
+use std::time::Instant;
+
 use eframe::egui::{
     self, Button, Id, Key, Label, Response, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind,
     TextEdit, Vec2, WidgetInfo,
@@ -13,7 +15,7 @@ use reader_core::services::{
 use reader_core::workspace::Effect;
 use reader_core::{DocumentId, SubtabId};
 
-use crate::notes::{Draft, pages_label};
+use crate::notes::{AUTOSAVE, Draft, pages_label};
 use crate::overlay;
 use crate::panel::{Cx, choice, set_name};
 use crate::sections::kind_name;
@@ -410,7 +412,17 @@ fn annotation(ui: &mut egui::Ui, cx: &mut Cx) -> bool {
         .inner;
     set_name(&response, "Note text");
     if response.changed() {
-        cx.state.draft = Some(Draft { document, id, text });
+        let old = cx.state.draft.take();
+        let old = old.filter(|draft| (draft.document, draft.id) == (document, id));
+        let changed = old.as_ref().and_then(|draft| draft.changed);
+        cx.state.draft = Some(Draft {
+            document,
+            id,
+            text,
+            changed: Some(changed.unwrap_or_else(Instant::now)),
+            stored: old.and_then(|draft| draft.stored),
+        });
+        ui.ctx().request_repaint_after(AUTOSAVE);
     }
     if response.lost_focus() {
         cx.update(|state| state.finish_note());
@@ -432,7 +444,7 @@ fn annotation(ui: &mut egui::Ui, cx: &mut Cx) -> bool {
             cx.update(move |state| state.delete(document, id));
         }
         if ui.button("Done").clicked() {
-            cx.update(|state| state.choose(None));
+            cx.update(|state| state.choose(None, None));
         }
     });
     if let Err(reason) = allowed {

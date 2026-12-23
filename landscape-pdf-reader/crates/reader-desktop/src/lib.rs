@@ -44,6 +44,14 @@ fn is_wayland() -> bool {
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
+fn set_options(ctx: &eframe::egui::Context) {
+    ctx.options_mut(|options| {
+        options.zoom_with_keyboard = false;
+        // egui would close the panel with Ctrl+Q, which only hides it.
+        options.quit_shortcuts.clear();
+    });
+}
+
 /// Runs the windows until the user quits and the store wrote everything. `started` runs before the first frame.
 pub fn run(
     backend: Backend,
@@ -75,7 +83,7 @@ pub fn run(
         options,
         Box::new(move |cc| {
             // Ctrl with plus and minus zooms the page, not the interface.
-            (cc.egui_ctx).options_mut(|options| options.zoom_with_keyboard = false);
+            set_options(&cc.egui_ctx);
             cc.egui_ctx.set_theme(egui::Theme::Light);
             shared.listen(&cc.egui_ctx, backend.receiver);
             shared.listen_store(&cc.egui_ctx, store.receiver);

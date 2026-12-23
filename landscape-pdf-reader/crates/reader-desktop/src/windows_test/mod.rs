@@ -79,7 +79,7 @@ impl Desk {
         let ctx = Context::default();
         ctx.enable_accesskit();
         ctx.set_embed_viewports(false);
-        ctx.options_mut(|options| options.zoom_with_keyboard = false);
+        crate::set_options(&ctx);
         shared.listen(&ctx, backend.receiver);
         shared.listen_store(&ctx, store.receiver);
         shared.listen_services(&ctx, services.receiver);
