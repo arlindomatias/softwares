@@ -1,7 +1,7 @@
 # Milestone 2: reading workspace
 
 Measured on 2026-12-23 with `Methods.pdf` from `bench/make_fixture.py` and the corpus in `versions.md`.
-All windows ran on private displays, drawn in software. No run used the real desktop.
+Windows ran on private displays, drawn in software, except in the section on the real display.
 
 ## Exit test
 
@@ -29,9 +29,30 @@ Release build. Lower is better.
 | Frames within 16.7 ms | 0% | 53.6% | 95%, missed |
 | Frames above 25 ms | 330 of 330 | 0 of 330 | None |
 
-- The frame target is not met here, and it is still untested on a real display.
+- The frame target is not met here, nor on a real display.
 - A perfect 60 Hz display averages 16.67 ms. Small jitter alone can miss the 16.7 ms limit.
 - The count above 25 ms shows lost frames. On Wayland there were none.
+
+### Real display
+
+An LG monitor at 59.79 Hz in portrait, 768x1366, under KDE Wayland with an NVIDIA RTX 3060.
+The release build ran several times with `Methods.pdf`.
+
+| Measure | Result | Target |
+|---|---|---|
+| Subtab switch, p95 | 3 to 25 ms | 100 ms, met |
+| Frames within 16.7 ms | 22% to 26% | 95%, missed |
+| Frames above 25 ms | 62 to 65 of 330 | None |
+
+Scrolling loses about one frame in five. The cause is not known yet.
+
+- The page is drawn in about 0.1 ms. In a Wayland trace, frames were sent about 1 ms after the compositor asked.
+- The delay comes after that, before the compositor asks for the next frame.
+- A minimal GTK window lost 2 to 4 of 330 frames on the same monitor. So the desktop alone is not the cause.
+- These changed nothing: how often the panel redraws, the present mode, the frame queue length, and running without the benchmark script.
+- OpenGL instead of Vulkan lost 42 and 52 frames. That is better, but not a fix.
+
+### First page
 
 First page on X11, warm cache, 10 trials, no failures:
 
@@ -53,6 +74,7 @@ Raising a covered viewer on X11 has no window test, because the test display ref
 
 ## Known limits
 
+- Scrolling loses about one frame in five on the tested real display.
 - Wayland offers no way to raise a window or move the focus. Keys pass between the windows inside the application.
 - Only one search runs at a time. A new one stops the search in another document.
 - Night mode also inverts photos. "Night, original pages" keeps the page colors.
@@ -65,7 +87,7 @@ Raising a covered viewer on X11 has no window test, because the test display ref
 
 ## Not tested
 
-- Scrolling on a real display, touchpad or mouse.
+- Scrolling with a real touchpad or mouse.
 - Input on Wayland.
 - Real monitors with different scaling, and GNOME.
 - A screen reader. Tests only check control names and Tab order.
