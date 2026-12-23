@@ -47,6 +47,7 @@ python3 bench/interaction.py --display wayland --pdf Methods.pdf -- target/relea
 It sets `READER_BENCH=interaction` and reads the lines defined in `agent-tasks.md`.
 It reports median, p95 and maximum for subtab switches. The target is a p95 of 100 ms.
 It reports the share of frames within 16.7 ms. The target is 95%.
+It also counts frames above 25 ms, which are lost frames at 60 Hz.
 
 The run fails on a missing `done`, a wrong line count, any other output, a crash or a timeout.
 A failed run has no statistics. The exit code is then 1.

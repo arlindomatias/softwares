@@ -40,8 +40,10 @@ class Contract(unittest.TestCase):
         self.assertEqual((frame["share_within_16_7_ms"], frame["p95_ms"], frame["max_ms"]),
                          (0.95, 16.7, 16.8))
         self.assertTrue(switch["met"] and frame["met"])
-        times["frame"][0] = 17
-        self.assertFalse(interaction.summarize(times)["frame"]["met"])
+        self.assertEqual(frame["over_25_ms"], 0)
+        times["frame"][0] = 26
+        frame = interaction.summarize(times)["frame"]
+        self.assertEqual((frame["met"], frame["over_25_ms"]), (False, 1))
 
 
 class Runs(unittest.TestCase):

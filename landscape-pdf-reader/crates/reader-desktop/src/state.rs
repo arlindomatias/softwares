@@ -8,8 +8,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    ColorImage, Context, Event, Pos2, Theme, UserAttentionType, Vec2, ViewportCommand, ViewportId,
-    vec2,
+    ColorImage, Context, Event, Key, Pos2, Theme, UserAttentionType, Vec2, ViewportCommand,
+    ViewportId, vec2,
 };
 use reader_core::protocol::{FromWorker, Link, TileKey, ToWorker};
 use reader_core::workspace::{Command, Document, DocumentState, Effect, NightMode, Workspace};
@@ -67,6 +67,8 @@ pub struct Keyboard {
     pub passing: bool,
     /// Keys on their way to a side.
     pub passed: Vec<(Side, Event)>,
+    /// Keys whose press was passed on and that are still down.
+    pub held: HashSet<Key>,
     /// Events of an unfinished pass that were already sorted.
     pub sorted: HashMap<ViewportId, usize>,
 }
@@ -82,6 +84,9 @@ pub struct State {
     pub searches: BTreeMap<DocumentId, Search>,
     pub keyboard: Keyboard,
     pub focus_field: Option<Field>,
+    /// The keyboard just moved to the panel. A field that kept its focus then
+    /// belongs to the current target.
+    pub panel_entered: bool,
     pub probe: Option<Probe>,
     pub error: Option<String>,
     pub quitting: bool,
@@ -107,9 +112,11 @@ impl State {
                 typed_in: Side::Panel,
                 passing: false,
                 passed: Vec::new(),
+                held: HashSet::new(),
                 sorted: HashMap::new(),
             },
             focus_field: None,
+            panel_entered: false,
             probe: None,
             error: None,
             quitting: false,
@@ -659,7 +666,14 @@ impl Shared {
                     let delay = if scrolls { PANEL_DELAY } else { Duration::ZERO };
                     ctx.request_repaint_after_for(delay, ViewportId::ROOT);
                 }
-                Effect::RepaintPanel | Effect::LoadDocument { .. } | Effect::CloseDocument(_) => {}
+                // Wayland offers no way to raise a window.
+                Effect::RaiseViewer(viewer) if !self.wayland => {
+                    ctx.send_viewport_cmd_to(viewport_id(viewer), ViewportCommand::Focus);
+                }
+                Effect::RaiseViewer(_)
+                | Effect::RepaintPanel
+                | Effect::LoadDocument { .. }
+                | Effect::CloseDocument(_) => {}
                 Effect::Quit => {
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
                 }
@@ -670,7 +684,10 @@ impl Shared {
     /// Moves the keyboard to the panel, and to one of its fields if given.
     pub fn focus_panel(&self, ctx: &Context, field: Option<Field>) {
         self.run(ctx, Command::ShowPanel);
-        self.lock().focus_field = field;
+        let mut state = self.lock();
+        state.focus_field = field;
+        state.panel_entered = true;
+        drop(state);
         self.focus(ctx, Side::Panel, ViewportId::ROOT);
     }
 

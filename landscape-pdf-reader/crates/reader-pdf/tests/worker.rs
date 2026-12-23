@@ -989,3 +989,59 @@ fn a_whole_page_renders_as_a_thumbnail() {
     let turned = worker.render(key).unwrap();
     assert_eq!(pixel(&turned, 15, 10, 3), RED);
 }
+
+#[test]
+fn too_many_label_bytes_are_dropped_and_the_worker_continues() {
+    let prefix = "D83DDE00".repeat(32);
+    let objects = [
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /P <FEFF{prefix}> >>] >> >>"
+        ),
+        "<< /Type /Pages /Count 600000 /Kids [3 0 R] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>".into(),
+    ];
+    let mut worker = Worker::start();
+    worker
+        .open(&write_pdf("labels-huge.pdf", &objects, ""))
+        .unwrap();
+    worker.send(&OUTLINE);
+    assert_eq!(worker.receive(), no_outline(REVISION));
+    assert!(worker.render(tile(0, 1000, 0, 0, 20, 20)).is_ok());
+}
+
+#[test]
+fn a_render_does_not_wait_for_the_text_of_many_links() {
+    let line = "word ".repeat(1000);
+    let text: String = (0..10)
+        .map(|n| format!("BT /F 1 Tf 5 {} Td ({line}) Tj ET\n", 5 + n * 5))
+        .collect();
+    let links: String = (0..200)
+        .map(|n| {
+            let x = 5 + n % 7;
+            format!("<< /Subtype /Link /Rect [{x} 50 60 51.5] /Dest [5 0 R /Fit] >> ")
+        })
+        .collect();
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 200 100] /Kids [5 0 R] >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        stream("", &text),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [{links}]
+            /Resources << /Font << /F 3 0 R >> >> >>"
+        ),
+    ];
+    let mut worker = Worker::start();
+    worker
+        .open(&write_pdf("links-many.pdf", &objects, ""))
+        .unwrap();
+    worker.send(&self::links(0));
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    worker.send(&render(2, tile(0, 1000, 0, 0, 20, 20)));
+    assert!(matches!(worker.receive(), FromWorker::Rendered { .. }));
+    let FromWorker::Links { links, .. } = worker.receive() else {
+        panic!("no links");
+    };
+    assert_eq!(links.len(), 200);
+    assert!(links.iter().all(|link| link.text.contains("word")));
+}

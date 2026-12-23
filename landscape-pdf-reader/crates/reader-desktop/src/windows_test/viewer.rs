@@ -1,7 +1,7 @@
 use super::*;
 use reader_core::layout::PageMode;
-use reader_core::workspace::{NightMode, Tool, Zoom};
-use reader_core::{Colors, Rotation};
+use reader_core::workspace::{MAX_ZOOM, MIN_ZOOM, NightMode, Tool, Zoom};
+use reader_core::{Colors, Destination, Rotation};
 
 const MIDDLE: Pos2 = pos2(400.0, 500.0);
 
@@ -284,4 +284,50 @@ fn every_visible_tile_arrives_at_every_zoom_and_in_the_night() {
     desk.wait(settled);
     assert_eq!(desk.state(State::colors), Colors::Night);
     assert_eq!(desk.anchor(viewer), before);
+}
+
+#[test]
+fn zooming_past_the_limits_keeps_the_position() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    let destination = Destination {
+        page: 5,
+        top: Some(100.0),
+    };
+    for (zoom, wheel) in [(MIN_ZOOM, -1.0), (MAX_ZOOM, 1.0)] {
+        desk.run(Command::GoTo {
+            viewer,
+            destination,
+        });
+        let zoom = Zoom::Factor(zoom);
+        desk.run(Command::SetZoom { viewer, zoom });
+        desk.settle();
+        let before = desk.anchor(viewer);
+        desk.frame(window, vec![Event::PointerMoved(MIDDLE)]);
+        desk.wheel(window, MouseWheelUnit::Line, wheel, Modifiers::CTRL);
+        desk.coast(window);
+        let after = desk.anchor(viewer);
+        assert_eq!(after.page, before.page);
+        assert!((after.y - before.y).abs() < 0.01, "{before:?} {after:?}");
+    }
+}
+
+#[test]
+fn a_link_menu_keeps_its_document_when_the_viewer_changes() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    let (document, reading) = (desk.document(viewer), desk.subtab(viewer));
+    desk.load(viewer, "/b.pdf");
+    desk.run(Command::ShowSubtab {
+        viewer,
+        subtab: reading,
+    });
+    desk.settle();
+    let place = link(&mut desk, viewer);
+    desk.click_at(window, place, PointerButton::Secondary);
+    desk.click(PANEL, "b.pdf");
+    assert_ne!(desk.document(viewer), document);
+    desk.click(window, "Open Link in New Subtab");
+    assert_eq!(desk.document(viewer), document);
+    assert_eq!(desk.place(viewer), (8, 0.0));
 }

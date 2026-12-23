@@ -145,6 +145,12 @@ impl Panel {
                 cx.act(action);
             }
         }
+        let entered = |i: &egui::InputState| i.events.contains(&egui::Event::WindowFocused(true));
+        if std::mem::take(&mut cx.state.panel_entered) || ctx.input(entered) {
+            for field in [&mut self.path, &mut self.find, &mut self.page] {
+                field.viewer = target;
+            }
+        }
         self.take_focus(&ctx, &mut cx);
 
         self.top_row(ui, &mut cx, current);
@@ -543,6 +549,9 @@ impl Panel {
         let Some(viewer) = self.page.viewer else {
             return;
         };
+        if self.page.text.trim().is_empty() {
+            return;
+        }
         let Some((_, document)) = cx.state.workspace.view(viewer) else {
             return;
         };

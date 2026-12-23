@@ -462,3 +462,63 @@ fn the_built_in_fonts_have_every_icon() {
     let icons = "\u{2B05}\u{27A1}\u{23F6}\u{23F7}\u{2212}\u{27F3}\u{D7}";
     assert!(desk.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, icons)));
 }
+
+#[test]
+fn shortcuts_start_an_entry_for_the_viewer_they_came_from() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    let (first_window, second_window) = (viewport_id(first), viewport_id(second));
+    for (window, viewer) in [(first_window, first), (second_window, second)] {
+        desk.click_at(window, pos2(5.0, 500.0), PointerButton::Primary);
+        desk.command_key(window, Key::F);
+        desk.text(window, "figure");
+        desk.key(window, Key::Enter, NONE);
+        assert_eq!(found(&mut desk, viewer), 44);
+    }
+    // F6 back to a field that kept the focus.
+    desk.click_at(first_window, pos2(5.0, 500.0), PointerButton::Primary);
+    desk.key(first_window, Key::F6, NONE);
+    desk.text(first_window, " 4");
+    desk.key(first_window, Key::Enter, NONE);
+    found(&mut desk, first);
+    let queries = desk.state(|state| {
+        let searches = state.searches.values();
+        searches.map(|s| s.query.clone()).collect::<Vec<_>>()
+    });
+    assert_eq!(queries, ["figure 4", "figure"]);
+}
+
+#[test]
+fn a_panel_that_closes_while_it_gets_keys_gives_them_back() {
+    for wayland in [true, false] {
+        let mut desk = Desk::new(wayland);
+        let viewer = desk.target();
+        desk.load(viewer, "/a.pdf");
+        let window = viewport_id(viewer);
+        desk.command_key(window, Key::F);
+        desk.run(Command::ClosePanel);
+        desk.key(window, Key::ArrowDown, NONE);
+        assert_eq!(desk.place(viewer), (1, 30.0));
+    }
+}
+
+#[test]
+fn a_key_is_released_in_the_window_that_got_the_press() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    let down = |desk: &Desk, window| desk.ctx.input_for(window, |i| i.key_down(Key::Space));
+    let space = key_event(Key::Space, NONE);
+    desk.frame(window, vec![space[0].clone()]);
+    assert!(down(&desk, window));
+    desk.key(window, Key::F6, NONE);
+    desk.frame(window, vec![space[1].clone()]);
+    assert!(!down(&desk, window));
+
+    // A press that was passed on takes its release along.
+    desk.frame(window, vec![space[0].clone()]);
+    desk.frame(PANEL, vec![]);
+    assert!(down(&desk, PANEL));
+    desk.key(window, Key::F6, NONE);
+    desk.frame(window, vec![space[1].clone()]);
+    desk.frame(PANEL, vec![]);
+    assert!(!down(&desk, PANEL));
+}

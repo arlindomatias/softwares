@@ -6,7 +6,7 @@ use eframe::egui::{
     Context, Event, Key, KeyboardShortcut, Modifiers, MouseWheelUnit, Pos2, RawInput, ViewportId,
 };
 use reader_core::layout::Anchor;
-use reader_core::workspace::{Command, Zoom};
+use reader_core::workspace::{Command, MAX_ZOOM, MIN_ZOOM, Zoom};
 use reader_core::{Destination, SubtabId, ViewerId};
 
 use crate::state::{Field, Shared, Side, State, viewport_id};
@@ -296,7 +296,7 @@ fn commands(state: &State, viewer: ViewerId, action: Action) -> Vec<Command> {
         Action::ZoomBy(1.0, _) => None,
         Action::ZoomBy(factor, _) => Some(Command::SetZoom {
             viewer,
-            zoom: Zoom::Factor(view.zoom() * factor),
+            zoom: Zoom::Factor((view.zoom() * factor).clamp(MIN_ZOOM, MAX_ZOOM)),
         }),
         Action::Zoom(zoom) => Some(Command::SetZoom { viewer, zoom }),
         Action::Rotate => Some(Command::SetRotation {
@@ -439,7 +439,9 @@ pub fn route_keys(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
         (Side::Viewer, Side::Panel, Some(ViewportId::ROOT))
     };
     let hidden = side == Side::Panel && !state.workspace.panel_visible;
+    let to_hidden = side == Side::Viewer && !state.workspace.panel_visible;
     let keyboard = &mut state.keyboard;
+    keyboard.passing &= !to_hidden;
     let sorted = keyboard.sorted.remove(&window).unwrap_or(0);
     let new = raw.events.split_off(sorted.min(raw.events.len()));
     let is_key = |event: &Event| {
@@ -472,11 +474,26 @@ pub fn route_keys(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
             raw.events.push(event);
             continue;
         }
+        // A release belongs to the window that got the press.
+        let release = match &event {
+            Event::Key {
+                key,
+                pressed: false,
+                ..
+            } => Some(keyboard.held.remove(key)),
+            _ => None,
+        };
         // Keys that arrive where they were passed to show that the focus moved.
         keyboard.passing &= keyboard.typed_in == side;
         keyboard.typed_in = side;
         match other {
-            Some(other) if keyboard.passing || hidden => {
+            Some(other) if release.unwrap_or(keyboard.passing || hidden) => {
+                if let Event::Key {
+                    key, pressed: true, ..
+                } = &event
+                {
+                    keyboard.held.insert(*key);
+                }
                 keyboard.passed.push((other_side, event));
                 ctx.request_repaint_of(other);
             }

@@ -45,6 +45,9 @@ impl Document {
     /// Printed labels win over plain numbers.
     pub fn find_page(&self, text: &str) -> Option<u32> {
         let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
         let label = self
             .labels
             .iter()
@@ -296,6 +299,8 @@ pub enum Effect {
     CloseDocument(DocumentId),
     RepaintViewer(ViewerId),
     RepaintPanel,
+    /// Bring the window forward. Its subtab was chosen and is already visible.
+    RaiseViewer(ViewerId),
     Quit,
 }
 
@@ -539,6 +544,7 @@ impl Workspace {
                 if self.viewers.is_empty() {
                     self.panel_visible = true;
                 }
+                self.touch_target();
                 vec![Effect::RepaintPanel]
             }
             Command::ShowPanel => {
@@ -685,7 +691,8 @@ impl Workspace {
         if !self.subtabs.contains_key(&subtab) {
             return Vec::new();
         }
-        let viewer = self.viewer_of(subtab).unwrap_or(viewer);
+        let visible = self.viewer_of(subtab);
+        let viewer = visible.unwrap_or(viewer);
         let Some(shown) = self.viewers.get_mut(&viewer) else {
             return Vec::new();
         };
@@ -696,7 +703,9 @@ impl Workspace {
             shown.previous.push(displaced);
         }
         self.focus(viewer);
-        vec![Effect::RepaintViewer(viewer), Effect::RepaintPanel]
+        let mut effects = vec![Effect::RepaintViewer(viewer), Effect::RepaintPanel];
+        effects.extend(visible.map(Effect::RaiseViewer));
+        effects
     }
 
     fn show_in_new_viewer(&mut self, subtab: SubtabId) -> Vec<Effect> {
@@ -721,6 +730,7 @@ impl Workspace {
             shown.previous.retain(|id| Some(*id) != subtab);
             shown.subtab = subtab;
         }
+        self.touch_target();
     }
 
     fn close_subtabs(&mut self, closing: &[SubtabId]) -> Vec<Effect> {
@@ -796,8 +806,14 @@ impl Workspace {
     fn focus(&mut self, viewer: ViewerId) {
         self.recent.retain(|v| *v != viewer);
         self.recent.push(viewer);
+        self.touch_target();
+    }
+
+    /// The subtab that the target shows is the last-used one.
+    fn touch_target(&mut self) {
         self.clock += 1;
-        let shown = self.viewers.get(&viewer).and_then(|v| v.subtab);
+        let target = self.target().and_then(|id| self.viewers.get(&id));
+        let shown = target.and_then(|v| v.subtab);
         if let Some(subtab) = shown.and_then(|id| self.subtabs.get_mut(&id)) {
             subtab.used = self.clock;
         }
@@ -1073,6 +1089,100 @@ mod tests {
         assert_eq!(workspace.target(), Some(first));
         assert_eq!(shown(&workspace, first), copy);
         assert_eq!(workspace.documents.len(), 2);
+    }
+
+    #[test]
+    fn a_document_tab_shows_the_subtab_being_read() {
+        let (mut workspace, first, document) = one_viewer();
+        let reading = shown(&workspace, first);
+        workspace.apply(Command::NewSubtab {
+            viewer: first,
+            from: reading,
+            destination: None,
+            name: None,
+        });
+        let figure = shown(&workspace, first);
+        workspace.apply(Command::MoveToNewViewer(figure));
+        let second = workspace.target().unwrap();
+        let show = Command::ShowDocument {
+            viewer: second,
+            document,
+        };
+        let effects = workspace.apply(show.clone());
+        assert_eq!(workspace.target(), Some(second));
+        assert!(effects.contains(&Effect::RaiseViewer(second)));
+        workspace.apply(Command::CloseViewer(second));
+        workspace.apply(Command::ShowDocument {
+            viewer: first,
+            document,
+        });
+        assert_eq!(shown(&workspace, first), reading);
+
+        let effects = workspace.apply(Command::ShowSubtab {
+            viewer: first,
+            subtab: figure,
+        });
+        assert!(!effects.contains(&Effect::RaiseViewer(first)));
+        workspace.apply(Command::CloseSubtab(figure));
+        assert_eq!(shown(&workspace, first), reading);
+    }
+
+    #[test]
+    fn closing_a_document_lets_the_target_choose_first() {
+        let (mut workspace, first, hidden) = one_viewer();
+        let closing = open(&mut workspace, first, "/b.pdf");
+        workspace.apply(Command::OpenInNewViewer {
+            subtab: shown(&workspace, first),
+            destination: None,
+            name: None,
+        });
+        workspace.apply(Command::FocusViewer(first));
+        workspace.apply(Command::CloseDocument(closing));
+        assert_eq!(workspace.view(first).unwrap().0.document, hidden);
+        let other = workspace.viewers.keys().find(|v| **v != first).unwrap();
+        assert!(workspace.view(*other).is_none());
+    }
+
+    #[test]
+    fn history_is_limited_and_survives_forward_and_rotation() {
+        let (mut workspace, viewer, _) = one_viewer();
+        for jump in 0..150 {
+            go_to(&mut workspace, viewer, jump % 2 + 1, Some(10.0));
+        }
+        let steps = |workspace: &mut Workspace| {
+            (0..200)
+                .take_while(|_| !workspace.apply(Command::Back(viewer)).is_empty())
+                .count()
+        };
+        assert_eq!(steps(&mut workspace), MAX_HISTORY);
+        workspace.apply(Command::Forward(viewer));
+        workspace.apply(Command::Forward(viewer));
+        workspace.apply(Command::SetRotation {
+            viewer,
+            rotation: Rotation::new(1),
+        });
+        workspace.apply(Command::Back(viewer));
+        assert_eq!(anchor(&workspace, viewer).y, 0.0);
+        assert_eq!(steps(&mut workspace), 1);
+    }
+
+    #[test]
+    fn empty_and_miscounted_labels_never_name_a_page() {
+        let (mut workspace, _, document) = one_viewer();
+        let revision = Revision(1);
+        let load = |workspace: &mut Workspace, labels: Vec<String>| {
+            workspace.apply(Command::OutlineLoaded {
+                document,
+                revision,
+                items: Vec::new(),
+                labels,
+            });
+        };
+        load(&mut workspace, vec!["x".into(); PAGES - 1]);
+        assert_eq!(workspace.documents[&document].find_page("x"), None);
+        load(&mut workspace, vec![String::new(); PAGES]);
+        assert_eq!(workspace.documents[&document].find_page(" "), None);
+        assert_eq!(workspace.documents[&document].find_page("3"), Some(2));
     }
 
     #[test]

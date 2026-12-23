@@ -15,6 +15,8 @@ const CHAPTERS_PER_STEP: usize = 64;
 /// Limits for one page, so that a hostile file cannot fill a frame.
 const MAX_LINKS: usize = 10_000;
 const MAX_LINK_TEXT: usize = 300;
+/// Characters compared with link areas in one step. Renders wait for a step.
+const MAX_COMPARED: usize = 250_000;
 
 pub struct Job {
     pub document: DocumentId,
@@ -25,12 +27,17 @@ pub struct Job {
 pub enum Task {
     /// The chapters read so far, and whether these are all.
     Outline(Vec<Chapter>, bool),
-    /// The page, and its links once they are read.
-    Links(u32, Option<Vec<FoundLink>>),
+    /// The page, its links once they are read, and how many have their text.
+    Links(u32, Option<Vec<FoundLink>>, usize),
     Search(Search),
 }
 
-type FoundLink = (PageRect, String, Target);
+pub struct FoundLink {
+    bounds: PdfRect,
+    rect: PageRect,
+    text: String,
+    target: Target,
+}
 
 pub struct Search {
     pub request: RequestId,
@@ -135,17 +142,21 @@ impl Job {
                     labels,
                 })
             }
-            Task::Links(page, found) => {
+            Task::Links(page, found, named) => {
                 let mut links = Vec::new();
                 if let Some(open) = open {
                     let found = found.get_or_insert_with(|| read_links(open, *page));
-                    if open.load_target(found.iter().map(|l| l.2)) {
+                    if *named < found.len() {
+                        *named += read_text(open, *page, &mut found[*named..]);
                         return ControlFlow::Continue(None);
                     }
-                    let link = |(rect, text, target): FoundLink| Link {
-                        rect,
-                        destination: open.destination(&target),
-                        text,
+                    if open.load_target(found.iter().map(|l| l.target)) {
+                        return ControlFlow::Continue(None);
+                    }
+                    let link = |link: FoundLink| Link {
+                        rect: link.rect,
+                        destination: open.destination(&link.target),
+                        text: link.text,
                     };
                     links = found.drain(..).map(link).collect();
                 }
@@ -163,7 +174,7 @@ impl Job {
 fn read_links(document: &mut Document, page: u32) -> Vec<FoundLink> {
     let pages = document.page_count();
     let links = document.with_page(page, |page, page_box| {
-        let mut links: Vec<(PdfRect, PageRect, Target)> = Vec::new();
+        let mut links: Vec<FoundLink> = Vec::new();
         for link in page.links().iter().take(MAX_LINKS) {
             let target = Target::new(link.action(), link.destination(), pages);
             let Some((target, bounds)) = target.zip(link.rect().ok()) else {
@@ -173,19 +184,33 @@ fn read_links(document: &mut Document, page: u32) -> Vec<FoundLink> {
                 continue;
             };
             // `pdfium-render` repeats a link that follows another annotation.
-            if links.last().is_none_or(|l| (l.0, l.2) != (bounds, target)) {
-                links.push((bounds, rect, target));
+            if (links.last()).is_none_or(|l| (l.bounds, l.target) != (bounds, target)) {
+                links.push(FoundLink {
+                    bounds,
+                    rect,
+                    text: String::new(),
+                    target,
+                });
             }
         }
-        let pdf_text = page.text().ok().filter(|_| !links.is_empty());
-        let chars = pdf_text.as_ref().map(|text| text.chars());
-        let text = chars.as_ref().map(PageText::new).unwrap_or_default();
-        let centers = chars.map_or(Vec::new(), |chars| text.centers(&chars));
-        let with_text = |(bounds, rect, target): (PdfRect, PageRect, Target)| {
-            let text = text.inside(&bounds, &centers);
-            (rect, one_line(&text, MAX_LINK_TEXT), target)
-        };
-        links.into_iter().map(with_text).collect()
+        links
     });
     links.unwrap_or_default()
+}
+
+/// Reads the text of the first links. Returns how many are done.
+fn read_text(document: &mut Document, page: u32, links: &mut [FoundLink]) -> usize {
+    let done = document.with_page(page, |page, _| {
+        let pdf_text = page.text().ok()?;
+        let chars = pdf_text.chars();
+        let text = PageText::new(&chars);
+        let centers = text.centers(&chars);
+        let count = (MAX_COMPARED / centers.len().max(1)).clamp(1, links.len());
+        for link in &mut links[..count] {
+            link.text = one_line(&text.inside(&link.bounds, &centers), MAX_LINK_TEXT);
+        }
+        Some(count)
+    });
+    // Links without readable text stay unnamed.
+    done.flatten().unwrap_or(links.len())
 }

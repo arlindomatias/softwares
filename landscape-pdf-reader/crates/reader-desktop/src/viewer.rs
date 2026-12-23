@@ -9,7 +9,7 @@ use eframe::egui::{
 use reader_core::layout::TileSource;
 use reader_core::protocol::{Link, TileKey};
 use reader_core::workspace::{Command, DocumentState, NightMode, Tool};
-use reader_core::{Colors, ViewerId};
+use reader_core::{Colors, SubtabId, ViewerId};
 
 use crate::bench;
 use crate::input::{Action, act, key_actions, keys, wheel_actions};
@@ -137,13 +137,20 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
     }
     let menu_link = surface.id.with("menu link");
     if surface.secondary_clicked() {
-        let link = link_at(surface.interact_pointer_pos());
+        let shown = shared
+            .lock()
+            .workspace
+            .viewers
+            .get(&viewer)
+            .and_then(|v| v.subtab);
+        let link = shown.zip(link_at(surface.interact_pointer_pos()));
         ctx.data_mut(|data| data.insert_temp(menu_link, link));
     }
     surface.context_menu(|ui| {
-        let link: Option<Link> = ui.data(|data| data.get_temp(menu_link)).flatten();
-        if let Some(link) = link {
-            link_menu(ui, shared, viewer, &link);
+        // The panel can change the subtab while the menu is open.
+        let link: Option<(SubtabId, Link)> = ui.data(|data| data.get_temp(menu_link)).flatten();
+        if let Some((subtab, link)) = link {
+            link_menu(ui, shared, viewer, subtab, &link);
             ui.separator();
         }
         let shortcut = keys(ui.ctx(), Action::ShowPanel);
@@ -155,12 +162,7 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
     actions
 }
 
-fn link_menu(ui: &mut egui::Ui, shared: &Shared, viewer: ViewerId, link: &Link) {
-    let state = shared.lock();
-    let Some(subtab) = state.workspace.viewers.get(&viewer).and_then(|v| v.subtab) else {
-        return;
-    };
-    drop(state);
+fn link_menu(ui: &mut egui::Ui, shared: &Shared, viewer: ViewerId, subtab: SubtabId, link: &Link) {
     let destination = Some(link.destination);
     let name = Some(link.text.clone());
     if ui.button("Open Link in New Subtab").clicked() {
@@ -221,6 +223,7 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
         ui.painter().rect_filled(page, 0.0, paper);
     }
     let mut complete = !wanted.is_empty();
+    let mut settled = complete;
     let mut stretched = Vec::new();
     let mut sharp = Vec::new();
     for tile in &wanted {
@@ -229,6 +232,7 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
             continue;
         }
         complete = false;
+        settled &= state.tiles.has_failed(tile);
         if stretched
             .last()
             .is_none_or(|(t, _): &(TileKey, _)| t.page != tile.page)
@@ -262,7 +266,7 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
     state.tiles.evict(CACHE_BYTES);
     state.send(messages);
     // Fast scrolling must not fill the worker's queue with the links it passes.
-    if complete {
+    if settled {
         state.request_links(viewer);
     }
     complete

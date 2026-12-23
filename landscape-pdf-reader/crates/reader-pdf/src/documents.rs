@@ -28,6 +28,8 @@ const DEFAULT_SIZE: PageSize = PageSize {
 const MAX_OUTLINE: usize = 10_000;
 const MAX_TITLE: usize = 300;
 const MAX_LABEL: usize = 32;
+/// Bytes of all labels. A document above it shows page numbers.
+const MAX_LABELS: usize = 16 * 1024 * 1024;
 
 /// A chapter with its depth and target.
 pub type Chapter = (String, u32, Option<Target>);
@@ -108,6 +110,7 @@ impl<'a> Documents<'a> {
         // The file that was just checked, even if its path changes now.
         let path = format!("/proc/self/fd/{}", file.as_raw_fd());
         let mut labels = Vec::new();
+        let mut bytes = 0;
         // SAFETY: the handle is only used here until `PdfDocument` takes it. Each
         // buffer has the length that PDFium is told.
         let pdf = unsafe {
@@ -121,7 +124,13 @@ impl<'a> Documents<'a> {
                     }
                     let mut text = vec![0u8; length as usize];
                     pdfium.FPDF_GetPageLabel(handle, page, text.as_mut_ptr().cast(), length);
-                    labels.push(label(&text));
+                    let label = label(&text);
+                    bytes += label.len();
+                    if bytes > MAX_LABELS {
+                        labels.clear();
+                        break;
+                    }
+                    labels.push(label);
                 }
             }
             self.pdfium.load_pdf_from_handle(handle)?

@@ -21,6 +21,7 @@ FRAMES = 300  # smallest number of lines
 SWITCH_TARGET_MS = 100
 FRAME_TARGET_MS = 16.7
 FRAME_TARGET_SHARE = 0.95
+LOST_FRAME_MS = 25  # one and a half intervals at 60 Hz
 DISPLAYS = {
     "x11": "private Xwayland, 1280x900, scale 1, composed in software, not the real desktop",
     "wayland": "private KWin, 1280x900, scale 1, composed in software, not the real desktop",
@@ -67,6 +68,7 @@ def summarize(times):
                           "met": p95 <= SWITCH_TARGET_MS},
         "frame": {"n": len(frames), "share_within_16_7_ms": share,
                   "p95_ms": percentile(frames, 95), "max_ms": max(frames),
+                  "over_25_ms": sum(ms > LOST_FRAME_MS for ms in frames),
                   "target": f"at least {FRAME_TARGET_SHARE:.0%} within {FRAME_TARGET_MS} ms",
                   "met": share >= FRAME_TARGET_SHARE},
     }
@@ -169,6 +171,7 @@ def text_summary(report):
             f"Frames, {frame['n']} samples: {frame['share_within_16_7_ms']:.1%} within "
             f"{FRAME_TARGET_MS} ms, p95 {frame['p95_ms']:.1f} ms, max {frame['max_ms']:.1f} ms",
             f"  Target {frame['target']}: {'met' if frame['met'] else 'MISSED'}",
+            f"  Above {LOST_FRAME_MS} ms, a lost frame at 60 Hz: {frame['over_25_ms']}",
             f"Percentile: {report['percentile_method']}.",
         ]
     lines.append("PDF unchanged." if report["pdf"]["unchanged"] else "ERROR: THE PDF CHANGED.")

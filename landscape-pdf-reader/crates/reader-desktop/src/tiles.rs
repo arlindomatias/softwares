@@ -177,6 +177,10 @@ impl Tiles {
         self.failed.insert(tile);
     }
 
+    pub fn has_failed(&self, tile: &TileKey) -> bool {
+        self.failed.contains(tile)
+    }
+
     /// The tile of a request that was dropped while still wanted.
     pub fn dropped(&mut self, request: RequestId) -> Option<TileKey> {
         let tile = *self.requests.iter().find(|(_, r)| **r == request)?.0;
