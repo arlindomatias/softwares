@@ -3,6 +3,17 @@ use std::process::ExitCode;
 
 use reader_desktop::Bench;
 use reader_desktop::backend::{start_fake, start_worker};
+use reader_desktop::fake_store;
+
+/// `$XDG_DATA_HOME` counts only when it is absolute.
+fn database() -> PathBuf {
+    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let data = data.filter(|path| path.is_absolute()).unwrap_or_else(|| {
+        let home = std::env::home_dir().unwrap_or_default();
+        home.join(".local/share")
+    });
+    data.join("landscape-pdf-reader/notes.sqlite")
+}
 
 fn main() -> ExitCode {
     let mut fake = false;
@@ -34,7 +45,13 @@ fn main() -> ExitCode {
         Ok("interaction") => Some(Bench::Interaction),
         _ => None,
     };
-    match reader_desktop::run(backend, file, bench, |_, _| {}) {
+    // A benchmark never opens the notes of the user.
+    let store = if fake || bench.is_some() {
+        fake_store::start().0
+    } else {
+        reader_store::start(database())
+    };
+    match reader_desktop::run(backend, store, file, bench, |_, _| {}) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");

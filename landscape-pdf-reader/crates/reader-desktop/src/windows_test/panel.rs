@@ -55,39 +55,68 @@ fn a_page_entry_takes_labels_and_reports_unknown_pages() {
     assert_eq!(error.as_deref(), Some("There is no page 99."));
 }
 
+/// The controls that Tab reaches. All of them need a name and must fit.
+fn names(desk: &mut Desk, width: f32) -> BTreeSet<String> {
+    let clickable = [
+        Role::Button,
+        Role::ComboBox,
+        Role::TextInput,
+        Role::MultilineTextInput,
+        Role::CheckBox,
+    ];
+    for control in &desk.controls[&PANEL] {
+        if clickable.contains(&control.role) {
+            assert!(!control.name.is_empty(), "{:?}", control.rect);
+            assert!(control.rect.right() <= width, "{} is cut off", control.name);
+        }
+    }
+    let mut reached = BTreeSet::new();
+    for _ in 0..70 {
+        desk.frame(PANEL, key_event(Key::Tab, NONE));
+        desk.frame(PANEL, vec![]);
+        let focused = desk.ctx.memory(|memory| memory.focused());
+        let info = focused.and_then(|id| desk.ctx.read_response(id));
+        let rect = info.map(|response| response.rect);
+        let named = desk.controls[&PANEL]
+            .iter()
+            .filter(|c| Some(c.rect) == rect);
+        reached.extend(named.map(|control| control.name.clone()));
+    }
+    reached
+}
+
 #[test]
 fn every_control_has_a_name_and_tab_reaches_it() {
-    for width in [360.0, 440.0] {
+    for width in [320.0, 360.0, 440.0] {
         let (mut desk, viewer) = Desk::open("/a.pdf");
         desk.sizes.insert(PANEL, vec2(width, 900.0));
         desk.enter("Find", "figure");
         found(&mut desk, viewer);
         desk.click(PANEL, "Pages");
+        desk.click(PANEL, "Notes");
         desk.key(PANEL, Key::Escape, NONE);
-        let clickable = [
-            Role::Button,
-            Role::ComboBox,
-            Role::TextInput,
-            Role::CheckBox,
-        ];
-        for control in &desk.controls[&PANEL] {
-            if clickable.contains(&control.role) {
-                assert!(!control.name.is_empty(), "{:?}", control.rect);
-                assert!(control.rect.right() <= width, "{} is cut off", control.name);
-            }
+        super::study::select_words(&mut desk, viewer);
+        desk.click(PANEL, "Highlight");
+        desk.click(PANEL, "Search Google");
+        let selection = names(&mut desk, width);
+        desk.key(PANEL, Key::Escape, NONE);
+        desk.click(PANEL, "Note");
+        let mut reached = names(&mut desk, width);
+        for name in [
+            "Selected text",
+            "Copy",
+            "Highlight",
+            "Underline",
+            "Strike Out",
+            "Note",
+            "Search Google",
+            "Google query",
+            "Open in Browser",
+            "Cancel",
+        ] {
+            assert!(selection.contains(name), "{name} is not in {selection:?}");
         }
-        let mut reached = BTreeSet::new();
-        for _ in 0..60 {
-            desk.frame(PANEL, key_event(Key::Tab, NONE));
-            desk.frame(PANEL, vec![]);
-            let focused = desk.ctx.memory(|memory| memory.focused());
-            let info = focused.and_then(|id| desk.ctx.read_response(id));
-            let rect = info.map(|response| response.rect);
-            let named = desk.controls[&PANEL]
-                .iter()
-                .filter(|c| Some(c.rect) == rect);
-            reached.extend(named.map(|control| control.name.clone()));
-        }
+        reached.extend(selection);
         for name in [
             "Open",
             "Menu",
@@ -114,8 +143,16 @@ fn every_control_has_a_name_and_tab_reaches_it() {
             "Chapters",
             "Pages",
             "Search results",
+            "Notes",
             "Page i",
             "Next match",
+            "Page i, Highlight, Yellow: The samples",
+            "Marked text",
+            "Note text",
+            "Yellow",
+            "Orange",
+            "Delete",
+            "Done",
         ] {
             assert!(reached.contains(name), "{name} is not in {reached:?}");
         }

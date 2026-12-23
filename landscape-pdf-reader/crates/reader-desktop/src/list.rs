@@ -13,6 +13,7 @@ const INDENT: f32 = 14.0;
 /// Space for the triangle that opens a row.
 const TRIANGLE: f32 = 16.0;
 
+#[derive(Default)]
 pub struct Row {
     pub text: LayoutJob,
     /// For screen readers.

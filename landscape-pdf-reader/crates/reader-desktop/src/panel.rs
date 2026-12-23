@@ -4,18 +4,21 @@ use std::sync::Arc;
 
 use eframe::egui::{
     self, Align2, Button, ComboBox, Context, Id, Key, Label, Modal, Rect, Response, RichText, Role,
-    ScrollArea, Sense, TextEdit, TextStyle, TextWrapMode, WidgetInfo, WidgetText, pos2, vec2,
+    ScrollArea, Sense, TextEdit, TextStyle, TextWrapMode, UiBuilder, WidgetInfo, WidgetText, pos2,
+    vec2,
 };
 use reader_core::layout::PageMode;
 use reader_core::protocol::OpenError;
-use reader_core::workspace::{Command, DocumentState, NightMode, Tool, Zoom};
+use reader_core::workspace::{Command, DocumentState, Effect, NightMode, Tool, Zoom};
 use reader_core::{Destination, DocumentId, SubtabId, ViewerId};
 
 use crate::input::{Action, ZOOM_STEP, act, key_actions, keys};
 use crate::list::context_menu;
+use crate::notes::PATIENCE;
 use crate::search::Search;
 use crate::sections::Sections;
 use crate::state::{self, Shared, Side, State, file_name, page_label};
+use crate::study::{self, Study};
 
 /// Work to do after the panel is drawn, when the state is unlocked.
 type Job = Box<dyn FnOnce(&Arc<Shared>, &Context)>;
@@ -38,6 +41,7 @@ pub struct Panel {
     /// The subtab last scrolled into view in the tab row.
     shown: Option<SubtabId>,
     sections: Sections,
+    study: Study,
 }
 
 /// What the parts of the panel read and change.
@@ -48,7 +52,7 @@ pub struct Cx<'a> {
 }
 
 impl Cx<'_> {
-    fn run(&mut self, command: Command) {
+    pub fn run(&mut self, command: Command) {
         self.jobs
             .push(Box::new(move |shared, ctx| shared.run(ctx, command)));
     }
@@ -59,6 +63,11 @@ impl Cx<'_> {
         self.jobs.push(Box::new(move |shared, ctx| {
             shared.run_in(ctx, target, command)
         }));
+    }
+
+    pub fn update(&mut self, change: impl FnOnce(&mut State) -> Vec<Effect> + 'static) {
+        self.jobs
+            .push(Box::new(move |shared, ctx| shared.update(ctx, change)));
     }
 
     pub fn act(&mut self, action: Action) {
@@ -137,7 +146,7 @@ impl Panel {
             target,
             jobs: &mut jobs,
         };
-        if self.closing.is_none() {
+        if self.closing.is_none() && cx.state.leaving.is_none() {
             for action in key_actions(&ctx, Side::Panel) {
                 cx.act(action);
             }
@@ -161,9 +170,16 @@ impl Panel {
         layout_row(ui, &mut cx);
         self.tools(ui, &mut cx);
         status(ui, &mut cx);
+        self.notices(ui, &mut cx);
         ui.add_space(2.0);
-        self.sections.show(ui, &mut cx);
+        let mut area = ui.available_rect_before_wrap();
+        area.max.y -= self.study.height(area.height());
+        ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+            self.sections.show(ui, &mut cx);
+        });
+        self.study.show(ui, &mut cx);
         self.confirm_close(&ctx, &mut cx);
+        confirm_quit(&ctx, &mut cx);
         drop(state);
         for job in jobs {
             job(shared, &ctx);
@@ -176,11 +192,15 @@ impl Panel {
             Some(state::Field::Find) => {
                 let query = Id::unique("find");
                 select_all(ctx, query, &self.find.text);
-                "find"
+                query
             }
+            Some(state::Field::Note) => match cx.state.chosen {
+                Some(chosen) => study::note_field(chosen),
+                None => return,
+            },
             None => return,
         };
-        ctx.memory_mut(|memory| memory.request_focus(Id::unique(id)));
+        ctx.memory_mut(|memory| memory.request_focus(id));
     }
 
     fn top_row(&mut self, ui: &mut egui::Ui, cx: &mut Cx, current: Option<ViewerId>) {
@@ -223,6 +243,22 @@ impl Panel {
             ui.add_enabled(enabled, button).clicked()
         };
         let any = shown.is_some();
+        let history = shown.and_then(|(_, document)| {
+            cx.state.can_annotate(document).ok()?;
+            let document = cx.state.workspace.documents.get(&document)?;
+            let annotations = document.annotations.as_ref()?;
+            Some((annotations.can_undo(), annotations.can_redo()))
+        });
+        let (undo, redo) = history.unwrap_or_default();
+        // A note that is being written can be undone too.
+        let undo = undo || cx.state.draft.is_some();
+        for (enabled, text, action) in [(undo, "Undo", Action::Undo), (redo, "Redo", Action::Redo)]
+        {
+            if item(ui, enabled, text, action) {
+                cx.act(action);
+            }
+        }
+        ui.separator();
         let actions = [
             ("New Subtab", Action::NewSubtab),
             ("Close Subtab", Action::CloseSubtab),
@@ -450,6 +486,50 @@ impl Panel {
         if close || cancel || modal.should_close() {
             self.closing = None;
         }
+    }
+
+    /// What the store has to say, with buttons for the answers.
+    fn notices(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        if let Some((unsaved, message)) = &cx.state.saving.failed {
+            let count = plural(*unsaved, "change");
+            let text = format!("Not saved: {count} to your notes. {message}");
+            let ready = !cx.state.saving.waiting && !cx.state.saving.lost;
+            if notice(ui, &text, ("Retry", "Retry saving"), ready) {
+                cx.update(State::retry_save);
+            }
+        }
+        let view = cx.target.and_then(|viewer| cx.state.workspace.view(viewer));
+        let Some((id, path)) = view.map(|(s, document)| (s.document, document.path.clone())) else {
+            return;
+        };
+        let Some(notes) = cx.state.notes.get(&id) else {
+            return;
+        };
+        let review = notes.review.len();
+        if let Some(error) = &notes.error {
+            let text = format!("The notes of {} did not load: {error}", file_name(&path));
+            let names = ("Retry", "Retry loading the notes");
+            if notice(ui, &text, names, !cx.state.saving.lost) {
+                cx.update(move |state| state.load_notes(id));
+            }
+        }
+        if review == 0 {
+            return;
+        }
+        let count = plural(review, "note");
+        let text = format!("{count} from an earlier version of {}.", file_name(&path));
+        ui.add(Label::new(text).wrap());
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Show Them").clicked() {
+                self.sections.open_review(id);
+            }
+            if ui.button("Attach to This File").clicked() {
+                cx.update(move |state| state.review(id, true));
+            }
+            if ui.button("Keep Separate").clicked() {
+                cx.update(move |state| state.review(id, false));
+            }
+        });
     }
 
     fn navigation(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -690,14 +770,62 @@ fn status(ui: &mut egui::Ui, cx: &mut Cx) {
             if icon(ui, true, "\u{D7}", "Dismiss", "").clicked() {
                 cx.state.error = None;
             }
-            // The default red is too dark to read at night.
-            let color = if ui.visuals().dark_mode {
-                egui::Color32::LIGHT_RED
-            } else {
-                egui::Color32::DARK_RED
-            };
-            ui.add(Label::new(RichText::new(error).color(color)).wrap());
+            ui.add(Label::new(RichText::new(error).color(alarm(ui))).wrap());
         });
+    }
+}
+
+/// The default red is too dark to read at night.
+fn alarm(ui: &egui::Ui) -> egui::Color32 {
+    if ui.visuals().dark_mode {
+        egui::Color32::LIGHT_RED
+    } else {
+        egui::Color32::DARK_RED
+    }
+}
+
+/// A problem with a button. Returns whether the button was clicked.
+fn notice(ui: &mut egui::Ui, text: &str, (button, name): (&str, &str), enabled: bool) -> bool {
+    ui.horizontal_top(|ui| {
+        let response = ui.add_enabled(enabled, Button::new(button));
+        set_name(&response, name);
+        ui.add(Label::new(RichText::new(text).color(alarm(ui))).wrap());
+        response.clicked()
+    })
+    .inner
+}
+
+pub fn plural(count: usize, thing: &str) -> String {
+    let end = if count == 1 { "" } else { "s" };
+    format!("{count} {thing}{end}")
+}
+
+/// Shown when quitting waits for the store, or when it cannot save.
+fn confirm_quit(ctx: &Context, cx: &mut Cx) {
+    let Some(leaving) = &cx.state.leaving else {
+        return;
+    };
+    let text = match &cx.state.saving.failed {
+        Some((unsaved, message)) if leaving.asking => format!(
+            "{} to your notes could not be saved: {message}. Quitting now loses them.",
+            plural(*unsaved, "change"),
+        ),
+        _ if leaving.since.elapsed() >= PATIENCE => "Saving your notes...".into(),
+        _ => return,
+    };
+    let modal = Modal::new(Id::unique("quit")).show(ctx, |ui| {
+        ui.set_width(270.0);
+        ui.label(text);
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let quit = ui.button("Quit Anyway").clicked();
+            (quit, ui.button("Cancel").clicked())
+        })
+        .inner
+    });
+    let (quit, cancel) = modal.inner;
+    if quit || cancel || modal.should_close() {
+        cx.update(move |state| state.quit_anyway(quit));
     }
 }
 
@@ -749,7 +877,7 @@ fn toggle<'a>(chosen: bool, text: impl Into<RichText>) -> Button<'a> {
 }
 
 /// Sets the name that screen readers announce.
-fn set_name(response: &Response, name: &str) {
+pub fn set_name(response: &Response, name: &str) {
     response
         .ctx
         .accesskit_node_builder(response.id, |node| node.set_label(name));

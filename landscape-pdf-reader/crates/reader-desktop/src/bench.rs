@@ -3,6 +3,7 @@
 //! No hook runs after a frame is presented. The next pass starts after that, so
 //! its start counts as the end of the frame before. This never reports too little.
 
+use std::collections::VecDeque;
 use std::fmt::Display;
 use std::io::Write;
 use std::sync::Arc;
@@ -10,9 +11,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui::Context;
+use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, ViewportId};
 use reader_core::layout::Anchor;
-use reader_core::workspace::{Command, DocumentState, Zoom};
+use reader_core::selection::Selection;
+use reader_core::workspace::{Command, DocumentState, Tool, Zoom};
 use reader_core::{Destination, SubtabId, ViewerId};
 
 use crate::input::{Action, act};
@@ -20,6 +22,9 @@ use crate::state::{Shared, Side, viewport_id};
 
 const SWITCHES: u32 = 30;
 const FRAMES: usize = 330;
+const SELECTIONS: usize = 30;
+/// Pages searched for enough text to select.
+const TEXT_PAGES: u32 = 20;
 /// Logical pixels scrolled in each frame, and in one direction.
 const STEP: f64 = 8.0;
 const DISTANCE: f64 = 1200.0;
@@ -29,7 +34,7 @@ const LIMIT: Duration = Duration::from_secs(30);
 pub enum Bench {
     /// Time to the first page with every visible tile.
     FirstPage,
-    /// Subtab switches and scrolling. See `agent-tasks.md`.
+    /// Subtab switches, scrolling and selection. See `agent-tasks.md`.
     Interaction,
 }
 
@@ -48,9 +53,18 @@ struct Sample {
     before: Frame,
 }
 
-/// Observes the passes of one viewer.
+/// Observes the passes of one viewer, and the excerpt in the panel.
 pub struct Probe {
     viewer: ViewerId,
+    /// Pointer events for the viewer, one for each pass.
+    input: VecDeque<Event>,
+    /// When the viewer got the last release of the mouse.
+    released: Sender<Instant>,
+    /// The excerpt in the last frame of the panel, once it is presented.
+    excerpts: Sender<(Instant, Selection)>,
+    excerpt: Option<Selection>,
+    /// The last frame of the panel had a new excerpt.
+    fresh: bool,
     samples: Sender<Sample>,
     last: Option<Frame>,
     /// Logical pixels per frame. Zero does not scroll.
@@ -66,8 +80,15 @@ pub fn start(bench: Bench, shared: &Arc<Shared>, ctx: &Context) {
         return;
     };
     let (samples, receiver) = channel();
+    let (released, releases) = channel();
+    let (excerpts, excerpt_receiver) = channel();
     state.probe = Some(Probe {
         viewer,
+        input: VecDeque::new(),
+        released,
+        excerpts,
+        excerpt: None,
+        fresh: false,
         samples,
         last: None,
         scroll: 0.0,
@@ -80,6 +101,8 @@ pub fn start(bench: Bench, shared: &Arc<Shared>, ctx: &Context) {
         ctx: ctx.clone(),
         viewer,
         samples: receiver,
+        releases,
+        excerpts: excerpt_receiver,
     };
     thread::spawn(move || {
         let result = match bench {
@@ -98,6 +121,51 @@ pub fn start(bench: Bench, shared: &Arc<Shared>, ctx: &Context) {
         thread::sleep(Duration::from_secs(5));
         std::process::exit(code);
     });
+}
+
+/// Adds the next pointer event to the input that a window got from the system.
+pub fn send_input(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
+    let mut state = shared.lock();
+    let Some(probe) = state.probe.as_mut() else {
+        return;
+    };
+    if raw.viewport_id != viewport_id(probe.viewer) {
+        return;
+    }
+    let Some(event) = probe.input.pop_front() else {
+        return;
+    };
+    if matches!(event, Event::PointerButton { pressed: false, .. }) {
+        let _ = probe.released.send(Instant::now());
+    }
+    raw.events.push(event);
+    ctx.request_repaint_of(raw.viewport_id);
+}
+
+/// Runs at the start of every pass of the panel.
+pub fn panel_started(shared: &Shared) {
+    let start = Instant::now();
+    if let Some(probe) = shared.lock().probe.as_mut()
+        && std::mem::take(&mut probe.fresh)
+        && let Some(excerpt) = probe.excerpt
+    {
+        let _ = probe.excerpts.send((start, excerpt));
+    }
+}
+
+/// Runs at the end of every pass of the panel. A new excerpt asks for the next
+/// pass, which reports it.
+pub fn panel_ended(shared: &Shared, ctx: &Context) {
+    let mut state = shared.lock();
+    let excerpt = state.excerpt.as_ref().filter(|e| e.complete);
+    let excerpt = excerpt.map(|e| e.selection);
+    let Some(probe) = state.probe.as_mut() else {
+        return;
+    };
+    if std::mem::replace(&mut probe.excerpt, excerpt) != excerpt && excerpt.is_some() {
+        probe.fresh = true;
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
 }
 
 /// Runs at the start of every pass of a viewer.
@@ -162,6 +230,8 @@ struct Run {
     ctx: Context,
     viewer: ViewerId,
     samples: Receiver<Sample>,
+    releases: Receiver<Instant>,
+    excerpts: Receiver<(Instant, Selection)>,
 }
 
 impl Run {
@@ -207,6 +277,7 @@ impl Run {
         }
 
         self.scroll(first)?;
+        self.select()?;
         report("done", None)
     }
 
@@ -270,6 +341,93 @@ impl Run {
             return Err(format!("{incomplete} frames were not cached"));
         }
         Ok(())
+    }
+
+    /// Drags over text of the viewer, through the same path as real input.
+    fn select(&self) -> Result<(), String> {
+        let viewer = self.viewer;
+        if let Some(probe) = self.shared.lock().probe.as_mut() {
+            probe.scroll = 0.0;
+        }
+        let tool = Tool::SelectText;
+        self.run(Command::SetTool { viewer, tool });
+        let letters = self.letters()?;
+        let half = letters.len() / 2;
+        for trial in 0..SELECTIONS {
+            thread::sleep(Duration::from_millis(100 + trial as u64 * 7 % 17));
+            // The prime steps give each trial its own start and end.
+            let start = letters[trial * 7 % half];
+            let end = letters[half + trial * 11 % half];
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            self.excerpts.try_iter().for_each(drop);
+            self.releases.try_iter().for_each(drop);
+            if let Some(probe) = self.shared.lock().probe.as_mut() {
+                probe.input = VecDeque::from([
+                    Event::PointerMoved(start),
+                    button(start, true),
+                    Event::PointerMoved(start + (end - start) / 2.0),
+                    Event::PointerMoved(end),
+                    button(end, false),
+                ]);
+            }
+            self.ctx.request_repaint_of(viewport_id(viewer));
+            let released = self.releases.recv_timeout(LIMIT);
+            let released = released.map_err(|_| "the viewer got no input")?;
+            let shown = self.excerpts.recv_timeout(LIMIT);
+            let (shown, _) = shown.map_err(|_| "the panel shows no new excerpt")?;
+            let Some(time) = shown.checked_duration_since(released) else {
+                return Err("the excerpt changed before the mouse was released".into());
+            };
+            report("selection", Some(time))?;
+        }
+        Ok(())
+    }
+
+    /// Where the letters in the window are, on the first page that has enough.
+    fn letters(&self) -> Result<Vec<Pos2>, String> {
+        let viewer = self.viewer;
+        for page in 0..TEXT_PAGES {
+            self.run(Command::GoTo {
+                viewer,
+                destination: Destination { page, top: None },
+            });
+            let limit = Instant::now() + LIMIT;
+            loop {
+                let state = self.shared.lock();
+                let (Some((subtab, document)), Some(view)) =
+                    (state.workspace.view(viewer), state.view(viewer))
+                else {
+                    return Err("no document is shown".into());
+                };
+                let Some(size) = document.pages.get(page as usize) else {
+                    return Err("the document has too little text to select".into());
+                };
+                if let Some(glyphs) = state.text(viewer, page) {
+                    let window = Rect::from_min_size(Pos2::ZERO, state.screen(viewer).size);
+                    let visible = glyphs.iter().filter(|glyph| glyph.char != ' ');
+                    let rects = visible.filter_map(|glyph| glyph.rect).map(|rect| {
+                        let rect = subtab.layout.rotation().rect(rect, *size);
+                        view.part_rect(page, rect).center()
+                    });
+                    let letters: Vec<_> = rects.filter(|p| window.contains(*p)).collect();
+                    if letters.len() >= 200 {
+                        return Ok(letters);
+                    }
+                    break;
+                }
+                drop(state);
+                if Instant::now() > limit {
+                    return Err("the text of a page did not arrive".into());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Err("the document has too little text to select".into())
     }
 
     fn run(&self, command: Command) {

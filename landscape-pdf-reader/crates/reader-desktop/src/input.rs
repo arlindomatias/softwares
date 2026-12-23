@@ -46,6 +46,8 @@ pub enum Action {
         forward: bool,
     },
     Copy,
+    Undo,
+    Redo,
     Find,
     Open,
     SwitchWindow,
@@ -58,12 +60,15 @@ const CTRL: Modifiers = Modifiers::CTRL;
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 
 /// Shortcuts of both windows. Menus and tooltips show the first of an action.
-const SHORTCUTS: [(Modifiers, Key, Action); 31] = [
+const SHORTCUTS: [(Modifiers, Key, Action); 34] = [
     (CTRL_SHIFT, Key::P, Action::ShowPanel),
     (CTRL, Key::O, Action::Open),
     (CTRL, Key::F, Action::Find),
     (NONE, Key::F6, Action::SwitchWindow),
     (CTRL, Key::Q, Action::Quit),
+    (CTRL, Key::Z, Action::Undo),
+    (CTRL_SHIFT, Key::Z, Action::Redo),
+    (CTRL, Key::Y, Action::Redo),
     (CTRL, Key::T, Action::NewSubtab),
     (CTRL, Key::W, Action::CloseSubtab),
     (CTRL, Key::Tab, Action::SwitchSubtab { forward: true }),
@@ -191,6 +196,24 @@ pub fn act(
             let text = shared.lock().selected_text(viewer);
             if !text.is_empty() {
                 ctx.copy_text(text);
+            }
+            return;
+        }
+        Action::Undo | Action::Redo => {
+            let view = shared
+                .lock()
+                .workspace
+                .view(viewer)
+                .map(|(s, _)| s.document);
+            if let Some(document) = view {
+                shared.run(
+                    ctx,
+                    if action == Action::Undo {
+                        Command::Undo(document)
+                    } else {
+                        Command::Redo(document)
+                    },
+                );
             }
             return;
         }

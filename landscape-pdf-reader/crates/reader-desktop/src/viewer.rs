@@ -10,10 +10,11 @@ use reader_core::layout::TileSource;
 use reader_core::protocol::{Link, TileKey};
 use reader_core::selection::{self, Selection};
 use reader_core::workspace::{Command, DocumentState, NightMode, Tool};
-use reader_core::{Colors, SubtabId, ViewerId};
+use reader_core::{Colors, DocumentId, SubtabId, ViewerId};
 
 use crate::bench;
 use crate::input::{Action, act, key_actions, keys, wheel_actions};
+use crate::overlay;
 use crate::state::{Shared, Side, State, WORKER_LOST};
 use crate::tiles::CACHE_BYTES;
 use crate::view::View;
@@ -97,6 +98,10 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         let state = shared.lock();
         position.and_then(|p| state.link_at(viewer, p - origin).cloned())
     };
+    let annotation_at = |position: Option<Pos2>| {
+        let state = shared.lock();
+        position.and_then(|p| overlay::at(&state, viewer, p - origin))
+    };
     let tool = shared.lock().workspace.view(viewer).map(|(s, _)| s.tool);
     let space = !menu_open && !ctx.text_edit_focused() && ctx.input(|i| i.key_down(Key::Space));
     let hand = space || tool != Some(Tool::SelectText);
@@ -113,7 +118,10 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         actions.push(Action::Scroll(-f64::from(drag.x), -f64::from(drag.y)));
     }
 
-    let selecting = surface.dragged_by(PointerButton::Primary) && !panning;
+    let dropped = surface.drag_stopped_by(PointerButton::Primary)
+        && !ctx.data(|data| data.get_temp(pans)).unwrap_or(hand);
+    // The pointer can move and go up in one frame.
+    let selecting = surface.dragged_by(PointerButton::Primary) && !panning || dropped;
     let started = surface.id.with("selection start");
     if selecting && surface.drag_started() {
         let position = ctx.input(|i| i.pointer.press_origin());
@@ -136,16 +144,24 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
             shared.run(ctx, Command::Select { viewer, selection });
         }
         let past = (position.y - area.bottom()).max(0.0) + (position.y - area.top()).min(0.0);
-        if past != 0.0 {
+        if past != 0.0 && !dropped {
             let dy = past.clamp(-DRAG_SCROLL, DRAG_SCROLL);
             actions.push(Action::Scroll(0.0, f64::from(dy)));
             ctx.request_repaint();
         }
     }
-    if surface.drag_stopped_by(PointerButton::Primary)
-        && !ctx.data(|data| data.get_temp(pans)).unwrap_or(hand)
-        && let Some(((page, _), _)) = start
-    {
+    let mut state = shared.lock();
+    if selecting && !dropped {
+        state.selecting = Some(viewer);
+        drop(state);
+    } else {
+        let ended = state.selecting == Some(viewer);
+        drop(state);
+        if ended {
+            shared.update(ctx, |state| state.selection_ended(viewer));
+        }
+    }
+    if dropped && let Some(((page, _), _)) = start {
         let empty = shared
             .lock()
             .text(viewer, page)
@@ -160,7 +176,9 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
     if surface.hovered() || surface.dragged() {
         ctx.set_cursor_icon(if panning {
             CursorIcon::Grabbing
-        } else if hovered.is_some() && !space {
+        } else if !space
+            && (hovered.is_some() || hand && annotation_at(surface.hover_pos()).is_some())
+        {
             CursorIcon::PointingHand
         } else if hand {
             CursorIcon::Grab
@@ -172,24 +190,37 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         let selection = None;
         shared.run(ctx, Command::Select { viewer, selection });
     }
-    if surface.clicked()
-        && !menu_open
-        && !space
-        && let Some(link) = link_at(surface.interact_pointer_pos())
-    {
-        let destination = link.destination;
-        shared.run(
-            ctx,
-            Command::GoTo {
-                viewer,
-                destination,
-            },
-        );
+    if surface.clicked() && !menu_open && !space {
+        let position = surface.interact_pointer_pos();
+        if let Some(link) = link_at(position) {
+            let destination = link.destination;
+            shared.run(
+                ctx,
+                Command::GoTo {
+                    viewer,
+                    destination,
+                },
+            );
+        } else {
+            let document = shared.lock().workspace.view(viewer).map(|v| v.0.document);
+            let chosen = document.zip(annotation_at(position));
+            shared.update(ctx, |state| state.choose(chosen));
+        }
     }
+    let menu_point = surface.id.with("menu point");
     let menu_link = surface.id.with("menu link");
     if surface.secondary_clicked() {
         let link = shown_subtab(shared, viewer).zip(link_at(surface.interact_pointer_pos()));
         ctx.data_mut(|data| data.insert_temp(menu_link, link));
+        let state = shared.lock();
+        let point = surface.interact_pointer_pos().and_then(|position| {
+            let position = position - origin;
+            state.view(viewer)?.page_at(position)?;
+            let document = state.workspace.view(viewer)?.0.document;
+            Some((document, state.page_point(viewer, position)?))
+        });
+        drop(state);
+        ctx.data_mut(|data| data.insert_temp(menu_point, point));
     }
     surface.context_menu(|ui| {
         // The panel can change the subtab while the menu is open.
@@ -202,6 +233,21 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         if selection.is_some() {
             if (ui.add(egui::Button::new("Copy").shortcut_text("Ctrl+C"))).clicked() {
                 actions.push(Action::Copy);
+            }
+            ui.separator();
+        }
+        let point: Option<(DocumentId, (u32, Pos2))> =
+            ui.data(|data| data.get_temp(menu_point)).flatten();
+        if let Some((document, point)) = point {
+            let allowed = shared.lock().can_annotate(document);
+            let button = egui::Button::new("Add Note Here");
+            let response = ui.add_enabled(allowed.is_ok(), button);
+            if response
+                .on_disabled_hover_text(allowed.err().unwrap_or_default())
+                .clicked()
+            {
+                let make = |state: &mut State| state.add_point(document, point);
+                shared.write_note(ui.ctx(), document, make);
             }
             ui.separator();
         }
@@ -307,6 +353,7 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
             paint(ui, texture, rect);
         }
     }
+    overlay::draw(ui, state, viewer, area);
     for (rect, color) in marks {
         ui.painter()
             .rect_filled(rect.translate(area.min.to_vec2()), 1.0, color);
