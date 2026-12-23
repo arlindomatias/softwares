@@ -3,14 +3,20 @@
 use std::fmt;
 
 /// Where translations go, as shown to the user before anything is sent.
-pub const TRANSLATOR: &str = "Azure Translator (Microsoft)";
+pub const TRANSLATOR: &str = "DeepL";
 
-/// The most characters one request may hold.
-pub const MAX_TRANSLATION: usize = 50_000;
+/// Shown together with the text. From the privacy policy and section 3.3.3 of
+/// the terms of DeepL, read on 2026-12-23.
+pub const TRANSLATOR_NOTICE: &str =
+    "With a free key, DeepL may keep the text and use it to train its models.";
 
-/// How the service counts the characters of `text`, on the safe side.
+/// The most characters one request may hold. DeepL accepts 128 KiB, and a
+/// character takes up to 4 bytes.
+pub const MAX_TRANSLATION: usize = 30_000;
+
+/// How the service counts the characters of `text`.
 pub fn characters(text: &str) -> usize {
-    text.encode_utf16().count()
+    text.chars().count()
 }
 
 /// An API key. Debug output never shows it.
@@ -30,10 +36,9 @@ pub struct RequestId(pub u64);
 pub enum ToServices {
     /// Asks for `Key`. This may make the system ask to unlock its password store.
     CheckKey,
-    /// Answered by `Key`. `region` is empty for a global Azure resource.
+    /// Answered by `Key`.
     SetKey {
         key: ApiKey,
-        region: String,
         /// Keep it in the password store of the system, not only for this session.
         remember: bool,
     },
@@ -44,7 +49,7 @@ pub enum ToServices {
     Translate {
         request: RequestId,
         text: String,
-        /// A language code of the service, such as `pt` or `en`.
+        /// A language code of the service, such as `PT-BR` or `EN-US`.
         to: String,
     },
     /// No answer follows for this request. The text may already have been sent.

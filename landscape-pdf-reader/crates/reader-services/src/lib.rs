@@ -1,6 +1,6 @@
 //! Online services. Nothing is sent without a message that asks for it.
 
-mod azure;
+mod deepl;
 #[cfg(test)]
 mod tests;
 mod vault;
@@ -12,15 +12,15 @@ use std::thread;
 use std::time::Duration;
 
 use reader_core::services::{
-    FromServices, KeyStatus, MAX_TRANSLATION, RequestId, ToServices, characters,
+    ApiKey, FromServices, KeyStatus, MAX_TRANSLATION, RequestId, ToServices, characters,
 };
 use reqwest::Client;
 use tokio::sync::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{AbortHandle, spawn_blocking};
 
-use azure::{Failure, failure};
-use vault::{Credentials, SystemVault, Vault};
+use deepl::{Failure, failure};
+use vault::{SystemVault, Vault};
 
 /// The thread ends when the sender is dropped. Open requests end with it.
 pub struct Services {
@@ -31,8 +31,8 @@ pub struct Services {
 /// `wake` runs after each answer was sent. No connection opens at the start.
 pub fn start(wake: impl Fn() + Send + Sync + 'static) -> Services {
     let service = Service {
-        endpoint: azure::ENDPOINT.into(),
-        client: azure::client(Duration::from_secs(30)),
+        endpoint: None,
+        client: deepl::client(Duration::from_secs(30)),
         vault: Arc::new(SystemVault),
         key: Mutex::new(Key::Unread),
         wake: Box::new(wake),
@@ -56,7 +56,8 @@ fn start_with(service: Service) -> Services {
 }
 
 struct Service {
-    endpoint: String,
+    /// Replaces the address of DeepL in tests.
+    endpoint: Option<String>,
     client: Client,
     vault: Arc<dyn Vault>,
     /// The lock is held during work in the vault, so that work stays in order.
@@ -67,7 +68,7 @@ struct Service {
 enum Key {
     Unread,
     Missing,
-    Known(Credentials, KeyStatus),
+    Known(ApiKey, KeyStatus),
 }
 
 async fn run(
@@ -104,11 +105,9 @@ impl Service {
     async fn answer(&self, message: ToServices) -> FromServices {
         match message {
             ToServices::CheckKey => FromServices::Key(self.check().await),
-            ToServices::SetKey {
-                key,
-                region,
-                remember,
-            } => FromServices::Key(self.set(Credentials { key, region }, remember).await),
+            ToServices::SetKey { key, remember } => {
+                FromServices::Key(self.set(ApiKey(key.0.trim().into()), remember).await)
+            }
             ToServices::RemoveKey => FromServices::Key(self.remove().await),
             ToServices::Translate { request, text, to } => match self.translate(&text, &to).await {
                 Ok(translation) => FromServices::Translated {
@@ -136,32 +135,32 @@ impl Service {
             .unwrap_or_else(|_| Err("The system password store failed.".into()))
     }
 
-    async fn credentials(&self) -> Result<Option<(Credentials, KeyStatus)>, String> {
+    async fn key(&self) -> Result<Option<(ApiKey, KeyStatus)>, String> {
         let mut key = self.key.lock().await;
         if let Key::Unread = *key {
             *key = match self.vault(|vault| vault.load()).await? {
-                Some(credentials) => Key::Known(credentials, KeyStatus::Saved),
+                Some(saved) => Key::Known(saved, KeyStatus::Saved),
                 None => Key::Missing,
             };
         }
         Ok(match &*key {
-            Key::Known(credentials, status) => Some((credentials.clone(), status.clone())),
+            Key::Known(key, status) => Some((key.clone(), status.clone())),
             _ => None,
         })
     }
 
     async fn check(&self) -> KeyStatus {
-        match self.credentials().await {
+        match self.key().await {
             Ok(Some((_, status))) => status,
             Ok(None) => KeyStatus::Missing,
             Err(reason) => KeyStatus::Unavailable(reason),
         }
     }
 
-    async fn set(&self, credentials: Credentials, remember: bool) -> KeyStatus {
+    async fn set(&self, new: ApiKey, remember: bool) -> KeyStatus {
         let mut key = self.key.lock().await;
         let status = if remember {
-            let copy = credentials.clone();
+            let copy = new.clone();
             match self.vault(move |vault| vault.save(&copy)).await {
                 Ok(()) => KeyStatus::Saved,
                 Err(reason) => KeyStatus::SessionOnly(Some(reason)),
@@ -169,7 +168,7 @@ impl Service {
         } else {
             KeyStatus::SessionOnly(None)
         };
-        *key = Key::Known(credentials, status.clone());
+        *key = Key::Known(new, status.clone());
         status
     }
 
@@ -185,15 +184,17 @@ impl Service {
         }
     }
 
-    async fn translate(&self, text: &str, to: &str) -> Result<azure::Translation, Failure> {
+    async fn translate(&self, text: &str, to: &str) -> Result<deepl::Translation, Failure> {
         if characters(text) > MAX_TRANSLATION {
             return Err(failure("The text is too long for one translation.", false));
         }
-        let credentials = match self.credentials().await {
-            Ok(Some((credentials, _))) => credentials,
-            Ok(None) => return Err(failure("Add an Azure key to translate.", true)),
+        let key = match self.key().await {
+            Ok(Some((key, _))) => key,
+            Ok(None) => return Err(failure("Add a DeepL key to translate.", true)),
             Err(reason) => return Err(failure(&reason, true)),
         };
-        azure::translate(&self.client, &self.endpoint, &credentials, text, to).await
+        let endpoint = self.endpoint.as_deref();
+        let endpoint = endpoint.unwrap_or_else(|| deepl::endpoint(&key));
+        deepl::translate(&self.client, endpoint, &key, text, to).await
     }
 }

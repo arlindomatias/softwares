@@ -1,25 +1,19 @@
-//! The Azure key in the password store of the system.
+//! The DeepL key in the password store of the system.
 
 use keyring::Error;
 use reader_core::services::ApiKey;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Credentials {
-    pub key: ApiKey,
-    pub region: String,
-}
-
 /// Calls may block while the system asks the user to unlock the store.
 pub trait Vault: Send + Sync {
-    fn load(&self) -> Result<Option<Credentials>, String>;
-    fn save(&self, credentials: &Credentials) -> Result<(), String>;
+    fn load(&self) -> Result<Option<ApiKey>, String>;
+    fn save(&self, key: &ApiKey) -> Result<(), String>;
     fn remove(&self) -> Result<(), String>;
 }
 
 pub struct SystemVault;
 
 fn entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new("landscape-pdf-reader", "azure-translator").map_err(reason)
+    keyring::Entry::new("landscape-pdf-reader", "deepl").map_err(reason)
 }
 
 fn reason(error: Error) -> String {
@@ -31,21 +25,16 @@ fn reason(error: Error) -> String {
 }
 
 impl Vault for SystemVault {
-    fn load(&self) -> Result<Option<Credentials>, String> {
+    fn load(&self) -> Result<Option<ApiKey>, String> {
         match entry()?.get_password() {
-            // The region comes first. It cannot hold a line break.
-            Ok(secret) => Ok(secret.split_once('\n').map(|(region, key)| Credentials {
-                key: ApiKey(key.into()),
-                region: region.into(),
-            })),
+            Ok(key) => Ok(Some(ApiKey(key))),
             Err(Error::NoEntry) => Ok(None),
             Err(error) => Err(reason(error)),
         }
     }
 
-    fn save(&self, credentials: &Credentials) -> Result<(), String> {
-        let secret = format!("{}\n{}", credentials.region, credentials.key.0);
-        entry()?.set_password(&secret).map_err(reason)
+    fn save(&self, key: &ApiKey) -> Result<(), String> {
+        entry()?.set_password(&key.0).map_err(reason)
     }
 
     fn remove(&self) -> Result<(), String> {
@@ -65,13 +54,10 @@ mod tests {
     #[ignore = "needs a private password store"]
     fn the_system_store_keeps_and_forgets_the_key() {
         assert!(std::env::var_os("READER_PRIVATE_VAULT").is_some());
-        let credentials = Credentials {
-            key: ApiKey("test-key".into()),
-            region: "brazilsouth".into(),
-        };
+        let key = ApiKey("test-key".into());
         assert_eq!(SystemVault.load(), Ok(None));
-        SystemVault.save(&credentials).unwrap();
-        assert_eq!(SystemVault.load(), Ok(Some(credentials)));
+        SystemVault.save(&key).unwrap();
+        assert_eq!(SystemVault.load(), Ok(Some(key)));
         SystemVault.remove().unwrap();
         assert_eq!(SystemVault.load(), Ok(None));
         SystemVault.remove().unwrap();

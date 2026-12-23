@@ -67,7 +67,7 @@ Work happens on the branch `milestone-3`. It merges to `main` after M3.6. M3.8 c
 | M3.4 | Bench | Time the release of a selection. Prove that selection opens no network connection. | M3.1 | Each tool passes its own tests with stubs |
 | M3.5 | Lead | Merge the branches. Run the exit test with the real worker and store. | M3.2, M3.3, M3.4 | Notes stay aligned in two viewers after a restart |
 | M3.6 | Reviewer | Check the code and the exit test. | M3.5 | Every exit test has a recorded result |
-| M3.7 | Lead | Build `reader-services` for Azure Translator, chosen by the user. | M3.1 | Tests pass with a stub, a private password store and a wrong key |
+| M3.7 | Lead | Build `reader-services` for DeepL, chosen by the user. | M3.1 | Tests pass with a stub, a private password store and a wrong key |
 | M3.8 | Desktop | Add Translate and the key settings to the panel. | M3.3, M3.7 | Text leaves only after the user saw it and confirmed |
 
 Session restore is not in the milestone 3 deliverable. It needs its own task.
@@ -79,7 +79,7 @@ Session restore is not in the milestone 3 deliverable. It needs its own task.
 - The Google button shows an editable query. The browser opens only after a second click.
 - A test must never start a real browser. Put a stub `xdg-open` first in `PATH`.
 - Excerpts, notes and queries never go to a log.
-- A test never sends document text to Azure and never opens the real password store.
+- A test never sends document text to DeepL and never opens the real password store.
 - `scripts/test-vault.sh` tests the key storage with a private password store.
 
 ### Interaction benchmark contract

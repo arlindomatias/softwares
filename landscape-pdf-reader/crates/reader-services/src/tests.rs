@@ -7,12 +7,12 @@ use reader_core::services::ApiKey;
 
 #[derive(Default)]
 struct FakeVault {
-    kept: StdMutex<Option<Credentials>>,
+    kept: StdMutex<Option<ApiKey>>,
     locked: bool,
 }
 
 impl FakeVault {
-    fn open(&self) -> Result<std::sync::MutexGuard<'_, Option<Credentials>>, String> {
+    fn open(&self) -> Result<std::sync::MutexGuard<'_, Option<ApiKey>>, String> {
         if self.locked {
             return Err("locked".into());
         }
@@ -21,11 +21,11 @@ impl FakeVault {
 }
 
 impl Vault for FakeVault {
-    fn load(&self) -> Result<Option<Credentials>, String> {
+    fn load(&self) -> Result<Option<ApiKey>, String> {
         Ok(self.open()?.clone())
     }
-    fn save(&self, credentials: &Credentials) -> Result<(), String> {
-        *self.open()? = Some(credentials.clone());
+    fn save(&self, key: &ApiKey) -> Result<(), String> {
+        *self.open()? = Some(key.clone());
         Ok(())
     }
     fn remove(&self) -> Result<(), String> {
@@ -85,24 +85,17 @@ fn response(status: &str, body: &str) -> String {
 
 fn services(endpoint: &str, vault: Arc<FakeVault>, timeout: u64) -> Services {
     start_with(Service {
-        endpoint: endpoint.into(),
-        client: azure::client(Duration::from_millis(timeout)),
+        endpoint: Some(endpoint.into()),
+        client: deepl::client(Duration::from_millis(timeout)),
         vault,
         key: Mutex::new(Key::Unread),
         wake: Box::new(|| {}),
     })
 }
 
-fn credentials(region: &str) -> Credentials {
-    Credentials {
-        key: ApiKey("secret-key".into()),
-        region: region.into(),
-    }
-}
-
-fn with_key(region: &str) -> Arc<FakeVault> {
+fn with_key() -> Arc<FakeVault> {
     Arc::new(FakeVault {
-        kept: StdMutex::new(Some(credentials(region))),
+        kept: StdMutex::new(Some(ApiKey("secret-key:fx".into()))),
         locked: false,
     })
 }
@@ -120,73 +113,68 @@ fn translate(request: u64, text: &str) -> ToServices {
     ToServices::Translate {
         request: RequestId(request),
         text: text.into(),
-        to: "pt".into(),
+        to: "PT-BR".into(),
     }
 }
 
-const GOOD: &str = r#"[{"detectedLanguage":{"language":"en","score":1.0},
-    "translations":[{"text":"Olá, “você”","to":"pt"}]}]"#;
+const GOOD: &str = r#"{"translations":[
+    {"detected_source_language":"EN","text":"Olá, “você”"}]}"#;
 
 #[test]
-fn a_translation_sends_the_text_and_the_key_to_azure_only() {
-    let (endpoint, requests) = server(vec![response("200 OK", GOOD); 2]);
-    let regional = services(&endpoint, with_key("brazilsouth"), 5000);
-    send(&regional, translate(1, "Hello, \"you\" & ação"));
+fn a_translation_sends_only_the_text_the_language_and_the_key() {
+    let (endpoint, requests) = server(vec![response("200 OK", GOOD)]);
+    let services = services(&endpoint, with_key(), 5000);
+    send(&services, translate(1, "Hello, \"you\" &\nação"));
     assert_eq!(
-        next(&regional),
+        next(&services),
         FromServices::Translated {
             request: RequestId(1),
             text: "Olá, “você”".into(),
-            from: Some("en".into()),
+            from: Some("EN".into()),
         }
     );
     let request = requests.recv().unwrap();
     let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("POST /v2/translate HTTP/1.1"));
     let head = head.to_lowercase();
-    assert!(head.starts_with("post /translate?api-version=3.0&to=pt http/1.1"));
-    assert!(head.contains("ocp-apim-subscription-key: secret-key"));
-    assert!(head.contains("ocp-apim-subscription-region: brazilsouth"));
+    assert!(head.contains("authorization: deepl-auth-key secret-key:fx"));
     assert!(head.contains("content-type: application/json"));
-    assert_eq!(body, r#"[{"Text":"Hello, \"you\" & ação"}]"#);
+    assert_eq!(
+        body,
+        r#"{"text":["Hello, \"you\" &\nação"],"target_lang":"PT-BR","split_sentences":"nonewlines"}"#
+    );
+}
 
-    let global = services(&endpoint, with_key(""), 5000);
-    send(&global, translate(1, "Hello"));
-    next(&global);
-    assert!(!requests.recv().unwrap().to_lowercase().contains("region"));
+#[test]
+fn free_and_paid_keys_have_their_own_address() {
+    let address = |key: &str| deepl::endpoint(&ApiKey(key.into()));
+    assert_eq!(address("a:fx"), "https://api-free.deepl.com");
+    assert_eq!(address("a"), "https://api.deepl.com");
 }
 
 #[test]
 fn refusals_are_explained_and_a_redirect_is_not_followed() {
-    let error = |code: u32| format!(r#"{{"error":{{"code":{code},"message":"x"}}}}"#);
     let (target, reached) = server(vec![response("200 OK", GOOD)]);
     let redirect = format!(
-        "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}/translate\r\n\
+        "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}/v2/translate\r\n\
          Content-Length: 0\r\nConnection: close\r\n\r\n"
     );
     let cases = [
+        (response("403 Forbidden", ""), "refused the key", true),
+        (response("456 Quota Exceeded", ""), "used up", false),
+        (response("413 Payload Too Large", ""), "too long", false),
+        (response("429 Too Many Requests", ""), "is busy", false),
+        (response("503 Service Unavailable", ""), "Error 503", false),
         (
-            response("401 Unauthorized", &error(401000)),
-            "refused the key",
-            true,
-        ),
-        (response("403 Forbidden", &error(403001)), "used up", false),
-        (
-            response("403 Forbidden", &error(403000)),
-            "does not allow",
-            true,
-        ),
-        (
-            response("429 Too Many Requests", &error(429001)),
-            "Wait a minute",
+            response("200 OK", r#"{"translations":[]}"#),
+            "without a translation",
             false,
         ),
-        (response("503 Service Unavailable", ""), "Error 503", false),
-        (response("200 OK", "[]"), "without a translation", false),
         (response("200 OK", "<html>"), "could not be read", false),
         (redirect, "Error 307", false),
     ];
     let (endpoint, _requests) = server(cases.iter().map(|case| case.0.clone()).collect());
-    let services = services(&endpoint, with_key(""), 5000);
+    let services = services(&endpoint, with_key(), 5000);
     for (index, (_, expected, key)) in cases.iter().enumerate() {
         send(&services, translate(index as u64, "Hello"));
         let FromServices::TranslationFailed {
@@ -209,13 +197,13 @@ fn an_unreachable_or_silent_service_fails_without_a_new_attempt() {
     let closed = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}", closed.local_addr().unwrap());
     drop(closed);
-    let offline = services(&address, with_key(""), 5000);
+    let offline = services(&address, with_key(), 5000);
     send(&offline, translate(1, "Hello"));
     assert!(matches!(next(&offline),
         FromServices::TranslationFailed { message, .. } if message.contains("be reached")));
 
     let (endpoint, requests) = server(vec![String::new(), response("200 OK", GOOD)]);
-    let silent = services(&endpoint, with_key(""), 300);
+    let silent = services(&endpoint, with_key(), 300);
     send(&silent, translate(1, "Hello"));
     assert!(matches!(next(&silent),
         FromServices::TranslationFailed { message, .. } if message.contains("too long")));
@@ -225,7 +213,7 @@ fn an_unreachable_or_silent_service_fails_without_a_new_attempt() {
 #[test]
 fn a_canceled_request_gives_no_answer_and_others_continue() {
     let (endpoint, requests) = server(vec![String::new(), response("200 OK", GOOD)]);
-    let services = services(&endpoint, with_key(""), 5000);
+    let services = services(&endpoint, with_key(), 5000);
     send(&services, translate(1, "first"));
     requests.recv().unwrap();
     send(&services, ToServices::Cancel(RequestId(1)));
@@ -256,7 +244,6 @@ fn nothing_is_sent_without_a_key_or_with_too_much_text() {
         &services,
         ToServices::SetKey {
             key: ApiKey("a\nb".into()),
-            region: String::new(),
             remember: false,
         },
     );
@@ -281,7 +268,6 @@ fn the_key_is_kept_only_where_the_user_asked() {
     let services = services("http://127.0.0.1:9", vault.clone(), 5000);
     let set = |remember| ToServices::SetKey {
         key: ApiKey("secret-key".into()),
-        region: String::new(),
         remember,
     };
     let steps = [
@@ -318,7 +304,6 @@ fn a_locked_store_still_allows_a_key_for_this_session() {
         &services,
         ToServices::SetKey {
             key: ApiKey("secret-key".into()),
-            region: String::new(),
             remember: true,
         },
     );
@@ -332,14 +317,14 @@ fn a_locked_store_still_allows_a_key_for_this_session() {
 
 #[test]
 fn debug_output_hides_the_key() {
-    assert!(!format!("{:?}", credentials("")).contains("secret"));
+    assert!(!format!("{:?}", ApiKey("secret".into())).contains("secret"));
 }
 
 /// Checks the address, TLS and the error format. Sends only the word below.
 #[test]
 #[ignore = "uses the network"]
-fn azure_refuses_a_wrong_key() {
-    let services = services(azure::ENDPOINT, with_key(""), 20_000);
+fn deepl_refuses_a_wrong_key() {
+    let services = services("https://api-free.deepl.com", with_key(), 20_000);
     send(&services, translate(1, "Hello"));
     let wait = Duration::from_secs(25);
     let answer = services.receiver.recv_timeout(wait).unwrap();
