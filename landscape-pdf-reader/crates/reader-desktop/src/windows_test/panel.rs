@@ -1,0 +1,433 @@
+use super::*;
+use reader_core::layout::PageMode;
+use reader_core::workspace::{Tool, Zoom};
+
+use crate::search::Status;
+
+fn found(desk: &mut Desk, viewer: ViewerId) -> usize {
+    let document = desk.document(viewer);
+    desk.wait(|state| {
+        let search = state.searches.get(&document);
+        search.is_some_and(|search| search.status != Status::Running)
+    });
+    desk.settle();
+    desk.state(|state| state.searches[&document].count())
+}
+
+#[test]
+fn a_click_acts_on_the_viewer_that_was_the_target_when_it_started() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    let next = desk.position(PANEL, "Next page");
+    desk.button(PANEL, next, PointerButton::Primary, true);
+    desk.run(Command::FocusViewer(first));
+    desk.button(PANEL, next, PointerButton::Primary, false);
+    assert_eq!((desk.place(first).0, desk.place(second).0), (1, 2));
+}
+
+#[test]
+fn a_page_entry_acts_on_the_viewer_that_was_the_target_when_it_started() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    desk.click(PANEL, "Page");
+    desk.run(Command::FocusViewer(first));
+    desk.text(PANEL, "7");
+    desk.key(PANEL, Key::Enter, NONE);
+    assert_eq!((desk.place(first).0, desk.place(second).0), (1, 9));
+    // A second click in the focused field takes the new target.
+    desk.click(PANEL, "Page");
+    desk.run(Command::FocusViewer(second));
+    desk.click(PANEL, "Page");
+    desk.key(PANEL, Key::A, Modifiers::CTRL | Modifiers::COMMAND);
+    desk.text(PANEL, "ii");
+    desk.key(PANEL, Key::Enter, NONE);
+    assert_eq!((desk.place(first).0, desk.place(second).0), (1, 2));
+}
+
+#[test]
+fn a_page_entry_takes_labels_and_reports_unknown_pages() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.enter("Page", "II");
+    assert_eq!(desk.place(viewer).0, 2);
+    desk.enter("Page", "12");
+    assert_eq!(desk.place(viewer).0, 12);
+    desk.enter("Page", "99");
+    assert_eq!(desk.place(viewer).0, 12);
+    let error = desk.state(|state| state.error.clone());
+    assert_eq!(error.as_deref(), Some("There is no page 99."));
+}
+
+#[test]
+fn every_control_has_a_name_and_tab_reaches_it() {
+    for width in [360.0, 440.0] {
+        let (mut desk, viewer) = Desk::open("/a.pdf");
+        desk.sizes.insert(PANEL, vec2(width, 900.0));
+        desk.enter("Find", "figure");
+        found(&mut desk, viewer);
+        desk.click(PANEL, "Pages");
+        desk.key(PANEL, Key::Escape, NONE);
+        let clickable = [
+            Role::Button,
+            Role::ComboBox,
+            Role::TextInput,
+            Role::CheckBox,
+        ];
+        for control in &desk.controls[&PANEL] {
+            if clickable.contains(&control.role) {
+                assert!(!control.name.is_empty(), "{:?}", control.rect);
+                assert!(control.rect.right() <= width, "{} is cut off", control.name);
+            }
+        }
+        let mut reached = BTreeSet::new();
+        for _ in 0..60 {
+            desk.frame(PANEL, key_event(Key::Tab, NONE));
+            desk.frame(PANEL, vec![]);
+            let focused = desk.ctx.memory(|memory| memory.focused());
+            let info = focused.and_then(|id| desk.ctx.read_response(id));
+            let rect = info.map(|response| response.rect);
+            let named = desk.controls[&PANEL]
+                .iter()
+                .filter(|c| Some(c.rect) == rect);
+            reached.extend(named.map(|control| control.name.clone()));
+        }
+        for name in [
+            "Open",
+            "Menu",
+            "Target viewer V1",
+            "New Viewer",
+            "a.pdf",
+            "Close a.pdf",
+            "Reading, V1",
+            "Close Reading",
+            "New Subtab",
+            "Previous page",
+            "Next page",
+            "Page",
+            "Zoom out",
+            "Zoom in",
+            "Page mode: Continuous",
+            "Fit page",
+            "Fit width",
+            "Rotate",
+            "Night mode: Day",
+            "Hand",
+            "Select Text",
+            "Find",
+            "Chapters",
+            "Pages",
+            "Search results",
+            "Page i",
+            "Next match",
+        ] {
+            assert!(reached.contains(name), "{name} is not in {reached:?}");
+        }
+    }
+}
+
+#[test]
+fn typing_never_triggers_a_viewer_shortcut() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.click(PANEL, "Find");
+    let subtab = desk.subtab(viewer);
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    for (key, modifiers) in [
+        (Key::W, ctrl),
+        (Key::T, ctrl),
+        (Key::R, ctrl),
+        (Key::Num0, ctrl),
+        (Key::End, NONE),
+        (Key::PageDown, NONE),
+        (Key::Space, NONE),
+        (Key::F3, NONE),
+    ] {
+        desk.key(PANEL, key, modifiers);
+    }
+    assert_eq!(
+        (desk.subtab(viewer), desk.place(viewer)),
+        (subtab, (1, 0.0))
+    );
+    assert_eq!(desk.zoom(viewer), 1.0);
+    // Without a text field the shortcuts work in the panel too.
+    desk.key(PANEL, Key::Escape, NONE);
+    desk.key(PANEL, Key::T, ctrl);
+    assert_ne!(desk.subtab(viewer), subtab);
+}
+
+#[test]
+fn tab_menus_work_with_the_keyboard() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let id = eframe::egui::Id::unique(("subtab", desk.subtab(viewer)));
+    // The focus belongs to the window drawn last.
+    desk.frame(PANEL, vec![]);
+    desk.ctx.memory_mut(|memory| memory.request_focus(id));
+    desk.settle();
+    desk.key(PANEL, Key::F10, Modifiers::SHIFT);
+    assert!(desk.control(PANEL, "Rename").is_some());
+    desk.click(PANEL, "Rename");
+    desk.text(PANEL, "Main text");
+    desk.key(PANEL, Key::Enter, NONE);
+    assert!(desk.control(PANEL, "Main text, V1").is_some());
+}
+
+#[test]
+fn subtabs_have_default_names() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.click(PANEL, "New Subtab");
+    assert!(desk.control(PANEL, "Reading").is_some());
+    desk.enter("Page", "4");
+    assert!(desk.control(PANEL, "Page 4, V1").is_some());
+    let first = desk.state(|s| *s.workspace.subtabs.keys().next().unwrap());
+    desk.run(Command::CloseSubtab(first));
+    desk.settle();
+    assert!(desk.control(PANEL, "Page 4, V1").is_some());
+    assert_eq!(desk.place(viewer).0, 6);
+}
+
+#[test]
+fn closing_a_document_in_two_viewers_asks_first() {
+    let (mut desk, first) = Desk::open("/a.pdf");
+    desk.menu(PANEL, "a.pdf", "Open in New Viewer");
+    assert_eq!(desk.state(|s| s.workspace.viewers.len()), 2);
+    let document = desk.document(first);
+    desk.click(PANEL, "Close a.pdf");
+    assert_eq!(desk.state(|s| s.workspace.documents.len()), 1);
+    desk.click(PANEL, "Cancel");
+    desk.menu(PANEL, "a.pdf", "Close");
+    desk.click(PANEL, "Close Document");
+    desk.state(|state| {
+        assert!(state.workspace.documents.is_empty());
+        assert!(state.links.keys().all(|(id, ..)| *id != document));
+        assert!(state.searches.is_empty());
+    });
+}
+
+#[test]
+fn a_hidden_document_opens_in_a_new_viewer_at_its_last_subtab() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let subtab = desk.subtab(viewer);
+    desk.load(viewer, "/b.pdf");
+    desk.menu(PANEL, "a.pdf", "Move to New Viewer");
+    let second = desk.target();
+    assert_ne!(viewer, second);
+    assert_eq!(desk.subtab(second), subtab);
+    assert_eq!(desk.state(|s| s.workspace.subtabs.len()), 2);
+}
+
+#[test]
+fn without_a_viewer_tabs_and_open_bring_one_back() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let subtab = desk.subtab(viewer);
+    desk.run(Command::CloseViewer(viewer));
+    desk.settle();
+    desk.click(PANEL, "a.pdf");
+    assert_eq!(desk.subtab(desk.target()), subtab);
+
+    desk.run(Command::CloseViewer(desk.target()));
+    desk.settle();
+    let file = std::env::temp_dir().join(format!("reader-panel-{}.pdf", std::process::id()));
+    std::fs::write(&file, "").unwrap();
+    desk.click(PANEL, "Open");
+    desk.text(PANEL, file.to_str().unwrap());
+    desk.key(PANEL, Key::Enter, NONE);
+    desk.wait(|state| state.workspace.documents.len() == 2);
+    let _ = std::fs::remove_file(&file);
+    let viewer = desk.target();
+    assert_ne!(desk.subtab(viewer), subtab);
+}
+
+#[test]
+fn chapters_follow_the_page_and_open_places() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let long = "Collection of the samples at the three sites";
+    desk.click(PANEL, long);
+    assert_eq!(desk.place(viewer), (5, 300.0));
+    desk.menu(PANEL, "Results", "Open in New Subtab");
+    assert_eq!(desk.place(viewer).0, 7);
+    assert!(desk.control(PANEL, "Results, V1").is_some());
+
+    // The triangle closes the chapter. Moving on opens it again.
+    desk.click(PANEL, "Methods");
+    desk.click(PANEL, "Methods");
+    let list = |desk: &Desk| desk.control(PANEL, long).is_some();
+    assert!(list(&desk));
+    let triangle = desk.control(PANEL, "Methods").unwrap().rect;
+    let triangle = pos2(triangle.left() + 12.0, triangle.center().y);
+    desk.click_at(PANEL, triangle, PointerButton::Primary);
+    assert!(!list(&desk));
+    desk.run(Command::GoTo {
+        viewer,
+        destination: reader_core::Destination {
+            page: 5,
+            top: Some(500.0),
+        },
+    });
+    desk.settle();
+    assert!(list(&desk) && desk.control(PANEL, "Wet season").is_some());
+}
+
+#[test]
+fn a_pdf_without_chapters_offers_its_pages() {
+    let (mut desk, viewer) = Desk::open("/plain.pdf");
+    desk.click(PANEL, "Show Pages");
+    desk.click(PANEL, "Page 5");
+    assert_eq!(desk.place(viewer).0, 5);
+}
+
+#[test]
+fn only_thumbnails_on_screen_are_kept_waiting() {
+    let (mut desk, viewer) = Desk::open("/long.pdf");
+    desk.click(PANEL, "Chapters");
+    desk.click(PANEL, "Pages");
+    desk.wait(|state| !state.tiles.pages_pending() && !state.tiles.thumbnails_missing());
+    let shown = |desk: &Desk| desk.state(|state| state.tiles.thumbnails());
+    let first = shown(&desk);
+    assert!((6..=24).contains(&first.len()), "{}", first.len());
+    desk.key(viewport_id(viewer), Key::End, NONE);
+    let last = shown(&desk);
+    assert!(last.iter().any(|tile| tile.page == 599));
+    assert!(first.iter().all(|tile| !last.contains(tile)));
+}
+
+#[test]
+fn search_results_are_listed_followed_and_kept() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    // The shortcut works from the viewer.
+    desk.command_key(viewport_id(viewer), Key::F);
+    desk.text(PANEL, "figure 4");
+    desk.key(PANEL, Key::Enter, NONE);
+    assert_eq!(found(&mut desk, viewer), 44);
+    assert_eq!(desk.place(viewer), (1, 0.0));
+    let current = |desk: &Desk, viewer| {
+        let document = desk.document(viewer);
+        desk.state(|state| state.searches[&document].current)
+    };
+    // Enter again goes on. The first match is already visible.
+    desk.key(PANEL, Key::Enter, NONE);
+    assert_eq!(current(&desk, viewer), Some((0, 0)));
+    assert_eq!(desk.place(viewer), (1, 0.0));
+    desk.key(PANEL, Key::Escape, NONE);
+    desk.click(PANEL, "Previous match");
+    assert_eq!(current(&desk, viewer), Some((11, 3)));
+    let visible = |desk: &Desk| desk.state(|state| state.view(viewer).unwrap().visible_pages());
+    assert!(visible(&desk).contains(&11));
+    desk.key(viewport_id(viewer), Key::F3, NONE);
+    assert_eq!(current(&desk, viewer), Some((0, 0)));
+
+    let searched = desk.document(viewer);
+    desk.load(viewer, "/b.pdf");
+    desk.enter("Find", "nothing like this");
+    assert_eq!(found(&mut desk, viewer), 0);
+    desk.key(PANEL, Key::Escape, NONE);
+    desk.click(PANEL, "a.pdf");
+    assert_eq!(desk.document(viewer), searched);
+    assert_eq!(found(&mut desk, viewer), 44);
+    let row = "Figure 4 shows the change in concentration over time.";
+    desk.click(PANEL, row);
+    assert!(desk.control(PANEL, "Page i").is_some());
+}
+
+#[test]
+fn a_match_is_shown_on_a_rotated_single_page() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let mode = PageMode::Single;
+    desk.run(Command::SetPageMode { viewer, mode });
+    let zoom = Zoom::Factor(3.0);
+    desk.run(Command::SetZoom { viewer, zoom });
+    desk.command_key(viewport_id(viewer), Key::R);
+    desk.enter("Find", "list of sites");
+    found(&mut desk, viewer);
+    for _ in 0..12 {
+        desk.key(viewport_id(viewer), Key::F3, NONE);
+        desk.state(|state| {
+            let (subtab, document) = state.workspace.view(viewer).unwrap();
+            let search = &state.searches[&subtab.document];
+            let place = search.current.unwrap();
+            let rect = search.get(place).unwrap().rects[0];
+            let size = document.pages[place.0 as usize];
+            let rect = subtab.layout.rotation().rect(rect, size);
+            assert!(
+                state.view(viewer).unwrap().shows(place.0, rect),
+                "{place:?}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_search_that_is_replaced_says_so() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    let shared = Arc::clone(&desk.shared);
+    let ctx = desk.ctx.clone();
+    shared.update(&ctx, |state| {
+        state.find(first, "the");
+        state.find(second, "the")
+    });
+    found(&mut desk, second);
+    let document = desk.document(first);
+    let status = desk.state(|state| state.searches[&document].status);
+    assert_eq!(status, Status::Stopped);
+}
+
+#[test]
+fn layout_controls_change_only_the_target() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    desk.click(PANEL, "Page mode: Continuous");
+    desk.click(PANEL, "Facing pages");
+    desk.click(PANEL, "Fit page");
+    desk.click(PANEL, "Select Text");
+    desk.click(PANEL, "Rotate");
+    let looks = |viewer| {
+        desk.state(|state| {
+            let subtab = state.workspace.view(viewer).unwrap().0;
+            (subtab.layout.mode(), subtab.zoom, subtab.tool)
+        })
+    };
+    assert_eq!(
+        looks(second),
+        (PageMode::Facing, Zoom::FitPage, Tool::SelectText)
+    );
+    assert_eq!(
+        looks(first),
+        (PageMode::Continuous, Zoom::Factor(1.0), Tool::Hand)
+    );
+    desk.click(PANEL, "Night mode: Day");
+    desk.click(PANEL, "Night");
+    assert!(desk.control(PANEL, "Night mode: Night").is_some());
+}
+
+/// Wayland cannot move the focus, so the focused window passes its keys on.
+#[test]
+fn keys_reach_the_other_window_on_wayland() {
+    let mut desk = Desk::new(true);
+    let viewer = desk.target();
+    desk.load(viewer, "/a.pdf");
+    let window = viewport_id(viewer);
+    desk.command_key(window, Key::F);
+    desk.text(window, "figure");
+    desk.key(window, Key::Enter, NONE);
+    assert_eq!(found(&mut desk, viewer), 44);
+    desk.key(window, Key::End, NONE);
+    assert_eq!(desk.place(viewer), (1, 0.0), "the text field has the keys");
+    desk.key(window, Key::F6, NONE);
+    desk.key(window, Key::End, NONE);
+    assert_eq!(desk.place(viewer).0, 12);
+    // Escape in Find also returns to the page.
+    desk.command_key(window, Key::F);
+    desk.key(window, Key::Escape, NONE);
+    desk.key(window, Key::Home, NONE);
+    assert_eq!(desk.place(viewer).0, 1);
+    desk.key(window, Key::End, NONE);
+
+    // From the panel to the viewer and back.
+    desk.click_at(PANEL, pos2(430.0, 890.0), PointerButton::Primary);
+    desk.key(PANEL, Key::Escape, NONE);
+    desk.key(PANEL, Key::F6, NONE);
+    desk.key(PANEL, Key::Home, NONE);
+    assert_eq!(desk.place(viewer), (1, 0.0));
+    desk.key(PANEL, Key::F6, NONE);
+    desk.key(PANEL, Key::ArrowDown, NONE);
+    assert_eq!(desk.place(viewer), (1, 0.0));
+
+    // A hidden panel can keep the focus. Its keys act on the viewer.
+    desk.run(Command::ClosePanel);
+    desk.key(PANEL, Key::ArrowDown, NONE);
+    assert_eq!(desk.place(viewer), (1, 30.0));
+}

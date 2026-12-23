@@ -2,20 +2,29 @@
 
 mod app;
 pub mod backend;
+mod bench;
+mod fake;
+mod input;
+mod list;
+mod panel;
+mod search;
+mod sections;
 pub mod state;
 mod tiles;
 mod view;
 mod viewer;
+#[cfg(test)]
+mod windows_test;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use eframe::egui::{Context, ViewportBuilder};
+use eframe::egui::{self, Context, ViewportBuilder};
 
 use crate::app::App;
 use crate::backend::Backend;
+pub use crate::bench::Bench;
 use crate::state::Shared;
-use crate::viewer::Bench;
 
 /// winit prefers Wayland under the same condition.
 fn is_wayland() -> bool {
@@ -28,7 +37,7 @@ fn is_wayland() -> bool {
 pub fn run(
     backend: Backend,
     file: Option<PathBuf>,
-    bench: bool,
+    bench: Option<Bench>,
     started: impl FnOnce(&Context, &Arc<Shared>) + 'static,
 ) -> eframe::Result {
     let wayland = is_wayland();
@@ -36,7 +45,8 @@ pub fn run(
         // The hidden panel is transparent on Wayland. See `Shared::show_panel`.
         viewport: ViewportBuilder::default()
             .with_title("Control Panel")
-            .with_inner_size([440.0, 260.0])
+            .with_inner_size([440.0, 900.0])
+            .with_min_inner_size([320.0, 320.0])
             .with_transparent(wayland),
         ..Default::default()
     };
@@ -46,15 +56,18 @@ pub fn run(
         Box::new(move |cc| {
             // Ctrl with plus and minus zooms the page, not the interface.
             (cc.egui_ctx).options_mut(|options| options.zoom_with_keyboard = false);
+            cc.egui_ctx.set_theme(egui::Theme::Light);
             let shared = Arc::new(Shared::new(backend.sender, wayland));
             shared.listen(&cc.egui_ctx, backend.receiver);
             let viewer = shared.lock().workspace.target();
-            if let (Some(viewer), Some(file)) = (viewer, file) {
+            if let Some(file) = file {
                 shared.open(&cc.egui_ctx, viewer, file);
             }
+            if let Some(bench) = bench {
+                bench::start(bench, &shared, &cc.egui_ctx);
+            }
             started(&cc.egui_ctx, &shared);
-            let bench = viewer.filter(|_| bench).map(Bench);
-            Ok(Box::new(App::new(shared, bench)))
+            Ok(Box::new(App::new(shared)))
         }),
     )
 }

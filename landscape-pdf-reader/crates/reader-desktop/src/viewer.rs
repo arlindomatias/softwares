@@ -1,153 +1,41 @@
 //! One viewer window: the page surface and its input.
 
-use std::io::Write;
+use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, Context, Event, Key, KeyboardShortcut, Modifiers, PointerButton, Rect, Sense,
-    TextureId, Vec2, pos2, vec2,
+    self, Color32, CursorIcon, Event, Key, PointerButton, Popup, Pos2, Rect, Role, Sense,
+    TextureId, Vec2, WidgetInfo, pos2, vec2,
 };
-use reader_core::ViewerId;
-use reader_core::protocol::TileKey;
-use reader_core::workspace::{Command, DocumentState};
+use reader_core::layout::TileSource;
+use reader_core::protocol::{Link, TileKey};
+use reader_core::workspace::{Command, DocumentState, NightMode, Tool};
+use reader_core::{Colors, ViewerId};
 
-use crate::state::{Shared, State, WORKER_LOST, viewport_id};
+use crate::bench;
+use crate::input::{Action, act, key_actions, keys, wheel_actions};
+use crate::state::{Shared, Side, State, WORKER_LOST};
 use crate::tiles::CACHE_BYTES;
 use crate::view::View;
 
-pub const SHOW_PANEL: KeyboardShortcut =
-    KeyboardShortcut::new(Modifiers::CTRL.plus(Modifiers::SHIFT), Key::P);
-pub const ZOOM_STEP: f64 = 1.25;
-const ARROW_STEP: f32 = 40.0;
-/// Part of the viewer height that Page Up and Page Down move.
-const PAGE_STEP: f32 = 0.9;
+const MATCH: Color32 = Color32::from_rgba_premultiplied(90, 75, 0, 90);
+const CURRENT_MATCH: Color32 = Color32::from_rgba_premultiplied(130, 60, 0, 130);
 
-/// Measures the first complete frame of one viewer, then ends the process.
-#[derive(Clone, Copy)]
-pub struct Bench(pub ViewerId);
-
-#[derive(Debug, PartialEq)]
-enum Action {
-    /// Logical pixels, positive to the right and down.
-    Scroll(f64, f64),
-    Zoom(f64),
-    ShowPanel,
-}
-
-fn key_action(key: Key, modifiers: Modifiers, height: f32) -> Option<Action> {
-    if modifiers.command && modifiers.shift && key == SHOW_PANEL.logical_key {
-        return Some(Action::ShowPanel);
-    }
-    if modifiers.command {
-        return match key {
-            Key::Plus | Key::Equals => Some(Action::Zoom(ZOOM_STEP)),
-            Key::Minus => Some(Action::Zoom(1.0 / ZOOM_STEP)),
-            _ => None,
-        };
-    }
-    if modifiers.alt {
-        return None;
-    }
-    let (arrow, page) = (f64::from(ARROW_STEP), f64::from(height * PAGE_STEP));
-    let (dx, dy) = match key {
-        Key::ArrowUp => (0.0, -arrow),
-        Key::ArrowDown => (0.0, arrow),
-        Key::ArrowLeft => (-arrow, 0.0),
-        Key::ArrowRight => (arrow, 0.0),
-        Key::PageUp => (0.0, -page),
-        Key::PageDown => (0.0, page),
-        Key::Home => (0.0, f64::NEG_INFINITY),
-        Key::End => (0.0, f64::INFINITY),
-        _ => return None,
-    };
-    Some(Action::Scroll(dx, dy))
-}
-
-/// Keyboard, wheel and pinch input of this frame.
-fn read_actions(ctx: &Context, height: f32) -> Vec<Action> {
-    let typing = ctx.text_edit_focused();
-    ctx.input(|input| {
-        let mut actions = Vec::new();
-        for event in &input.events {
-            if let Event::Key {
-                key,
-                pressed: true,
-                modifiers,
-                ..
-            } = event
-                && !typing
-            {
-                actions.extend(key_action(*key, *modifiers, height));
-            }
-        }
-        let wheel = input.smooth_scroll_delta();
-        actions.push(Action::Scroll(-f64::from(wheel.x), -f64::from(wheel.y)));
-        actions.push(Action::Zoom(f64::from(input.zoom_delta())));
-        actions
-    })
-}
-
-/// Turns the actions of one frame into at most one scroll and one zoom command.
-fn commands(
-    state: &State,
-    viewer: ViewerId,
-    actions: &[Action],
-    size: Vec2,
-    pixels_per_point: f32,
-) -> Vec<Command> {
-    let (mut dx, mut dy, mut factor) = (0.0, 0.0, 1.0);
-    let mut commands = Vec::new();
-    for action in actions {
-        match action {
-            Action::Scroll(x, y) => (dx, dy) = (dx + x, dy + y),
-            Action::Zoom(by) => factor *= by,
-            Action::ShowPanel => commands.push(Command::ShowPanel),
-        }
-    }
-    // Home and End in the same frame cancel each other.
-    if dy.is_nan() {
-        dy = 0.0;
-    }
-    let Some((subtab, document)) = state.workspace.view(viewer) else {
-        return commands;
-    };
-    if let DocumentState::Ready(layout) = &document.state
-        && !layout.pages().is_empty()
-    {
-        let view = View::new(layout, subtab.anchor, subtab.zoom, size, pixels_per_point);
-        if let Some((dx, dy)) = view.scroll_by(dx, dy) {
-            commands.push(Command::ScrollBy { viewer, dx, dy });
-        }
-        if factor != 1.0 {
-            let zoom = subtab.zoom * factor;
-            commands.push(Command::SetZoom { viewer, zoom });
-        }
-    }
-    commands
-}
-
-/// On Wayland the hidden panel can hold the keyboard focus. Its keys then act on
-/// the target viewer.
-pub fn forward_keys(ctx: &Context, shared: &Shared) {
-    let state = shared.lock();
-    let Some(viewer) = state.workspace.target() else {
-        return;
-    };
-    let id = viewport_id(viewer);
-    let (size, ratio) = ctx.input_for(id, |i| (i.viewport_rect().size(), i.pixels_per_point()));
-    let actions = read_actions(ctx, size.y);
-    let commands = commands(&state, viewer, &actions, size, ratio);
-    drop(state);
-    for command in commands {
-        shared.run(ctx, command);
-    }
-}
-
-pub fn show(ui: &mut egui::Ui, shared: &Shared, viewer: ViewerId, bench: Option<Bench>) {
+pub fn show(ui: &mut egui::Ui, shared: &Arc<Shared>, viewer: ViewerId) {
     let ctx = ui.ctx().clone();
     let area = ui.max_rect();
-    ui.painter().rect_filled(area, 0.0, Color32::from_gray(90));
-    if !shared.lock().workspace.viewers.contains_key(&viewer) {
+    bench::pass_started(shared, &ctx, viewer);
+    let mut state = shared.lock();
+    state.keyboard.sorted.remove(&ctx.viewport_id());
+    ui.painter()
+        .rect_filled(area, 0.0, background(state.workspace.night));
+    if !state.workspace.viewers.contains_key(&viewer) {
         return;
+    }
+    let resized = set_size(&mut state, viewer, area.size(), ctx.pixels_per_point());
+    drop(state);
+    if resized {
+        // The panel shows the zoom of a fit.
+        ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
     if ctx.input(|i| i.viewport().close_requested()) {
         shared.hide_closed_viewer(&ctx);
@@ -163,108 +51,249 @@ pub fn show(ui: &mut egui::Ui, shared: &Shared, viewer: ViewerId, bench: Option<
         shared.run(&ctx, Command::FocusViewer(viewer));
     }
 
-    let mut actions = read_actions(&ctx, area.height());
-    let surface = ui.interact(area, ui.scope_id().with("page"), Sense::click_and_drag());
-    if surface.dragged_by(PointerButton::Primary) {
+    for action in input(ui, shared, viewer, area) {
+        act(shared, &ctx, Side::Viewer, Some(viewer), action);
+    }
+    let complete = draw(ui, &mut shared.lock(), viewer, area);
+    bench::pass_ended(shared, &ctx, viewer, complete);
+}
+
+fn background(night: NightMode) -> Color32 {
+    match night {
+        NightMode::Off => Color32::from_gray(150),
+        NightMode::On | NightMode::OriginalPages => Color32::from_gray(14),
+    }
+}
+
+/// Returns whether the viewer has a new size.
+fn set_size(state: &mut State, viewer: ViewerId, size: Vec2, pixels_per_point: f32) -> bool {
+    let screen = state.screens.entry(viewer).or_default();
+    let changed = (screen.size, screen.pixels_per_point) != (size, pixels_per_point);
+    (screen.size, screen.pixels_per_point) = (size, pixels_per_point);
+    changed
+}
+
+/// Handles the pointer and returns the actions of this frame.
+fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> Vec<Action> {
+    let ctx = ui.ctx();
+    // Keys and clicks belong to an open menu first.
+    let menu_open = Popup::is_any_open(ctx);
+    let mut actions = Vec::new();
+    if !menu_open {
+        actions = key_actions(ctx, Side::Viewer);
+        actions.extend(wheel_actions(ctx, shared, viewer));
+    }
+
+    // Without keyboard focus, Space and Enter never count as clicks.
+    let sense = Sense::CLICK | Sense::DRAG;
+    let surface = ui.interact(area, ui.scope_id().with("page"), sense);
+    surface.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Page"));
+    let origin = area.min.to_vec2();
+    let link_at = |position: Option<Pos2>| {
+        let state = shared.lock();
+        position.and_then(|p| state.link_at(viewer, p - origin).cloned())
+    };
+    let tool = shared.lock().workspace.view(viewer).map(|(s, _)| s.tool);
+    let space = !menu_open && !ctx.text_edit_focused() && ctx.input(|i| i.key_down(Key::Space));
+    let hand = space || tool != Some(Tool::SelectText);
+
+    // The tool at the start of a drag decides what the whole drag does.
+    let pans = surface.id.with("pans");
+    if surface.drag_started_by(PointerButton::Primary) {
+        ctx.data_mut(|data| data.insert_temp(pans, hand));
+    }
+    let panning = surface.dragged_by(PointerButton::Primary)
+        && ctx.data(|data| data.get_temp(pans)).unwrap_or(hand);
+    if panning {
         let drag = surface.drag_delta();
         actions.push(Action::Scroll(-f64::from(drag.x), -f64::from(drag.y)));
     }
+
+    let hovered = link_at(surface.hover_pos());
+    if surface.hovered() || surface.dragged() {
+        ctx.set_cursor_icon(if panning {
+            CursorIcon::Grabbing
+        } else if hovered.is_some() && !space {
+            CursorIcon::PointingHand
+        } else if hand {
+            CursorIcon::Grab
+        } else {
+            CursorIcon::Text
+        });
+    }
+    if surface.clicked()
+        && !menu_open
+        && !space
+        && let Some(link) = link_at(surface.interact_pointer_pos())
+    {
+        let destination = link.destination;
+        shared.run(
+            ctx,
+            Command::GoTo {
+                viewer,
+                destination,
+            },
+        );
+    }
+    let menu_link = surface.id.with("menu link");
+    if surface.secondary_clicked() {
+        let link = link_at(surface.interact_pointer_pos());
+        ctx.data_mut(|data| data.insert_temp(menu_link, link));
+    }
     surface.context_menu(|ui| {
-        let shortcut = ui.ctx().format_shortcut(&SHOW_PANEL);
+        let link: Option<Link> = ui.data(|data| data.get_temp(menu_link)).flatten();
+        if let Some(link) = link {
+            link_menu(ui, shared, viewer, &link);
+            ui.separator();
+        }
+        let shortcut = keys(ui.ctx(), Action::ShowPanel);
         let button = egui::Button::new("Show Control Panel").shortcut_text(shortcut);
         if ui.add(button).clicked() {
             actions.push(Action::ShowPanel);
-            ui.close();
         }
     });
-    let pixels_per_point = ctx.pixels_per_point();
-    let commands = commands(
-        &shared.lock(),
-        viewer,
-        &actions,
-        area.size(),
-        pixels_per_point,
-    );
-    for command in commands {
-        shared.run(&ctx, command);
-    }
+    actions
+}
 
-    let complete = draw(ui, &mut shared.lock(), viewer, area);
-    if bench.is_some_and(|bench| bench.0 == viewer) {
-        let failed = matches!(
-            shared.lock().workspace.view(viewer),
-            Some((_, document)) if matches!(document.state, DocumentState::Failed(_))
+fn link_menu(ui: &mut egui::Ui, shared: &Shared, viewer: ViewerId, link: &Link) {
+    let state = shared.lock();
+    let Some(subtab) = state.workspace.viewers.get(&viewer).and_then(|v| v.subtab) else {
+        return;
+    };
+    drop(state);
+    let destination = Some(link.destination);
+    let name = Some(link.text.clone());
+    if ui.button("Open Link in New Subtab").clicked() {
+        shared.run(
+            ui.ctx(),
+            Command::NewSubtab {
+                viewer,
+                from: subtab,
+                destination,
+                name,
+            },
         );
-        if failed {
-            eprintln!("The document could not be opened.");
-            std::process::exit(1);
-        }
-        report_first_page(&ctx, complete);
+    } else if ui.button("Open Link in New Viewer").clicked() {
+        shared.run(
+            ui.ctx(),
+            Command::OpenInNewViewer {
+                subtab,
+                destination,
+                name,
+            },
+        );
     }
 }
 
 /// Draws the visible pages. Returns whether every visible tile was drawn.
 fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool {
     let ctx = ui.ctx();
-    let State {
-        workspace, tiles, ..
-    } = state;
-    let mut complete = false;
+    let colors = state.colors();
     let mut wanted = Vec::new();
-    if let Some((subtab, document)) = workspace.view(viewer) {
-        match &document.state {
-            DocumentState::Ready(layout) if !layout.pages().is_empty() => {
-                let view = View::new(
-                    layout,
-                    subtab.anchor,
-                    subtab.zoom,
-                    area.size(),
-                    ctx.pixels_per_point(),
-                );
-                wanted = view.visible_tiles(subtab.document, document.revision);
-                complete = !wanted.is_empty();
-                for page in view.visible_pages() {
-                    let rect = view.page_rect(page).translate(area.min.to_vec2());
-                    ui.painter().rect_filled(rect, 0.0, Color32::WHITE);
-                }
-                let mut stretched = Vec::new();
-                let mut sharp = Vec::new();
-                for tile in &wanted {
-                    if let Some(texture) = tiles.texture(ctx, tile) {
-                        sharp.push((*tile, texture));
-                        continue;
-                    }
-                    complete = false;
-                    if stretched
-                        .last()
-                        .is_none_or(|(t, _): &(TileKey, _)| t.page != tile.page)
-                    {
-                        for other in tiles.other_scales(tile) {
-                            if let Some(texture) = tiles.texture(ctx, &other) {
-                                stretched.push((other, texture));
-                            }
-                        }
-                    }
-                }
-                for (tile, texture) in stretched.into_iter().chain(sharp) {
-                    let rect = view.tile_rect(&tile).translate(area.min.to_vec2());
-                    paint(ui, texture, rect);
+    let mut marks = Vec::new();
+    let mut boxes = Vec::new();
+    let mut note = None;
+    if let Some(view) = state.view(viewer)
+        && let Some((subtab, document)) = state.workspace.view(viewer)
+    {
+        wanted = view.visible_tiles(TileSource {
+            document: subtab.document,
+            revision: document.revision,
+            colors,
+        });
+        for page in view.visible_pages() {
+            boxes.push(view.page_rect(page).translate(area.min.to_vec2()));
+        }
+        marks = matches(state, &view, viewer);
+    } else if let Some((_, document)) = state.workspace.view(viewer) {
+        note = Some(match &document.state {
+            DocumentState::Ready => "This PDF has no pages",
+            DocumentState::Loading => "Opening...",
+            DocumentState::Failed(_) => "This PDF could not be opened",
+        });
+    }
+
+    let paper = match colors {
+        Colors::Original => Color32::WHITE,
+        Colors::Night => Color32::from_gray(30),
+    };
+    for page in boxes {
+        ui.painter().rect_filled(page, 0.0, paper);
+    }
+    let mut complete = !wanted.is_empty();
+    let mut stretched = Vec::new();
+    let mut sharp = Vec::new();
+    for tile in &wanted {
+        if let Some(texture) = state.tiles.texture(ctx, tile) {
+            sharp.push((*tile, texture));
+            continue;
+        }
+        complete = false;
+        if stretched
+            .last()
+            .is_none_or(|(t, _): &(TileKey, _)| t.page != tile.page)
+        {
+            for other in state.tiles.other_scales(tile) {
+                if let Some(texture) = state.tiles.texture(ctx, &other) {
+                    stretched.push((other, texture));
                 }
             }
-            DocumentState::Ready(_) => message(ui, area, "This PDF has no pages"),
-            DocumentState::Loading => message(ui, area, "Opening..."),
-            DocumentState::Failed(_) => message(ui, area, "This PDF could not be opened"),
         }
+    }
+    if let Some(view) = state.view(viewer) {
+        for (tile, texture) in stretched.into_iter().chain(sharp) {
+            let rect = view.tile_rect(&tile).translate(area.min.to_vec2());
+            paint(ui, texture, rect);
+        }
+    }
+    for (rect, color) in marks {
+        ui.painter()
+            .rect_filled(rect.translate(area.min.to_vec2()), 1.0, color);
+    }
+    if let Some(note) = note {
+        message(ui, area, note);
     }
     if state.worker_lost {
         let bar = Rect::from_min_size(area.min, vec2(area.width(), 40.0));
         ui.painter().rect_filled(bar, 0.0, Color32::DARK_RED);
         message(ui, bar, WORKER_LOST);
     }
-    let messages = tiles.show(viewer, wanted);
-    tiles.evict(CACHE_BYTES);
+    let messages = state.tiles.show(viewer, wanted);
+    state.tiles.evict(CACHE_BYTES);
     state.send(messages);
+    // Fast scrolling must not fill the worker's queue with the links it passes.
+    if complete {
+        state.request_links(viewer);
+    }
     complete
+}
+
+/// Where the matches on the visible pages are.
+fn matches(state: &State, view: &View, viewer: ViewerId) -> Vec<(Rect, Color32)> {
+    let mut marks = Vec::new();
+    let Some((subtab, document)) = state.workspace.view(viewer) else {
+        return marks;
+    };
+    let Some(search) = state.searches.get(&subtab.document) else {
+        return marks;
+    };
+    for (page, found) in search.pages.range(view.visible_pages()) {
+        let Some(size) = document.pages.get(*page as usize) else {
+            continue;
+        };
+        for (index, found) in found.iter().enumerate() {
+            let color = if search.current == Some((*page, index)) {
+                CURRENT_MATCH
+            } else {
+                MATCH
+            };
+            for rect in &found.rects {
+                let rect = subtab.layout.rotation().rect(*rect, *size);
+                marks.push((view.part_rect(*page, rect).expand(1.0), color));
+            }
+        }
+    }
+    marks
 }
 
 fn paint(ui: &egui::Ui, texture: TextureId, rect: Rect) {
@@ -274,268 +303,10 @@ fn paint(ui: &egui::Ui, texture: TextureId, rect: Rect) {
 
 fn message(ui: &egui::Ui, area: Rect, text: &str) {
     ui.painter().text(
-        area.min + vec2(area.width() / 2.0, area.height() / 2.0),
+        area.center(),
         egui::Align2::CENTER_CENTER,
         text,
         egui::FontId::proportional(16.0),
         Color32::WHITE,
     );
-}
-
-/// The next pass starts after the complete frame was presented.
-fn report_first_page(ctx: &Context, complete: bool) {
-    let id = egui::Id::unique("first page drawn");
-    if ctx.data(|data| data.get_temp::<bool>(id)).is_some() {
-        println!("{{\"event\":\"first_page\"}}");
-        let _ = std::io::stdout().flush();
-        std::process::exit(0);
-    }
-    if complete {
-        ctx.data_mut(|data| data.insert_temp(id, true));
-        ctx.request_repaint();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::Path;
-    use std::sync::Arc;
-    use std::time::{Duration, Instant};
-
-    /// A viewer driven through egui without a window.
-    struct Window {
-        ctx: Context,
-        shared: Arc<Shared>,
-        viewer: ViewerId,
-        time: f64,
-    }
-
-    impl Window {
-        fn new() -> Self {
-            let backend = crate::backend::start_fake();
-            let shared = Arc::new(Shared::new(backend.sender, false));
-            let ctx = Context::default();
-            shared.listen(&ctx, backend.receiver);
-            let viewer = shared.lock().workspace.target().unwrap();
-            let path = Path::new("/fake.pdf").into();
-            shared.run(&ctx, Command::Open { viewer, path });
-            let mut window = Self {
-                ctx,
-                shared,
-                viewer,
-                time: 0.0,
-            };
-            window.wait(|window| {
-                window.frame(vec![]);
-                window.anchor().is_some()
-            });
-            window
-        }
-
-        fn wait(&mut self, mut done: impl FnMut(&mut Self) -> bool) {
-            let start = Instant::now();
-            while !done(self) {
-                assert!(start.elapsed() < Duration::from_secs(10), "timeout");
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
-
-        fn frame(&mut self, events: Vec<Event>) {
-            self.time += 1.0 / 60.0;
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 900.0))),
-                time: Some(self.time),
-                events,
-                ..Default::default()
-            };
-            let mut output = self
-                .ctx
-                .run_ui(input, |ui| show(ui, &self.shared, self.viewer, None));
-            output.textures_delta.clear();
-        }
-
-        /// Page and rounded offset, once the document is ready.
-        fn anchor(&self) -> Option<(u32, f64)> {
-            let state = self.shared.lock();
-            let (subtab, document) = state.workspace.view(self.viewer)?;
-            matches!(document.state, DocumentState::Ready(_))
-                .then_some((subtab.anchor.page, subtab.anchor.y.round()))
-        }
-
-        fn zoom(&self) -> f64 {
-            let state = self.shared.lock();
-            state.workspace.view(self.viewer).unwrap().0.zoom
-        }
-
-        fn press(&mut self, key: Key, modifiers: Modifiers) {
-            let event = |pressed| Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers,
-            };
-            self.frame(vec![event(true), event(false)]);
-        }
-
-        fn button(&mut self, pos: egui::Pos2, button: PointerButton, pressed: bool) {
-            self.frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
-        }
-    }
-
-    #[test]
-    fn keys_scroll_and_zoom() {
-        let mut window = Window::new();
-        window.press(Key::ArrowDown, Modifiers::NONE);
-        assert_eq!(window.anchor(), Some((0, 30.0)));
-        window.press(Key::End, Modifiers::NONE);
-        assert_eq!(window.anchor().unwrap().0, 11);
-        window.press(Key::Home, Modifiers::NONE);
-        assert_eq!(window.anchor(), Some((0, 0.0)));
-        let press = |key| Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        window.frame(vec![press(Key::Home), press(Key::End)]);
-        assert_eq!(window.anchor(), Some((0, 0.0)));
-        window.press(Key::PageDown, Modifiers::NONE);
-        assert_eq!(window.anchor(), Some((0, 608.0)));
-        window.press(Key::Plus, Modifiers::COMMAND);
-        assert_eq!(window.zoom(), 1.25);
-        window.press(Key::Minus, Modifiers::COMMAND);
-        assert_eq!(window.zoom(), 1.0);
-    }
-
-    #[test]
-    fn keys_of_the_hidden_panel_reach_the_target_viewer() {
-        let window = Window::new();
-        let event = Event::Key {
-            key: Key::ArrowDown,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        let input = egui::RawInput {
-            events: vec![event],
-            ..Default::default()
-        };
-        let mut output = window
-            .ctx
-            .run_ui(input, |ui| forward_keys(ui.ctx(), &window.shared));
-        output.textures_delta.clear();
-        assert_eq!(window.anchor(), Some((0, 30.0)));
-    }
-
-    #[test]
-    fn dragging_moves_the_page() {
-        let mut window = Window::new();
-        window.button(pos2(400.0, 500.0), PointerButton::Primary, true);
-        window.frame(vec![Event::PointerMoved(pos2(400.0, 420.0))]);
-        window.button(pos2(400.0, 420.0), PointerButton::Primary, false);
-        assert_eq!(window.anchor(), Some((0, 60.0)));
-    }
-
-    #[test]
-    fn the_wheel_scrolls_and_zooms_with_ctrl() {
-        let mut window = Window::new();
-        let wheel = |modifiers, y| Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Point,
-            delta: vec2(0.0, y),
-            phase: egui::TouchPhase::Move,
-            modifiers,
-            source: egui::MouseWheelSource::Unknown,
-        };
-        window.frame(vec![Event::PointerMoved(pos2(400.0, 400.0))]);
-        window.frame(vec![wheel(Modifiers::NONE, -200.0)]);
-        (0..60).for_each(|_| window.frame(vec![]));
-        assert!((window.anchor().unwrap().1 - 150.0).abs() < 1.0);
-        assert_eq!(window.zoom(), 1.0);
-        window.frame(vec![wheel(Modifiers::COMMAND, 100.0)]);
-        (0..60).for_each(|_| window.frame(vec![]));
-        assert!(window.zoom() > 1.1);
-    }
-
-    #[test]
-    fn clicks_and_keys_target_the_viewer_but_hovering_does_not() {
-        let mut window = Window::new();
-        let first = window.viewer;
-        let target = |window: &Window| window.shared.lock().workspace.target();
-        let refocus = |window: &Window| {
-            let state = window.shared.lock();
-            let second = state.workspace.viewers.keys().find(|v| **v != first);
-            let second = *second.unwrap();
-            drop(state);
-            window.shared.run(&window.ctx, Command::FocusViewer(second));
-        };
-        window.shared.run(&window.ctx, Command::OpenViewer);
-        window.frame(vec![Event::PointerMoved(pos2(100.0, 100.0))]);
-        assert_ne!(target(&window), Some(first));
-        window.button(pos2(100.0, 100.0), PointerButton::Primary, true);
-        assert_eq!(target(&window), Some(first));
-        window.button(pos2(100.0, 100.0), PointerButton::Primary, false);
-        refocus(&window);
-        window.press(Key::ArrowDown, Modifiers::NONE);
-        assert_eq!(target(&window), Some(first));
-    }
-
-    #[test]
-    fn the_shortcut_and_the_context_menu_show_the_panel() {
-        let mut window = Window::new();
-        let visible = |window: &Window| window.shared.lock().workspace.panel_visible;
-        window.shared.run(&window.ctx, Command::ClosePanel);
-        assert!(!visible(&window));
-        window.press(Key::P, Modifiers::COMMAND | Modifiers::SHIFT);
-        assert!(visible(&window));
-
-        window.shared.run(&window.ctx, Command::ClosePanel);
-        window.button(pos2(100.0, 100.0), PointerButton::Secondary, true);
-        window.button(pos2(100.0, 100.0), PointerButton::Secondary, false);
-        (0..5).for_each(|_| window.frame(vec![]));
-        window.button(pos2(120.0, 118.0), PointerButton::Primary, true);
-        window.button(pos2(120.0, 118.0), PointerButton::Primary, false);
-        assert!(visible(&window));
-    }
-
-    #[test]
-    fn every_visible_tile_arrives_and_late_scales_are_replaced() {
-        let mut window = Window::new();
-        let complete = |window: &mut Window| {
-            window.frame(vec![]);
-            let (shared, viewer) = (Arc::clone(&window.shared), window.viewer);
-            let mut done = false;
-            let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 900.0));
-            let mut output = window.ctx.run_ui(egui::RawInput::default(), |ui| {
-                done = draw(ui, &mut shared.lock(), viewer, area);
-            });
-            output.textures_delta.clear();
-            done
-        };
-        window.wait(complete);
-        for zoom in [0.3, 2.0, 5.0] {
-            let viewer = window.viewer;
-            window
-                .shared
-                .run(&window.ctx, Command::SetZoom { viewer, zoom });
-            window.wait(complete);
-        }
-    }
-
-    #[test]
-    fn alt_and_unknown_keys_do_nothing() {
-        assert_eq!(key_action(Key::ArrowDown, Modifiers::ALT, 100.0), None);
-        assert_eq!(key_action(Key::A, Modifiers::NONE, 100.0), None);
-    }
 }
