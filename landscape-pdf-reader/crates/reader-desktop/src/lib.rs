@@ -4,16 +4,21 @@ mod app;
 pub mod backend;
 mod bench;
 mod fake;
+pub mod fake_store;
 mod input;
 mod list;
+mod notes;
+mod overlay;
 mod panel;
 mod search;
 mod sections;
 pub mod state;
+mod study;
 mod tiles;
 mod view;
 mod viewer;
 mod wayland_drop;
+mod web;
 #[cfg(test)]
 mod windows_test;
 
@@ -21,6 +26,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, Context, ViewportBuilder};
+use reader_store::Store;
 
 use crate::app::App;
 use crate::backend::Backend;
@@ -35,14 +41,17 @@ fn is_wayland() -> bool {
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
-/// Runs the windows until the user quits. `started` runs before the first frame.
+/// Runs the windows until the user quits and the store wrote everything. `started` runs before the first frame.
 pub fn run(
     backend: Backend,
+    store: Store,
     file: Option<PathBuf>,
     bench: Option<Bench>,
     started: impl FnOnce(&Context, &Arc<Shared>) + 'static,
 ) -> eframe::Result {
     let wayland = is_wayland();
+    let shared = Arc::new(Shared::new(backend.sender, store.sender, wayland));
+    let state = Arc::clone(&shared);
     let options = eframe::NativeOptions {
         // The hidden panel is transparent on Wayland. See `Shared::show_panel`.
         viewport: ViewportBuilder::default()
@@ -52,15 +61,15 @@ pub fn run(
             .with_transparent(wayland),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "landscape-pdf-reader",
         options,
         Box::new(move |cc| {
             // Ctrl with plus and minus zooms the page, not the interface.
             (cc.egui_ctx).options_mut(|options| options.zoom_with_keyboard = false);
             cc.egui_ctx.set_theme(egui::Theme::Light);
-            let shared = Arc::new(Shared::new(backend.sender, wayland));
             shared.listen(&cc.egui_ctx, backend.receiver);
+            shared.listen_store(&cc.egui_ctx, store.receiver);
             let viewer = shared.lock().workspace.target();
             if let Some(file) = file {
                 shared.open(&cc.egui_ctx, viewer, file);
@@ -72,5 +81,8 @@ pub fn run(
             let drops = WaylandDrops::listen(cc, &shared);
             Ok(Box::new(App::new(shared, drops)))
         }),
-    )
+    );
+    state.lock().close_store();
+    let _ = store.thread.join();
+    result
 }

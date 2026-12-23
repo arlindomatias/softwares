@@ -1,4 +1,4 @@
-//! The lower part of the panel: Chapters, Pages and Search results.
+//! The lists of the panel: Chapters, Pages, Notes and Search results.
 
 use std::collections::{HashMap, HashSet};
 
@@ -7,20 +7,24 @@ use eframe::egui::{
     self, Align2, Color32, CursorIcon, Key, Label, Rect, RichText, Role, ScrollArea, Sense,
     StrokeKind, TextStyle, TextureId, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
+use reader_core::annotations::{Annotation, AnnotationId, Kind};
 use reader_core::protocol::{OutlineItem, TileKey};
 use reader_core::workspace::{Command, Document, DocumentState, Subtab, Workspace};
 use reader_core::{Colors, Destination, DocumentId, PageSize, Rotation, SubtabId, ViewerId};
 
 use crate::input::{Action, keys};
 use crate::list::{self, Event, Row};
+use crate::overlay;
 use crate::panel::{Cx, icon};
 use crate::search::{Line, Status};
 use crate::state::page_label;
 
-const NAMES: [&str; 3] = ["Chapters", "Pages", "Search results"];
+const COUNT: usize = 4;
+const NAMES: [&str; COUNT] = ["Chapters", "Pages", "Notes", "Search results"];
 const CHAPTERS: usize = 0;
 const PAGES: usize = 1;
-const SEARCH: usize = 2;
+const NOTES: usize = 2;
+const SEARCH: usize = 3;
 const HEADER: f32 = 26.0;
 const DIVIDER: f32 = 6.0;
 const MIN_BODY: f32 = 90.0;
@@ -32,21 +36,24 @@ const THUMBNAIL_HEIGHT: f32 = 148.0;
 const CONTEXT: usize = 24;
 
 pub struct Sections {
-    open: [bool; 3],
+    open: [bool; COUNT],
     /// Shares of the free height.
-    weights: [f32; 3],
+    weights: [f32; COUNT],
     chapters: HashMap<DocumentId, Chapters>,
     /// The page last scrolled into view in Pages.
     page: Option<(SubtabId, u32)>,
+    /// The document whose Notes show those of an earlier version.
+    reviewed: Option<DocumentId>,
 }
 
 impl Default for Sections {
     fn default() -> Self {
         Self {
-            open: [true, false, false],
-            weights: [1.0; 3],
+            open: [true, false, false, false],
+            weights: [1.0; COUNT],
             chapters: HashMap::new(),
             page: None,
+            reviewed: None,
         }
     }
 }
@@ -59,10 +66,10 @@ struct Chapters {
 }
 
 /// Shares the free height between the open sections.
-fn body_heights(free: f32, open: [bool; 3], weights: [f32; 3]) -> [f32; 3] {
-    let mut heights = [0.0; 3];
+fn body_heights(free: f32, open: [bool; COUNT], weights: [f32; COUNT]) -> [f32; COUNT] {
+    let mut heights = [0.0; COUNT];
     let mut free = free;
-    let mut rest: Vec<usize> = (0..3).filter(|i| open[*i]).collect();
+    let mut rest: Vec<usize> = (0..COUNT).filter(|i| open[*i]).collect();
     // Sections whose share is too small take the minimum first.
     loop {
         let total: f32 = rest.iter().map(|i| weights[*i]).sum();
@@ -82,7 +89,7 @@ fn body_heights(free: f32, open: [bool; 3], weights: [f32; 3]) -> [f32; 3] {
 }
 
 /// Moves the divider below section `above` by `dy`.
-fn drag_divider(heights: [f32; 3], above: usize, below: usize, dy: f32) -> [f32; 3] {
+fn drag_divider(heights: [f32; COUNT], above: usize, below: usize, dy: f32) -> [f32; COUNT] {
     let mut weights = heights;
     let dy = dy.clamp(
         (MIN_BODY - heights[above]).min(0.0),
@@ -130,6 +137,11 @@ fn ancestors(items: &[OutlineItem], index: usize) -> Vec<usize> {
 }
 
 impl Sections {
+    pub fn open_review(&mut self, document: DocumentId) {
+        self.open[NOTES] = true;
+        self.reviewed = Some(document);
+    }
+
     pub fn open_search(&mut self) {
         self.open[SEARCH] = true;
     }
@@ -138,9 +150,9 @@ impl Sections {
         let documents = &cx.state.workspace.documents;
         self.chapters.retain(|id, _| documents.contains_key(id));
 
-        let free = ui.available_height() - 3.0 * HEADER;
+        let free = ui.available_height() - COUNT as f32 * HEADER;
         let heights = body_heights(free, self.open, self.weights);
-        let total = heights.iter().sum::<f32>() + 3.0 * HEADER;
+        let total = heights.iter().sum::<f32>() + COUNT as f32 * HEADER;
         let mut thumbnails = Vec::new();
         ScrollArea::vertical()
             .id_salt("sections")
@@ -151,9 +163,10 @@ impl Sections {
                 let part = |top: f32, height| {
                     Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), height))
                 };
-                for section in 0..3 {
+                for section in 0..COUNT {
                     let note = match section {
                         SEARCH => cx.search().map(|(_, search)| search.summary()),
+                        NOTES => count_notes(cx),
                         _ => None,
                     };
                     self.header(ui, part(top, HEADER), section, note);
@@ -170,10 +183,11 @@ impl Sections {
                         match section {
                             CHAPTERS => self.chapters(ui, cx),
                             PAGES => thumbnails = self.pages(ui, cx),
+                            NOTES => self.notes(ui, cx),
                             _ => results(ui, cx),
                         }
                     });
-                    let below = (section + 1..3).find(|i| heights[*i] > 0.0);
+                    let below = (section + 1..COUNT).find(|i| heights[*i] > 0.0);
                     if let Some(below) = below {
                         self.divider(ui, body, heights, section, below);
                     }
@@ -232,7 +246,7 @@ impl Sections {
         &mut self,
         ui: &egui::Ui,
         body: Rect,
-        heights: [f32; 3],
+        heights: [f32; COUNT],
         above: usize,
         below: usize,
     ) {
@@ -261,7 +275,7 @@ impl Sections {
             let average =
                 heights.iter().sum::<f32>() / self.open.iter().filter(|o| **o).count() as f32;
             self.weights = drag_divider(heights, above, below, dy);
-            for i in (0..3).filter(|i| !self.open[*i]) {
+            for i in (0..COUNT).filter(|i| !self.open[*i]) {
                 self.weights[i] = average;
             }
             ui.ctx().request_repaint();
@@ -395,6 +409,101 @@ impl Sections {
         }
     }
 
+    fn notes(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let Some((id, subtab, document)) = ready(ui, &cx.state.workspace, cx.target) else {
+            return;
+        };
+        let document_id = subtab.document;
+        let Some(notes) = cx.state.notes.get(&document_id) else {
+            return;
+        };
+        if self.reviewed == Some(document_id) && !notes.review.is_empty() {
+            let mut back = false;
+            ui.horizontal(|ui| {
+                back = ui.button("Back").clicked();
+                ui.weak("From an earlier version");
+            });
+            let mut earlier: Vec<_> = notes.review.iter().collect();
+            earlier.sort_by_key(|a| a.page);
+            let row = |ui: &egui::Ui, index: usize| note_row(ui, document, earlier[index], false);
+            let event = list::show(ui, "earlier notes", earlier.len(), None, false, row, None);
+            if let Some((index, _)) = event {
+                let page = earlier[index].page;
+                cx.go_to(Destination { page, top: None });
+            }
+            if back {
+                self.reviewed = None;
+            }
+            return;
+        }
+        let Some(annotations) = document.annotations.as_ref() else {
+            let reason = cx.state.can_annotate(document_id).err();
+            ui.weak(reason.unwrap_or_default());
+            return;
+        };
+        if notes.order.is_empty() {
+            ui.weak("Select text to mark it, or right-click a page to add a note.");
+            return;
+        }
+        let chosen = cx.state.chosen.filter(|(id, _)| *id == document_id);
+        let chosen = chosen.map(|(_, id)| id);
+        let seen = ui.make_persistent_id("chosen note");
+        let moved = ui.data_mut(|data| {
+            let last: &mut Option<AnnotationId> = data.get_temp_mut_or_default(seen);
+            std::mem::replace(last, chosen) != chosen
+        });
+        let reveal = chosen
+            .filter(|_| moved)
+            .and_then(|chosen| notes.order.iter().position(|(_, id)| *id == chosen));
+        let row = |ui: &egui::Ui, index: usize| {
+            let id = notes.order[index].1;
+            match annotations.get(id) {
+                Some(annotation) => note_row(ui, document, annotation, chosen == Some(id)),
+                None => Row::default(),
+            }
+        };
+        let target = cx.target;
+        let allowed = cx.state.can_annotate(document_id);
+        let jobs = &mut *cx.jobs;
+        let mut menu = |ui: &mut egui::Ui, index: usize| {
+            let (page, note) = notes.order[index];
+            let rects = annotations.get(note).map(|a| a.rects.as_slice());
+            let top = rects.and_then(|rects| rects.first()).map(|rect| rect.top);
+            let destination = Some(Destination { page, top });
+            if ui.button("Open in New Subtab").clicked()
+                && let Some(viewer) = target
+            {
+                let command = Command::NewSubtab {
+                    viewer,
+                    from: id,
+                    destination,
+                    name: None,
+                };
+                jobs.push(Box::new(move |shared, ctx| shared.run(ctx, command)));
+            } else if ui.button("Open in New Viewer").clicked() {
+                let command = Command::OpenInNewViewer {
+                    subtab: id,
+                    destination,
+                    name: None,
+                };
+                jobs.push(Box::new(move |shared, ctx| shared.run(ctx, command)));
+            } else if ui
+                .add_enabled(allowed.is_ok(), egui::Button::new("Delete"))
+                .clicked()
+            {
+                jobs.push(Box::new(move |shared, ctx| {
+                    shared.update(ctx, |state| state.delete(document_id, note));
+                }));
+            }
+        };
+        let count = notes.order.len();
+        let event = list::show(ui, "notes", count, reveal, false, row, Some(&mut menu));
+        if let (Some((index, _)), Some(viewer)) = (event, target) {
+            let note = notes.order[index].1;
+            cx.update(move |state| state.show_annotation(viewer, document_id, note));
+        }
+    }
+
     /// Returns the thumbnails on screen.
     fn pages(&mut self, ui: &mut egui::Ui, cx: &mut Cx) -> Vec<TileKey> {
         let colors = cx.state.colors();
@@ -490,6 +599,57 @@ impl Sections {
             cx.go_to(Destination { page, top: None });
         }
         tiles
+    }
+}
+
+fn count_notes(cx: &Cx) -> Option<String> {
+    let (subtab, _) = cx.state.workspace.view(cx.target?)?;
+    let notes = cx.state.notes.get(&subtab.document)?;
+    (!notes.order.is_empty()).then(|| notes.order.len().to_string())
+}
+
+pub fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Highlight => "Highlight",
+        Kind::Underline => "Underline",
+        Kind::StrikeOut => "Strike out",
+        Kind::Point => "Note",
+    }
+}
+
+/// Page, color, kind, note and marked text on one line.
+fn note_row(ui: &egui::Ui, document: &Document, annotation: &Annotation, selected: bool) -> Row {
+    let line = |text: &str, letters| {
+        let start: String = text.chars().take(letters).collect();
+        start.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let page = page_label(document, annotation.page);
+    let kind = kind_name(annotation.kind);
+    let (note, excerpt) = (line(&annotation.note, 200), line(&annotation.text, 200));
+    let ink = overlay::INKS.iter().find(|(ink, _)| *ink == annotation.ink);
+    let color = ink.map_or("", |(_, name)| *name);
+
+    let normal = format(ui, ui.visuals().text_color());
+    let weak = format(ui, ui.visuals().weak_text_color());
+    let square = format(
+        ui,
+        overlay::line_color(annotation.ink, ui.visuals().dark_mode),
+    );
+    let mut text = LayoutJob::default();
+    text.append(&page, 0.0, normal.clone());
+    text.append("\u{25A0}", 8.0, square);
+    text.append(kind, 4.0, weak.clone());
+    if !note.is_empty() {
+        text.append(&note, 8.0, normal);
+    }
+    if !excerpt.is_empty() {
+        text.append(&format!("\u{201C}{excerpt}\u{201D}"), 8.0, weak);
+    }
+    Row {
+        text,
+        name: format!("Page {page}, {kind}, {color}: {note} {excerpt}").replace(":  ", ": "),
+        selected,
+        ..Row::default()
     }
 }
 
@@ -673,21 +833,24 @@ mod tests {
 
     #[test]
     fn open_sections_share_the_height_and_keep_a_minimum() {
-        let heights = body_heights(600.0, [true, false, true], [1.0, 1.0, 2.0]);
-        assert_eq!(heights, [200.0, 0.0, 400.0]);
-        let heights = body_heights(300.0, [true, true, true], [10.0, 1.0, 1.0]);
-        assert_eq!(heights, [120.0, 90.0, 90.0]);
-        let heights = body_heights(100.0, [true, true, false], [1.0; 3]);
-        assert_eq!(heights, [90.0, 90.0, 0.0]);
-        assert_eq!(body_heights(100.0, [false; 3], [1.0; 3]), [0.0; 3]);
+        let heights = body_heights(600.0, [true, false, false, true], [1.0, 1.0, 1.0, 2.0]);
+        assert_eq!(heights, [200.0, 0.0, 0.0, 400.0]);
+        let heights = body_heights(300.0, [true, true, false, true], [10.0, 1.0, 1.0, 1.0]);
+        assert_eq!(heights, [120.0, 90.0, 0.0, 90.0]);
+        let heights = body_heights(100.0, [true, true, false, false], [1.0; COUNT]);
+        assert_eq!(heights, [90.0, 90.0, 0.0, 0.0]);
+        assert_eq!(
+            body_heights(100.0, [false; COUNT], [1.0; COUNT]),
+            [0.0; COUNT]
+        );
     }
 
     #[test]
     fn a_divider_stops_at_the_smallest_section() {
-        let heights = [200.0, 0.0, 300.0];
-        assert_eq!(drag_divider(heights, 0, 2, 50.0), [250.0, 0.0, 250.0]);
-        assert_eq!(drag_divider(heights, 0, 2, 900.0), [410.0, 0.0, 90.0]);
-        assert_eq!(drag_divider(heights, 0, 2, -900.0), [90.0, 0.0, 410.0]);
+        let heights = [200.0, 0.0, 0.0, 300.0];
+        assert_eq!(drag_divider(heights, 0, 3, 50.0), [250.0, 0.0, 0.0, 250.0]);
+        assert_eq!(drag_divider(heights, 0, 3, 900.0), [410.0, 0.0, 0.0, 90.0]);
+        assert_eq!(drag_divider(heights, 0, 3, -900.0), [90.0, 0.0, 0.0, 410.0]);
     }
 
     #[test]

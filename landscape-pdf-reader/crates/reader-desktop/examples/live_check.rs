@@ -15,6 +15,7 @@ use reader_core::ViewerId;
 use reader_core::workspace::{Command, DocumentState};
 
 use reader_desktop::backend::{start_fake, start_worker};
+use reader_desktop::fake_store;
 use reader_desktop::state::{Shared, viewport_id};
 
 const LIMIT: Duration = Duration::from_secs(5);
@@ -178,15 +179,16 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> eframe::Result {
+    let store = fake_store::start().0;
     if let Some(file) = std::env::args_os().nth(1) {
         let executable = std::env::current_exe().expect("the executable has a path");
         let target = executable.ancestors().nth(2).expect("it is in examples/");
         let backend = start_worker(target).expect("the worker starts");
-        return reader_desktop::run(backend, Some(file.into()), None, drive);
+        return reader_desktop::run(backend, store, Some(file.into()), None, drive);
     }
     let file = std::env::temp_dir().join("reader-desktop-live.pdf");
     std::fs::write(&file, "").expect("the temporary folder is writable");
-    let result = reader_desktop::run(start_fake(), Some(file.clone()), None, drive);
+    let result = reader_desktop::run(start_fake(), store, Some(file.clone()), None, drive);
     let _ = std::fs::remove_file(file);
     result
 }

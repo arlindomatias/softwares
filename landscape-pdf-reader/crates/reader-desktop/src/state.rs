@@ -11,6 +11,7 @@ use eframe::egui::{
     ColorImage, Context, Event, Key, Pos2, Theme, UserAttentionType, Vec2, ViewportCommand,
     ViewportId, vec2,
 };
+use reader_core::annotations::{AnnotationId, FromStore, ToStore};
 use reader_core::protocol::{FromWorker, Glyph, Link, TileKey, ToWorker};
 use reader_core::selection::{self, Caret};
 use reader_core::workspace::{
@@ -20,9 +21,11 @@ use reader_core::{Colors, Destination, DocumentId, PageRect, Revision, SubtabId,
 
 use crate::bench::Probe;
 use crate::input::Flick;
+use crate::notes::{Draft, Excerpt, Leaving, Notes, PATIENCE, Saving};
 use crate::search::{self, Search, Status};
 use crate::tiles::{Place, Tiles};
 use crate::view::View;
+use crate::web;
 
 pub const WORKER_LOST: &str = "The PDF worker stopped. Restart the reader.";
 /// The panel follows scrolling at this interval, so it does not slow the page.
@@ -61,6 +64,8 @@ pub enum Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Find,
+    /// The note of the chosen annotation.
+    Note,
 }
 
 /// Where typed keys go. Wayland cannot move the focus between windows, and an X11
@@ -88,6 +93,15 @@ pub struct State {
     /// `None` until the worker answers.
     pub texts: HashMap<(DocumentId, Revision, u32), Option<Vec<Glyph>>>,
     pub searches: BTreeMap<DocumentId, Search>,
+    pub notes: BTreeMap<DocumentId, Notes>,
+    /// The annotation that the panel shows.
+    pub chosen: Option<(DocumentId, AnnotationId)>,
+    pub draft: Option<Draft>,
+    pub excerpt: Option<Excerpt>,
+    /// The viewer where a selection is being dragged.
+    pub selecting: Option<ViewerId>,
+    pub saving: Saving,
+    pub leaving: Option<Leaving>,
     /// A file dialog must open. It holds the viewer that asked for it.
     pub choose_file: Option<Option<ViewerId>>,
     /// The file dialog is open.
@@ -110,7 +124,7 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(worker: Sender<ToWorker>) -> Self {
+    pub fn new(worker: Sender<ToWorker>, store: Sender<ToStore>) -> Self {
         let mut state = Self {
             workspace: Workspace::new(),
             tiles: Tiles::default(),
@@ -119,6 +133,13 @@ impl State {
             links: HashMap::new(),
             texts: HashMap::new(),
             searches: BTreeMap::new(),
+            notes: BTreeMap::new(),
+            chosen: None,
+            draft: None,
+            excerpt: None,
+            selecting: None,
+            saving: Saving::new(store),
+            leaving: None,
             choose_file: None,
             choosing_file: false,
             keyboard: Keyboard {
@@ -143,8 +164,16 @@ impl State {
         state
     }
 
-    /// Applies a command and sends its worker messages. Returns the window work.
-    pub fn apply(&mut self, command: Command) -> Vec<Effect> {
+    /// Applies a command and sends its messages to the worker and the store. The
+    /// note being written goes on. Returns the window work.
+    pub fn apply_now(&mut self, command: Command) -> Vec<Effect> {
+        if let Command::Annotate { document, .. }
+        | Command::Undo(document)
+        | Command::Redo(document) = &command
+            && self.can_annotate(*document).is_err()
+        {
+            return Vec::new();
+        }
         if matches!(command, Command::Open { .. }) {
             if self.worker_lost {
                 self.error = Some(WORKER_LOST.into());
@@ -152,7 +181,7 @@ impl State {
             }
             self.error = None;
         }
-        let effects = self.workspace.apply(command);
+        let mut effects = self.workspace.apply(command);
         for effect in &effects {
             match effect {
                 Effect::LoadDocument {
@@ -175,12 +204,14 @@ impl State {
             }
         }
         self.sync_viewers();
+        self.note_effects(&mut effects);
         effects
     }
 
     fn free(&mut self, document: DocumentId) {
         self.stop_search(document);
         self.searches.remove(&document);
+        self.close_notes(document);
         self.links.retain(|(id, ..), _| *id != document);
         self.texts.retain(|(id, ..), _| *id != document);
         self.first_subtabs.remove(&document);
@@ -207,6 +238,7 @@ impl State {
             self.viewer_closed = Some(Instant::now());
         }
         for (viewer, _) in closed {
+            self.selecting.take_if(|selecting| *selecting == viewer);
             self.screens.remove(&viewer);
             let messages = self.tiles.close_viewer(viewer);
             self.send(messages);
@@ -351,9 +383,8 @@ impl State {
 
     /// The glyphs of a page, once the worker sent them.
     pub fn text(&self, viewer: ViewerId, page: u32) -> Option<&[Glyph]> {
-        let (subtab, document) = self.workspace.view(viewer)?;
-        let key = (subtab.document, document.revision, page);
-        self.texts.get(&key)?.as_deref()
+        let (subtab, _) = self.workspace.view(viewer)?;
+        self.glyphs(subtab.document, page)
     }
 
     /// The page nearest to a position in a viewer, and the point before `Rotation`.
@@ -373,15 +404,10 @@ impl State {
 
     pub fn selected_text(&self, viewer: ViewerId) -> String {
         let view = self.workspace.view(viewer);
-        let Some(selected) = view.and_then(|(subtab, _)| subtab.selection) else {
-            return String::new();
-        };
-        let pages = selected.pages().filter_map(|page| {
-            let glyphs = self.text(viewer, page)?;
-            let text = selection::text(glyphs, selected.on_page(page, glyphs.len()));
-            Some(text.trim_end().to_owned()).filter(|text| !text.is_empty())
-        });
-        pages.collect::<Vec<_>>().join("\n")
+        let selected = view.and_then(|(s, _)| Some((s.document, s.selection?)));
+        selected.map_or_else(String::new, |(document, selection)| {
+            self.text_of(document, selection).0
+        })
     }
 
     /// Starts a search from the page shown in `viewer`. The worker runs one
@@ -429,36 +455,47 @@ impl State {
 
     /// Marks a match of the document in `viewer` and scrolls to it if needed.
     pub fn show_match(&mut self, viewer: ViewerId, place: search::Place) -> Vec<Effect> {
-        let Some((subtab, document)) = self.workspace.view(viewer) else {
+        let Some((subtab, _)) = self.workspace.view(viewer) else {
             return Vec::new();
         };
-        let (id, rotation) = (subtab.document, subtab.layout.rotation());
-        let size = document.pages.get(place.0 as usize).copied();
+        let id = subtab.document;
         let Some(search) = self.searches.get_mut(&id) else {
             return Vec::new();
         };
         let rect = search.get(place).and_then(|found| found.rects.first());
-        let (Some(rect), Some(size)) = (rect.copied(), size) else {
+        let Some(rect) = rect.copied() else {
             return Vec::new();
         };
         search.current = Some(place);
         let mut effects = self.repaint_document(id);
-        let turned: PageRect = rotation.rect(rect, size);
+        effects.extend(self.reveal(viewer, place.0, rect));
+        effects
+    }
+
+    /// Scrolls to a part of a page, before `Rotation`, unless it is visible.
+    pub fn reveal(&mut self, viewer: ViewerId, page: u32, rect: PageRect) -> Vec<Effect> {
+        let Some((subtab, document)) = self.workspace.view(viewer) else {
+            return Vec::new();
+        };
+        let Some(size) = document.pages.get(page as usize) else {
+            return Vec::new();
+        };
+        let turned = subtab.layout.rotation().rect(rect, *size);
         if self
             .view(viewer)
-            .is_some_and(|view| view.shows(place.0, turned))
+            .is_some_and(|view| view.shows(page, turned))
         {
-            return effects;
+            return Vec::new();
         }
         let destination = Destination {
-            page: place.0,
+            page,
             top: Some((rect.top - MATCH_MARGIN).max(0.0)),
         };
-        effects.extend(self.apply(Command::GoTo {
+        let mut effects = self.apply(Command::GoTo {
             viewer,
             destination,
-        }));
-        let scroll = self.view(viewer).and_then(|v| v.reveal(place.0, turned));
+        });
+        let scroll = self.view(viewer).and_then(|v| v.reveal(page, turned));
         if let Some((dx, dy)) = scroll {
             effects.extend(self.apply(Command::ScrollBy { viewer, dx, dy }));
         }
@@ -497,6 +534,9 @@ impl State {
                     if dx != 0.0 {
                         effects.extend(self.apply(Command::ScrollBy { viewer, dx, dy }));
                     }
+                }
+                if self.is_current(document, revision) {
+                    effects.extend(self.load_notes(document));
                 }
                 effects
             }
@@ -545,7 +585,11 @@ impl State {
                 }
                 self.drop_texts();
                 let viewers = self.workspace.viewers_of(document).into_iter();
-                viewers.map(Effect::RepaintViewer).collect()
+                let mut effects: Vec<_> = viewers.map(Effect::RepaintViewer).collect();
+                if self.excerpt.as_ref().is_some_and(|e| !e.complete) {
+                    effects.push(Effect::RepaintPanel);
+                }
+                effects
             }
             FromWorker::Found {
                 request,
@@ -585,7 +629,7 @@ impl State {
         }
     }
 
-    fn is_current(&self, document: DocumentId, revision: Revision) -> bool {
+    pub fn is_current(&self, document: DocumentId, revision: Revision) -> bool {
         let document = self.workspace.documents.get(&document);
         document.is_some_and(|document| document.revision == revision)
     }
@@ -679,9 +723,9 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(worker: Sender<ToWorker>, wayland: bool) -> Self {
+    pub fn new(worker: Sender<ToWorker>, store: Sender<ToStore>, wayland: bool) -> Self {
         Self {
-            state: Mutex::new(State::new(worker)),
+            state: Mutex::new(State::new(worker, store)),
             wayland,
         }
     }
@@ -732,6 +776,47 @@ impl Shared {
             }
             shared.fail(&ctx, WORKER_LOST.into());
         });
+    }
+
+    pub fn listen_store(self: &Arc<Self>, ctx: &Context, receiver: Receiver<FromStore>) {
+        let (shared, ctx) = (Arc::clone(self), ctx.clone());
+        thread::spawn(move || {
+            for message in receiver {
+                shared.update(&ctx, |state| state.receive_store(message));
+            }
+            shared.update(&ctx, State::store_lost);
+        });
+    }
+
+    /// Opens a search in the browser. This can take a while, so a thread does it.
+    pub fn search_web(self: &Arc<Self>, ctx: &Context, query: &str) {
+        let (shared, ctx, url) = (Arc::clone(self), ctx.clone(), web::google(query));
+        thread::spawn(move || {
+            if let Err(error) = web::open(&url) {
+                shared.fail(&ctx, error);
+            }
+        });
+    }
+
+    /// Makes an annotation and opens its note in the panel.
+    pub fn write_note(
+        &self,
+        ctx: &Context,
+        document: DocumentId,
+        make: impl FnOnce(&mut State) -> (Vec<Effect>, Option<AnnotationId>),
+    ) {
+        let mut made = None;
+        self.update(ctx, |state| {
+            let (mut effects, id) = make(state);
+            made = id.filter(|id| state.annotation(document, *id).is_some());
+            if let Some(id) = made {
+                effects.extend(state.choose(Some((document, id))));
+            }
+            effects
+        });
+        if made.is_some() {
+            self.focus_panel(ctx, Some(Field::Note));
+        }
     }
 
     /// Resolves the path on a thread, because a slow disk must not block the windows.
@@ -805,9 +890,14 @@ impl Shared {
         let quit = effects.contains(&Effect::Quit);
         state.quitting |= quit;
         let night = state.workspace.night;
+        let leaving = state.leaving.is_some();
         drop(state);
 
         ctx.set_theme(theme(night));
+        if leaving {
+            // The hidden panel must show that quitting waits.
+            ctx.request_repaint_after_for(PATIENCE, ViewportId::ROOT);
+        }
         if before.0 != visible {
             self.show_panel(ctx, visible);
         }
@@ -827,7 +917,6 @@ impl Shared {
                 | Effect::RepaintPanel
                 | Effect::LoadDocument { .. }
                 | Effect::CloseDocument(_)
-                // M3.3 sends these to the store.
                 | Effect::SaveAnnotations { .. } => {}
                 Effect::Quit => {
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
@@ -902,7 +991,7 @@ mod tests {
 
     fn opened() -> (State, Receiver<ToWorker>, ViewerId, DocumentId) {
         let (sender, receiver) = channel();
-        let mut state = State::new(sender);
+        let mut state = State::new(sender, channel().0);
         let viewer = state.workspace.target().unwrap();
         state.apply(Command::Open {
             viewer,

@@ -3,7 +3,7 @@ use reader_core::layout::PageMode;
 use reader_core::workspace::{MAX_ZOOM, MIN_ZOOM, NightMode, Tool, Zoom};
 use reader_core::{Colors, Destination, Rotation};
 
-const MIDDLE: Pos2 = pos2(400.0, 500.0);
+pub const MIDDLE: Pos2 = pos2(400.0, 500.0);
 
 fn set_mode(desk: &mut Desk, viewer: ViewerId, mode: PageMode, zoom: Zoom) {
     desk.run(Command::SetPageMode { viewer, mode });
@@ -12,7 +12,7 @@ fn set_mode(desk: &mut Desk, viewer: ViewerId, mode: PageMode, zoom: Zoom) {
 }
 
 /// The middle of the first link to Figure 4 on the first visible page.
-fn link(desk: &mut Desk, viewer: ViewerId) -> Pos2 {
+pub fn link(desk: &mut Desk, viewer: ViewerId) -> Pos2 {
     desk.wait(|state| {
         let (subtab, document) = state.workspace.view(viewer).unwrap();
         let key = (subtab.document, document.revision, subtab.anchor.page);
@@ -333,7 +333,7 @@ fn a_link_menu_keeps_its_document_when_the_viewer_changes() {
 }
 
 /// The middle left edge of a letter of the first visible page.
-fn letter(desk: &mut Desk, viewer: ViewerId, line: u32, column: usize) -> Pos2 {
+pub fn letter(desk: &mut Desk, viewer: ViewerId, line: u32, column: usize) -> Pos2 {
     desk.settle();
     desk.wait(|state| {
         let page = state.workspace.view(viewer).unwrap().0.anchor.page;
@@ -352,12 +352,12 @@ fn letter(desk: &mut Desk, viewer: ViewerId, line: u32, column: usize) -> Pos2 {
     })
 }
 
-fn select_tool(desk: &mut Desk, viewer: ViewerId) {
+pub fn select_tool(desk: &mut Desk, viewer: ViewerId) {
     let tool = Tool::SelectText;
     desk.run(Command::SetTool { viewer, tool });
 }
 
-fn copied(desk: &mut Desk, window: ViewportId) -> Option<String> {
+pub fn copied(desk: &mut Desk, window: ViewportId) -> Option<String> {
     desk.frame(window, vec![Event::Copy]);
     desk.copied.take()
 }

@@ -2,10 +2,12 @@
 //! opens. Controls are found by the names that screen readers get.
 
 mod panel;
+mod study;
 mod viewer;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use eframe::App as _;
@@ -20,6 +22,7 @@ use reader_core::{DocumentId, SubtabId, ViewerId};
 
 use crate::app::App;
 use crate::backend::start_fake;
+use crate::fake_store::{self, Faults};
 use crate::state::{Shared, State, viewport_id};
 
 const NONE: Modifiers = Modifiers::NONE;
@@ -42,6 +45,10 @@ struct Desk {
     windows: BTreeSet<ViewportId>,
     /// The text copied last.
     copied: Option<String>,
+    /// The texts that the panel drew last.
+    labels: Vec<String>,
+    faults: Arc<Faults>,
+    store: Option<JoinHandle<()>>,
 }
 
 fn key_event(key: Key, modifiers: Modifiers) -> Vec<Event> {
@@ -58,12 +65,14 @@ fn key_event(key: Key, modifiers: Modifiers) -> Vec<Event> {
 impl Desk {
     fn new(wayland: bool) -> Self {
         let backend = start_fake();
-        let shared = Arc::new(Shared::new(backend.sender, wayland));
+        let (store, faults) = fake_store::start();
+        let shared = Arc::new(Shared::new(backend.sender, store.sender, wayland));
         let ctx = Context::default();
         ctx.enable_accesskit();
         ctx.set_embed_viewports(false);
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         shared.listen(&ctx, backend.receiver);
+        shared.listen_store(&ctx, store.receiver);
         Self {
             app: App::new(Arc::clone(&shared), None),
             ctx,
@@ -73,6 +82,9 @@ impl Desk {
             controls: BTreeMap::new(),
             windows: BTreeSet::new(),
             copied: None,
+            labels: Vec::new(),
+            faults,
+            store: Some(store.thread),
         }
     }
 
@@ -176,6 +188,10 @@ impl Desk {
             }
         }
         let update = output.platform_output.accesskit_update.unwrap();
+        if window == PANEL {
+            let texts = update.nodes.iter().filter_map(|(_, node)| node.value());
+            self.labels = texts.map(str::to_owned).collect();
+        }
         let controls = update.nodes.iter().filter_map(|(_, node)| {
             let bounds = node.bounds()?;
             Some(Control {
@@ -254,6 +270,12 @@ impl Desk {
         let pos = self.position(window, name);
         self.click_at(window, pos, PointerButton::Secondary);
         self.click(window, item);
+    }
+
+    /// Chooses an entry of the menu of the panel.
+    fn menu_item(&mut self, item: &str) {
+        self.click(PANEL, "Menu");
+        self.click(PANEL, item);
     }
 
     fn drag(&mut self, window: ViewportId, from: Pos2, to: Pos2) {

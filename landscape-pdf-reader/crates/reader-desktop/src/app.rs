@@ -5,7 +5,9 @@ use std::sync::Arc;
 use eframe::egui::{self, Context, RawInput, ViewportBuilder, ViewportCommand, ViewportId};
 use reader_core::workspace::Command;
 
+use crate::bench;
 use crate::input;
+use crate::notes::PATIENCE;
 use crate::panel::Panel;
 use crate::state::{Shared, file_name, viewport_id};
 use crate::viewer;
@@ -59,12 +61,20 @@ impl App {
 impl eframe::App for App {
     /// Runs before the pass of every window.
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
+        bench::send_input(&self.shared, ctx, raw);
         input::route_keys(&self.shared, ctx, raw);
     }
 
     /// Also runs while the compositor sends the panel no frames.
     fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         self.shared.show_file_dialog(ctx, frame);
+        let state = self.shared.lock();
+        let slow = (state.leaving.as_ref()).is_some_and(|l| l.since.elapsed() >= PATIENCE);
+        let unseen = slow && !state.workspace.panel_visible;
+        drop(state);
+        if unseen {
+            self.shared.run(ctx, Command::ShowPanel);
+        }
         if ctx.input(|i| i.viewport().close_requested()) && !self.shared.lock().quitting {
             self.shared.run(ctx, Command::ClosePanel);
             if !self.shared.lock().quitting {
@@ -75,6 +85,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        bench::panel_started(&self.shared);
         self.show_viewers(&ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         self.shared
@@ -94,6 +105,7 @@ impl eframe::App for App {
             // On Wayland the hidden panel can still be chosen in the task switcher.
             self.shared.run(&ctx, Command::ShowPanel);
         }
+        bench::panel_ended(&self.shared, &ctx);
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
