@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::annotations::{Annotation, Annotations, Edit};
 use crate::layout::{Anchor, Layout, PageMode};
 use crate::protocol::{OpenError, OutlineItem};
 use crate::selection::Selection;
@@ -39,6 +40,8 @@ pub struct Document {
     pub outline: Option<Vec<OutlineItem>>,
     /// Printed page labels, one per page, or empty.
     pub labels: Vec<String>,
+    /// `None` until the store answers. They cannot be changed before that.
+    pub annotations: Option<Annotations>,
 }
 
 impl Document {
@@ -283,6 +286,21 @@ pub enum Command {
     },
     SetNightMode(NightMode),
 
+    /// The store sent the annotations of a document. This clears their history.
+    AnnotationsLoaded {
+        document: DocumentId,
+        revision: Revision,
+        annotations: Vec<Annotation>,
+    },
+    /// One action, such as marking a selection that covers several pages.
+    /// Ignored until the annotations are loaded.
+    Annotate {
+        document: DocumentId,
+        edits: Vec<Edit>,
+    },
+    Undo(DocumentId),
+    Redo(DocumentId),
+
     FocusViewer(ViewerId),
     OpenViewer,
     CloseViewer(ViewerId),
@@ -303,6 +321,10 @@ pub enum Effect {
     },
     /// Ask the worker to close it and free everything kept for it.
     CloseDocument(DocumentId),
+    SaveAnnotations {
+        document: DocumentId,
+        edits: Vec<Edit>,
+    },
     RepaintViewer(ViewerId),
     RepaintPanel,
     /// Bring the window forward. Its subtab was chosen and is already visible.
@@ -540,6 +562,23 @@ impl Workspace {
                 effects.extend(self.viewers.keys().map(|id| Effect::RepaintViewer(*id)));
                 effects
             }
+            Command::AnnotationsLoaded {
+                document: id,
+                revision,
+                annotations,
+            } => {
+                let Some(document) = self.current(id, revision) else {
+                    return Vec::new();
+                };
+                document.annotations = Some(Annotations::new(annotations));
+                self.repaint(id)
+            }
+            Command::Annotate { document, edits } => self.annotate(document, |annotations| {
+                let changed = annotations.edit(&edits);
+                if changed { edits } else { Vec::new() }
+            }),
+            Command::Undo(document) => self.annotate(document, Annotations::undo),
+            Command::Redo(document) => self.annotate(document, Annotations::redo),
             Command::FocusViewer(viewer) => {
                 if !self.viewers.contains_key(&viewer) || self.target() == Some(viewer) {
                     return Vec::new();
@@ -575,6 +614,34 @@ impl Workspace {
         }
     }
 
+    fn annotate(
+        &mut self,
+        id: DocumentId,
+        change: impl FnOnce(&mut Annotations) -> Vec<Edit>,
+    ) -> Vec<Effect> {
+        let document = self.documents.get_mut(&id);
+        let Some(annotations) = document.and_then(|d| d.annotations.as_mut()) else {
+            return Vec::new();
+        };
+        let edits = change(annotations);
+        if edits.is_empty() {
+            return Vec::new();
+        }
+        let mut effects = self.repaint(id);
+        effects.push(Effect::SaveAnnotations {
+            document: id,
+            edits,
+        });
+        effects
+    }
+
+    fn repaint(&self, document: DocumentId) -> Vec<Effect> {
+        let viewers = self.viewers_of(document).into_iter();
+        let mut effects: Vec<_> = viewers.map(Effect::RepaintViewer).collect();
+        effects.push(Effect::RepaintPanel);
+        effects
+    }
+
     fn open(&mut self, viewer: ViewerId, path: PathBuf) -> Vec<Effect> {
         if !self.viewers.contains_key(&viewer) {
             return Vec::new();
@@ -604,6 +671,7 @@ impl Workspace {
                 pages: Vec::new(),
                 outline: None,
                 labels: Vec::new(),
+                annotations: None,
             },
         );
         self.subtabs.insert(
@@ -860,6 +928,7 @@ fn clean_name(name: Option<String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::annotations::{AnnotationId, Ink, Kind};
 
     const PAGES: usize = 30;
 
@@ -914,6 +983,53 @@ mod tests {
             viewer,
             destination,
         });
+    }
+
+    #[test]
+    fn annotations_are_saved_and_repaint_every_viewer_of_the_document() {
+        let (mut workspace, first, document) = one_viewer();
+        let annotation = Annotation {
+            id: AnnotationId(7),
+            page: 3,
+            kind: Kind::Point,
+            ink: Ink::Yellow,
+            rects: Vec::new(),
+            text: String::new(),
+            note: "note".into(),
+            created: 1,
+            modified: 1,
+        };
+        let edits = vec![Edit::Put(annotation)];
+        let annotate = Command::Annotate {
+            document,
+            edits: edits.clone(),
+        };
+        assert!(workspace.apply(annotate.clone()).is_empty());
+        let loaded = |revision| Command::AnnotationsLoaded {
+            document,
+            revision: Revision(revision),
+            annotations: Vec::new(),
+        };
+        assert!(workspace.apply(loaded(9)).is_empty());
+        workspace.apply(loaded(1));
+        let subtab = shown(&workspace, first);
+        workspace.apply(Command::OpenInNewViewer {
+            subtab,
+            destination: None,
+            name: None,
+        });
+        let second = workspace.target().unwrap();
+        let effects = workspace.apply(annotate);
+        for viewer in [first, second] {
+            assert!(effects.contains(&Effect::RepaintViewer(viewer)));
+        }
+        assert!(effects.contains(&Effect::SaveAnnotations { document, edits }));
+
+        let edits = vec![Edit::Remove(AnnotationId(7))];
+        let effects = workspace.apply(Command::Undo(document));
+        assert!(effects.contains(&Effect::SaveAnnotations { document, edits }));
+        assert!(workspace.apply(Command::Undo(document)).is_empty());
+        assert_eq!(workspace.apply(Command::Redo(document)).len(), 4);
     }
 
     /// The primary reading workflow of the plan.

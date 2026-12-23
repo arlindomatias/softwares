@@ -9,10 +9,14 @@ rust-version = "1.95"
 
 [workspace.dependencies]
 reader-core = { path = "crates/reader-core" }
+reader-store = { path = "crates/reader-store" }
 eframe = "=0.38.1"
 # Without its icon fonts, egui searches every system font at startup.
 egui = { version = "=0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
 pdfium-render = { version = "=0.9.8", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 rfd = "0.18"
+# The bundled SQLite needs no system package.
+rusqlite = { version = "0.44", features = ["bundled"] }
+sha2 = "0.11"
 serde = { version = "1", features = ["derive"] }

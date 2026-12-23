@@ -8,6 +8,7 @@ rust-version.workspace = true
 eframe.workspace = true
 egui.workspace = true
 reader-core.workspace = true
+reader-store.workspace = true
 rfd.workspace = true
 
 # winit does not report files that are dropped on a Wayland window.

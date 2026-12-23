@@ -55,6 +55,30 @@ Work happens on the branch `milestone-2`. It merges to `main` after M2.6.
 
 Milestone 2 ended without text selection. It came later, with copying, before the rest of milestone 3. The logic is in `crates/reader-core/src/selection.rs`. The selection pane, underlines, highlights and notes are still milestone 3 work.
 
+## Milestone 3: study tools
+
+Work happens on the branch `milestone-3`. It merges to `main` after M3.6.
+
+| ID | Role | Task | Depends on | Done when |
+|---|---|---|---|---|
+| M3.1 | Lead | Define annotations, their history and the store messages. | Milestone 2 | `reader-core` tests pass |
+| M3.2 | Services | Build `reader-store`: SQLite annotations, content fingerprints, review of replaced files, retry of failed saves. | M3.1 | Tests cover restart, moved and replaced files, and a full or locked store |
+| M3.3 | Desktop | Build the selection pane, Google search, overlays, point notes, editing, undo, notes list and save errors. | M3.1 | Every local action in plan sections 3 and 4 works with the fake store |
+| M3.4 | Bench | Time the release of a selection. Prove that selection opens no network connection. | M3.1 | Each tool passes its own tests with stubs |
+| M3.5 | Lead | Merge the branches. Run the exit test with the real worker and store. | M3.2, M3.3, M3.4 | Notes stay aligned in two viewers after a restart |
+| M3.6 | Reviewer | Check the code and the exit test. | M3.5 | Every exit test has a recorded result |
+| M3.7 | Services, Desktop | Add translation. | The user chooses a service | Text leaves only after approval |
+
+Session restore is not in the milestone 3 deliverable. It needs its own task.
+
+### Milestone 3 rules
+
+- The database is `$XDG_DATA_HOME/landscape-pdf-reader/notes.sqlite`. The fallback is `~/.local/share`.
+- Tests use their own folder. They never open the real database.
+- The Google button shows an editable query. The browser opens only after a second click.
+- A test must never start a real browser. Put a stub `xdg-open` first in `PATH`.
+- Excerpts, notes and queries never go to a log.
+
 ### Interaction benchmark contract
 
 With `READER_BENCH=interaction`, `reader-desktop <file.pdf>` runs a fixed script and then exits with code 0.
@@ -64,6 +88,7 @@ It prints one JSON object per line on stdout:
 |---|---|
 | `{"event":"subtab_switch","ms":12.3}` | Command issued to complete cached frame. 30 lines |
 | `{"event":"frame","ms":16.1}` | Interval between frames while scrolling cached pages. At least 300 lines |
+| `{"event":"selection","ms":8.2}` | From mouse release to the panel frame with the new excerpt. 30 lines. Added in milestone 3 |
 | `{"event":"done"}` | Last line |
 
 ## Later milestones

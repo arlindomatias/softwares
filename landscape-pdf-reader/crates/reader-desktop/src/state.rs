@@ -826,7 +826,9 @@ impl Shared {
                 Effect::RaiseViewer(_)
                 | Effect::RepaintPanel
                 | Effect::LoadDocument { .. }
-                | Effect::CloseDocument(_) => {}
+                | Effect::CloseDocument(_)
+                // M3.3 sends these to the store.
+                | Effect::SaveAnnotations { .. } => {}
                 Effect::Quit => {
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
                 }
