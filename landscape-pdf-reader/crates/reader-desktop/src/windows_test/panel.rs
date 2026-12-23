@@ -454,3 +454,11 @@ fn keys_reach_the_other_window(wayland: bool) {
     desk.key(PANEL, Key::ArrowDown, NONE);
     assert_eq!(desk.place(viewer), (1, 30.0));
 }
+
+#[test]
+fn the_built_in_fonts_have_every_icon() {
+    let (desk, _) = Desk::open("/a.pdf");
+    let font = eframe::egui::FontId::default();
+    let icons = "\u{2B05}\u{27A1}\u{23F6}\u{23F7}\u{2212}\u{27F3}\u{D7}";
+    assert!(desk.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, icons)));
+}
