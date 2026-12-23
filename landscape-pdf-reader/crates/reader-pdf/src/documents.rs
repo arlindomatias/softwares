@@ -1,10 +1,15 @@
 use std::collections::HashMap;
 use std::fs::{self, File};
+use std::os::fd::AsRawFd;
 use std::path::Path;
+use std::ptr;
 
 use pdfium_render::prelude::*;
 use reader_core::protocol::{MAX_FRAME, OpenError, TileKey};
-use reader_core::{DocumentId, PageSize, Revision};
+use reader_core::{Colors, Destination, DocumentId, PageSize, Revision};
+
+use crate::geometry::{PageBox, Target};
+use crate::text::one_line;
 
 /// Leaves room in a frame for the fields around the pixels.
 const MAX_TILE_BYTES: u64 = MAX_FRAME as u64 - 1024;
@@ -19,9 +24,20 @@ const DEFAULT_SIZE: PageSize = PageSize {
     height: 792.0,
 };
 
-struct Document<'a> {
+/// Limits for the outline, so that a hostile file cannot fill a frame.
+const MAX_OUTLINE: usize = 10_000;
+const MAX_TITLE: usize = 300;
+const MAX_LABEL: usize = 32;
+
+/// A chapter with its depth and target.
+pub type Chapter = (String, u32, Option<Target>);
+
+pub struct Document<'a> {
     revision: Revision,
     sizes: Vec<PageSize>,
+    labels: Vec<String>,
+    // Pages that were loaded before. `None` is a damaged page.
+    boxes: HashMap<u32, Option<PageBox>>,
     // Loading a page parses its content, so the last one stays loaded.
     // It must drop before `pdf`, so it is declared first.
     page: Option<(u32, PdfPage<'a>)>,
@@ -54,10 +70,7 @@ impl<'a> Documents<'a> {
             return Err(OpenError::Unreadable("not a regular file".into()));
         }
         let file = File::open(path).map_err(unreadable)?;
-        let pdf = self
-            .pdfium
-            .load_pdf_from_reader(file, None)
-            .map_err(open_error)?;
+        let (pdf, labels) = self.load(&file).map_err(open_error)?;
         let pages = pdf.pages();
         // A damaged page must not block the others. Rendering it fails later.
         let sizes: Vec<PageSize> = pages
@@ -79,11 +92,46 @@ impl<'a> Documents<'a> {
             Document {
                 revision,
                 sizes: sizes.clone(),
+                labels,
+                boxes: HashMap::new(),
                 page: None,
                 pdf,
             },
         );
         Ok(sizes)
+    }
+
+    /// PDFium's own file access is read-only. The labels are read here because
+    /// `pdfium-render` can only read them by loading every page.
+    fn load(&self, file: &File) -> Result<(PdfDocument<'a>, Vec<String>), PdfiumError> {
+        let pdfium = self.pdfium.bindings();
+        // The file that was just checked, even if its path changes now.
+        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+        let mut labels = Vec::new();
+        // SAFETY: the handle is only used here until `PdfDocument` takes it. Each
+        // buffer has the length that PDFium is told.
+        let pdf = unsafe {
+            let handle = pdfium.FPDF_LoadDocument(&path, None);
+            if !handle.is_null() {
+                for page in 0..pdfium.FPDF_GetPageCount(handle) {
+                    let length = pdfium.FPDF_GetPageLabel(handle, page, ptr::null_mut(), 0);
+                    // The document defines no labels.
+                    if length == 0 && labels.is_empty() {
+                        break;
+                    }
+                    let mut text = vec![0u8; length as usize];
+                    pdfium.FPDF_GetPageLabel(handle, page, text.as_mut_ptr().cast(), length);
+                    labels.push(label(&text));
+                }
+            }
+            self.pdfium.load_pdf_from_handle(handle)?
+        };
+        Ok((pdf, labels))
+    }
+
+    /// The open document, unless `revision` is stale.
+    pub fn get(&mut self, id: DocumentId, revision: Revision) -> Option<&mut Document<'a>> {
+        self.open.get_mut(&id).filter(|d| d.revision == revision)
     }
 
     pub fn close(&mut self, id: DocumentId) {
@@ -104,6 +152,7 @@ impl<'a> Documents<'a> {
             .ok_or("page out of range")?;
 
         // Same rounding as `Layout::tiles`.
+        let size = tile.rotation.size(*size);
         let page_width = (f64::from(size.width) * tile.scale()).ceil() as u32;
         let page_height = (f64::from(size.height) * tile.scale()).ceil() as u32;
         let (Ok(full_width), Ok(full_height)) =
@@ -141,11 +190,18 @@ impl<'a> Documents<'a> {
             &mut pixels,
         )
         .map_err(render_error)?;
-        // The size is that of the whole page. The bitmap clips it to the tile.
+        let rotation = match tile.rotation.quarter_turns() {
+            0 => PdfPageRenderRotation::None,
+            1 => PdfPageRenderRotation::Degrees90,
+            2 => PdfPageRenderRotation::Degrees180,
+            _ => PdfPageRenderRotation::Degrees270,
+        };
+        // The size is that of the whole turned page. The bitmap clips it to the tile.
         // pdfium-render asks for RGB byte order by default.
         let config = PdfRenderConfig::new()
             .set_fixed_size(full_width, full_height)
             .set_origin(left as i32 - tile.x as i32, top as i32 - tile.y as i32)
+            .rotate(rotation, false)
             .clear_before_rendering(false);
         page.render_into_bitmap_with_config(&mut bitmap, &config)
             .map_err(render_error)?;
@@ -159,7 +215,111 @@ impl<'a> Documents<'a> {
         {
             rgba.extend_from_slice(&row[left as usize * 4..][..tile.width as usize * 4]);
         }
+        if tile.colors == Colors::Night {
+            to_night(&mut rgba);
+        }
         Ok(rgba)
+    }
+}
+
+impl Document<'_> {
+    pub fn page_count(&self) -> u32 {
+        self.sizes.len() as u32
+    }
+
+    pub fn labels(&self) -> &[String] {
+        &self.labels
+    }
+
+    /// Runs `read` on a page. The page for the next render stays loaded.
+    /// Returns `None` for a damaged page.
+    pub fn with_page<T>(
+        &mut self,
+        number: u32,
+        read: impl FnOnce(&PdfPage, &PageBox) -> T,
+    ) -> Option<T> {
+        if number >= self.page_count() {
+            return None;
+        }
+        let loaded;
+        let page = match &self.page {
+            Some((n, page)) if *n == number => Some(page),
+            _ => {
+                loaded = self.pdf.pages().get(number as i32).ok();
+                loaded.as_ref()
+            }
+        };
+        let page_box = page.and_then(PageBox::new);
+        self.boxes.insert(number, page_box);
+        Some(read(page?, &page_box?))
+    }
+
+    /// Loads the page of the first target whose page was never loaded.
+    /// Returns false when there is none.
+    pub fn load_target(&mut self, mut targets: impl Iterator<Item = Target>) -> bool {
+        let next = targets.find(|t| t.has_position() && !self.boxes.contains_key(&t.page));
+        if let Some(target) = next {
+            self.with_page(target.page, |_, _| ());
+        }
+        next.is_some()
+    }
+
+    pub fn destination(&self, target: &Target) -> Destination {
+        target.on_page(self.boxes.get(&target.page).copied().flatten())
+    }
+
+    /// At most `count` chapters after the first `skip`, in reading order.
+    pub fn chapters(&self, skip: usize, count: usize) -> Vec<Chapter> {
+        // The iterator never visits a chapter twice and does not recurse.
+        let mut depths = HashMap::new();
+        let mut chapters = Vec::new();
+        let bookmarks = self.pdf.bookmarks();
+        for (index, bookmark) in bookmarks.iter().take(MAX_OUTLINE).enumerate() {
+            if index == skip + count {
+                break;
+            }
+            let parent = bookmark.parent().and_then(|p| depths.get(&p).copied());
+            let depth = parent.map_or(0, |depth: u32| depth + 1);
+            if index >= skip {
+                let title = one_line(&bookmark.title().unwrap_or_default(), MAX_TITLE);
+                let target =
+                    Target::new(bookmark.action(), bookmark.destination(), self.page_count());
+                chapters.push((title, depth, target));
+            }
+            depths.insert(bookmark, depth);
+        }
+        chapters
+    }
+}
+
+fn label(utf16: &[u8]) -> String {
+    let units = utf16.as_chunks().0.iter().map(|b| u16::from_le_bytes(*b));
+    let text: String = char::decode_utf16(units.take_while(|unit| *unit != 0))
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    one_line(&text, MAX_LABEL)
+}
+
+const NIGHT_PAPER: u8 = 0x1a;
+
+/// Inverts the lightness and keeps the hue. White becomes `NIGHT_PAPER` and black
+/// becomes 230, which is easier on the eyes than white.
+fn to_night(rgba: &mut [u8]) {
+    let paper = [NIGHT_PAPER, NIGHT_PAPER, NIGHT_PAPER, 255];
+    // Most pixels repeat the one before.
+    let mut last = ([255; 4], paper);
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        if *pixel != last.0 {
+            let [r, g, b, _] = pixel.map(i32::from);
+            let luma = (77 * r + 150 * g + 29 * b) >> 8;
+            // The same shift for each channel keeps the hue.
+            let night = |channel: i32| {
+                let inverted = (channel + 255 - 2 * luma).clamp(0, 255);
+                NIGHT_PAPER + ((inverted * 205) >> 8) as u8
+            };
+            last = (*pixel, [night(r), night(g), night(b), 255]);
+        }
+        *pixel = last.1;
     }
 }
 
