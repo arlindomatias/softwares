@@ -1,0 +1,107 @@
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import interaction
+
+STUB = [sys.executable, str(Path(__file__).with_name("interaction_stub.py"))]
+GOOD = ['{"event":"subtab_switch","ms":12.3}'] * 30 + ['{"event":"frame","ms":16}'] * 300
+DONE = '{"event":"done"}'
+
+
+class Contract(unittest.TestCase):
+    def test_good_output(self):
+        times = interaction.parse("\n".join([*GOOD, DONE]) + "\n")
+        self.assertEqual((len(times["subtab_switch"]), len(times["frame"])), (30, 300))
+
+    def test_departures(self):
+        for lines in ([], GOOD, [DONE], [*GOOD, DONE, DONE], [*GOOD, DONE, GOOD[-1]],
+                      [*GOOD[1:], DONE], [GOOD[0], *GOOD, DONE], [*GOOD[:-1], DONE],
+                      [*GOOD, "", DONE], [*GOOD, '{"event":"frame","ms":1', DONE],
+                      *([*GOOD, bad, DONE] for bad in (
+                          "7", "null", '{"event":"frame"}', '{"event":"frame","ms":"9"}',
+                          '{"event":"frame","ms":true}', '{"event":"frame","ms":NaN}',
+                          '{"event":"frame","ms":-1}', '{"event":"other","ms":1}',
+                          '{"event":"frame","ms":1,"x":2}'))):
+            with self.subTest(tail=lines[-2:]), self.assertRaises(interaction.BenchError):
+                interaction.parse("\n".join(lines))
+
+    def test_statistics(self):
+        times = {"subtab_switch": list(range(1, 31)), "frame": [16.7] * 95 + [16.8] * 5}
+        summary = interaction.summarize(times)
+        switch, frame = summary["subtab_switch"], summary["frame"]
+        self.assertEqual((switch["median_ms"], switch["p95_ms"], switch["max_ms"]), (15.5, 29, 30))
+        self.assertEqual((frame["share_within_16_7_ms"], frame["p95_ms"], frame["max_ms"]),
+                         (0.95, 16.7, 16.8))
+        self.assertTrue(switch["met"] and frame["met"])
+        times["frame"][0] = 17
+        self.assertFalse(interaction.summarize(times)["frame"]["met"])
+
+
+class Runs(unittest.TestCase):
+    """The stubs open no window, so these runs skip the private display."""
+
+    def bench(self, mode, *options):
+        """Return the exit code, the JSON report, the text summary and the warnings."""
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "test.pdf"
+            pdf.write_bytes(b"%PDF-1.4")
+            warnings = io.StringIO()
+            with (contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(warnings),
+                  mock.patch.object(interaction, "PrivateDisplay") as display):
+                private = display.return_value.__enter__.return_value
+                private.env = private.wayland_env.return_value = dict(os.environ)
+                code = interaction.main(["--pdf", str(pdf), "--out", folder, *options,
+                                         "--", *STUB, mode])
+                self.assertEqual(display.called, "--real-desktop" not in options)
+            return (code, json.loads(next(Path(folder).glob("*.json")).read_text()),
+                    next(Path(folder).glob("*.txt")).read_text(), warnings.getvalue())
+
+    def test_good(self):
+        code, report, text, warnings = self.bench("good")
+        self.assertEqual((code, report["error"], warnings), (0, None, ""))
+        self.assertEqual(report["summary"]["subtab_switch"]["max_ms"], 49)
+        self.assertIn("not the real desktop", text)
+        self.assertIn("cpu", report["environment"])
+        self.assertNotIn(str(Path.home()), json.dumps(report))
+
+    def test_slow_reader_misses_both_targets(self):
+        code, report, text, _ = self.bench("slow", "--display", "wayland")
+        self.assertEqual(code, 0)
+        self.assertEqual(text.count("MISSED"), 2)
+        self.assertAlmostEqual(report["summary"]["frame"]["share_within_16_7_ms"], 0.9)
+
+    def test_failures(self):
+        for mode, message in (("truncated", "no done line"), ("few-switches", "29 subtab_switch"),
+                              ("few-frames", "299 frame"), ("noise", "not JSON"),
+                              ("crash", "exit code 3"), ("late-crash", "exit code 4")):
+            with self.subTest(mode):
+                code, report, text, _ = self.bench(mode)
+                self.assertEqual(code, 1)
+                self.assertIn(message, report["error"])
+                self.assertNotIn("summary", report)
+                self.assertIn("FAILED", text)
+
+    def test_timeout(self):
+        code, report, _, _ = self.bench("hang", "--timeout", "0.5")
+        self.assertEqual((code, report["error"]), (1, "timeout waiting for exit"))
+
+    def test_changed_pdf_fails_the_run(self):
+        code, report, text, _ = self.bench("damage")
+        self.assertEqual((code, report["error"]), (1, None))
+        self.assertIn("THE PDF CHANGED", text)
+
+    def test_real_desktop_warns(self):
+        _, report, _, warnings = self.bench("good", "--real-desktop")
+        self.assertIn("a window will open", warnings)
+        self.assertEqual(report["environment"]["display"], "user session")
+
+
+if __name__ == "__main__":
+    unittest.main()
