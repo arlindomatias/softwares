@@ -14,16 +14,19 @@ use eframe::egui::{
 use reader_core::annotations::{AnnotationId, FromStore, ToStore};
 use reader_core::protocol::{FromWorker, Glyph, Link, TileKey, ToWorker};
 use reader_core::selection::{self, Caret};
+use reader_core::services::{FromServices, ToServices};
 use reader_core::workspace::{
     Command, Document, DocumentState, Effect, NightMode, Tool, Workspace,
 };
 use reader_core::{Colors, Destination, DocumentId, PageRect, Revision, SubtabId, ViewerId};
+use reader_services::UnboundedSender;
 
 use crate::bench::Probe;
 use crate::input::Flick;
 use crate::notes::{Draft, Excerpt, Leaving, Notes, PATIENCE, Saving};
 use crate::search::{self, Search, Status};
 use crate::tiles::{Place, Tiles};
+use crate::translation::Translator;
 use crate::view::View;
 use crate::web;
 
@@ -101,6 +104,7 @@ pub struct State {
     /// The viewer where a selection is being dragged.
     pub selecting: Option<ViewerId>,
     pub saving: Saving,
+    pub translator: Translator,
     pub leaving: Option<Leaving>,
     /// A file dialog must open. It holds the viewer that asked for it.
     pub choose_file: Option<Option<ViewerId>>,
@@ -124,7 +128,11 @@ pub struct State {
 }
 
 impl State {
-    pub fn new(worker: Sender<ToWorker>, store: Sender<ToStore>) -> Self {
+    pub fn new(
+        worker: Sender<ToWorker>,
+        store: Sender<ToStore>,
+        services: UnboundedSender<ToServices>,
+    ) -> Self {
         let mut state = Self {
             workspace: Workspace::new(),
             tiles: Tiles::default(),
@@ -139,6 +147,7 @@ impl State {
             excerpt: None,
             selecting: None,
             saving: Saving::new(store),
+            translator: Translator::new(services),
             leaving: None,
             choose_file: None,
             choosing_file: false,
@@ -723,9 +732,14 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub fn new(worker: Sender<ToWorker>, store: Sender<ToStore>, wayland: bool) -> Self {
+    pub fn new(
+        worker: Sender<ToWorker>,
+        store: Sender<ToStore>,
+        services: UnboundedSender<ToServices>,
+        wayland: bool,
+    ) -> Self {
         Self {
-            state: Mutex::new(State::new(worker, store)),
+            state: Mutex::new(State::new(worker, store, services)),
             wayland,
         }
     }
@@ -785,6 +799,15 @@ impl Shared {
                 shared.update(&ctx, |state| state.receive_store(message));
             }
             shared.update(&ctx, State::store_lost);
+        });
+    }
+
+    pub fn listen_services(self: &Arc<Self>, ctx: &Context, receiver: Receiver<FromServices>) {
+        let (shared, ctx) = (Arc::clone(self), ctx.clone());
+        thread::spawn(move || {
+            for message in receiver {
+                shared.update(&ctx, |state| state.receive_services(message));
+            }
         });
     }
 
@@ -987,11 +1010,12 @@ pub fn viewport_id(viewer: ViewerId) -> ViewportId {
 mod tests {
     use super::*;
     use reader_core::{PageSize, RequestId, Rotation};
+    use reader_services::unbounded_channel;
     use std::sync::mpsc::channel;
 
     fn opened() -> (State, Receiver<ToWorker>, ViewerId, DocumentId) {
         let (sender, receiver) = channel();
-        let mut state = State::new(sender, channel().0);
+        let mut state = State::new(sender, channel().0, unbounded_channel().0);
         let viewer = state.workspace.target().unwrap();
         state.apply(Command::Open {
             viewer,

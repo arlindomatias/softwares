@@ -726,7 +726,7 @@ fn layout_row(ui: &mut egui::Ui, cx: &mut Cx) {
 }
 
 /// A menu with one chosen value. Returns a new choice.
-fn choice<T: Copy + PartialEq>(
+pub fn choice<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     name: &str,
     values: &[(T, &str)],

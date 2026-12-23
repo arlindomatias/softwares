@@ -84,12 +84,12 @@ fn response(status: &str, body: &str) -> String {
 }
 
 fn services(endpoint: &str, vault: Arc<FakeVault>, timeout: u64) -> Services {
-    start_with(Service {
-        endpoint: Some(endpoint.into()),
+    let endpoint = Some(endpoint.to_string());
+    start_with(move || Service {
+        endpoint,
         client: deepl::client(Duration::from_millis(timeout)),
         vault,
         key: Mutex::new(Key::Unread),
-        wake: Box::new(|| {}),
     })
 }
 

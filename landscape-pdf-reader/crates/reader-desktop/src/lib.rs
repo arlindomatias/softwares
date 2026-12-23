@@ -4,6 +4,7 @@ mod app;
 pub mod backend;
 mod bench;
 mod fake;
+pub mod fake_services;
 pub mod fake_store;
 mod input;
 mod list;
@@ -15,6 +16,7 @@ mod sections;
 pub mod state;
 mod study;
 mod tiles;
+mod translation;
 mod view;
 mod viewer;
 mod wayland_drop;
@@ -26,6 +28,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, Context, ViewportBuilder};
+use reader_services::Services;
 use reader_store::Store;
 
 use crate::app::App;
@@ -45,12 +48,18 @@ fn is_wayland() -> bool {
 pub fn run(
     backend: Backend,
     store: Store,
+    services: Services,
     file: Option<PathBuf>,
     bench: Option<Bench>,
     started: impl FnOnce(&Context, &Arc<Shared>) + 'static,
 ) -> eframe::Result {
     let wayland = is_wayland();
-    let shared = Arc::new(Shared::new(backend.sender, store.sender, wayland));
+    let shared = Arc::new(Shared::new(
+        backend.sender,
+        store.sender,
+        services.sender,
+        wayland,
+    ));
     let state = Arc::clone(&shared);
     let options = eframe::NativeOptions {
         // The hidden panel is transparent on Wayland. See `Shared::show_panel`.
@@ -70,6 +79,7 @@ pub fn run(
             cc.egui_ctx.set_theme(egui::Theme::Light);
             shared.listen(&cc.egui_ctx, backend.receiver);
             shared.listen_store(&cc.egui_ctx, store.receiver);
+            shared.listen_services(&cc.egui_ctx, services.receiver);
             let viewer = shared.lock().workspace.target();
             if let Some(file) = file {
                 shared.open(&cc.egui_ctx, viewer, file);

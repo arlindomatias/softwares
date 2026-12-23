@@ -3337,6 +3337,7 @@ dependencies = [
  "eframe",
  "egui",
  "reader-core",
+ "reader-services",
  "reader-store",
  "rfd",
  "rustix 1.1.7",

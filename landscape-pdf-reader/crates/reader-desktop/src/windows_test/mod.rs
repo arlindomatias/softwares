@@ -22,6 +22,7 @@ use reader_core::{DocumentId, SubtabId, ViewerId};
 
 use crate::app::App;
 use crate::backend::start_fake;
+use crate::fake_services::{self, Sent};
 use crate::fake_store::{self, Faults};
 use crate::state::{Shared, State, viewport_id};
 
@@ -48,6 +49,7 @@ struct Desk {
     /// The texts that the panel drew last.
     labels: Vec<String>,
     faults: Arc<Faults>,
+    sent: Arc<Sent>,
     store: Option<JoinHandle<()>>,
 }
 
@@ -66,13 +68,21 @@ impl Desk {
     fn new(wayland: bool) -> Self {
         let backend = start_fake();
         let (store, faults) = fake_store::start();
-        let shared = Arc::new(Shared::new(backend.sender, store.sender, wayland));
+        let (services, sent) = fake_services::start();
+        let shared = Arc::new(Shared::new(
+            backend.sender,
+            store.sender,
+            services.sender,
+            wayland,
+        ));
+        shared.lock().translator.to = "EN-US";
         let ctx = Context::default();
         ctx.enable_accesskit();
         ctx.set_embed_viewports(false);
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         shared.listen(&ctx, backend.receiver);
         shared.listen_store(&ctx, store.receiver);
+        shared.listen_services(&ctx, services.receiver);
         Self {
             app: App::new(Arc::clone(&shared), None),
             ctx,
@@ -84,6 +94,7 @@ impl Desk {
             copied: None,
             labels: Vec::new(),
             faults,
+            sent,
             store: Some(store.thread),
         }
     }

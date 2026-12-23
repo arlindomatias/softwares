@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use reader_desktop::Bench;
 use reader_desktop::backend::{start_fake, start_worker};
-use reader_desktop::fake_store;
+use reader_desktop::{fake_services, fake_store};
 
 /// `$XDG_DATA_HOME` counts only when it is absolute.
 fn database() -> PathBuf {
@@ -45,13 +45,13 @@ fn main() -> ExitCode {
         Ok("interaction") => Some(Bench::Interaction),
         _ => None,
     };
-    // A benchmark never opens the notes of the user.
-    let store = if fake || bench.is_some() {
-        fake_store::start().0
+    // A benchmark never opens the notes or the key of the user.
+    let (store, services) = if fake || bench.is_some() {
+        (fake_store::start().0, fake_services::start().0)
     } else {
-        reader_store::start(database())
+        (reader_store::start(database()), reader_services::start())
     };
-    match reader_desktop::run(backend, store, file, bench, |_, _| {}) {
+    match reader_desktop::run(backend, store, services, file, bench, |_, _| {}) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");

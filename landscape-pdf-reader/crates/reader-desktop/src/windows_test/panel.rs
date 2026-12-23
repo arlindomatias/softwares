@@ -98,7 +98,18 @@ fn every_control_has_a_name_and_tab_reaches_it() {
         super::study::select_words(&mut desk, viewer);
         desk.click(PANEL, "Highlight");
         desk.click(PANEL, "Search Google");
-        let selection = names(&mut desk, width);
+        let mut selection = names(&mut desk, width);
+        desk.click(PANEL, "Translate");
+        desk.wait(|state| state.translator.key.is_some());
+        desk.click(PANEL, "API key");
+        desk.text(PANEL, "key");
+        selection.extend(names(&mut desk, width));
+        desk.click(PANEL, "Save Key");
+        desk.wait(|state| state.translator.key.is_some());
+        selection.extend(names(&mut desk, width));
+        desk.click(PANEL, "Send to DeepL");
+        super::study::translated(&mut desk);
+        selection.extend(names(&mut desk, width));
         desk.key(PANEL, Key::Escape, NONE);
         desk.click(PANEL, "Note");
         let mut reached = names(&mut desk, width);
@@ -113,6 +124,16 @@ fn every_control_has_a_name_and_tab_reaches_it() {
             "Google query",
             "Open in Browser",
             "Cancel",
+            "Translate",
+            "API key",
+            "Keep it only until I quit",
+            "Save Key",
+            "Target language: English (US)",
+            "Send to DeepL",
+            "Change Key",
+            "Translated text",
+            "Copy Translation",
+            "Close Translation",
         ] {
             assert!(selection.contains(name), "{name} is not in {selection:?}");
         }

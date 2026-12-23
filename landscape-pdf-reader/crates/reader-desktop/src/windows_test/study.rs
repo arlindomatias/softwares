@@ -7,6 +7,7 @@ use reader_core::workspace::{NightMode, Tool, Zoom};
 use reader_core::{Destination, Rotation};
 
 use crate::notes::PATIENCE;
+use crate::translation::Step;
 
 const FIRST_LINE: &str = "The samples were collected at three sites during the same season.";
 
@@ -697,4 +698,156 @@ fn the_sections_and_the_pane_share_a_small_panel() {
             assert!(bar || control.rect.right() <= size.x, "{}", control.name);
         }
     }
+}
+
+fn step<T>(desk: &Desk, read: impl FnOnce(Option<&Step>) -> T) -> T {
+    desk.state(|state| read(state.translation().map(|t| &t.step)))
+}
+
+pub fn translated(desk: &mut Desk) {
+    desk.wait(|state| {
+        let step = state.translation().map(|t| &t.step);
+        matches!(step, Some(Step::Done { .. } | Step::Failed(_)))
+    });
+    desk.settle();
+}
+
+fn enter_key(desk: &mut Desk, key: &str) {
+    desk.click(PANEL, "API key");
+    desk.text(PANEL, key);
+    desk.key(PANEL, Key::Enter, NONE);
+    desk.wait(|state| state.translator.key.is_some());
+    desk.settle();
+}
+
+fn ask(desk: &mut Desk) {
+    desk.click(PANEL, "Translate");
+    desk.wait(|state| state.translator.key.is_some());
+    desk.settle();
+}
+
+fn sent(desk: &Desk) -> Vec<(String, String)> {
+    desk.sent.texts.lock().unwrap().clone()
+}
+
+#[test]
+fn a_text_is_translated_only_after_the_user_sends_it() {
+    let (mut desk, viewer, document) = open("/a.pdf");
+    select_words(&mut desk, viewer);
+    assert!(desk.state(|state| state.translator.key.is_none()));
+    ask(&mut desk);
+    assert!(says(&desk, "to DeepL: 11 characters") && says(&desk, "may keep the text"));
+    assert!(!has(&desk, "Send to DeepL"));
+    enter_key(&mut desk, "good");
+    assert!(sent(&desk).is_empty());
+
+    desk.click(PANEL, "Send to DeepL");
+    translated(&mut desk);
+    assert_eq!(sent(&desk), [("The samples".into(), "EN-US".into())]);
+    assert!(says(&desk, "Translated from EN by DeepL"));
+    desk.click(PANEL, "Copy Translation");
+    assert_eq!(desk.copied.take().as_deref(), Some("[EN-US] The samples"));
+    // The other buttons still act on the original.
+    desk.click(PANEL, "Copy");
+    assert_eq!(desk.copied.take().as_deref(), Some("The samples"));
+    desk.click(PANEL, "Highlight");
+    assert_eq!(notes(&desk, document)[0].text, "The samples");
+
+    // Another language asks again and sends nothing.
+    desk.click(PANEL, "Target language: English (US)");
+    desk.click(PANEL, "Portuguese (Brazil)");
+    assert!(step(&desk, |step| step == Some(&Step::Asking)));
+    assert_eq!(sent(&desk).len(), 1);
+    desk.click(PANEL, "Send to DeepL");
+    translated(&mut desk);
+    assert_eq!(sent(&desk)[1].1, "PT-BR");
+    desk.click(PANEL, "Close Translation");
+    assert!(!has(&desk, "Translated text"));
+}
+
+#[test]
+fn a_translation_stays_with_its_selection() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    select_words(&mut desk, first);
+    ask(&mut desk);
+    enter_key(&mut desk, "good");
+    set(&desk.sent.hold, true);
+    desk.click(PANEL, "Send to DeepL");
+    assert!(says(&desk, "Waiting for DeepL"));
+    // The answer comes while another viewer is the target.
+    desk.run(Command::FocusViewer(second));
+    select(&mut desk, second, (1, 0), (1, 9));
+    set(&desk.sent.hold, false);
+    desk.wait(|state| {
+        let current = state.translator.current.as_ref();
+        matches!(current.unwrap().step, Step::Done { .. })
+    });
+    desk.settle();
+    assert!(!has(&desk, "Translated text"));
+    desk.run(Command::FocusViewer(first));
+    desk.settle();
+    assert!(has(&desk, "Translated text"));
+
+    select(&mut desk, first, (0, 0), (0, 2));
+    assert!(!has(&desk, "Translated text"));
+    let document = desk.document(first);
+    desk.run(Command::CloseDocument(document));
+    assert!(desk.state(|state| state.translator.current.is_none()));
+}
+
+#[test]
+fn a_refused_key_can_be_replaced_and_removed() {
+    let (mut desk, viewer, _) = open("/a.pdf");
+    select_words(&mut desk, viewer);
+    ask(&mut desk);
+    enter_key(&mut desk, "wrong");
+    desk.click(PANEL, "Send to DeepL");
+    translated(&mut desk);
+    assert!(says(&desk, "DeepL refused the key"));
+    enter_key(&mut desk, "good");
+    assert!(!has(&desk, "API key"));
+    // Nothing is sent again without a click.
+    assert_eq!(sent(&desk).len(), 1);
+    desk.click(PANEL, "Send to DeepL");
+    translated(&mut desk);
+    assert!(has(&desk, "Translated text"));
+    desk.click(PANEL, "Change Key");
+    desk.click(PANEL, "Remove Key");
+    desk.wait(|state| state.translator.key.is_some());
+    desk.settle();
+    assert!(has(&desk, "API key") && !has(&desk, "Remove Key"));
+}
+
+#[test]
+fn closing_a_translation_cancels_it() {
+    let (mut desk, viewer, _) = open("/a.pdf");
+    select_words(&mut desk, viewer);
+    ask(&mut desk);
+    enter_key(&mut desk, "good");
+    set(&desk.sent.hold, true);
+    desk.click(PANEL, "Send to DeepL");
+    desk.click(PANEL, "Close Translation");
+    set(&desk.sent.hold, false);
+    let canceled = Arc::clone(&desk.sent);
+    desk.wait(|_| *canceled.canceled.lock().unwrap() == [1]);
+    desk.settle();
+    assert!(step(&desk, |step| step.is_none()));
+}
+
+#[test]
+fn a_typed_key_is_never_shown_or_kept_after_closing() {
+    let (mut desk, viewer, _) = open("/a.pdf");
+    select_words(&mut desk, viewer);
+    ask(&mut desk);
+    desk.click(PANEL, "API key");
+    desk.text(PANEL, "secret");
+    desk.settle();
+    assert!(!says(&desk, "secret"));
+    desk.click(PANEL, "Close Translation");
+    ask(&mut desk);
+    desk.click(PANEL, "Save Key");
+    // The field is empty again, so there is nothing to save.
+    assert!(
+        desk.state(|state| state.translator.key == Some(reader_core::services::KeyStatus::Missing))
+    );
 }

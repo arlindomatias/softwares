@@ -7,13 +7,18 @@ use eframe::egui::{
 };
 use reader_core::annotations::{AnnotationId, Ink, Kind};
 use reader_core::selection::Selection;
+use reader_core::services::{
+    ApiKey, KeyStatus, MAX_TRANSLATION, TRANSLATOR, TRANSLATOR_NOTICE, characters,
+};
+use reader_core::workspace::Effect;
 use reader_core::{DocumentId, SubtabId};
 
 use crate::notes::{Draft, pages_label};
 use crate::overlay;
-use crate::panel::{Cx, set_name};
+use crate::panel::{Cx, choice, set_name};
 use crate::sections::kind_name;
 use crate::state::file_name;
+use crate::translation::{LANGUAGES, Step};
 use crate::web;
 
 /// Height that the lists above keep, if the window is high enough.
@@ -24,6 +29,10 @@ const NOTE: f32 = 72.0;
 #[derive(Default)]
 pub struct Study {
     query: Option<Query>,
+    /// The key while it is typed.
+    key: String,
+    /// Do not keep the key in the password store.
+    session_only: bool,
     /// The height that everything needed in the last frame.
     wanted: f32,
 }
@@ -82,7 +91,7 @@ impl Study {
         if cx.state.excerpt.is_some() {
             self.selection(ui, cx);
         } else {
-            ui.weak("Select text to copy, mark or search it.");
+            ui.weak("Select text to copy, mark, translate or search it.");
         }
         false
     }
@@ -103,7 +112,7 @@ impl Study {
 
         let allowed = cx.state.can_annotate(document);
         let ready = complete && !excerpt.text.is_empty();
-        let mut search = false;
+        let (mut search, mut translate) = (false, false);
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(ready, Button::new("Copy")).clicked() {
                 ui.ctx().copy_text(excerpt.text.clone());
@@ -131,9 +140,9 @@ impl Study {
                     });
                 }));
             }
-            search = ui
-                .add_enabled(ready, Button::new("Search Google"))
-                .clicked();
+            let mut button = |text| ui.add_enabled(ready, Button::new(text)).clicked();
+            translate = button("Translate");
+            search = button("Search Google");
         });
         if let Err(reason) = allowed {
             ui.weak(reason);
@@ -144,8 +153,145 @@ impl Study {
                 selection,
                 text: web::query(&excerpt.text),
             });
+            // One question at a time.
+            if cx
+                .state
+                .translation()
+                .is_some_and(|t| t.step == Step::Asking)
+            {
+                cx.update(|state| state.close_translation());
+            }
+        }
+        if translate {
+            self.query = None;
+            cx.update(|state| state.ask_translation());
         }
         self.search(ui, cx, search);
+        self.translation(ui, cx);
+    }
+
+    /// Shows what would be sent and where, and then the translation.
+    fn translation(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let Some(translation) = cx.state.translation() else {
+            // A key that was not saved does not stay.
+            self.key.clear();
+            return;
+        };
+        let translator = &cx.state.translator;
+        let to = translator.to;
+        let count = characters(&translation.text);
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Translate");
+            if let Some(to) = choice(ui, "Target language", &LANGUAGES, to) {
+                cx.jobs.push(Box::new(move |shared, ctx| {
+                    shared.update(ctx, |state| state.translate_to(to));
+                }));
+            }
+        });
+        match &translation.step {
+            Step::Asking => {
+                ui.weak(format!(
+                    "This sends the selected text above to {TRANSLATOR}: {count} characters. \
+                     {TRANSLATOR_NOTICE}"
+                ));
+            }
+            Step::Sent(_) => {
+                ui.weak(format!("Waiting for {TRANSLATOR}..."));
+            }
+            Step::Done { text, from } => {
+                read_only(ui, "Translated text", text, EXCERPT);
+                let from = from.as_deref().unwrap_or("an unknown language");
+                ui.weak(format!("Translated from {from} by {TRANSLATOR}."));
+            }
+            Step::Failed(message) => {
+                ui.colored_label(ui.visuals().error_fg_color, message);
+            }
+        }
+        let editing = translator.editing_key;
+        let (has_key, note) = match &translator.key {
+            None => (false, Some("Looking for the key...")),
+            Some(KeyStatus::Missing) => (false, None),
+            Some(KeyStatus::Unavailable(reason)) => (false, Some(reason.as_str())),
+            Some(KeyStatus::SessionOnly(Some(reason))) => (true, Some(reason.as_str())),
+            Some(KeyStatus::SessionOnly(None) | KeyStatus::Saved) => (true, None),
+        };
+        if let Some(note) = note {
+            ui.weak(note);
+            if has_key {
+                ui.weak("The key is kept only until you quit.");
+            }
+        }
+        if translator.key.is_some() && (editing || !has_key) {
+            return self.key_form(ui, cx, has_key);
+        }
+
+        let long = count > MAX_TRANSLATION;
+        if long {
+            ui.weak(format!("The limit is {MAX_TRANSLATION} characters."));
+        }
+        ui.horizontal_wrapped(|ui| {
+            match &translation.step {
+                Step::Asking | Step::Failed(_) => {
+                    let send = Button::new(format!("Send to {TRANSLATOR}"));
+                    if ui.add_enabled(has_key && !long, send).clicked() {
+                        cx.jobs.push(Box::new(|shared, ctx| {
+                            shared.update(ctx, |state| state.translate());
+                        }));
+                    }
+                }
+                Step::Sent(_) => {}
+                Step::Done { text, .. } => {
+                    if ui.button("Copy Translation").clicked() {
+                        ui.ctx().copy_text(text.clone());
+                    }
+                }
+            }
+            if ui.button("Close Translation").clicked() {
+                cx.jobs.push(Box::new(|shared, ctx| {
+                    shared.update(ctx, |state| state.close_translation());
+                }));
+            }
+            if has_key && ui.button("Change Key").clicked() {
+                cx.jobs.push(Box::new(|shared, ctx| {
+                    shared.update(ctx, |state| {
+                        state.translator.editing_key = true;
+                        vec![Effect::RepaintPanel]
+                    });
+                }));
+            }
+        });
+    }
+
+    fn key_form(&mut self, ui: &mut egui::Ui, cx: &mut Cx, has_key: bool) {
+        ui.label(format!("Enter your {TRANSLATOR} API key."));
+        let edit = TextEdit::singleline(&mut self.key)
+            .id(Id::unique("key"))
+            .password(true)
+            .desired_width(f32::INFINITY);
+        let response = ui.add(edit);
+        set_name(&response, "API key");
+        let mut save = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        ui.checkbox(&mut self.session_only, "Keep it only until I quit");
+        let some = !self.key.trim().is_empty();
+        let mut close = false;
+        ui.horizontal_wrapped(|ui| {
+            save |= ui.add_enabled(some, Button::new("Save Key")).clicked();
+            if has_key && ui.button("Remove Key").clicked() {
+                self.key.clear();
+                cx.update(|state| state.remove_key());
+            }
+            close = ui.button("Close Translation").clicked();
+        });
+        if save && some {
+            let key = ApiKey(std::mem::take(&mut self.key));
+            let remember = !self.session_only;
+            cx.update(move |state| state.set_key(key, remember));
+        }
+        if close {
+            self.key.clear();
+            cx.update(|state| state.close_translation());
+        }
     }
 
     /// The query is edited here first. Only the button or Enter sends it.

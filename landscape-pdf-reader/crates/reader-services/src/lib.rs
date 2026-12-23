@@ -16,7 +16,7 @@ use reader_core::services::{
 };
 use reqwest::Client;
 use tokio::sync::Mutex;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+pub use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{AbortHandle, spawn_blocking};
 
 use deepl::{Failure, failure};
@@ -28,19 +28,17 @@ pub struct Services {
     pub receiver: Receiver<FromServices>,
 }
 
-/// `wake` runs after each answer was sent. No connection opens at the start.
-pub fn start(wake: impl Fn() + Send + Sync + 'static) -> Services {
-    let service = Service {
+/// No connection opens at the start, and the password store is not touched.
+pub fn start() -> Services {
+    start_with(|| Service {
         endpoint: None,
         client: deepl::client(Duration::from_secs(30)),
         vault: Arc::new(SystemVault),
         key: Mutex::new(Key::Unread),
-        wake: Box::new(wake),
-    };
-    start_with(service)
+    })
 }
 
-fn start_with(service: Service) -> Services {
+fn start_with(service: impl FnOnce() -> Service + Send + 'static) -> Services {
     let (sender, requests) = unbounded_channel();
     let (answers, receiver) = channel();
     thread::spawn(move || {
@@ -48,7 +46,7 @@ fn start_with(service: Service) -> Services {
             .enable_all()
             .build()
             .expect("the runtime starts");
-        runtime.block_on(run(Arc::new(service), requests, answers));
+        runtime.block_on(run(Arc::new(service()), requests, answers));
         // A question of the password store may still be open.
         runtime.shutdown_background();
     });
@@ -62,7 +60,6 @@ struct Service {
     vault: Arc<dyn Vault>,
     /// The lock is held during work in the vault, so that work stays in order.
     key: Mutex<Key>,
-    wake: Box<dyn Fn() + Send + Sync>,
 }
 
 enum Key {
@@ -92,7 +89,6 @@ async fn run(
         let task = tokio::spawn(async move {
             let answer = service.answer(message).await;
             let _ = answers.send(answer);
-            (service.wake)();
         });
         open.retain(|_, task| !task.is_finished());
         if let Some(request) = request {

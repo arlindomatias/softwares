@@ -466,6 +466,10 @@ impl State {
         self.chosen.take_if(|(id, _)| *id == document);
         self.draft.take_if(|draft| draft.document == document);
         self.excerpt.take_if(|excerpt| excerpt.document == document);
+        let translated = self.translator.current.as_ref();
+        if translated.is_some_and(|current| current.document == document) {
+            self.translator.stop();
+        }
     }
 
     /// Decides about the notes of an earlier version of the file. When the store
