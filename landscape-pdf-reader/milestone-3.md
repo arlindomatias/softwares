@@ -37,7 +37,7 @@ The panel shows the text, its length and what DeepL may do with it first.
 | Request, errors, cancel and redirects against a local stub | Passed |
 | Key saved, read and removed in a private GNOME Keyring | Passed |
 | Real DeepL address with a wrong key and the word "Hello" | Refused, as expected |
-| Real translation | Not tested. It needs a key |
+| Real translation | Works, tested by the user |
 
 ## Review
 
