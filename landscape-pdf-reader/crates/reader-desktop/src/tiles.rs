@@ -4,9 +4,19 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureId, TextureOptions};
 use reader_core::protocol::{TileKey, ToWorker};
-use reader_core::{RequestId, ViewerId};
+use reader_core::{DocumentId, RequestId, ViewerId};
 
 pub const CACHE_BYTES: usize = 256 * 1024 * 1024;
+
+/// Thumbnails waiting in the worker at the same time.
+const THUMBNAIL_REQUESTS: usize = 2;
+
+/// Where tiles are drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Place {
+    Viewer(ViewerId),
+    Thumbnails,
+}
 
 enum Picture {
     Pending(ColorImage),
@@ -24,7 +34,7 @@ pub struct Tiles {
     entries: HashMap<TileKey, Entry>,
     requests: HashMap<TileKey, RequestId>,
     failed: HashSet<TileKey>,
-    visible: BTreeMap<ViewerId, Vec<TileKey>>,
+    visible: BTreeMap<Place, Vec<TileKey>>,
     clock: u64,
     next_request: u64,
 }
@@ -32,51 +42,121 @@ pub struct Tiles {
 impl Tiles {
     /// Records what a viewer shows. Returns the cancels and requests this causes.
     pub fn show(&mut self, viewer: ViewerId, tiles: Vec<TileKey>) -> Vec<ToWorker> {
+        let mut messages = self.place(Place::Viewer(viewer), tiles);
+        let missing = self.missing(Place::Viewer(viewer));
+        if !missing.is_empty() {
+            // Queued thumbnails would run before these pages.
+            let pages = self.on_pages();
+            messages.extend(cancel(&mut self.requests, |tile| !pages.contains(tile)));
+        }
+        messages.extend(self.request(missing));
+        messages
+    }
+
+    /// The same for the thumbnails on screen. They wait for the visible pages.
+    pub fn show_thumbnails(&mut self, tiles: Vec<TileKey>) -> Vec<ToWorker> {
+        let mut messages = self.place(Place::Thumbnails, tiles);
+        if !self.pages_pending() {
+            let mut missing = self.missing(Place::Thumbnails);
+            missing.truncate(THUMBNAIL_REQUESTS.saturating_sub(self.requests.len()));
+            messages.extend(self.request(missing));
+        }
+        messages
+    }
+
+    /// Whether a viewer waits for a tile.
+    pub fn pages_pending(&self) -> bool {
+        let pages = self.on_pages();
+        self.requests.keys().any(|tile| pages.contains(tile))
+    }
+
+    pub fn thumbnails_missing(&self) -> bool {
+        self.visible.contains_key(&Place::Thumbnails) && !self.missing(Place::Thumbnails).is_empty()
+    }
+
+    fn on_pages(&self) -> HashSet<TileKey> {
+        let pages = self
+            .visible
+            .iter()
+            .filter(|(p, _)| **p != Place::Thumbnails);
+        pages.flat_map(|(_, tiles)| tiles).copied().collect()
+    }
+
+    fn place(&mut self, place: Place, tiles: Vec<TileKey>) -> Vec<ToWorker> {
         self.clock += 1;
         for tile in &tiles {
             if let Some(entry) = self.entries.get_mut(tile) {
                 entry.used = self.clock;
             }
         }
-        self.visible.insert(viewer, tiles);
-        let mut messages = self.cancel_hidden();
-        for tile in &self.visible[&viewer] {
-            if self.entries.contains_key(tile)
+        self.visible.insert(place, tiles);
+        self.cancel_hidden()
+    }
+
+    fn missing(&self, place: Place) -> Vec<TileKey> {
+        let known = |tile: &TileKey| {
+            self.entries.contains_key(tile)
                 || self.requests.contains_key(tile)
                 || self.failed.contains(tile)
-            {
-                continue;
-            }
-            self.next_request += 1;
-            let request = RequestId(self.next_request);
-            self.requests.insert(*tile, request);
-            messages.push(ToWorker::Render {
-                request,
-                tile: *tile,
-            });
+        };
+        let tiles = self.visible.get(&place).into_iter().flatten().copied();
+        tiles.filter(|tile| !known(tile)).collect()
+    }
+
+    fn request(&mut self, tiles: Vec<TileKey>) -> Vec<ToWorker> {
+        let mut messages = Vec::new();
+        for tile in tiles {
+            let request = self.new_request();
+            self.requests.insert(tile, request);
+            messages.push(ToWorker::Render { request, tile });
         }
         messages
     }
 
+    pub fn new_request(&mut self) -> RequestId {
+        self.next_request += 1;
+        RequestId(self.next_request)
+    }
+
     pub fn close_viewer(&mut self, viewer: ViewerId) -> Vec<ToWorker> {
-        self.visible.remove(&viewer);
+        self.visible.remove(&Place::Viewer(viewer));
+        self.cancel_hidden()
+    }
+
+    /// Frees everything kept for a document.
+    pub fn close_document(&mut self, document: DocumentId) -> Vec<ToWorker> {
+        for tiles in self.visible.values_mut() {
+            tiles.retain(|tile| tile.document != document);
+        }
+        self.entries.retain(|tile, _| tile.document != document);
+        self.failed.retain(|tile| tile.document != document);
         self.cancel_hidden()
     }
 
     fn cancel_hidden(&mut self) -> Vec<ToWorker> {
         let visible: HashSet<_> = self.visible.values().flatten().collect();
-        self.requests
-            .extract_if(|tile, _| !visible.contains(tile))
-            .map(|(_, request)| ToWorker::Cancel { request })
-            .collect()
+        cancel(&mut self.requests, |tile| !visible.contains(tile))
     }
 
-    pub fn viewers_showing(&self, tile: &TileKey) -> Vec<ViewerId> {
+    pub fn places_showing(&self, tile: &TileKey) -> Vec<Place> {
         self.visible
             .iter()
             .filter(|(_, tiles)| tiles.contains(tile))
-            .map(|(viewer, _)| *viewer)
+            .map(|(place, _)| *place)
             .collect()
+    }
+
+    #[cfg(test)]
+    pub fn thumbnails(&self) -> Vec<TileKey> {
+        self.visible[&Place::Thumbnails].clone()
+    }
+
+    /// Whether every tile on the visible pages is cached in these colors.
+    #[cfg(test)]
+    pub fn cached(&self, colors: reader_core::Colors) -> bool {
+        let pages = self.on_pages();
+        let cached = |tile: &TileKey| self.entries.contains_key(tile) && tile.colors == colors;
+        !pages.is_empty() && pages.iter().all(cached)
     }
 
     pub fn insert(&mut self, tile: TileKey, image: ColorImage) {
@@ -125,6 +205,8 @@ impl Tiles {
             if tile.document == wanted.document
                 && tile.revision == wanted.revision
                 && tile.page == wanted.page
+                && tile.rotation == wanted.rotation
+                && tile.colors == wanted.colors
                 && tile.scale_milli != wanted.scale_milli
             {
                 entry.used = self.clock;
@@ -162,11 +244,21 @@ impl Tiles {
     }
 }
 
+fn cancel(
+    requests: &mut HashMap<TileKey, RequestId>,
+    unwanted: impl Fn(&TileKey) -> bool,
+) -> Vec<ToWorker> {
+    requests
+        .extract_if(|tile, _| unwanted(tile))
+        .map(|(_, request)| ToWorker::Cancel { request })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use eframe::egui::Color32;
-    use reader_core::{DocumentId, Revision};
+    use reader_core::{Colors, Revision, Rotation};
 
     const A: ViewerId = ViewerId(1);
     const B: ViewerId = ViewerId(2);
@@ -176,6 +268,8 @@ mod tests {
             document: DocumentId(1),
             revision: Revision(1),
             page,
+            rotation: Rotation::default(),
+            colors: Colors::Original,
             scale_milli,
             x: 0,
             y: 0,
@@ -213,7 +307,8 @@ mod tests {
         tiles.insert(first, image());
         tiles.fail(second);
         assert!(tiles.show(A, vec![first, second]).is_empty());
-        assert_eq!(tiles.viewers_showing(&first), [A, B]);
+        let places = [Place::Viewer(A), Place::Viewer(B)];
+        assert_eq!(tiles.places_showing(&first), places);
     }
 
     #[test]
@@ -227,6 +322,38 @@ mod tests {
         assert_eq!(cancels(&tiles.close_viewer(B)), 1);
         // A cancelled tile can be requested again.
         assert_eq!(requested(&tiles.show(A, vec![next, own])), [own]);
+    }
+
+    #[test]
+    fn thumbnails_wait_for_the_visible_pages() {
+        let mut tiles = Tiles::default();
+        let thumbnails: Vec<_> = (0..4).map(|page| tile(page, 100)).collect();
+        let sent = requested(&tiles.show_thumbnails(thumbnails.clone()));
+        assert_eq!(sent, thumbnails[..2]);
+        // A page takes the place of the queued thumbnails.
+        let page = tile(9, 1000);
+        let messages = tiles.show(A, vec![page]);
+        assert_eq!((cancels(&messages), requested(&messages)), (2, vec![page]));
+        assert!(tiles.show_thumbnails(thumbnails.clone()).is_empty());
+        assert!(tiles.pages_pending() && tiles.thumbnails_missing());
+        tiles.insert(page, image());
+        let sent = requested(&tiles.show_thumbnails(thumbnails.clone()));
+        assert_eq!(sent, thumbnails[..2]);
+        // Thumbnails that scroll away are cancelled.
+        let messages = tiles.show_thumbnails(thumbnails[1..3].to_vec());
+        assert_eq!(cancels(&messages), 1);
+        assert_eq!(requested(&messages), thumbnails[2..3]);
+    }
+
+    #[test]
+    fn a_closed_document_leaves_nothing_behind() {
+        let mut tiles = Tiles::default();
+        let (first, second) = (tile(0, 1000), tile(1, 1000));
+        tiles.show(A, vec![first, second]);
+        tiles.insert(first, image());
+        assert_eq!(cancels(&tiles.close_document(DocumentId(1))), 1);
+        assert!(tiles.entries.is_empty() && tiles.requests.is_empty());
+        assert!(tiles.places_showing(&first).is_empty());
     }
 
     #[test]
@@ -268,6 +395,10 @@ mod tests {
             tile(0, 2000),
             tile(0, 4000),
             tile(1, 2100),
+            TileKey {
+                colors: Colors::Night,
+                ..tile(0, 2100)
+            },
         ] {
             tiles.insert(tile, image());
         }

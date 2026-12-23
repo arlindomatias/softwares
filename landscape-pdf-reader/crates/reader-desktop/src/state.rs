@@ -1,30 +1,95 @@
 //! State shared by all windows, and the only place that applies commands.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{ColorImage, Context, UserAttentionType, ViewportCommand, ViewportId};
-use reader_core::ViewerId;
-use reader_core::protocol::{FromWorker, ToWorker};
-use reader_core::workspace::{Command, Effect, Workspace};
+use eframe::egui::{
+    ColorImage, Context, Event, Pos2, Theme, UserAttentionType, Vec2, ViewportCommand, ViewportId,
+    vec2,
+};
+use reader_core::protocol::{FromWorker, Link, TileKey, ToWorker};
+use reader_core::workspace::{Command, Document, DocumentState, Effect, NightMode, Workspace};
+use reader_core::{Colors, Destination, DocumentId, PageRect, Revision, SubtabId, ViewerId};
 
-use crate::tiles::Tiles;
+use crate::bench::Probe;
+use crate::input::Flick;
+use crate::search::{self, Search, Status};
+use crate::tiles::{Place, Tiles};
+use crate::view::View;
 
 pub const WORKER_LOST: &str = "The PDF worker stopped. Restart the reader.";
+/// The panel follows scrolling at this interval, so it does not slow the page.
+const PANEL_DELAY: Duration = Duration::from_millis(100);
+/// Points kept above a match.
+const MATCH_MARGIN: f32 = 72.0;
+
+/// The size of a viewer window and its wheel state.
+#[derive(Clone, Copy)]
+pub struct Screen {
+    /// Logical pixels.
+    pub size: Vec2,
+    pub pixels_per_point: f32,
+    pub flick: Flick,
+}
+
+impl Default for Screen {
+    fn default() -> Self {
+        Self {
+            size: vec2(900.0, 900.0),
+            pixels_per_point: 1.0,
+            flick: Flick::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Panel,
+    Viewer,
+}
+
+/// A text field of the panel that a shortcut focuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Open,
+    Find,
+}
+
+/// Where typed keys go. Wayland cannot move the focus between windows, so the
+/// focused window passes its keys to the other one instead.
+pub struct Keyboard {
+    /// The side whose window has the focus.
+    pub typed_in: Side,
+    pub passing: bool,
+    /// Keys on their way to the other side.
+    pub passed: Vec<Event>,
+    /// Events of an unfinished pass that were already sorted.
+    pub sorted: HashMap<ViewportId, usize>,
+}
 
 pub struct State {
     pub workspace: Workspace,
     pub tiles: Tiles,
     /// Badge numbers. An open viewer keeps its number when another one closes.
     pub badges: BTreeMap<ViewerId, usize>,
+    pub screens: BTreeMap<ViewerId, Screen>,
+    /// `None` until the worker answers.
+    pub links: HashMap<(DocumentId, Revision, u32), Option<Vec<Link>>>,
+    pub searches: BTreeMap<DocumentId, Search>,
+    pub keyboard: Keyboard,
+    pub focus_field: Option<Field>,
+    pub probe: Option<Probe>,
     pub error: Option<String>,
     pub quitting: bool,
     /// Nothing can be opened or drawn any more.
     pub worker_lost: bool,
+    /// The subtab each document was opened with.
+    first_subtabs: HashMap<DocumentId, SubtabId>,
+    outlines_requested: HashSet<(DocumentId, Revision)>,
     viewer_closed: Option<Instant>,
     worker: Sender<ToWorker>,
 }
@@ -35,9 +100,22 @@ impl State {
             workspace: Workspace::new(),
             tiles: Tiles::default(),
             badges: BTreeMap::new(),
+            screens: BTreeMap::new(),
+            links: HashMap::new(),
+            searches: BTreeMap::new(),
+            keyboard: Keyboard {
+                typed_in: Side::Panel,
+                passing: false,
+                passed: Vec::new(),
+                sorted: HashMap::new(),
+            },
+            focus_field: None,
+            probe: None,
             error: None,
             quitting: false,
             worker_lost: false,
+            first_subtabs: HashMap::new(),
+            outlines_requested: HashSet::new(),
             viewer_closed: None,
             worker,
         };
@@ -46,7 +124,7 @@ impl State {
     }
 
     /// Applies a command and sends its worker messages. Returns the window work.
-    fn apply(&mut self, command: Command) -> Vec<Effect> {
+    pub fn apply(&mut self, command: Command) -> Vec<Effect> {
         if matches!(command, Command::Open { .. }) {
             if self.worker_lost {
                 self.error = Some(WORKER_LOST.into());
@@ -54,24 +132,41 @@ impl State {
             }
             self.error = None;
         }
-        let mut effects = self.workspace.apply(command);
-        effects.retain(|effect| match effect {
-            Effect::LoadDocument {
-                document,
-                revision,
-                path,
-            } => {
-                self.send([ToWorker::Open {
-                    document: *document,
-                    revision: *revision,
-                    path: path.clone(),
-                }]);
-                false
+        let effects = self.workspace.apply(command);
+        for effect in &effects {
+            match effect {
+                Effect::LoadDocument {
+                    document,
+                    revision,
+                    path,
+                } => {
+                    let first = self.workspace.subtabs_of(*document).next();
+                    if let Some((subtab, _)) = first {
+                        self.first_subtabs.entry(*document).or_insert(subtab);
+                    }
+                    self.send([ToWorker::Open {
+                        document: *document,
+                        revision: *revision,
+                        path: path.clone(),
+                    }]);
+                }
+                Effect::CloseDocument(document) => self.free(*document),
+                _ => {}
             }
-            _ => true,
-        });
+        }
         self.sync_viewers();
         effects
+    }
+
+    fn free(&mut self, document: DocumentId) {
+        self.stop_search(document);
+        self.searches.remove(&document);
+        self.links.retain(|(id, ..), _| *id != document);
+        self.first_subtabs.remove(&document);
+        self.outlines_requested.retain(|(id, _)| *id != document);
+        let messages = self.tiles.close_document(document);
+        self.send(messages);
+        self.send([ToWorker::Close { document }]);
     }
 
     /// A lost worker is reported by `Shared::listen`, so send errors are ignored.
@@ -91,6 +186,7 @@ impl State {
             self.viewer_closed = Some(Instant::now());
         }
         for (viewer, _) in closed {
+            self.screens.remove(&viewer);
             let messages = self.tiles.close_viewer(viewer);
             self.send(messages);
         }
@@ -108,64 +204,356 @@ impl State {
             .is_some_and(|closed| closed.elapsed() < Duration::from_secs(1))
     }
 
+    pub fn screen(&self, viewer: ViewerId) -> Screen {
+        self.screens.get(&viewer).copied().unwrap_or_default()
+    }
+
+    /// What a viewer shows, once its document has pages.
+    pub fn view(&self, viewer: ViewerId) -> Option<View<'_>> {
+        let (subtab, document) = self.workspace.view(viewer)?;
+        if document.state != DocumentState::Ready || document.pages.is_empty() {
+            return None;
+        }
+        let screen = self.screen(viewer);
+        Some(View::new(
+            &subtab.layout,
+            subtab.anchor,
+            subtab.zoom,
+            screen.size,
+            screen.pixels_per_point,
+        ))
+    }
+
+    pub fn colors(&self) -> Colors {
+        match self.workspace.night {
+            NightMode::On => Colors::Night,
+            NightMode::Off | NightMode::OriginalPages => Colors::Original,
+        }
+    }
+
+    pub fn subtab_name(&self, id: SubtabId) -> String {
+        let Some(subtab) = self.workspace.subtabs.get(&id) else {
+            return String::new();
+        };
+        if let Some(name) = &subtab.name {
+            return name.clone();
+        }
+        if self.first_subtabs.get(&subtab.document) == Some(&id) {
+            return "Reading".into();
+        }
+        let document = self.workspace.documents.get(&subtab.document);
+        let label = document.map(|document| page_label(document, subtab.anchor.page));
+        format!("Page {}", label.unwrap_or_default())
+    }
+
+    /// The link under a position in a viewer.
+    pub fn link_at(&self, viewer: ViewerId, position: Pos2) -> Option<&Link> {
+        let (subtab, document) = self.workspace.view(viewer)?;
+        let (page, point) = self.view(viewer)?.page_at(position)?;
+        let size = *document.pages.get(page as usize)?;
+        let links = self
+            .links
+            .get(&(subtab.document, document.revision, page))?;
+        links.as_ref()?.iter().find(|link| {
+            let rect = subtab.layout.rotation().rect(link.rect, size);
+            let (x, y) = (rect.left..=rect.right, rect.top..=rect.bottom);
+            x.contains(&point.x) && y.contains(&point.y)
+        })
+    }
+
+    /// Asks for the links of the visible pages, once for each page.
+    pub fn request_links(&mut self, viewer: ViewerId) {
+        let (Some((subtab, shown)), Some(view)) = (self.workspace.view(viewer), self.view(viewer))
+        else {
+            return;
+        };
+        let (document, revision) = (subtab.document, shown.revision);
+        for page in view.visible_pages() {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.links.entry((document, revision, page))
+            {
+                entry.insert(None);
+                self.send([ToWorker::Links {
+                    document,
+                    revision,
+                    page,
+                }]);
+            }
+        }
+    }
+
+    /// Starts a search from the page shown in `viewer`. The worker runs one
+    /// search at a time, so another running search ends here.
+    pub fn find(&mut self, viewer: ViewerId, query: &str) -> Vec<Effect> {
+        let Some((subtab, document)) = self.workspace.view(viewer) else {
+            return Vec::new();
+        };
+        let (id, revision, first_page) = (subtab.document, document.revision, subtab.anchor.page);
+        if document.state != DocumentState::Ready || document.pages.is_empty() {
+            return Vec::new();
+        }
+        if query.is_empty() {
+            self.stop_search(id);
+            self.searches.remove(&id);
+            return self.repaint_document(id);
+        }
+        for search in self.searches.values_mut() {
+            if search.status == Status::Running {
+                search.status = Status::Stopped;
+            }
+        }
+        let request = self.tiles.new_request();
+        self.searches.insert(id, Search::new(query.into(), request));
+        self.send([ToWorker::Search {
+            request,
+            document: id,
+            revision,
+            query: query.into(),
+            first_page,
+        }]);
+        self.repaint_document(id)
+    }
+
+    pub fn stop_search(&mut self, document: DocumentId) -> Vec<Effect> {
+        let running = self.searches.get_mut(&document);
+        let Some(search) = running.filter(|search| search.status == Status::Running) else {
+            return Vec::new();
+        };
+        search.status = Status::Stopped;
+        let request = search.request;
+        self.send([ToWorker::StopSearch { request }]);
+        vec![Effect::RepaintPanel]
+    }
+
+    /// Marks a match of the document in `viewer` and scrolls to it if needed.
+    pub fn show_match(&mut self, viewer: ViewerId, place: search::Place) -> Vec<Effect> {
+        let Some((subtab, document)) = self.workspace.view(viewer) else {
+            return Vec::new();
+        };
+        let (id, rotation) = (subtab.document, subtab.layout.rotation());
+        let size = document.pages.get(place.0 as usize).copied();
+        let Some(search) = self.searches.get_mut(&id) else {
+            return Vec::new();
+        };
+        let rect = search.get(place).and_then(|found| found.rects.first());
+        let (Some(rect), Some(size)) = (rect.copied(), size) else {
+            return Vec::new();
+        };
+        search.current = Some(place);
+        let mut effects = self.repaint_document(id);
+        let turned: PageRect = rotation.rect(rect, size);
+        if self
+            .view(viewer)
+            .is_some_and(|view| view.shows(place.0, turned))
+        {
+            return effects;
+        }
+        let destination = Destination {
+            page: place.0,
+            top: Some((rect.top - MATCH_MARGIN).max(0.0)),
+        };
+        effects.extend(self.apply(Command::GoTo {
+            viewer,
+            destination,
+        }));
+        let scroll = self.view(viewer).and_then(|v| v.reveal(place.0, turned));
+        if let Some((dx, dy)) = scroll {
+            effects.extend(self.apply(Command::ScrollBy { viewer, dx, dy }));
+        }
+        effects
+    }
+
+    pub fn step_match(&mut self, viewer: ViewerId, forward: bool) -> Vec<Effect> {
+        let place = self.workspace.view(viewer).and_then(|(subtab, _)| {
+            let search = self.searches.get(&subtab.document)?;
+            search.step(subtab.anchor.page, forward)
+        });
+        place.map_or_else(Vec::new, |place| self.show_match(viewer, place))
+    }
+
+    fn repaint_document(&self, document: DocumentId) -> Vec<Effect> {
+        let viewers = self.workspace.viewers_of(document).into_iter();
+        let mut effects: Vec<_> = viewers.map(Effect::RepaintViewer).collect();
+        effects.push(Effect::RepaintPanel);
+        effects
+    }
+
     fn receive(&mut self, message: FromWorker) -> Vec<Effect> {
-        let tile = match message {
+        match message {
             FromWorker::Opened {
                 document,
                 revision,
                 pages,
             } => {
-                return self.apply(Command::Opened {
+                let mut effects = self.apply(Command::Opened {
                     document,
                     revision,
                     pages,
                 });
+                for viewer in self.workspace.viewers_of(document) {
+                    let (dx, dy) = (self.view(viewer).map_or(0.0, |v| v.center_row()), 0.0);
+                    if dx != 0.0 {
+                        effects.extend(self.apply(Command::ScrollBy { viewer, dx, dy }));
+                    }
+                }
+                effects
             }
             FromWorker::OpenFailed {
                 document,
                 revision,
                 error,
+            } => self.apply(Command::OpenFailed {
+                document,
+                revision,
+                error,
+            }),
+            FromWorker::Outline {
+                document,
+                revision,
+                items,
+                labels,
+            } => self.apply(Command::OutlineLoaded {
+                document,
+                revision,
+                items,
+                labels,
+            }),
+            FromWorker::Links {
+                document,
+                revision,
+                page,
+                links,
             } => {
-                return self.apply(Command::OpenFailed {
-                    document,
-                    revision,
-                    error,
-                });
+                // The entry is gone when the document was closed.
+                if let Some(entry) = self.links.get_mut(&(document, revision, page)) {
+                    *entry = Some(links);
+                }
+                let viewers = self.workspace.viewers_of(document).into_iter();
+                viewers.map(Effect::RepaintViewer).collect()
             }
-            FromWorker::Dropped { request } => self.tiles.dropped(request),
+            FromWorker::Found {
+                request,
+                page,
+                matches,
+            } => self.update_search(request, |search| {
+                search.pages.insert(page, matches);
+            }),
+            FromWorker::SearchDone {
+                request,
+                pages_without_text,
+                limited,
+            } => self.update_search(request, |search| {
+                search.status = Status::Done {
+                    pages_without_text,
+                    limited,
+                };
+            }),
+            FromWorker::Dropped { request } => {
+                let tile = self.tiles.dropped(request);
+                tile.map_or_else(Vec::new, |tile| self.repaint_tile(&tile))
+            }
             FromWorker::Rendered { tile, rgba, .. } => {
-                let documents = &self.workspace.documents;
-                if documents.get(&tile.document).map(|d| d.revision) != Some(tile.revision) {
+                if !self.is_current(tile.document, tile.revision) {
                     return Vec::new();
                 }
                 let size = [tile.width as usize, tile.height as usize];
-                if rgba.len() == size[0] * size[1] * 4 {
-                    let image = ColorImage::from_rgba_premultiplied(size, &rgba);
-                    self.tiles.insert(tile, image);
-                    Some(tile)
-                } else {
+                if rgba.len() != size[0] * size[1] * 4 {
                     return self.render_failed(tile, "unexpected image size");
                 }
+                let image = ColorImage::from_rgba_premultiplied(size, &rgba);
+                self.tiles.insert(tile, image);
+                self.request_outline(tile.document, tile.revision);
+                self.repaint_tile(&tile)
             }
-            FromWorker::RenderFailed { tile, message, .. } => {
-                return self.render_failed(tile, &message);
-            }
-        };
-        tile.map(|tile| self.tiles.viewers_showing(&tile))
-            .unwrap_or_default()
-            .into_iter()
-            .map(Effect::RepaintViewer)
-            .collect()
+            FromWorker::RenderFailed { tile, message, .. } => self.render_failed(tile, &message),
+        }
     }
 
-    fn render_failed(
+    fn is_current(&self, document: DocumentId, revision: Revision) -> bool {
+        let document = self.workspace.documents.get(&document);
+        document.is_some_and(|document| document.revision == revision)
+    }
+
+    /// Runs after the first tile, so chapters never delay the first page.
+    fn request_outline(&mut self, document: DocumentId, revision: Revision) {
+        if self.outlines_requested.insert((document, revision)) {
+            self.send([ToWorker::Outline { document, revision }]);
+        }
+    }
+
+    fn update_search(
         &mut self,
-        tile: reader_core::protocol::TileKey,
-        message: &str,
+        request: reader_core::RequestId,
+        change: impl FnOnce(&mut Search),
     ) -> Vec<Effect> {
+        let mut searches = self.searches.iter_mut();
+        // Answers that were on the way when the search stopped are not added.
+        let Some((document, search)) =
+            searches.find(|(_, s)| s.request == request && s.status == Status::Running)
+        else {
+            return Vec::new();
+        };
+        change(search);
+        let document = *document;
+        self.repaint_document(document)
+    }
+
+    fn repaint_tile(&self, tile: &TileKey) -> Vec<Effect> {
+        let places = self.tiles.places_showing(tile).into_iter();
+        let mut effects: Vec<_> = places
+            .map(|place| match place {
+                Place::Viewer(viewer) => Effect::RepaintViewer(viewer),
+                Place::Thumbnails => Effect::RepaintPanel,
+            })
+            .collect();
+        if self.tiles.thumbnails_missing() && !self.tiles.pages_pending() {
+            effects.push(Effect::RepaintPanel);
+        }
+        effects
+    }
+
+    fn render_failed(&mut self, tile: TileKey, message: &str) -> Vec<Effect> {
+        if !self.is_current(tile.document, tile.revision) {
+            return Vec::new();
+        }
         self.tiles.fail(tile);
+        self.request_outline(tile.document, tile.revision);
         self.error = Some(format!("Page {} failed: {message}", tile.page + 1));
         vec![Effect::RepaintPanel]
+    }
+
+    /// What the root pass must rebuild windows for.
+    fn windows(&self) -> Vec<(ViewerId, Option<DocumentId>)> {
+        let viewers = self.workspace.viewers.keys();
+        viewers
+            .map(|viewer| {
+                let view = self.workspace.view(*viewer);
+                (*viewer, view.map(|(subtab, _)| subtab.document))
+            })
+            .collect()
+    }
+}
+
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The printed label of a page, or its number.
+pub fn page_label(document: &Document, page: u32) -> String {
+    let label = document.labels.get(page as usize);
+    label
+        .filter(|label| !label.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| (page + 1).to_string())
+}
+
+pub fn theme(night: NightMode) -> Theme {
+    match night {
+        NightMode::Off => Theme::Light,
+        NightMode::On | NightMode::OriginalPages => Theme::Dark,
     }
 }
 
@@ -187,7 +575,28 @@ impl Shared {
     }
 
     pub fn run(&self, ctx: &Context, command: Command) {
-        self.update(ctx, |state| state.apply(command));
+        let scrolls = matches!(command, Command::ScrollBy { .. });
+        self.change(ctx, scrolls, |state| state.apply(command));
+    }
+
+    /// Runs a command that shows something. `None` means that no viewer was
+    /// open when the action started, so it opens one.
+    pub fn run_in(
+        &self,
+        ctx: &Context,
+        viewer: Option<ViewerId>,
+        command: impl FnOnce(ViewerId) -> Command,
+    ) {
+        self.update(ctx, |state| {
+            let mut effects = Vec::new();
+            if viewer.is_none() && state.workspace.target().is_none() {
+                effects = state.apply(Command::OpenViewer);
+            }
+            if let Some(viewer) = viewer.or(state.workspace.target()) {
+                effects.extend(state.apply(command(viewer)));
+            }
+            effects
+        });
     }
 
     /// Receives worker messages on a thread, so they arrive even when the
@@ -210,45 +619,73 @@ impl Shared {
     }
 
     /// Resolves the path on a thread, because a slow disk must not block the windows.
-    pub fn open(self: &Arc<Self>, ctx: &Context, viewer: ViewerId, path: PathBuf) {
+    pub fn open(self: &Arc<Self>, ctx: &Context, viewer: Option<ViewerId>, path: PathBuf) {
         let (shared, ctx) = (Arc::clone(self), ctx.clone());
         thread::spawn(move || match path.canonicalize() {
-            Ok(path) => shared.run(&ctx, Command::Open { viewer, path }),
+            Ok(path) => shared.run_in(&ctx, viewer, |viewer| Command::Open { viewer, path }),
             Err(error) => shared.fail(&ctx, format!("{}: {error}", path.display())),
         });
     }
 
-    fn fail(&self, ctx: &Context, error: String) {
+    pub fn fail(&self, ctx: &Context, error: String) {
         self.lock().error = Some(error);
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
-    fn update(&self, ctx: &Context, change: impl FnOnce(&mut State) -> Vec<Effect>) {
+    pub fn update(&self, ctx: &Context, change: impl FnOnce(&mut State) -> Vec<Effect>) {
+        self.change(ctx, false, change);
+    }
+
+    fn change(&self, ctx: &Context, scrolls: bool, change: impl FnOnce(&mut State) -> Vec<Effect>) {
         let mut state = self.lock();
-        let before = (state.workspace.panel_visible, state.workspace.viewers.len());
+        let before = (state.workspace.panel_visible, state.windows());
         let effects = change(&mut state);
         let visible = state.workspace.panel_visible;
-        let windows_changed = before != (visible, state.workspace.viewers.len());
+        let windows_changed = before != (visible, state.windows());
         let quit = effects.contains(&Effect::Quit);
         state.quitting |= quit;
+        let night = state.workspace.night;
         drop(state);
 
+        ctx.set_theme(theme(night));
         if before.0 != visible {
             self.show_panel(ctx, visible);
         }
         for effect in effects {
             match effect {
                 Effect::RepaintViewer(viewer) => ctx.request_repaint_of(viewport_id(viewer)),
-                // The root pass also creates and removes viewer windows.
+                // The root pass also creates, names and removes viewer windows.
                 Effect::RepaintPanel if visible || windows_changed => {
-                    ctx.request_repaint_of(ViewportId::ROOT);
+                    let delay = if scrolls { PANEL_DELAY } else { Duration::ZERO };
+                    ctx.request_repaint_after_for(delay, ViewportId::ROOT);
                 }
-                Effect::RepaintPanel | Effect::LoadDocument { .. } => {}
+                Effect::RepaintPanel | Effect::LoadDocument { .. } | Effect::CloseDocument(_) => {}
                 Effect::Quit => {
                     ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
                 }
             }
         }
+    }
+
+    /// Moves the keyboard to the panel, and to one of its fields if given.
+    pub fn focus_panel(&self, ctx: &Context, field: Option<Field>) {
+        self.run(ctx, Command::ShowPanel);
+        self.lock().focus_field = field;
+        self.focus(ctx, Side::Panel, ViewportId::ROOT);
+    }
+
+    pub fn focus_viewer(&self, ctx: &Context, viewer: ViewerId) {
+        self.focus(ctx, Side::Viewer, viewport_id(viewer));
+    }
+
+    fn focus(&self, ctx: &Context, side: Side, window: ViewportId) {
+        if self.wayland {
+            let keyboard = &mut self.lock().keyboard;
+            keyboard.passing = keyboard.typed_in != side;
+        } else {
+            ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
+        }
+        ctx.request_repaint_of(window);
     }
 
     /// Wayland cannot hide a window or restore a minimized one. There the hidden
@@ -289,8 +726,7 @@ pub fn viewport_id(viewer: ViewerId) -> ViewportId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reader_core::protocol::TileKey;
-    use reader_core::{DocumentId, PageSize, RequestId, Revision};
+    use reader_core::{PageSize, RequestId, Rotation};
     use std::sync::mpsc::channel;
 
     fn opened() -> (State, Receiver<ToWorker>, ViewerId, DocumentId) {
@@ -321,6 +757,8 @@ mod tests {
             document,
             revision: Revision(revision),
             page: 0,
+            rotation: Rotation::default(),
+            colors: Colors::Original,
             scale_milli: 1000,
             x: 0,
             y: 0,

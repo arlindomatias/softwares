@@ -1,4 +1,5 @@
-//! Opens real windows for a few seconds and hides, restores and closes them.
+//! Opens real windows for a few seconds. It moves subtabs between them, then hides,
+//! restores and closes them.
 //! Build the workspace first, then run it off screen:
 //! `python3 bench/off_screen.py [--wayland] -- target/debug/examples/live_check [file.pdf]`
 //! With a file it uses the real worker. `LIVE_CHECK_FPS` changes the lowest
@@ -66,7 +67,7 @@ fn check(ctx: &Context, shared: &Shared) -> Result<(), String> {
     wait("the document opens", || {
         let state = shared.lock();
         let view = state.workspace.view(viewer);
-        view.is_some_and(|(_, d)| matches!(d.state, DocumentState::Ready(_)))
+        view.is_some_and(|(_, d)| matches!(d.state, DocumentState::Ready))
     })?;
     sleep(Duration::from_secs(1));
     eprintln!(
@@ -74,11 +75,54 @@ fn check(ctx: &Context, shared: &Shared) -> Result<(), String> {
         scroll(ctx, shared, viewer)
     );
 
+    let subtab = |viewer| shared.lock().workspace.viewers.get(&viewer)?.subtab;
+    let passes = |viewer| ctx.cumulative_pass_nr_for(viewport_id(viewer));
+    let reading = subtab(viewer).ok_or("the viewer is empty")?;
+    shared.run(
+        ctx,
+        Command::NewSubtab {
+            viewer,
+            from: reading,
+            destination: None,
+            name: Some("Figure 4".into()),
+        },
+    );
+    let figure = subtab(viewer).ok_or("the new subtab is not shown")?;
+    shared.run(ctx, Command::MoveToNewViewer(figure));
+    let beside = shared.lock().workspace.target().ok_or("no target")?;
+    wait("a subtab moves to a new viewer", || {
+        subtab(viewer) == Some(reading) && subtab(beside) == Some(figure) && passes(beside) > 2
+    })?;
+    let anchor = |viewer| {
+        let state = shared.lock();
+        state
+            .workspace
+            .view(viewer)
+            .map(|(subtab, _)| subtab.anchor)
+    };
+    let before = anchor(viewer);
+    let fps = scroll(ctx, shared, beside);
+    eprintln!("scrolling the second viewer: {fps:.0} fps");
+    if anchor(viewer) != before || anchor(beside) == before {
+        return Err("the viewers are not independent".into());
+    }
+
     close(ViewportId::ROOT);
     wait("closing the panel hides it", || !panel_visible())?;
-    let fps = scroll(ctx, shared, viewer);
+    // Off screen on X11 it covers the first viewer, which then draws nothing.
+    let fps = scroll(ctx, shared, beside);
     eprintln!("scrolling, panel hidden: {fps:.0} fps");
     check_fps(fps)?;
+
+    shared.run(ctx, Command::CloseSubtab(figure));
+    wait("a subtab closes while the panel is hidden", || {
+        !shared.lock().workspace.subtabs.contains_key(&figure)
+    })?;
+    close(viewport_id(beside));
+    wait("the second viewer closes", || {
+        ctx.request_repaint_of(ViewportId::ROOT);
+        !shared.lock().workspace.viewers.contains_key(&beside) && !window(beside)
+    })?;
 
     shared.run(ctx, Command::OpenViewer);
     let second = shared.lock().workspace.target().unwrap();
@@ -138,11 +182,11 @@ fn run() -> eframe::Result {
         let executable = std::env::current_exe().expect("the executable has a path");
         let target = executable.ancestors().nth(2).expect("it is in examples/");
         let backend = start_worker(target).expect("the worker starts");
-        return reader_desktop::run(backend, Some(file.into()), false, drive);
+        return reader_desktop::run(backend, Some(file.into()), None, drive);
     }
     let file = std::env::temp_dir().join("reader-desktop-live.pdf");
     std::fs::write(&file, "").expect("the temporary folder is writable");
-    let result = reader_desktop::run(start_fake(), Some(file.clone()), false, drive);
+    let result = reader_desktop::run(start_fake(), Some(file.clone()), None, drive);
     let _ = std::fs::remove_file(file);
     result
 }
