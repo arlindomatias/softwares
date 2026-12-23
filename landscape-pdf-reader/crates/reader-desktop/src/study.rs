@@ -191,7 +191,7 @@ impl Study {
         });
         match &translation.step {
             Step::Asking => {
-                ui.weak(format!(
+                ui.label(format!(
                     "This sends the selected text above to {TRANSLATOR}: {count} characters. \
                      {TRANSLATOR_NOTICE}"
                 ));
