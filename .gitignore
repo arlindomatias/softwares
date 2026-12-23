@@ -11,3 +11,6 @@ target/
 *.pdf
 *.onnx
 *.safetensors
+
+# Downloaded native libraries
+vendor/
