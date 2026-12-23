@@ -1,6 +1,7 @@
 //! Reading state and worker contracts. No GUI, PDFium or OS-specific code.
 
 pub mod annotations;
+pub mod chat;
 pub mod layout;
 pub mod protocol;
 pub mod selection;

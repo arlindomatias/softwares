@@ -3361,6 +3361,7 @@ dependencies = [
  "reader-core",
  "reqwest",
  "serde",
+ "serde_json",
  "tokio",
 ]
 

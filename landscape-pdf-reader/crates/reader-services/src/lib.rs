@@ -1,5 +1,6 @@
 //! Online services. Nothing is sent without a message that asks for it.
 
+mod chat;
 mod deepl;
 #[cfg(test)]
 mod tests;
@@ -12,7 +13,8 @@ use std::thread;
 use std::time::Duration;
 
 use reader_core::services::{
-    ApiKey, FromServices, KeyStatus, MAX_TRANSLATION, RequestId, ToServices, characters,
+    Account, ApiKey, Endpoint, FromServices, KeyStatus, MAX_TRANSLATION, RequestId, ToServices,
+    characters,
 };
 use reqwest::Client;
 use tokio::sync::Mutex;
@@ -33,8 +35,9 @@ pub fn start() -> Services {
     start_with(|| Service {
         endpoint: None,
         client: deepl::client(Duration::from_secs(30)),
+        chat: chat::Clients::new(Duration::from_secs(180)),
         vault: Arc::new(SystemVault),
-        key: Mutex::new(Key::Unread),
+        keys: Mutex::default(),
     })
 }
 
@@ -57,13 +60,14 @@ struct Service {
     /// Replaces the address of DeepL in tests.
     endpoint: Option<String>,
     client: Client,
+    chat: chat::Clients,
     vault: Arc<dyn Vault>,
-    /// The lock is held during work in the vault, so that work stays in order.
-    key: Mutex<Key>,
+    /// Those that were read. The lock is held during work in the vault, so that
+    /// work stays in order.
+    keys: Mutex<HashMap<Account, Key>>,
 }
 
 enum Key {
-    Unread,
     Missing,
     Known(ApiKey, KeyStatus),
 }
@@ -82,12 +86,14 @@ async fn run(
             continue;
         }
         let request = match &message {
-            ToServices::Translate { request, .. } => Some(*request),
+            ToServices::Translate { request, .. }
+            | ToServices::Chat { request, .. }
+            | ToServices::Models { request, .. } => Some(*request),
             _ => None,
         };
         let (service, answers) = (service.clone(), answers.clone());
         let task = tokio::spawn(async move {
-            let answer = service.answer(message).await;
+            let answer = service.answer(message, &answers).await;
             let _ = answers.send(answer);
         });
         open.retain(|_, task| !task.is_finished());
@@ -98,13 +104,53 @@ async fn run(
 }
 
 impl Service {
-    async fn answer(&self, message: ToServices) -> FromServices {
+    /// Returns the last answer. The pieces of a chat go to `answers` before it.
+    async fn answer(&self, message: ToServices, answers: &Sender<FromServices>) -> FromServices {
         match message {
-            ToServices::CheckKey => FromServices::Key(self.check().await),
-            ToServices::SetKey { key, remember } => {
-                FromServices::Key(self.set(ApiKey(key.0.trim().into()), remember).await)
+            ToServices::CheckKey(account) => {
+                let status = self.check(&account).await;
+                FromServices::Key(account, status)
             }
-            ToServices::RemoveKey => FromServices::Key(self.remove().await),
+            ToServices::SetKey {
+                account,
+                key,
+                remember,
+            } => {
+                let key = ApiKey(key.0.trim().into());
+                let status = self.set(&account, key, remember).await;
+                FromServices::Key(account, status)
+            }
+            ToServices::RemoveKey(account) => {
+                let status = self.remove(&account).await;
+                FromServices::Key(account, status)
+            }
+            ToServices::Chat {
+                request,
+                endpoint,
+                messages,
+            } => {
+                let piece = |text| {
+                    let _ = answers.send(FromServices::ChatText { request, text });
+                };
+                let result = match self.key_for(&endpoint).await {
+                    Ok(key) => (self.chat.ask(&endpoint, key.as_ref(), &messages, piece)).await,
+                    Err(failure) => Err(failure),
+                };
+                match result {
+                    Ok(end) => FromServices::ChatDone { request, end },
+                    Err(failure) => chat_failed(request, failure),
+                }
+            }
+            ToServices::Models { request, endpoint } => {
+                let result = match self.key_for(&endpoint).await {
+                    Ok(key) => self.chat.models(&endpoint, key.as_ref()).await,
+                    Err(failure) => Err(failure),
+                };
+                match result {
+                    Ok(models) => FromServices::Models { request, models },
+                    Err(failure) => chat_failed(request, failure),
+                }
+            }
             ToServices::Translate { request, text, to } => match self.translate(&text, &to).await {
                 Ok(translation) => FromServices::Translated {
                     request,
@@ -131,49 +177,62 @@ impl Service {
             .unwrap_or_else(|_| Err("The system password store failed.".into()))
     }
 
-    async fn key(&self) -> Result<Option<(ApiKey, KeyStatus)>, String> {
-        let mut key = self.key.lock().await;
-        if let Key::Unread = *key {
-            *key = match self.vault(|vault| vault.load()).await? {
+    async fn key(&self, account: &Account) -> Result<Option<(ApiKey, KeyStatus)>, String> {
+        let mut keys = self.keys.lock().await;
+        if !keys.contains_key(account) {
+            let name = account.0.clone();
+            let key = match self.vault(move |vault| vault.load(&name)).await? {
                 Some(saved) => Key::Known(saved, KeyStatus::Saved),
                 None => Key::Missing,
             };
+            keys.insert(account.clone(), key);
         }
-        Ok(match &*key {
-            Key::Known(key, status) => Some((key.clone(), status.clone())),
+        Ok(match keys.get(account) {
+            Some(Key::Known(key, status)) => Some((key.clone(), status.clone())),
             _ => None,
         })
     }
 
-    async fn check(&self) -> KeyStatus {
-        match self.key().await {
+    async fn key_for(&self, endpoint: &Endpoint) -> Result<Option<ApiKey>, Failure> {
+        match self.key(&endpoint.account).await {
+            Ok(Some((key, _))) => Ok(Some(key)),
+            // A program on this computer needs no password store either.
+            _ if !endpoint.needs_key => Ok(None),
+            Ok(None) => Err(failure(&format!("Add a key for {}.", endpoint.name), true)),
+            Err(reason) => Err(failure(&reason, true)),
+        }
+    }
+
+    async fn check(&self, account: &Account) -> KeyStatus {
+        match self.key(account).await {
             Ok(Some((_, status))) => status,
             Ok(None) => KeyStatus::Missing,
             Err(reason) => KeyStatus::Unavailable(reason),
         }
     }
 
-    async fn set(&self, new: ApiKey, remember: bool) -> KeyStatus {
-        let mut key = self.key.lock().await;
+    async fn set(&self, account: &Account, new: ApiKey, remember: bool) -> KeyStatus {
+        let mut keys = self.keys.lock().await;
         let status = if remember {
-            let copy = new.clone();
-            match self.vault(move |vault| vault.save(&copy)).await {
+            let (name, copy) = (account.0.clone(), new.clone());
+            match self.vault(move |vault| vault.save(&name, &copy)).await {
                 Ok(()) => KeyStatus::Saved,
                 Err(reason) => KeyStatus::SessionOnly(Some(reason)),
             }
         } else {
             KeyStatus::SessionOnly(None)
         };
-        *key = Key::Known(new, status.clone());
+        keys.insert(account.clone(), Key::Known(new, status.clone()));
         status
     }
 
-    async fn remove(&self) -> KeyStatus {
-        let mut key = self.key.lock().await;
-        *key = Key::Unread;
-        match self.vault(|vault| vault.remove()).await {
+    async fn remove(&self, account: &Account) -> KeyStatus {
+        let mut keys = self.keys.lock().await;
+        keys.remove(account);
+        let name = account.0.clone();
+        match self.vault(move |vault| vault.remove(&name)).await {
             Ok(()) => {
-                *key = Key::Missing;
+                keys.insert(account.clone(), Key::Missing);
                 KeyStatus::Missing
             }
             Err(reason) => KeyStatus::Unavailable(reason),
@@ -184,7 +243,7 @@ impl Service {
         if characters(text) > MAX_TRANSLATION {
             return Err(failure("The text is too long for one translation.", false));
         }
-        let key = match self.key().await {
+        let key = match self.key(&Account::translator()).await {
             Ok(Some((key, _))) => key,
             Ok(None) => return Err(failure("Add a DeepL key to translate.", true)),
             Err(reason) => return Err(failure(&reason, true)),
@@ -192,5 +251,13 @@ impl Service {
         let endpoint = self.endpoint.as_deref();
         let endpoint = endpoint.unwrap_or_else(|| deepl::endpoint(&key));
         deepl::translate(&self.client, endpoint, &key, text, to).await
+    }
+}
+
+fn chat_failed(request: RequestId, failure: Failure) -> FromServices {
+    FromServices::ChatFailed {
+        request,
+        message: failure.message,
+        needs_key: failure.needs_key,
     }
 }

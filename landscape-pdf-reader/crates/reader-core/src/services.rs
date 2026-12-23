@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::chat::Message;
+
 /// Where translations go, as shown to the user before anything is sent.
 pub const TRANSLATOR: &str = "DeepL";
 
@@ -29,21 +31,44 @@ impl fmt::Debug for ApiKey {
     }
 }
 
+/// Whose key it is. It names the key in the password store.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Account(pub String);
+
+impl Account {
+    pub fn translator() -> Self {
+        Self("deepl".into())
+    }
+}
+
+/// A model that answers questions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Endpoint {
+    /// Shown to the user.
+    pub name: String,
+    /// An address that `chat::base_url` returned.
+    pub base: String,
+    pub model: String,
+    pub account: Account,
+    pub needs_key: bool,
+}
+
 /// Chosen by the interface. It never uses one twice in a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RequestId(pub u64);
 
 pub enum ToServices {
     /// Asks for `Key`. This may make the system ask to unlock its password store.
-    CheckKey,
+    CheckKey(Account),
     /// Answered by `Key`.
     SetKey {
+        account: Account,
         key: ApiKey,
         /// Keep it in the password store of the system, not only for this session.
         remember: bool,
     },
     /// Forgets the key here and in the password store. Answered by `Key`.
-    RemoveKey,
+    RemoveKey(Account),
     /// Sends `text` to `TRANSLATOR`. Only an explicit action of the user may
     /// cause it, after the text was shown.
     Translate {
@@ -52,13 +77,26 @@ pub enum ToServices {
         /// A language code of the service, such as `PT-BR` or `EN-US`.
         to: String,
     },
+    /// Sends `messages`. Only an explicit action of the user may cause it, after
+    /// all of them were shown. Answered by `ChatText` as the answer grows, then by
+    /// `ChatDone` or `ChatFailed`.
+    Chat {
+        request: RequestId,
+        endpoint: Endpoint,
+        messages: Vec<Message>,
+    },
+    /// Asks for the names of the models. Answered by `Models` or `ChatFailed`.
+    Models {
+        request: RequestId,
+        endpoint: Endpoint,
+    },
     /// No answer follows for this request. The text may already have been sent.
     Cancel(RequestId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FromServices {
-    Key(KeyStatus),
+    Key(Account, KeyStatus),
     Translated {
         request: RequestId,
         text: String,
@@ -71,6 +109,35 @@ pub enum FromServices {
         /// The user has to add or correct the key.
         needs_key: bool,
     },
+    /// The next piece of the answer.
+    ChatText {
+        request: RequestId,
+        text: String,
+    },
+    ChatDone {
+        request: RequestId,
+        end: End,
+    },
+    /// The pieces that came before stay valid.
+    ChatFailed {
+        request: RequestId,
+        message: String,
+        needs_key: bool,
+    },
+    Models {
+        request: RequestId,
+        models: Vec<String>,
+    },
+}
+
+/// Why an answer ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Complete,
+    /// The model reached its limit.
+    Cut,
+    /// The service withheld the rest.
+    Filtered,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

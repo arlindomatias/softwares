@@ -3,16 +3,17 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::Mutex as StdMutex;
 
-use reader_core::services::ApiKey;
+use reader_core::chat::{Message, Role};
+use reader_core::services::{Account, ApiKey, End, Endpoint};
 
 #[derive(Default)]
 struct FakeVault {
-    kept: StdMutex<Option<ApiKey>>,
+    kept: StdMutex<HashMap<String, ApiKey>>,
     locked: bool,
 }
 
 impl FakeVault {
-    fn open(&self) -> Result<std::sync::MutexGuard<'_, Option<ApiKey>>, String> {
+    fn open(&self) -> Result<std::sync::MutexGuard<'_, HashMap<String, ApiKey>>, String> {
         if self.locked {
             return Err("locked".into());
         }
@@ -21,15 +22,15 @@ impl FakeVault {
 }
 
 impl Vault for FakeVault {
-    fn load(&self) -> Result<Option<ApiKey>, String> {
-        Ok(self.open()?.clone())
+    fn load(&self, account: &str) -> Result<Option<ApiKey>, String> {
+        Ok(self.open()?.get(account).cloned())
     }
-    fn save(&self, key: &ApiKey) -> Result<(), String> {
-        *self.open()? = Some(key.clone());
+    fn save(&self, account: &str, key: &ApiKey) -> Result<(), String> {
+        self.open()?.insert(account.into(), key.clone());
         Ok(())
     }
-    fn remove(&self) -> Result<(), String> {
-        *self.open()? = None;
+    fn remove(&self, account: &str) -> Result<(), String> {
+        self.open()?.remove(account);
         Ok(())
     }
 }
@@ -88,14 +89,15 @@ fn services(endpoint: &str, vault: Arc<FakeVault>, timeout: u64) -> Services {
     start_with(move || Service {
         endpoint,
         client: deepl::client(Duration::from_millis(timeout)),
+        chat: chat::Clients::new(Duration::from_millis(timeout)),
         vault,
-        key: Mutex::new(Key::Unread),
+        keys: Mutex::default(),
     })
 }
 
 fn with_key() -> Arc<FakeVault> {
     Arc::new(FakeVault {
-        kept: StdMutex::new(Some(ApiKey("secret-key:fx".into()))),
+        kept: StdMutex::new([("deepl".into(), ApiKey("secret-key:fx".into()))].into()),
         locked: false,
     })
 }
@@ -243,6 +245,7 @@ fn nothing_is_sent_without_a_key_or_with_too_much_text() {
     send(
         &services,
         ToServices::SetKey {
+            account: Account::translator(),
             key: ApiKey("a\nb".into()),
             remember: false,
         },
@@ -267,22 +270,46 @@ fn the_key_is_kept_only_where_the_user_asked() {
     let vault = Arc::new(FakeVault::default());
     let services = services("http://127.0.0.1:9", vault.clone(), 5000);
     let set = |remember| ToServices::SetKey {
+        account: Account::translator(),
         key: ApiKey("secret-key".into()),
         remember,
     };
     let steps = [
-        (ToServices::CheckKey, KeyStatus::Missing, false),
+        (
+            ToServices::CheckKey(Account::translator()),
+            KeyStatus::Missing,
+            false,
+        ),
         (set(false), KeyStatus::SessionOnly(None), false),
-        (ToServices::CheckKey, KeyStatus::SessionOnly(None), false),
+        (
+            ToServices::CheckKey(Account::translator()),
+            KeyStatus::SessionOnly(None),
+            false,
+        ),
         (set(true), KeyStatus::Saved, true),
-        (ToServices::CheckKey, KeyStatus::Saved, true),
-        (ToServices::RemoveKey, KeyStatus::Missing, false),
-        (ToServices::CheckKey, KeyStatus::Missing, false),
+        (
+            ToServices::CheckKey(Account::translator()),
+            KeyStatus::Saved,
+            true,
+        ),
+        (
+            ToServices::RemoveKey(Account::translator()),
+            KeyStatus::Missing,
+            false,
+        ),
+        (
+            ToServices::CheckKey(Account::translator()),
+            KeyStatus::Missing,
+            false,
+        ),
     ];
     for (message, status, kept) in steps {
         send(&services, message);
-        assert_eq!(next(&services), FromServices::Key(status));
-        assert_eq!(vault.kept.lock().unwrap().is_some(), kept);
+        assert_eq!(
+            next(&services),
+            FromServices::Key(Account::translator(), status)
+        );
+        assert_eq!(vault.kept.lock().unwrap().contains_key("deepl"), kept);
     }
 }
 
@@ -294,22 +321,26 @@ fn a_locked_store_still_allows_a_key_for_this_session() {
         ..Default::default()
     });
     let services = services(&endpoint, vault, 5000);
-    send(&services, ToServices::CheckKey);
+    send(&services, ToServices::CheckKey(Account::translator()));
     let locked = "locked".to_string();
     assert_eq!(
         next(&services),
-        FromServices::Key(KeyStatus::Unavailable(locked.clone()))
+        FromServices::Key(
+            Account::translator(),
+            KeyStatus::Unavailable(locked.clone())
+        )
     );
     send(
         &services,
         ToServices::SetKey {
+            account: Account::translator(),
             key: ApiKey("secret-key".into()),
             remember: true,
         },
     );
     assert_eq!(
         next(&services),
-        FromServices::Key(KeyStatus::SessionOnly(Some(locked)))
+        FromServices::Key(Account::translator(), KeyStatus::SessionOnly(Some(locked)))
     );
     send(&services, translate(1, "Hello"));
     assert!(matches!(next(&services), FromServices::Translated { .. }));
@@ -333,4 +364,294 @@ fn deepl_refuses_a_wrong_key() {
             if message.contains("refused the key")),
         "{answer:?}"
     );
+}
+
+// Chat
+
+fn endpoint(base: &str) -> Endpoint {
+    Endpoint {
+        name: "Stub".into(),
+        base: base.into(),
+        model: "small".into(),
+        account: Account("stub".into()),
+        needs_key: true,
+    }
+}
+
+fn chat(request: u64, base: &str) -> ToServices {
+    let message = |role, text: &str| Message {
+        role,
+        text: text.into(),
+    };
+    ToServices::Chat {
+        request: RequestId(request),
+        endpoint: endpoint(base),
+        messages: vec![message(Role::System, "Rules"), message(Role::User, "Why?")],
+    }
+}
+
+fn chat_vault() -> Arc<FakeVault> {
+    Arc::new(FakeVault {
+        kept: StdMutex::new([("stub".into(), ApiKey("chat-key".into()))].into()),
+        locked: false,
+    })
+}
+
+/// The text and how the answer ended.
+fn answer(services: &Services) -> (String, FromServices) {
+    let mut all = String::new();
+    loop {
+        match next(services) {
+            FromServices::ChatText { text, .. } => all += &text,
+            last => return (all, last),
+        }
+    }
+}
+
+fn done(request: u64, end: End) -> FromServices {
+    FromServices::ChatDone {
+        request: RequestId(request),
+        end,
+    }
+}
+
+fn event(text: &str, finish: &str) -> String {
+    format!(
+        "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}},\"finish_reason\":{finish}}}]}}\r\n\r\n"
+    )
+}
+
+#[test]
+fn a_chat_streams_the_answer_and_sends_only_what_it_got() {
+    let body = format!(
+        ": comment\n\ndata: {{\"choices\":[{{\"delta\":{{\"role\":\"assistant\"}}}}]}}\n\n{}{}{}data: [DONE]\n\n",
+        event("Por\u{e7}\u{e3}o ", "null"),
+        event("[p. 3]", "\"stop\""),
+        "data: {\"choices\":[],\"usage\":{}}\n\n",
+    );
+    let (base, requests) = server(vec![response("200 OK", &body)]);
+    let services = services(&base, chat_vault(), 5000);
+    send(&services, chat(1, &base));
+    let expected = ("Por\u{e7}\u{e3}o [p. 3]".into(), done(1, End::Complete));
+    assert_eq!(answer(&services), expected);
+    let request = requests.recv().unwrap();
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("POST /chat/completions HTTP/1.1"));
+    let head = head.to_lowercase();
+    assert!(head.contains("authorization: bearer chat-key"));
+    assert_eq!(
+        body,
+        r#"{"model":"small","messages":[{"role":"system","content":"Rules"},{"role":"user","content":"Why?"}],"stream":true}"#
+    );
+}
+
+#[test]
+fn an_answer_can_end_early() {
+    let cases = [
+        (event("a", "\"length\""), done(0, End::Cut)),
+        (event("a", "\"content_filter\""), done(1, End::Filtered)),
+    ];
+    let broken = [
+        (event("a", "null"), "ended early"),
+        (event("a", "null") + "data: {oops}\n\n", "could not be read"),
+        (
+            event("a", "null") + "data: {\"error\":{\"message\":\"secret\"}}\n\n",
+            "stopped with an error",
+        ),
+    ];
+    let bodies = cases
+        .iter()
+        .map(|c| &c.0)
+        .chain(broken.iter().map(|b| &b.0));
+    let (base, _requests) = server(bodies.map(|body| response("200 OK", body)).collect());
+    let services = services(&base, chat_vault(), 5000);
+    for (index, (_, end)) in (0..).zip(cases) {
+        send(&services, chat(index, &base));
+        assert_eq!(answer(&services), ("a".into(), end));
+    }
+    for (_, expected) in broken {
+        send(&services, chat(9, &base));
+        let (text, last) = answer(&services);
+        assert_eq!(text, "a");
+        assert!(
+            matches!(&last, FromServices::ChatFailed { message, .. } if message.contains(expected)),
+            "{last:?}"
+        );
+    }
+}
+
+#[test]
+fn chat_errors_are_explained_without_the_words_of_the_service() {
+    let (target, reached) = server(vec![response("200 OK", "")]);
+    let redirect = format!(
+        "HTTP/1.1 307 Temporary Redirect\r\nLocation: {target}/chat/completions\r\n\
+         Content-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    let gemini = r#"[{"error":{"code":400,"message":"API key not valid. LEAK"}}]"#;
+    let cases = [
+        (
+            response("401 Unauthorized", "LEAK"),
+            "refused the key",
+            true,
+        ),
+        (response("400 Bad Request", gemini), "refused the key", true),
+        (
+            response("400 Bad Request", "maximum context length LEAK"),
+            "too long for small",
+            false,
+        ),
+        (response("400 Bad Request", "LEAK"), "Error 400", false),
+        (response("403 Forbidden", ""), "does not allow", false),
+        (
+            response("404 Not Found", ""),
+            "does not know the model small",
+            false,
+        ),
+        (
+            response("429 Too Many Requests", ""),
+            "limit of Stub",
+            false,
+        ),
+        (response("503 Service Unavailable", ""), "is busy", false),
+        (redirect, "Error 307", false),
+    ];
+    let (base, _requests) = server(cases.iter().map(|case| case.0.clone()).collect());
+    let services = services(&base, chat_vault(), 5000);
+    for (_, expected, key) in &cases {
+        send(&services, chat(1, &base));
+        let (_, last) = answer(&services);
+        let FromServices::ChatFailed {
+            message, needs_key, ..
+        } = last
+        else {
+            panic!("{expected}: {last:?}");
+        };
+        assert!(
+            message.contains(expected) && !message.contains("LEAK"),
+            "{message}"
+        );
+        assert_eq!(needs_key, *key, "{message}");
+    }
+    assert!(reached.try_recv().is_err());
+}
+
+#[test]
+fn a_chat_stops_when_it_is_canceled_or_silent() {
+    let (base, requests) = server(vec![String::new(), String::new()]);
+    let services = services(&base, chat_vault(), 400);
+    send(&services, chat(1, &base));
+    requests.recv().unwrap();
+    send(&services, ToServices::Cancel(RequestId(1)));
+    send(&services, chat(2, &base));
+    let last = answer(&services).1;
+    assert!(
+        matches!(&last, FromServices::ChatFailed { request: RequestId(2), message, .. }
+            if message.contains("too long")),
+        "{last:?}"
+    );
+    assert!(services.receiver.try_recv().is_err());
+}
+
+#[test]
+fn a_chat_needs_a_key_only_where_the_service_does() {
+    let ok = event("a", "\"stop\"");
+    let (base, requests) = server(vec![response("200 OK", &ok)]);
+    // The key of the translator must not go to another service.
+    let services = services(&base, with_key(), 5000);
+    send(&services, chat(1, &base));
+    assert!(matches!(
+        next(&services),
+        FromServices::ChatFailed {
+            needs_key: true,
+            ..
+        }
+    ));
+    assert!(requests.try_recv().is_err());
+    let ToServices::Chat {
+        request,
+        mut endpoint,
+        messages,
+    } = chat(2, &base)
+    else {
+        unreachable!()
+    };
+    endpoint.needs_key = false;
+    let free = ToServices::Chat {
+        request,
+        endpoint,
+        messages,
+    };
+    send(&services, free);
+    assert_eq!(answer(&services).1, done(2, End::Complete));
+    let request = requests.recv().unwrap().to_lowercase();
+    assert!(!request.contains("authorization"));
+}
+
+#[test]
+fn an_unsafe_address_is_never_reached() {
+    let services = services("", chat_vault(), 400);
+    send(&services, chat(1, "http://example.com/v1"));
+    assert!(matches!(next(&services),
+        FromServices::ChatFailed { message, .. } if message.contains("http://")));
+}
+
+#[test]
+fn the_list_holds_the_models_that_can_chat() {
+    let body = r#"{"object":"list","data":[{"id":"models/b-pro"},{"id":"a-mini","owned_by":"x"},
+        {"id":"models/b-embedding-2"},{"id":"a-tts"}]}"#;
+    let (base, requests) = server(vec![response("200 OK", body), response("200 OK", "{}")]);
+    let services = services(&base, chat_vault(), 5000);
+    for _ in 0..2 {
+        let ask = ToServices::Models {
+            request: RequestId(1),
+            endpoint: endpoint(&base),
+        };
+        send(&services, ask);
+    }
+    let mut answers = [next(&services), next(&services)];
+    answers.sort_by_key(|answer| matches!(answer, FromServices::ChatFailed { .. }));
+    let models = FromServices::Models {
+        request: RequestId(1),
+        models: vec!["a-mini".into(), "b-pro".into()],
+    };
+    assert_eq!(answers[0], models);
+    assert!(matches!(&answers[1],
+        FromServices::ChatFailed { message, .. } if message.contains("Type the name")));
+    assert!(requests.recv().unwrap().starts_with("GET /models "));
+}
+
+/// Checks the address, TLS and the error format. Sends only two short words.
+#[test]
+#[ignore = "uses the network"]
+fn chat_services_refuse_a_wrong_key() {
+    for provider in &reader_core::chat::PROVIDERS[..3] {
+        let services = services("", chat_vault(), 20_000);
+        let ToServices::Chat {
+            request,
+            mut endpoint,
+            messages,
+        } = chat(1, provider.base)
+        else {
+            unreachable!()
+        };
+        endpoint.model = provider.model.into();
+        let ask = ToServices::Chat {
+            request,
+            endpoint,
+            messages,
+        };
+        send(&services, ask);
+        let answer = services.receiver.recv_timeout(Duration::from_secs(25));
+        assert!(
+            matches!(
+                &answer,
+                Ok(FromServices::ChatFailed {
+                    needs_key: true,
+                    ..
+                })
+            ),
+            "{}: {answer:?}",
+            provider.name
+        );
+    }
 }
