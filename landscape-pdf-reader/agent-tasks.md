@@ -40,14 +40,39 @@ The main session is the Lead. It starts the other agents.
 
 Order: M1.0, M1.1, then M1.2 with M1.3 and M1.4 in parallel, then M1.5, M1.6.
 
+## Milestone 2: reading workspace
+
+Work happens on the branch `milestone-2`. It merges to `main` after M2.6.
+
+| ID | Role | Task | Depends on | Done when |
+|---|---|---|---|---|
+| M2.1 | Lead | Extend the contracts: subtabs, viewer rules, page modes, rotation, history, night mode, outline, links, search. | Milestone 1 | `reader-core` tests pass, including the primary reading workflow |
+| M2.2 | PDF | Serve outline, page labels, links with text and streamed search. Render rotated and night tiles. Keep renders first. | M2.1 | Tests cover each message through the real worker |
+| M2.3 | Desktop | Build tabs, subtabs, viewer actions, chapters, thumbnails, search results, page modes, fits, tools and night mode. | M2.1 | Every action in plan section 2 works with fake pages |
+| M2.4 | Bench | Generate the fixture `Methods.pdf`. Time subtab switches and scrolling. Send real input off screen. | M2.1 | Each tool passes its own tests with stubs |
+| M2.5 | Lead | Merge the branches. Run the primary workflow with the real worker. | M2.2, M2.3, M2.4 | Page 12 and Figure 4 stay independent on one and two screens |
+| M2.6 | Reviewer | Check the code and the exit test. | M2.5 | Every exit test has a recorded result |
+
+Text selection arrives in milestone 3. In milestone 2 the Select Text tool only changes the pointer and stops drag panning.
+
+### Interaction benchmark contract
+
+With `READER_BENCH=interaction`, `reader-desktop <file.pdf>` runs a fixed script and then exits with code 0.
+It prints one JSON object per line on stdout:
+
+| Line | Meaning |
+|---|---|
+| `{"event":"subtab_switch","ms":12.3}` | Command issued to complete cached frame. 30 lines |
+| `{"event":"frame","ms":16.1}` | Interval between frames while scrolling cached pages. At least 300 lines |
+| `{"event":"done"}` | Last line |
+
 ## Later milestones
 
 Split these into tasks when the previous exit test passes. The Lead updates the contracts first in every milestone.
 
 | Milestone | PDF | Desktop | Services | Bench |
 |---|---|---|---|---|
-| 2. Reading workspace | Outline, links, page labels, text for search | Tabs, subtabs, targeting, layouts, night mode | None | Subtab switch and scroll timing |
-| 3. Study tools | Character bounds, selection geometry | Selection pane, overlays, notes list | SQLite notes, translation | Selection timing |
+| 3. Study tools | Character bounds, selection geometry | Text selection, selection pane, overlays, notes list | SQLite notes, translation | Selection timing |
 | 4. Document chat | Page text extraction | Chat, settings, approval, citations | Provider client, credentials, text index, retrieval | None |
 | 5. Local models | None | Import, task and model screens | Model download, checks, inference worker | Subtab timing during a summary |
 | 6. Release validation | PDFium packaging, regression suite | Accessibility, crash recovery | Runtime checks, failure cases | Full performance suite |

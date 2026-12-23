@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use reader_desktop::Bench;
 use reader_desktop::backend::{start_fake, start_worker};
 
 fn main() -> ExitCode {
@@ -28,7 +29,11 @@ fn main() -> ExitCode {
             }
         }
     };
-    let bench = std::env::var_os("READER_BENCH").is_some_and(|value| value == "first-page");
+    let bench = match std::env::var("READER_BENCH").as_deref() {
+        Ok("first-page") => Some(Bench::FirstPage),
+        Ok("interaction") => Some(Bench::Interaction),
+        _ => None,
+    };
     match reader_desktop::run(backend, file, bench, |_, _| {}) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

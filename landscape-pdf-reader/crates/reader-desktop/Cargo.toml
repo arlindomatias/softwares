@@ -6,4 +6,5 @@ rust-version.workspace = true
 
 [dependencies]
 eframe.workspace = true
+egui.workspace = true
 reader-core.workspace = true

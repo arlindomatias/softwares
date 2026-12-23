@@ -1,0 +1,882 @@
+//! The rows at the top of the Control Panel: files, tabs, navigation and tools.
+
+use std::sync::Arc;
+
+use eframe::egui::{
+    self, Align2, Button, ComboBox, Context, Id, Key, Label, Modal, Rect, Response, RichText, Role,
+    ScrollArea, Sense, TextEdit, TextStyle, TextWrapMode, WidgetInfo, WidgetText, pos2, vec2,
+};
+use reader_core::layout::PageMode;
+use reader_core::protocol::OpenError;
+use reader_core::workspace::{Command, DocumentState, NightMode, Tool, Zoom};
+use reader_core::{Destination, DocumentId, SubtabId, ViewerId};
+
+use crate::input::{Action, ZOOM_STEP, act, key_actions, keys};
+use crate::list::context_menu;
+use crate::search::Search;
+use crate::sections::Sections;
+use crate::state::{self, Shared, Side, State, file_name, page_label};
+
+/// Work to do after the panel is drawn, when the state is unlocked.
+type Job = Box<dyn FnOnce(&Arc<Shared>, &Context)>;
+
+const TAB_WIDTH: f32 = 170.0;
+/// Rows of tabs shown before they scroll.
+const TAB_ROWS: f32 = 3.0;
+
+#[derive(Default)]
+pub struct Panel {
+    /// The target when the pointer was last pressed in the panel.
+    pressed: Option<ViewerId>,
+    path: Field,
+    page: Field,
+    find: Field,
+    /// Whose query is in the Find field.
+    find_document: Option<DocumentId>,
+    /// The path field is shown.
+    opening: bool,
+    renaming: Option<(SubtabId, String)>,
+    /// A document that waits for a confirmation to close.
+    closing: Option<DocumentId>,
+    /// The subtab last scrolled into view in the tab row.
+    shown: Option<SubtabId>,
+    sections: Sections,
+}
+
+/// What the parts of the panel read and change.
+pub struct Cx<'a> {
+    pub state: &'a mut State,
+    pub target: Option<ViewerId>,
+    pub jobs: &'a mut Vec<Job>,
+}
+
+impl Cx<'_> {
+    fn run(&mut self, command: Command) {
+        self.jobs
+            .push(Box::new(move |shared, ctx| shared.run(ctx, command)));
+    }
+
+    /// For commands that open a viewer first when there is none.
+    fn run_in(&mut self, command: impl FnOnce(ViewerId) -> Command + 'static) {
+        let target = self.target;
+        self.jobs.push(Box::new(move |shared, ctx| {
+            shared.run_in(ctx, target, command)
+        }));
+    }
+
+    pub fn act(&mut self, action: Action) {
+        let target = self.target;
+        self.jobs.push(Box::new(move |shared, ctx| {
+            act(shared, ctx, Side::Panel, target, action);
+        }));
+    }
+
+    pub fn go_to(&mut self, destination: Destination) {
+        if let Some(viewer) = self.target {
+            self.run(Command::GoTo {
+                viewer,
+                destination,
+            });
+        }
+    }
+
+    /// The search of the target's document.
+    pub fn search(&self) -> Option<(DocumentId, &Search)> {
+        let (subtab, _) = self.state.workspace.view(self.target?)?;
+        let search = self.state.searches.get(&subtab.document)?;
+        Some((subtab.document, search))
+    }
+}
+
+/// Text being edited, and the target when editing started.
+#[derive(Default)]
+struct Field {
+    text: String,
+    viewer: Option<ViewerId>,
+}
+
+impl Field {
+    /// Returns whether Enter was pressed.
+    fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        (id, name, hint): (&str, &str, &str),
+        width: f32,
+        enabled: bool,
+        target: Option<ViewerId>,
+    ) -> (Response, bool) {
+        let edit = TextEdit::singleline(&mut self.text)
+            .id(Id::unique(id))
+            .hint_text(hint)
+            .desired_width(width);
+        let response = ui.add_enabled(enabled, edit);
+        set_name(&response, name);
+        // A click in a field that kept its focus also starts a new edit.
+        if response.gained_focus() || response.clicked() {
+            self.viewer = target;
+        }
+        let entered = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        (response, entered)
+    }
+}
+
+impl Panel {
+    pub fn show(&mut self, ui: &mut egui::Ui, shared: &Arc<Shared>) {
+        let ctx = ui.ctx().clone();
+        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
+        let mut jobs: Vec<Job> = Vec::new();
+        let mut state = shared.lock();
+        let current = state.workspace.target();
+        // A click acts on the viewer that was the target when the button went down.
+        let clicking = ctx.input(|i| {
+            if i.pointer.any_pressed() {
+                self.pressed = current;
+            }
+            i.pointer.any_down() || i.pointer.any_released()
+        });
+        let target = if clicking { self.pressed } else { current };
+        let mut cx = Cx {
+            state: &mut state,
+            target,
+            jobs: &mut jobs,
+        };
+        if self.closing.is_none() {
+            for action in key_actions(&ctx, Side::Panel) {
+                cx.act(action);
+            }
+        }
+        let entered = |i: &egui::InputState| i.events.contains(&egui::Event::WindowFocused(true));
+        if std::mem::take(&mut cx.state.panel_entered) || ctx.input(entered) {
+            for field in [&mut self.path, &mut self.find, &mut self.page] {
+                field.viewer = target;
+            }
+        }
+        self.take_focus(&ctx, &mut cx);
+
+        self.top_row(ui, &mut cx, current);
+        self.path_row(ui, &mut cx);
+        self.document_tabs(ui, &mut cx);
+        self.subtabs(ui, &mut cx);
+        ui.separator();
+        self.navigation(ui, &mut cx);
+        layout_row(ui, &mut cx);
+        self.tools(ui, &mut cx);
+        status(ui, &mut cx);
+        ui.add_space(2.0);
+        self.sections.show(ui, &mut cx);
+        self.confirm_close(&ctx, &mut cx);
+        drop(state);
+        for job in jobs {
+            job(shared, &ctx);
+        }
+    }
+
+    /// Focuses the field that a shortcut asked for.
+    fn take_focus(&mut self, ctx: &Context, cx: &mut Cx) {
+        let id = match cx.state.focus_field.take() {
+            Some(state::Field::Open) => {
+                self.opening = true;
+                "path"
+            }
+            Some(state::Field::Find) => {
+                let query = Id::unique("find");
+                select_all(ctx, query, &self.find.text);
+                "find"
+            }
+            None => return,
+        };
+        ctx.memory_mut(|memory| memory.request_focus(Id::unique(id)));
+    }
+
+    fn top_row(&mut self, ui: &mut egui::Ui, cx: &mut Cx, current: Option<ViewerId>) {
+        ui.horizontal_wrapped(|ui| {
+            let open = keys(ui.ctx(), Action::Open);
+            if ui.button("Open").on_hover_text(open).clicked() {
+                cx.act(Action::Open);
+            }
+            ui.menu_button("Menu", |ui| self.menu(ui, cx));
+            ui.separator();
+            ui.label("Target");
+            for (viewer, badge) in &cx.state.badges {
+                let viewer = *viewer;
+                let text = format!("V{badge}");
+                let button = toggle(current == Some(viewer), RichText::new(&text).strong());
+                let response = ui.add(button);
+                set_name(&response, &format!("Target viewer {text}"));
+                if response.clicked() {
+                    cx.jobs.push(Box::new(move |shared, ctx| {
+                        shared.run(ctx, Command::FocusViewer(viewer));
+                    }));
+                }
+            }
+            if cx.state.badges.is_empty() {
+                ui.weak("none");
+            }
+            if ui.button("New Viewer").clicked() {
+                cx.run(Command::OpenViewer);
+            }
+        });
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let shown = cx.target.and_then(|viewer| {
+            let subtab = cx.state.workspace.viewers.get(&viewer)?.subtab?;
+            Some((subtab, cx.state.workspace.subtabs.get(&subtab)?.document))
+        });
+        let item = |ui: &mut egui::Ui, enabled, text: &str, action: Action| {
+            let button = Button::new(text).shortcut_text(keys(ui.ctx(), action));
+            ui.add_enabled(enabled, button).clicked()
+        };
+        let any = shown.is_some();
+        let actions = [
+            ("New Subtab", Action::NewSubtab),
+            ("Close Subtab", Action::CloseSubtab),
+            ("Next Subtab", Action::SwitchSubtab { forward: true }),
+            ("Previous Subtab", Action::SwitchSubtab { forward: false }),
+        ];
+        for (text, action) in actions {
+            if item(ui, any, text, action) {
+                cx.act(action);
+            }
+        }
+        if let Some((subtab, document)) = shown {
+            if ui.button("Rename Subtab").clicked() {
+                self.rename(ui.ctx(), cx, subtab);
+            }
+            if ui.button("Open Subtab in New Viewer").clicked() {
+                cx.run(in_new_viewer(subtab));
+            }
+            if ui.button("Move Subtab to New Viewer").clicked() {
+                cx.run(Command::MoveToNewViewer(subtab));
+            }
+            if ui.button("Close Document").clicked() {
+                self.close_document(cx, document);
+            }
+        }
+        ui.separator();
+        if item(ui, any, "Go to Viewer", Action::SwitchWindow) {
+            cx.act(Action::SwitchWindow);
+        }
+        if ui.button("Hide Control Panel").clicked() {
+            cx.run(Command::ClosePanel);
+        }
+        if item(ui, true, "Quit", Action::Quit) {
+            cx.act(Action::Quit);
+        }
+    }
+
+    fn path_row(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        if !self.opening && !cx.state.workspace.documents.is_empty() {
+            return;
+        }
+        let field = (
+            "path",
+            "Path of a PDF file",
+            "Path of a PDF file, then Enter",
+        );
+        let target = cx.target;
+        let (response, entered) = self.path.show(ui, field, f32::INFINITY, true, target);
+        if entered && !self.path.text.trim().is_empty() {
+            let (viewer, path) = (self.path.viewer, self.path.text.trim().into());
+            cx.jobs
+                .push(Box::new(move |shared, ctx| shared.open(ctx, viewer, path)));
+            self.path.text.clear();
+        }
+        if response.lost_focus() {
+            self.opening = false;
+        }
+    }
+
+    fn document_tabs(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let view = cx.target.and_then(|viewer| cx.state.workspace.view(viewer));
+        let selected = view.map(|(subtab, _)| subtab.document);
+        let documents = cx.state.workspace.documents.iter();
+        let documents: Vec<_> = documents
+            .map(|(id, document)| (*id, document.path.clone()))
+            .collect();
+        if documents.is_empty() {
+            return;
+        }
+        tab_row(ui, "documents", |ui| {
+            for (id, path) in documents {
+                let name = file_name(&path);
+                let salt = Id::unique(("document", id));
+                let tab = tab(ui, salt, &name, None, selected == Some(id));
+                let hover = path.display().to_string();
+                let response = tab.response.on_hover_text(hover);
+                if response.clicked() {
+                    cx.run_in(move |viewer| Command::ShowDocument {
+                        viewer,
+                        document: id,
+                    });
+                }
+                if tab.closed {
+                    self.close_document(cx, id);
+                }
+                context_menu(&response, |ui| {
+                    if ui.button("Open in New Viewer").clicked() {
+                        cx.jobs.push(document_in_new_viewer(id, false));
+                    }
+                    if ui.button("Move to New Viewer").clicked() {
+                        cx.jobs.push(document_in_new_viewer(id, true));
+                    }
+                    if ui.button("New Subtab").clicked() {
+                        cx.run_in(move |viewer| Command::ShowDocument {
+                            viewer,
+                            document: id,
+                        });
+                        cx.jobs.push(Box::new(|shared, ctx| {
+                            let target = shared.lock().workspace.target();
+                            act(shared, ctx, Side::Panel, target, Action::NewSubtab);
+                        }));
+                    }
+                    if ui.button("Close").clicked() {
+                        self.close_document(cx, id);
+                    }
+                });
+            }
+        });
+    }
+
+    fn subtabs(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let workspace = &cx.state.workspace;
+        let shown = cx.target.and_then(|viewer| {
+            let (subtab, _) = workspace.view(viewer)?;
+            Some((workspace.viewers.get(&viewer)?.subtab?, subtab.document))
+        });
+        let Some((selected, document)) = shown else {
+            return;
+        };
+        let subtabs: Vec<_> = workspace.subtabs_of(document).map(|(id, _)| id).collect();
+        let moved = self.shown.replace(selected) != Some(selected);
+        tab_row(ui, "subtabs", |ui| {
+            for id in subtabs {
+                if self
+                    .renaming
+                    .as_ref()
+                    .is_some_and(|(subtab, _)| *subtab == id)
+                {
+                    self.name_field(ui, cx, id);
+                    continue;
+                }
+                let badge = cx.state.workspace.viewer_of(id);
+                let badge = badge.and_then(|viewer| cx.state.badges.get(&viewer));
+                let badge = badge.map(|badge| format!("V{badge}"));
+                let name = cx.state.subtab_name(id);
+                let salt = Id::unique(("subtab", id));
+                let tab = tab(ui, salt, &name, badge.as_deref(), id == selected);
+                if moved && id == selected {
+                    tab.response.scroll_to_me(None);
+                }
+                if tab.response.clicked() {
+                    cx.run_in(move |viewer| Command::ShowSubtab { viewer, subtab: id });
+                }
+                if tab.closed {
+                    cx.run(Command::CloseSubtab(id));
+                }
+                context_menu(&tab.response, |ui| {
+                    if ui.button("Open in New Viewer").clicked() {
+                        cx.run(in_new_viewer(id));
+                    }
+                    if ui.button("Move to New Viewer").clicked() {
+                        cx.run(Command::MoveToNewViewer(id));
+                    }
+                    if ui.button("New Subtab").clicked() {
+                        cx.run_in(move |viewer| Command::NewSubtab {
+                            viewer,
+                            from: id,
+                            destination: None,
+                            name: None,
+                        });
+                    }
+                    if ui.button("Rename").clicked() {
+                        self.rename(ui.ctx(), cx, id);
+                    }
+                    if ui.button("Close").clicked() {
+                        cx.run(Command::CloseSubtab(id));
+                    }
+                });
+            }
+            let add = ui.button("+ Subtab");
+            set_name(&add, "New Subtab");
+            if add
+                .on_hover_text(keys(ui.ctx(), Action::NewSubtab))
+                .clicked()
+            {
+                cx.act(Action::NewSubtab);
+            }
+        });
+    }
+
+    fn rename(&mut self, ctx: &Context, cx: &Cx, subtab: SubtabId) {
+        let name = cx.state.subtab_name(subtab);
+        let id = Id::unique("rename");
+        select_all(ctx, id, &name);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        self.renaming = Some((subtab, name));
+    }
+
+    fn name_field(&mut self, ui: &mut egui::Ui, cx: &mut Cx, subtab: SubtabId) {
+        let Some((_, name)) = &mut self.renaming else {
+            return;
+        };
+        let edit = TextEdit::singleline(name)
+            .id(Id::unique("rename"))
+            .desired_width(110.0);
+        let response = ui.add(edit);
+        set_name(&response, "Subtab name");
+        if response.lost_focus() {
+            if !ui.input(|i| i.key_pressed(Key::Escape)) && *name != cx.state.subtab_name(subtab) {
+                let name = name.clone();
+                cx.run(Command::RenameSubtab { subtab, name });
+            }
+            self.renaming = None;
+        }
+    }
+
+    /// Asks first when several viewers show the document.
+    fn close_document(&mut self, cx: &mut Cx, document: DocumentId) {
+        if cx.state.workspace.viewers_of(document).len() > 1 {
+            self.closing = Some(document);
+        } else {
+            cx.run(Command::CloseDocument(document));
+        }
+    }
+
+    fn confirm_close(&mut self, ctx: &Context, cx: &mut Cx) {
+        let Some(id) = self.closing else {
+            return;
+        };
+        let Some(document) = cx.state.workspace.documents.get(&id) else {
+            self.closing = None;
+            return;
+        };
+        let viewers = cx.state.workspace.viewers_of(id);
+        let badges = viewers.iter().filter_map(|v| cx.state.badges.get(v));
+        let badges: Vec<_> = badges.map(|badge| format!("V{badge}")).collect();
+        let subtabs = cx.state.workspace.subtabs_of(id).count();
+        let text = format!(
+            "{} is shown in {}. Closing it closes its {subtabs} subtabs in every viewer.",
+            file_name(&document.path),
+            badges.join(" and "),
+        );
+        let modal = Modal::new(Id::unique("close document")).show(ctx, |ui| {
+            ui.set_width(270.0);
+            ui.label(text);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let close = ui.button("Close Document").clicked();
+                (close, ui.button("Cancel").clicked())
+            })
+            .inner
+        });
+        let (close, cancel) = modal.inner;
+        if close {
+            cx.run(Command::CloseDocument(id));
+        }
+        if close || cancel || modal.should_close() {
+            self.closing = None;
+        }
+    }
+
+    fn navigation(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let viewer = cx.target;
+        let zoom = viewer.and_then(|viewer| Some(cx.state.view(viewer)?.zoom()));
+        let ready = zoom.is_some();
+        let view = viewer.and_then(|viewer| cx.state.workspace.view(viewer));
+        let view = view.filter(|_| ready);
+        let page = view.map(|(subtab, _)| subtab.anchor.page);
+        let label = view.map(|(s, document)| page_label(document, s.anchor.page));
+        let total = view.map_or(0, |(_, document)| document.pages.len());
+        let back = view.is_some_and(|(subtab, _)| subtab.can_go_back());
+        let forward = view.is_some_and(|(subtab, _)| subtab.can_go_forward());
+        let (label, number) = (label.unwrap_or_default(), page.map_or(0, |page| page + 1));
+
+        ui.horizontal_wrapped(|ui| {
+            let shortcut = |ui: &egui::Ui, action| keys(ui.ctx(), action);
+            let text = shortcut(ui, Action::Back);
+            if icon(ui, back, "\u{2B05}", "Back", &text).clicked() {
+                cx.act(Action::Back);
+            }
+            let text = shortcut(ui, Action::Forward);
+            if icon(ui, forward, "\u{27A1}", "Forward", &text).clicked() {
+                cx.act(Action::Forward);
+            }
+            ui.separator();
+            if icon(ui, ready, "\u{23F6}", "Previous page", "").clicked()
+                && let Some(viewer) = viewer
+            {
+                cx.run(Command::PreviousPage(viewer));
+            }
+            if icon(ui, ready, "\u{23F7}", "Next page", "").clicked()
+                && let Some(viewer) = viewer
+            {
+                cx.run(Command::NextPage(viewer));
+            }
+            let field = ("page", "Page", "");
+            let (response, entered) = self.page.show(ui, field, 38.0, ready, viewer);
+            if entered {
+                self.enter_page(cx);
+            }
+            if response.gained_focus() {
+                select_all(ui.ctx(), response.id, &self.page.text);
+            } else if !response.has_focus() {
+                self.page.text.clone_from(&label);
+            }
+            let plain = label == number.to_string();
+            ui.label(match ready {
+                false => "/ 0".into(),
+                true if plain => format!("/ {total}"),
+                true => format!("({number} / {total})"),
+            });
+            ui.separator();
+            let zoom_out = Action::ZoomBy(1.0 / ZOOM_STEP, None);
+            let text = shortcut(ui, zoom_out);
+            if icon(ui, ready, "\u{2212}", "Zoom out", &text).clicked() {
+                cx.act(zoom_out);
+            }
+            ui.label(format!("{:.0}%", zoom.unwrap_or(1.0) * 100.0));
+            let zoom_in = Action::ZoomBy(ZOOM_STEP, None);
+            let text = shortcut(ui, zoom_in);
+            if icon(ui, ready, "+", "Zoom in", &text).clicked() {
+                cx.act(zoom_in);
+            }
+        });
+    }
+
+    /// Goes to the typed page in the viewer that was the target when typing began.
+    fn enter_page(&mut self, cx: &mut Cx) {
+        let Some(viewer) = self.page.viewer else {
+            return;
+        };
+        if self.page.text.trim().is_empty() {
+            return;
+        }
+        let Some((_, document)) = cx.state.workspace.view(viewer) else {
+            return;
+        };
+        match document.find_page(&self.page.text) {
+            Some(page) => cx.run(Command::GoTo {
+                viewer,
+                destination: Destination { page, top: None },
+            }),
+            None => cx.state.error = Some(format!("There is no page {}.", self.page.text.trim())),
+        }
+    }
+
+    fn tools(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let viewer = cx.target;
+        let view = viewer.and_then(|viewer| cx.state.workspace.view(viewer));
+        let ready = view.is_some_and(|(_, document)| {
+            document.state == DocumentState::Ready && !document.pages.is_empty()
+        });
+        let tool = view.map(|(subtab, _)| subtab.tool);
+        let document = view.map(|(subtab, _)| subtab.document);
+        let focused = ui.memory(|memory| memory.has_focus(Id::unique("find")));
+        if document != self.find_document && !focused {
+            self.find_document = document;
+            let search = cx.search();
+            self.find.text = search.map_or_else(String::new, |(_, s)| s.query.clone());
+        }
+        ui.horizontal(|ui| {
+            for (value, text) in [(Tool::Hand, "Hand"), (Tool::SelectText, "Select Text")] {
+                let button = toggle(tool == Some(value), text);
+                if ui.add_enabled(tool.is_some(), button).clicked()
+                    && let Some(viewer) = viewer
+                {
+                    cx.run(Command::SetTool {
+                        viewer,
+                        tool: value,
+                    });
+                }
+            }
+            ui.separator();
+            let width = ui.available_width() - 8.0;
+            let field = ("find", "Find", "Find");
+            let (response, entered) = self.find.show(ui, field, width, ready, viewer);
+            let response = response.on_hover_text(keys(ui.ctx(), Action::Find));
+            if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
+                cx.act(Action::SwitchWindow);
+            }
+            if entered && let Some(viewer) = self.find.viewer {
+                self.search(cx, viewer);
+                // Enter again goes to the next match.
+                response.request_focus();
+            }
+        });
+    }
+
+    fn search(&mut self, cx: &mut Cx, viewer: ViewerId) {
+        let query = self.find.text.trim().to_owned();
+        let view = cx.state.workspace.view(viewer);
+        self.find_document = view.map(|(subtab, _)| subtab.document);
+        let old = self.find_document.and_then(|id| cx.state.searches.get(&id));
+        let same = old.is_some_and(|search| {
+            search.query == query && search.status != crate::search::Status::Stopped
+        });
+        self.sections.open_search();
+        cx.jobs.push(Box::new(move |shared, ctx| {
+            shared.update(ctx, |state| {
+                if same {
+                    state.step_match(viewer, true)
+                } else {
+                    state.find(viewer, &query)
+                }
+            });
+        }));
+    }
+}
+
+fn layout_row(ui: &mut egui::Ui, cx: &mut Cx) {
+    let viewer = cx.target;
+    let view = viewer.and_then(|viewer| cx.state.workspace.view(viewer));
+    let ready = view.is_some_and(|(_, document)| document.state == DocumentState::Ready);
+    let view = view.filter(|_| ready);
+    let (mode, zoom) = view.map_or((PageMode::default(), None), |(subtab, _)| {
+        (subtab.layout.mode(), Some(subtab.zoom))
+    });
+    let night = cx.state.workspace.night;
+    ui.horizontal_wrapped(|ui| {
+        let modes = [
+            (PageMode::Single, "Single page"),
+            (PageMode::Continuous, "Continuous"),
+            (PageMode::Facing, "Facing pages"),
+            (PageMode::ContinuousFacing, "Continuous facing"),
+        ];
+        let chosen = ui
+            .add_enabled_ui(ready, |ui| choice(ui, "Page mode", &modes, mode))
+            .inner;
+        if let (Some(mode), Some(viewer)) = (chosen, viewer) {
+            cx.run(Command::SetPageMode { viewer, mode });
+        }
+        for (fit, text) in [(Zoom::FitPage, "Fit page"), (Zoom::FitWidth, "Fit width")] {
+            let action = Action::Zoom(fit);
+            let button = toggle(zoom == Some(fit), text);
+            let response = ui.add_enabled(ready, button);
+            if response.on_hover_text(keys(ui.ctx(), action)).clicked() {
+                cx.act(action);
+            }
+        }
+        let text = keys(ui.ctx(), Action::Rotate);
+        if icon(ui, ready, "\u{27F3}", "Rotate", &text).clicked() {
+            cx.act(Action::Rotate);
+        }
+        let nights = [
+            (NightMode::Off, "Day"),
+            (NightMode::On, "Night"),
+            (NightMode::OriginalPages, "Night, original pages"),
+        ];
+        if let Some(night) = choice(ui, "Night mode", &nights, night) {
+            cx.run(Command::SetNightMode(night));
+        }
+    });
+}
+
+/// A menu with one chosen value. Returns a new choice.
+fn choice<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    name: &str,
+    values: &[(T, &str)],
+    current: T,
+) -> Option<T> {
+    let text = values.iter().find(|(value, _)| *value == current);
+    let text = text.map_or("", |(_, text)| *text);
+    let mut chosen = None;
+    let combo = ComboBox::from_id_salt(name)
+        .selected_text(text)
+        .width(0.0)
+        .show_ui(ui, |ui| {
+            for (value, text) in values {
+                if ui.selectable_label(*value == current, *text).clicked() {
+                    chosen = Some(*value);
+                }
+            }
+        });
+    set_name(&combo.response, &format!("{name}: {text}"));
+    chosen.filter(|value| *value != current)
+}
+
+fn status(ui: &mut egui::Ui, cx: &mut Cx) {
+    let view = cx.target.and_then(|viewer| cx.state.workspace.view(viewer));
+    let status = view.and_then(|(_, document)| {
+        let name = file_name(&document.path);
+        match &document.state {
+            DocumentState::Loading => Some(format!("Opening {name}")),
+            DocumentState::Ready if document.pages.is_empty() => {
+                Some(format!("{name} has no pages"))
+            }
+            DocumentState::Ready => None,
+            DocumentState::Failed(error) => Some(format!("{name}: {}", describe(error))),
+        }
+    });
+    if let Some(status) = status {
+        ui.add(Label::new(status).wrap());
+    }
+    if let Some(error) = cx.state.error.clone() {
+        ui.horizontal_top(|ui| {
+            if icon(ui, true, "\u{D7}", "Dismiss", "").clicked() {
+                cx.state.error = None;
+            }
+            // The default red is too dark to read at night.
+            let color = if ui.visuals().dark_mode {
+                egui::Color32::LIGHT_RED
+            } else {
+                egui::Color32::DARK_RED
+            };
+            ui.add(Label::new(RichText::new(error).color(color)).wrap());
+        });
+    }
+}
+
+fn describe(error: &OpenError) -> String {
+    match error {
+        OpenError::PasswordRequired => "a password is required".into(),
+        OpenError::Unreadable(message) => format!("cannot be read, {message}"),
+        OpenError::Malformed(message) => format!("not a valid PDF, {message}"),
+    }
+}
+
+fn in_new_viewer(subtab: SubtabId) -> Command {
+    Command::OpenInNewViewer {
+        subtab,
+        destination: None,
+        name: None,
+    }
+}
+
+/// Shows a document in a new viewer. A visible one is copied or moved.
+fn document_in_new_viewer(document: DocumentId, moves: bool) -> Job {
+    Box::new(move |shared, ctx| {
+        shared.update(ctx, |state| {
+            let workspace = &state.workspace;
+            let viewers = workspace.viewers_of(document);
+            let target = workspace.target().filter(|id| viewers.contains(id));
+            let viewer = target.or(viewers.last().copied());
+            let shown = viewer.and_then(|viewer| workspace.viewers.get(&viewer)?.subtab);
+            if let Some(subtab) = shown {
+                return state.apply(if moves {
+                    Command::MoveToNewViewer(subtab)
+                } else {
+                    in_new_viewer(subtab)
+                });
+            }
+            // A new viewer is the target, so it shows the last-used subtab.
+            let mut effects = state.apply(Command::OpenViewer);
+            if let Some(viewer) = state.workspace.target() {
+                effects.extend(state.apply(Command::ShowDocument { viewer, document }));
+            }
+            effects
+        });
+    })
+}
+
+/// A button that stays pressed while its value is chosen.
+fn toggle<'a>(chosen: bool, text: impl Into<RichText>) -> Button<'a> {
+    Button::selectable(chosen, text.into()).frame_when_inactive(true)
+}
+
+/// Sets the name that screen readers announce.
+fn set_name(response: &Response, name: &str) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_label(name));
+}
+
+fn select_all(ctx: &Context, field: Id, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut state = egui::text_edit::TextEditState::load(ctx, field).unwrap_or_default();
+    let end = CCursor::new(text.chars().count());
+    let all = CCursorRange::two(CCursor::new(0), end);
+    state.cursor.set_char_range(Some(all));
+    state.store(ctx, field);
+}
+
+/// A button with a symbol. Its name is shown on hover and read aloud.
+pub fn icon(ui: &mut egui::Ui, enabled: bool, symbol: &str, name: &str, keys: &str) -> Response {
+    let button = Button::new(symbol).min_size(vec2(24.0, 0.0));
+    let response = ui.add_enabled(enabled, button);
+    set_name(&response, name);
+    let hover = match keys {
+        "" => name.into(),
+        keys => format!("{name} ({keys})"),
+    };
+    response.on_hover_text(hover)
+}
+
+/// A wrapped row of tabs. Many tabs scroll, so the rest of the panel stays visible.
+fn tab_row(ui: &mut egui::Ui, salt: &str, tabs: impl FnOnce(&mut egui::Ui)) {
+    let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+    ScrollArea::vertical()
+        .id_salt(salt)
+        .max_height(row * TAB_ROWS)
+        .auto_shrink([false, true])
+        .show(ui, |ui| ui.horizontal_wrapped(tabs));
+}
+
+struct Tab {
+    response: Response,
+    closed: bool,
+}
+
+fn tab(ui: &mut egui::Ui, id: Id, text: &str, badge: Option<&str>, selected: bool) -> Tab {
+    const CLOSE: f32 = 20.0;
+    const PADDING: f32 = 7.0;
+    let layout = |text: WidgetText, style| {
+        text.into_galley(ui, Some(TextWrapMode::Truncate), TAB_WIDTH, style)
+    };
+    let title = layout(text.into(), TextStyle::Button);
+    let mark = badge.map(|badge| layout(RichText::new(badge).strong().into(), TextStyle::Small));
+    let mark_width = mark.as_ref().map_or(0.0, |mark| mark.size().x + 6.0);
+    let width = PADDING + title.size().x + mark_width + CLOSE;
+    let (_, rect) = ui.allocate_space(vec2(width, ui.spacing().interact_size.y));
+
+    let response = ui.interact(rect, id, Sense::click());
+    let name = match badge {
+        Some(badge) => format!("{text}, {badge}"),
+        None => text.into(),
+    };
+    response.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, &name));
+    let corner = pos2(rect.right() - CLOSE, rect.top());
+    let close_rect = Rect::from_min_max(corner, rect.max);
+    let close = ui.interact(close_rect, id.with("close"), Sense::click());
+    close.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Close {text}")));
+
+    let visuals = ui.style().interact_selectable(&response, selected);
+    let (fill, stroke) = (visuals.weak_bg_fill, visuals.bg_stroke);
+    ui.painter()
+        .rect(rect, 4.0, fill, stroke, egui::StrokeKind::Inside);
+    let color = visuals.text_color();
+    let middle = |galley: &egui::Galley| rect.center().y - galley.size().y / 2.0;
+    let mut x = rect.left() + PADDING;
+    let (title_width, title_top) = (title.size().x, middle(&title));
+    ui.painter().galley(pos2(x, title_top), title, color);
+    x += title_width + 6.0;
+    if let Some(mark) = mark {
+        let top = middle(&mark);
+        ui.painter().galley(pos2(x, top), mark, color);
+    }
+    let cross = ui.style().interact(&close);
+    if close.hovered() || close.has_focus() {
+        let (fill, stroke) = (cross.weak_bg_fill, cross.bg_stroke);
+        ui.painter().rect(
+            close_rect.shrink(2.0),
+            3.0,
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    let font = TextStyle::Button.resolve(ui.style());
+    let center = close_rect.center();
+    ui.painter().text(
+        center,
+        Align2::CENTER_CENTER,
+        "\u{D7}",
+        font,
+        cross.text_color(),
+    );
+    Tab {
+        closed: close.clicked(),
+        response,
+    }
+}

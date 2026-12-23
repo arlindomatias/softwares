@@ -7,9 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use reader_core::protocol::{
-    FromWorker, OpenError, TileKey, ToWorker, read_message, write_message,
+    FromWorker, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker, read_message,
+    write_message,
 };
-use reader_core::{DocumentId, PageSize, RequestId, Revision};
+use reader_core::{
+    Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision, Rotation,
+};
 
 const LIBRARY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -123,6 +126,8 @@ fn tile(page: u32, scale_milli: u32, x: u32, y: u32, width: u32, height: u32) ->
         document: DOCUMENT,
         revision: REVISION,
         page,
+        rotation: Rotation::default(),
+        colors: Colors::Original,
         scale_milli,
         x,
         y,
@@ -236,43 +241,96 @@ fn known_pages_render_expected_pixels() {
     assert_eq!(pixel(&cropped, 100, 1, 45), WHITE);
 }
 
+/// Compares tiles of 37 x 41 pixels with one render of the whole page.
+fn check_joins(worker: &mut Worker, size: PageSize, page: TileKey, tolerance: u8) {
+    let size = page.rotation.size(size);
+    let width = (f64::from(size.width) * page.scale()).ceil() as u32;
+    let height = (f64::from(size.height) * page.scale()).ceil() as u32;
+    let full = TileKey {
+        width,
+        height,
+        ..page
+    };
+    let full = worker.render(full).unwrap();
+    for y in (0..height).step_by(41) {
+        for x in (0..width).step_by(37) {
+            let key = TileKey {
+                x,
+                y,
+                width: 37.min(width - x),
+                height: 41.min(height - y),
+                ..page
+            };
+            let part = worker.render(key).unwrap();
+            for (row, pixels) in part.chunks((key.width * 4) as usize).enumerate() {
+                let start = (((y + row as u32) * width + x) * 4) as usize;
+                assert!(
+                    pixels
+                        .iter()
+                        .zip(&full[start..])
+                        .all(|(a, b)| a.abs_diff(*b) <= tolerance),
+                    "row {row} of {key:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn tiles_join_into_the_full_page() {
     let mut worker = Worker::start();
     let sizes = worker.open(&sample("tiles.pdf")).unwrap();
     for (page, size) in sizes[..3].iter().enumerate() {
         for scale_milli in [1000, 1337, 2500] {
-            let page = page as u32;
-            let scale = f64::from(scale_milli) / 1000.0;
-            let width = (f64::from(size.width) * scale).ceil() as u32;
-            let height = (f64::from(size.height) * scale).ceil() as u32;
-            let full = worker
-                .render(tile(page, scale_milli, 0, 0, width, height))
-                .unwrap();
-            for y in (0..height).step_by(41) {
-                for x in (0..width).step_by(37) {
-                    let key = tile(
-                        page,
-                        scale_milli,
-                        x,
-                        y,
-                        37.min(width - x),
-                        41.min(height - y),
-                    );
-                    let part = worker.render(key).unwrap();
-                    for (row, pixels) in part.chunks((key.width * 4) as usize).enumerate() {
-                        let start = (((y + row as u32) * width + x) * 4) as usize;
-                        // PDFium's float rounding may differ by one level.
-                        assert!(
-                            pixels
-                                .iter()
-                                .zip(&full[start..])
-                                .all(|(a, b)| a.abs_diff(*b) <= 1),
-                            "row {row} of {key:?}"
-                        );
-                    }
+            for turns in 0..4 {
+                let mut key = tile(page as u32, scale_milli, 0, 0, 0, 0);
+                key.rotation = Rotation::new(turns);
+                // PDFium's float rounding may differ by one level.
+                check_joins(&mut worker, *size, key, 1);
+            }
+        }
+        // Night colors shift a pixel by up to three times that level.
+        let mut key = tile(page as u32, 1337, 0, 0, 0, 0);
+        key.rotation = Rotation::new(1);
+        key.colors = Colors::Night;
+        check_joins(&mut worker, *size, key, 3);
+    }
+}
+
+#[test]
+fn turned_pages_equal_the_turned_picture() {
+    let mut worker = Worker::start();
+    let sizes = worker.open(&sample("turns.pdf")).unwrap();
+    for (page, size) in sizes[..3].iter().enumerate() {
+        let (width, height) = (size.width as u32 * 2, size.height as u32 * 2);
+        let upright = worker
+            .render(tile(page as u32, 2000, 0, 0, width, height))
+            .unwrap();
+        for turns in 1..4 {
+            let mut key = tile(page as u32, 2000, 0, 0, width, height);
+            key.rotation = Rotation::new(turns);
+            if turns % 2 == 1 {
+                (key.width, key.height) = (height, width);
+            }
+            let turned = worker.render(key).unwrap();
+            let mut different = 0;
+            for y in 0..height {
+                for x in 0..width {
+                    let (tx, ty) = match turns {
+                        1 => (height - 1 - y, x),
+                        2 => (width - 1 - x, height - 1 - y),
+                        _ => (y, width - 1 - x),
+                    };
+                    let expected = pixel(&upright, width, x, y);
+                    let found = pixel(&turned, key.width, tx, ty);
+                    let limit = if page == 0 { 64 } else { 0 };
+                    let close = |(a, b): (&u8, u8)| a.abs_diff(b) <= limit;
+                    different += u32::from(!expected.iter().zip(found).all(close));
                 }
             }
+            // Text and thin lines are smoothed for each direction.
+            let limit = if page == 0 { width * height / 100 } else { 0 };
+            assert!(different <= limit, "{different} on {page}, {turns} turns");
         }
     }
 }
@@ -415,4 +473,575 @@ fn the_source_file_is_unchanged() {
     worker.child.wait().unwrap();
     assert!(fs::read(&path).unwrap() == before);
     assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+}
+
+/// Six pages for text, links and the outline.
+/// Page 0: 200 x 100 with text and links. Page 1: rotated by 90 degrees.
+/// Page 2: a crop box of 100 x 60. Page 3: no text. Page 4: the last text.
+/// Page 5: missing from the file.
+fn book(name: &str) -> PathBuf {
+    let page = |extra: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /Resources << /Font << /F 3 0 R >> >> {extra} >>")
+    };
+    let text = |x: i32, y: i32, text: &str| format!("BT /F 10 Tf {x} {y} Td ({text}) Tj ET ");
+    let link = |rect: &str, extra: &str| {
+        format!("<< /Type /Annot /Subtype /Link /Rect [{rect}] {extra} >>")
+    };
+    let item = |title: &str, extra: &str| format!("<< /Title {title} /Parent 10 0 R {extra} >>");
+    let objects = [
+        // 1
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R /PageLabels << /Nums \
+         [0 << /S /r >> 2 << /S /D /P (A-) >> 4 << /P (End\\nnote) >>] >> >>"
+            .into(),
+        "<< /Type /Pages /Count 6 /MediaBox [0 0 200 100] \
+         /Kids [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 99 0 R] >>"
+            .into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+        page("/Contents 20 0 R /Annots [30 0 R 31 0 R 32 0 R 33 0 R 34 0 R 35 0 R 36 0 R 98 0 R]"),
+        page("/Contents 21 0 R /Rotate 90"),
+        page("/Contents 22 0 R /CropBox [50 20 150 80]"),
+        page("/Contents 23 0 R"),
+        page("/Contents 24 0 R"),
+        "null".into(),
+        // 10
+        "<< /Type /Outlines /First 11 0 R /Last 14 0 R /Count 4 >>".into(),
+        item(
+            "(First\\r\\n  chapter)",
+            "/Next 14 0 R /First 12 0 R /Last 13 0 R /Count 2 /Dest [4 0 R /XYZ 0 70 0]",
+        ),
+        "<< /Title <FEFF0053006500E700E3006F> /Parent 11 0 R /Next 13 0 R /First 15 0 R \
+         /Last 15 0 R /A << /S /GoTo /D [5 0 R /XYZ 30 40 null] >> >>"
+            .into(),
+        // Its next item is its parent.
+        "<< /Title (Loop) /Parent 11 0 R /Next 11 0 R /Dest [6 0 R /FitH 75] >>".into(),
+        item(
+            "(Site)",
+            "/Next 16 0 R /A << /S /URI /URI (https://example.com) >>",
+        ),
+        "<< /Title (Deep) /Parent 12 0 R /Dest [5 0 R /FitH 40] >>".into(),
+        item(
+            "(Other file)",
+            "/Next 17 0 R /A << /S /GoToR /F (other.pdf) /D [0 /XYZ 0 70 0] >>",
+        ),
+        item("(Fit)", "/Next 18 0 R /Dest [6 0 R /Fit]"),
+        item("(Box)", "/Dest [5 0 R /FitR 20 10 90 60]"),
+        "null".into(),
+        // 20
+        stream(
+            "",
+            &[
+                text(10, 80, "Deep residual learn-"),
+                text(10, 68, "ing for A\\307\\303O, see"),
+                text(10, 56, "Figure 4 on the next page"),
+            ]
+            .concat(),
+        ),
+        stream("", &text(20, 40, "Turned residual text")),
+        stream(
+            "",
+            &[
+                text(60, 40, "cropped residual"),
+                text(0, 5, "hidden residual"),
+            ]
+            .concat(),
+        ),
+        stream("", "0 0 1 rg 0 0 20 10 re f"),
+        stream("", &text(10, 50, "Residual, at last: a\\347\\343o")),
+        "null".into(),
+        "null".into(),
+        "null".into(),
+        "null".into(),
+        "null".into(),
+        // 30
+        "<< /Type /Annot /Subtype /Square /Rect [150 10 190 30] >>".into(),
+        link("9 54 50 66", "/Dest [6 0 R /XYZ 60 70 null]"),
+        link("60 54 80 66", "/A << /S /URI /URI (https://example.com) >>"),
+        link(
+            "60 54 80 66",
+            "/A << /S /JavaScript /JS (app.alert\\(1\\)) >>",
+        ),
+        link("60 54 80 66", "/A << /S /Launch /F (/bin/true) >>"),
+        link("10 100 -20 90", "/A << /S /GoTo /D [8 0 R /Fit] >>"),
+        link("60 54 80 66", "/Dest [97 0 R /Fit]"),
+    ];
+    write_pdf(name, &objects, "")
+}
+
+/// Pages that all show the same line of text.
+fn repeated(name: &str, pages: usize, text: &str) -> PathBuf {
+    let kids = "5 0 R ".repeat(pages);
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        format!("<< /Type /Pages /Count {pages} /MediaBox [0 0 200 100] /Kids [{kids}] >>"),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        stream("", &format!("BT /F 1 Tf 5 50 Td ({text}) Tj ET")),
+        "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F 3 0 R >> >> >>"
+            .into(),
+    ];
+    write_pdf(name, &objects, "")
+}
+
+const OUTLINE: ToWorker = ToWorker::Outline {
+    document: DOCUMENT,
+    revision: REVISION,
+};
+
+fn links(page: u32) -> ToWorker {
+    ToWorker::Links {
+        document: DOCUMENT,
+        revision: REVISION,
+        page,
+    }
+}
+
+fn search(request: u64, query: &str, first_page: u32) -> ToWorker {
+    ToWorker::Search {
+        request: RequestId(request),
+        document: DOCUMENT,
+        revision: REVISION,
+        query: query.into(),
+        first_page,
+    }
+}
+
+fn done(request: u64, pages_without_text: u32, limited: bool) -> FromWorker {
+    FromWorker::SearchDone {
+        request: RequestId(request),
+        pages_without_text,
+        limited,
+    }
+}
+
+fn no_outline(revision: Revision) -> FromWorker {
+    FromWorker::Outline {
+        document: DOCUMENT,
+        revision,
+        items: vec![],
+        labels: vec![],
+    }
+}
+
+fn no_links(revision: Revision, page: u32) -> FromWorker {
+    FromWorker::Links {
+        document: DOCUMENT,
+        revision,
+        page,
+        links: vec![],
+    }
+}
+
+/// Matches by page, in the order received, until the expected `SearchDone`.
+fn found(worker: &mut Worker, request: u64, end: FromWorker) -> Vec<(u32, Vec<Match>)> {
+    let mut pages = Vec::new();
+    loop {
+        match worker.receive() {
+            FromWorker::Found {
+                request: RequestId(r),
+                page,
+                matches,
+            } if r == request => pages.push((page, matches)),
+            other => {
+                assert_eq!(other, end);
+                return pages;
+            }
+        }
+    }
+}
+
+fn assert_rect(rect: PageRect, expected: [f32; 4]) {
+    let found = [rect.left, rect.top, rect.right, rect.bottom];
+    let near = |(a, b): (&f32, f32)| (a - b).abs() < 1.5;
+    assert!(found.iter().zip(expected).all(near), "{found:?}");
+}
+
+#[test]
+fn the_outline_is_flat_and_survives_loops() {
+    let mut worker = Worker::start();
+    worker.open(&book("outline.pdf")).unwrap();
+    worker.send(&OUTLINE);
+    let item = |title: &str, depth, destination: Option<(u32, Option<f32>)>| OutlineItem {
+        title: title.into(),
+        depth,
+        destination: destination.map(|(page, top)| Destination { page, top }),
+    };
+    let items = vec![
+        item("First chapter", 0, Some((0, Some(30.0)))),
+        // On the turned page the distance from the top is the PDF's x.
+        item("Seção", 1, Some((1, Some(30.0)))),
+        item("Deep", 2, Some((1, None))),
+        // The crop box starts 5 points above.
+        item("Loop", 1, Some((2, Some(5.0)))),
+        item("Site", 0, None),
+        item("Other file", 0, None),
+        item("Fit", 0, Some((2, None))),
+        item("Box", 0, Some((1, Some(20.0)))),
+    ];
+    let labels = ["i", "ii", "A-1", "A-2", "End note", "End note"];
+    assert_eq!(
+        worker.receive(),
+        FromWorker::Outline {
+            document: DOCUMENT,
+            revision: REVISION,
+            items,
+            labels: labels.map(String::from).to_vec(),
+        }
+    );
+
+    worker.open(&sample("no-outline.pdf")).unwrap();
+    worker.send(&OUTLINE);
+    assert_eq!(worker.receive(), no_outline(REVISION));
+}
+
+#[test]
+fn a_huge_outline_is_cut() {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>".into(),
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 9 9] /Kids [3 0 R] >>".into(),
+        "<< /Type /Page /Parent 2 0 R >>".into(),
+        "<< /First 5 0 R >>".into(),
+    ];
+    for number in 5..12_000 {
+        let title = "x".repeat(400);
+        objects.push(format!("<< /Title ({title}) /First {} 0 R >>", number + 1));
+    }
+    let mut worker = Worker::start();
+    worker
+        .open(&write_pdf("deep-outline.pdf", &objects, ""))
+        .unwrap();
+    worker.send(&OUTLINE);
+    let FromWorker::Outline { items, .. } = worker.receive() else {
+        panic!("no outline");
+    };
+    assert_eq!(items.len(), 10_000);
+    assert_eq!(items[9_999].depth, 9_999);
+    assert_eq!(items[0].title.len(), 300);
+}
+
+#[test]
+fn only_internal_links_are_reported() {
+    let mut worker = Worker::start();
+    worker.open(&book("links.pdf")).unwrap();
+    worker.send(&links(0));
+    let FromWorker::Links { page: 0, links, .. } = worker.receive() else {
+        panic!("no links");
+    };
+    let rect = |left, top, right, bottom| PageRect {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let expected = [
+        Link {
+            rect: rect(9.0, 34.0, 50.0, 46.0),
+            destination: Destination {
+                page: 2,
+                top: Some(10.0),
+            },
+            text: "Figure 4".into(),
+        },
+        // Only the part of the rectangle on the page.
+        Link {
+            rect: rect(0.0, 0.0, 10.0, 10.0),
+            destination: Destination { page: 4, top: None },
+            text: String::new(),
+        },
+    ];
+    assert_eq!(links, expected);
+
+    for page in [1, 5, 6, u32::MAX] {
+        worker.send(&self::links(page));
+        assert_eq!(worker.receive(), no_links(REVISION, page));
+    }
+}
+
+#[test]
+fn a_search_wraps_and_reports_places() {
+    let mut worker = Worker::start();
+    worker.open(&book("search.pdf")).unwrap();
+    worker.send(&search(1, " RESIDUAL ", 2));
+    let pages = found(&mut worker, 1, done(1, 2, false));
+    let order: Vec<_> = pages.iter().map(|(page, m)| (*page, m.len())).collect();
+    // "hidden residual" on page 2 is outside the crop box.
+    assert_eq!(order, [(2, 1), (4, 1), (0, 1), (1, 1)]);
+    assert_rect(pages[0].1[0].rects[0], [49.0, 31.0, 84.0, 42.0]);
+    assert_rect(pages[2].1[0].rects[0], [37.0, 11.0, 72.0, 22.0]);
+    assert_rect(pages[3].1[0].rects[0], [38.0, 54.5, 49.0, 89.5]);
+
+    worker.send(&search(2, "residual Learning", 0));
+    let pages = found(&mut worker, 2, done(2, 2, false));
+    let [(0, matches)] = &pages[..] else {
+        panic!("{pages:?}");
+    };
+    assert_eq!(matches[0].before, "Deep ");
+    assert_eq!(matches[0].text, "residual learning");
+    assert_eq!(matches[0].after, " for AÇÃO, see Figure 4 on the next page");
+    assert_eq!(matches[0].rects.len(), 2);
+    assert_rect(matches[0].rects[0], [37.0, 11.0, 100.0, 22.0]);
+    assert_rect(matches[0].rects[1], [10.0, 23.0, 23.0, 34.0]);
+
+    for (request, query) in [(3, "ação"), (4, "AÇÃO"), (5, "ac\u{327}a\u{303}o")] {
+        worker.send(&search(request, query, 0));
+        let pages = found(&mut worker, request, done(request, 2, false));
+        let texts: Vec<_> = pages.iter().map(|(_, m)| m[0].text.as_str()).collect();
+        assert_eq!(texts, ["AÇÃO", "ação"]);
+    }
+    worker.send(&search(6, "see figure 4", u32::MAX));
+    assert_eq!(found(&mut worker, 6, done(6, 2, false)).len(), 1);
+
+    for (request, query) in [(7, ""), (8, " \n")] {
+        worker.send(&search(request, query, 0));
+        assert_eq!(worker.receive(), done(request, 0, false));
+    }
+}
+
+#[test]
+fn a_search_stops_after_the_most_matches() {
+    let mut worker = Worker::start();
+    let text = "to ".repeat(100);
+    for (pages, limited) in [(50, false), (51, true)] {
+        let path = repeated("limit.pdf", pages, &text);
+        worker.open(&path).unwrap();
+        worker.send(&search(1, "to", 7));
+        let found = found(&mut worker, 1, done(1, 0, limited));
+        let count: usize = found.iter().map(|(_, m)| m.len()).sum();
+        assert_eq!(count, MAX_MATCHES);
+    }
+}
+
+#[test]
+fn stale_and_unknown_documents_get_empty_answers() {
+    let mut worker = Worker::start();
+    let check = |worker: &mut Worker| {
+        worker.send(&OUTLINE);
+        assert_eq!(worker.receive(), no_outline(REVISION));
+        worker.send(&links(0));
+        assert_eq!(worker.receive(), no_links(REVISION, 0));
+        worker.send(&search(1, "residual", 0));
+        assert_eq!(worker.receive(), done(1, 0, false));
+    };
+    check(&mut worker);
+    worker
+        .open_revision(&book("stale.pdf"), Revision(2))
+        .unwrap();
+    check(&mut worker);
+    worker.send(&ToWorker::Close { document: DOCUMENT });
+    check(&mut worker);
+}
+
+fn render(request: u64, tile: TileKey) -> ToWorker {
+    ToWorker::Render {
+        request: RequestId(request),
+        tile,
+    }
+}
+
+/// Sends messages behind a slow render, so that they wait together.
+fn send_together(worker: &mut Worker, messages: &[ToWorker]) {
+    let mut batch = Vec::new();
+    write_message(&mut batch, &render(0, tile(0, 25_000, 0, 0, 5000, 2500))).unwrap();
+    for message in messages {
+        write_message(&mut batch, message).unwrap();
+    }
+    worker.stdin.as_mut().unwrap().write_all(&batch).unwrap();
+    let first = worker.receive();
+    assert!(matches!(first, FromWorker::Rendered { request, .. } if request == RequestId(0)));
+}
+
+#[test]
+fn renders_overtake_background_work() {
+    let mut worker = Worker::start();
+    worker.open(&book("order.pdf")).unwrap();
+    let small = tile(0, 1000, 0, 0, 20, 20);
+    let messages = [
+        search(1, "residual", 0),
+        links(3),
+        render(2, small),
+        OUTLINE,
+        render(3, small),
+    ];
+    send_together(&mut worker, &messages);
+    for id in [2, 3] {
+        let reply = worker.receive();
+        assert!(matches!(reply, FromWorker::Rendered { request, .. } if request.0 == id));
+    }
+    // Background jobs take turns.
+    assert!(matches!(
+        worker.receive(),
+        FromWorker::Found { page: 0, .. }
+    ));
+    assert_eq!(worker.receive(), no_links(REVISION, 3));
+    let (mut searches, mut outlines) = (0, 0);
+    for _ in 0..5 {
+        match worker.receive() {
+            FromWorker::Found { .. } => {}
+            FromWorker::SearchDone { .. } => searches += 1,
+            FromWorker::Outline { items, .. } => outlines += items.len(),
+            other => panic!("unexpected reply: {other:?}"),
+        }
+    }
+    assert_eq!((searches, outlines), (1, 8));
+}
+
+#[test]
+fn a_render_does_not_wait_for_a_long_search() {
+    let mut worker = Worker::start();
+    worker.open(&repeated("long.pdf", 5000, "word")).unwrap();
+    worker.send(&search(1, "word", 0));
+    assert!(matches!(
+        worker.receive(),
+        FromWorker::Found { page: 0, .. }
+    ));
+    worker.send(&render(2, tile(0, 1000, 0, 0, 20, 20)));
+    let mut before = 1;
+    while let FromWorker::Found { .. } = worker.receive() {
+        before += 1;
+    }
+    let rest = found(&mut worker, 1, done(1, 0, false));
+    assert_eq!(before + rest.len(), 5000);
+    assert!(!rest.is_empty());
+}
+
+#[test]
+fn replaced_and_stopped_searches_are_silent() {
+    let mut worker = Worker::start();
+    worker.open(&repeated("replace.pdf", 5000, "word")).unwrap();
+    let stop = |id| ToWorker::StopSearch {
+        request: RequestId(id),
+    };
+    send_together(
+        &mut worker,
+        &[search(1, "word", 0), search(2, "none", 0), stop(1)],
+    );
+    assert_eq!(worker.receive(), done(2, 0, false));
+
+    worker.send(&search(3, "word", 0));
+    assert!(matches!(worker.receive(), FromWorker::Found { .. }));
+    worker.send(&search(4, "none", 0));
+    let mut pages = 1;
+    loop {
+        match worker.receive() {
+            FromWorker::Found { request, .. } if request.0 == 3 => pages += 1,
+            other => {
+                assert_eq!(other, done(4, 0, false));
+                break;
+            }
+        }
+    }
+    assert!(pages < 5000);
+
+    worker.send(&search(5, "word", 0));
+    assert!(matches!(worker.receive(), FromWorker::Found { .. }));
+    worker.send(&stop(5));
+    worker.send(&links(0));
+    while let FromWorker::Found { .. } = worker.receive() {}
+    assert!(worker.render(tile(0, 1000, 0, 0, 20, 20)).is_ok());
+}
+
+#[test]
+fn closing_or_reopening_ends_a_search_once() {
+    let mut worker = Worker::start();
+    let path = repeated("close.pdf", 5000, "word");
+    worker.open(&path).unwrap();
+    worker.send(&search(1, "word", 0));
+    assert!(matches!(worker.receive(), FromWorker::Found { .. }));
+    worker.send(&ToWorker::Close { document: DOCUMENT });
+    assert!(found(&mut worker, 1, done(1, 0, false)).len() < 4999);
+
+    worker.open(&path).unwrap();
+    let open = ToWorker::Open {
+        document: DOCUMENT,
+        revision: Revision(2),
+        path,
+    };
+    send_together(&mut worker, &[search(2, "word", 0), OUTLINE, open]);
+    assert!(matches!(worker.receive(), FromWorker::Opened { .. }));
+    assert_eq!(worker.receive(), done(2, 0, false));
+    assert_eq!(worker.receive(), no_outline(REVISION));
+    assert!(worker.render(tile(0, 1000, 0, 0, 20, 20)).is_err());
+}
+
+#[test]
+fn night_pages_are_dark_and_keep_hues() {
+    let mut worker = Worker::start();
+    worker.open(&sample("night.pdf")).unwrap();
+    let mut key = tile(0, 2000, 0, 0, 400, 200);
+    key.colors = Colors::Night;
+    let page = worker.render(key).unwrap();
+    assert_eq!(pixel(&page, 400, 200, 10), [26, 26, 26, 255]);
+    assert_eq!(pixel(&page, 400, 50, 60), [230, 108, 108, 255]);
+    assert_eq!(pixel(&page, 400, 340, 160), [26, 195, 26, 255]);
+    // The darkest text becomes the lightest pixel.
+    let lightest = page.chunks(4).map(|p| p[2]).max();
+    assert!(lightest > Some(200), "{lightest:?}");
+    assert!(page.chunks(4).all(|p| p[3] == 255));
+}
+
+#[test]
+fn a_whole_page_renders_as_a_thumbnail() {
+    let mut worker = Worker::start();
+    worker.open(&sample("thumbnail.pdf")).unwrap();
+    let mut key = tile(0, 150, 0, 0, 30, 15);
+    let page = worker.render(key).unwrap();
+    assert_eq!(pixel(&page, 30, 3, 4), RED);
+    key.rotation = Rotation::new(1);
+    (key.width, key.height) = (15, 30);
+    let turned = worker.render(key).unwrap();
+    assert_eq!(pixel(&turned, 15, 10, 3), RED);
+}
+
+#[test]
+fn too_many_label_bytes_are_dropped_and_the_worker_continues() {
+    let prefix = "D83DDE00".repeat(32);
+    let objects = [
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /PageLabels << /Nums [0 << /P <FEFF{prefix}> >>] >> >>"
+        ),
+        "<< /Type /Pages /Count 600000 /Kids [3 0 R] >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>".into(),
+    ];
+    let mut worker = Worker::start();
+    worker
+        .open(&write_pdf("labels-huge.pdf", &objects, ""))
+        .unwrap();
+    worker.send(&OUTLINE);
+    assert_eq!(worker.receive(), no_outline(REVISION));
+    assert!(worker.render(tile(0, 1000, 0, 0, 20, 20)).is_ok());
+}
+
+#[test]
+fn a_render_does_not_wait_for_the_text_of_many_links() {
+    let line = "word ".repeat(1000);
+    let text: String = (0..10)
+        .map(|n| format!("BT /F 1 Tf 5 {} Td ({line}) Tj ET\n", 5 + n * 5))
+        .collect();
+    let links: String = (0..200)
+        .map(|n| {
+            let x = 5 + n % 7;
+            format!("<< /Subtype /Link /Rect [{x} 50 60 51.5] /Dest [5 0 R /Fit] >> ")
+        })
+        .collect();
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 200 100] /Kids [5 0 R] >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        stream("", &text),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots [{links}]
+            /Resources << /Font << /F 3 0 R >> >> >>"
+        ),
+    ];
+    let mut worker = Worker::start();
+    worker
+        .open(&write_pdf("links-many.pdf", &objects, ""))
+        .unwrap();
+    worker.send(&self::links(0));
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    worker.send(&render(2, tile(0, 1000, 0, 0, 20, 20)));
+    assert!(matches!(worker.receive(), FromWorker::Rendered { .. }));
+    let FromWorker::Links { links, .. } = worker.receive() else {
+        panic!("no links");
+    };
+    assert_eq!(links.len(), 200);
+    assert!(links.iter().all(|link| link.text.contains("word")));
 }
