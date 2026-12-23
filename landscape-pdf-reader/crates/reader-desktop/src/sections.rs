@@ -630,7 +630,11 @@ fn note_row(ui: &egui::Ui, document: &Document, annotation: &Annotation, selecte
     let color = ink.map_or("", |(_, name)| *name);
 
     let normal = format(ui, ui.visuals().text_color());
-    let weak = format(ui, ui.visuals().weak_text_color());
+    // Weak text is hard to read on the color of a selected row.
+    let weak = match selected {
+        true => normal.clone(),
+        false => format(ui, ui.visuals().weak_text_color()),
+    };
     let square = format(
         ui,
         overlay::line_color(annotation.ink, ui.visuals().dark_mode),
