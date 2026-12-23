@@ -58,6 +58,7 @@ A missed target is not a failed run. The text says `MISSED` and the exit code is
 - On Wayland the private KWin offers no GPU buffers here. The reader drew with llvmpipe.
 - The JSON lists the GPU devices that the program held open.
 - `--real-desktop` measures the user's desktop. It opens a window and prints a warning.
+- Record the GPU clock for real desktop runs. A GPU that saves power loses frames in every program.
 
 ## Input driver
 

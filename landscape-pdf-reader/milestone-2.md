@@ -29,28 +29,31 @@ Release build. Lower is better.
 | Frames within 16.7 ms | 0% | 53.6% | 95%, missed |
 | Frames above 25 ms | 330 of 330 | 0 of 330 | None |
 
-- The frame target is not met here, nor on a real display.
+- The frame target is not met here. See the section on the real display.
 - A perfect 60 Hz display averages 16.67 ms. Small jitter alone can miss the 16.7 ms limit.
 - The count above 25 ms shows lost frames. On Wayland there were none.
 
 ### Real display
 
 An LG monitor at 59.79 Hz in portrait, 768x1366, under KDE Wayland with an NVIDIA RTX 3060.
-The release build ran several times with `Methods.pdf`.
+The release build ran with `Methods.pdf`. The GPU clock decides the result.
 
-| Measure | Result | Target |
+| Measure | GPU saving power | GPU kept at 1837 MHz |
 |---|---|---|
-| Subtab switch, p95 | 3 to 25 ms | 100 ms, met |
-| Frames within 16.7 ms | 22% to 26% | 95%, missed |
-| Frames above 25 ms | 62 to 65 of 330 | None |
+| Subtab switch, p95 | 3 to 25 ms | 8 to 9 ms |
+| Frames within 16.7 ms | 22% to 27% | 44% to 47% |
+| Lost frames, above 25 ms | 62 to 77 of 330 | 0 of 660 |
 
-Scrolling loses about one frame in five. The cause is not known yet.
+The reader does not cause the lost frames. The desktop misses them while the NVIDIA GPU saves power.
 
-- The page is drawn in about 0.1 ms. In a Wayland trace, frames were sent about 1 ms after the compositor asked.
-- The delay comes after that, before the compositor asks for the next frame.
-- A minimal GTK window lost 2 to 4 of 330 frames on the same monitor. So the desktop alone is not the cause.
-- These changed nothing: how often the panel redraws, the present mode, the frame queue length, and running without the benchmark script.
-- OpenGL instead of Vulkan lost 42 and 52 frames. That is better, but not a fix.
+- The reader sends each frame about 1 ms after the compositor asks.
+- A minimal egui window lost 43 to 53 of 330 frames, and none with the GPU at full clock.
+- A minimal GTK window lost 75 to 85 of 330 frames, and none with the GPU at full clock.
+- GTK lost only 2 to 4 frames in three earlier runs. The GPU clock was not recorded then.
+- At low clocks of 255 to 750 MHz, KWin alone used about 30% of the GPU.
+- For the test, a script kept a CUDA context open. Power use rose from about 15 W to 36 W.
+- The reader does not do this itself. It would waste power and work on one brand only.
+- At 59.79 Hz a perfect frame takes 16.73 ms. So the 16.7 ms target cannot be met on this display.
 
 ### First page
 
@@ -74,7 +77,7 @@ Raising a covered viewer on X11 has no window test, because the test display ref
 
 ## Known limits
 
-- Scrolling loses about one frame in five on the tested real display.
+- Under KDE with an NVIDIA GPU in power saving, scrolling loses about one frame in five. Other programs do too.
 - Wayland offers no way to raise a window or move the focus. Keys pass between the windows inside the application.
 - Only one search runs at a time. A new one stops the search in another document.
 - Night mode also inverts photos. "Night, original pages" keeps the page colors.
