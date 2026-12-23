@@ -374,7 +374,7 @@ def write_png(path, pixels):
 class PageDetector:
     """Finds the page by the pixels that differ from a blank PDF of the same size."""
 
-    def __init__(self, display, command, pdf, match, timeout):
+    def __init__(self, display, command, pdf, match, timeout, area=None):
         self.display, self.match = display, match
         folder = Path(display.folder.name) / "blank"
         folder.mkdir()
@@ -384,6 +384,10 @@ class PageDetector:
         a, b = self.blank, self.page
         ink = [i for i in range(0, len(b), 4)
                if abs(a[i] - b[i]) + abs(a[i + 1] - b[i + 1]) + abs(a[i + 2] - b[i + 2]) > 96]
+        if area:
+            left, top, wide, high = area
+            ink = [i for i in ink if left <= i // 4 % WIDTH < left + wide
+                   and top <= i // 4 // WIDTH < top + high]
         if len(ink) < 500:
             raise BenchError("the page content does not show in the calibration captures")
         columns = [i // 4 % WIDTH for i in ink]
@@ -401,6 +405,7 @@ class PageDetector:
             raise BenchError("a blank page would pass as the real page")
         self.info = {"box": self.box, "ink_pixels": len(ink), "paper_pixels": len(paper),
                      "compared_pixels": sum(map(len, self.groups)), "match": match,
+                     "page_area": area,
                      "channel_tolerance": TOLERANCE, "best_score_without_page": false_match}
 
     def points(self, pixels):
@@ -540,7 +545,8 @@ def run(args, display=None):
     images = {}
     if args.detect == "pixels":
         display.env = env
-        detector = PageDetector(display, command, pdf, args.match, args.timeout)
+        detector = PageDetector(display, command, pdf, args.match, args.timeout,
+                                args.page_area)
         report["calibration"] = detector.info
         images = {"blank": detector.blank, "page": detector.page}
         trial = detector.trial
@@ -594,6 +600,9 @@ def main(argv=None):
     parser.add_argument("--detect", choices=("event", "pixels"), default="event")
     parser.add_argument("--match", type=float, default=0.9,
                         help="share of page pixels that must match, for --detect pixels")
+    parser.add_argument("--page-area", metavar="X,Y,W,H",
+                        type=lambda text: tuple(map(int, text.split(","))),
+                        help="ignore pixels outside this screen area, for --detect pixels")
     parser.add_argument("--private-display", action="store_true",
                         help="run off screen, always on with --detect pixels")
     parser.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")

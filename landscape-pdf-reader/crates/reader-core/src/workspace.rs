@@ -160,7 +160,11 @@ impl Workspace {
                 self.move_view(viewer, |layout, _| page_anchor(layout, page))
             }
             Command::NextPage(viewer) => self.move_view(viewer, |layout, anchor| {
-                page_anchor(layout, anchor.page.saturating_add(1))
+                let next = anchor.page.saturating_add(1);
+                if next as usize >= layout.pages().len() {
+                    return anchor;
+                }
+                page_anchor(layout, next)
             }),
             Command::PreviousPage(viewer) => self.move_view(viewer, |layout, anchor| {
                 page_anchor(layout, anchor.page.saturating_sub(1))
@@ -425,7 +429,13 @@ mod tests {
         assert!(workspace.apply(Command::PreviousPage(viewer)).is_empty());
         workspace.apply(Command::GoToPage { viewer, page: 99 });
         assert_eq!(workspace.view(viewer).unwrap().0.anchor.page, 4);
+        workspace.apply(Command::ScrollBy {
+            viewer,
+            dx: 0.0,
+            dy: 50.0,
+        });
         assert!(workspace.apply(Command::NextPage(viewer)).is_empty());
+        assert_eq!(workspace.view(viewer).unwrap().0.anchor.y, 50.0);
     }
 
     #[test]

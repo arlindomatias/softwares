@@ -10,7 +10,7 @@ use reader_core::ViewerId;
 use reader_core::protocol::TileKey;
 use reader_core::workspace::{Command, DocumentState};
 
-use crate::state::{Shared, State};
+use crate::state::{Shared, State, WORKER_LOST, viewport_id};
 use crate::tiles::CACHE_BYTES;
 use crate::view::View;
 
@@ -103,6 +103,10 @@ fn commands(
             Action::ShowPanel => commands.push(Command::ShowPanel),
         }
     }
+    // Home and End in the same frame cancel each other.
+    if dy.is_nan() {
+        dy = 0.0;
+    }
     let Some((subtab, document)) = state.workspace.view(viewer) else {
         return commands;
     };
@@ -119,6 +123,23 @@ fn commands(
         }
     }
     commands
+}
+
+/// On Wayland the hidden panel can hold the keyboard focus. Its keys then act on
+/// the target viewer.
+pub fn forward_keys(ctx: &Context, shared: &Shared) {
+    let state = shared.lock();
+    let Some(viewer) = state.workspace.target() else {
+        return;
+    };
+    let id = viewport_id(viewer);
+    let (size, ratio) = ctx.input_for(id, |i| (i.viewport_rect().size(), i.pixels_per_point()));
+    let actions = read_actions(ctx, size.y);
+    let commands = commands(&state, viewer, &actions, size, ratio);
+    drop(state);
+    for command in commands {
+        shared.run(ctx, command);
+    }
 }
 
 pub fn show(ui: &mut egui::Ui, shared: &Shared, viewer: ViewerId, bench: Option<Bench>) {
@@ -234,6 +255,11 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
             DocumentState::Loading => message(ui, area, "Opening..."),
             DocumentState::Failed(_) => message(ui, area, "This PDF could not be opened"),
         }
+    }
+    if state.worker_lost {
+        let bar = Rect::from_min_size(area.min, vec2(area.width(), 40.0));
+        ui.painter().rect_filled(bar, 0.0, Color32::DARK_RED);
+        message(ui, bar, WORKER_LOST);
     }
     let messages = tiles.show(viewer, wanted);
     tiles.evict(CACHE_BYTES);
@@ -375,12 +401,42 @@ mod tests {
         assert_eq!(window.anchor().unwrap().0, 11);
         window.press(Key::Home, Modifiers::NONE);
         assert_eq!(window.anchor(), Some((0, 0.0)));
+        let press = |key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        window.frame(vec![press(Key::Home), press(Key::End)]);
+        assert_eq!(window.anchor(), Some((0, 0.0)));
         window.press(Key::PageDown, Modifiers::NONE);
         assert_eq!(window.anchor(), Some((0, 608.0)));
         window.press(Key::Plus, Modifiers::COMMAND);
         assert_eq!(window.zoom(), 1.25);
         window.press(Key::Minus, Modifiers::COMMAND);
         assert_eq!(window.zoom(), 1.0);
+    }
+
+    #[test]
+    fn keys_of_the_hidden_panel_reach_the_target_viewer() {
+        let window = Window::new();
+        let event = Event::Key {
+            key: Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        let input = egui::RawInput {
+            events: vec![event],
+            ..Default::default()
+        };
+        let mut output = window
+            .ctx
+            .run_ui(input, |ui| forward_keys(ui.ctx(), &window.shared));
+        output.textures_delta.clear();
+        assert_eq!(window.anchor(), Some((0, 30.0)));
     }
 
     #[test]

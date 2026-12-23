@@ -34,6 +34,7 @@ impl Anchor {
 pub struct Layout {
     pages: Vec<PageSize>,
     tops: Vec<f64>,
+    width: f64,
 }
 
 impl Layout {
@@ -47,7 +48,8 @@ impl Layout {
                 current
             })
             .collect();
-        Self { pages, tops }
+        let width = (pages.iter()).fold(0.0, |width, p| f64::from(p.width).max(width));
+        Self { pages, tops, width }
     }
 
     pub fn pages(&self) -> &[PageSize] {
@@ -56,6 +58,11 @@ impl Layout {
 
     pub fn page_top(&self, page: u32) -> f64 {
         self.tops[page as usize]
+    }
+
+    /// Width of the widest page.
+    pub fn width(&self) -> f64 {
+        self.width
     }
 
     pub fn height(&self) -> f64 {
@@ -97,27 +104,30 @@ impl Layout {
         first as u32..last as u32
     }
 
-    /// Tiles that cover the band of `page` from `top` to `bottom`, in points
-    /// from the top of the page. The full page width is covered.
+    /// Tiles that cover part of `page`. The ranges are in points from the top
+    /// left corner of the page.
     pub fn tiles(
         &self,
         document: DocumentId,
         revision: Revision,
         page: u32,
         scale: f64,
-        top: f64,
-        bottom: f64,
+        x_range: Range<f64>,
+        y_range: Range<f64>,
     ) -> Vec<TileKey> {
         let scale_milli = (scale * 1000.0).round().max(1.0) as u32;
         let scale = f64::from(scale_milli) / 1000.0;
         let size = self.pages[page as usize];
         let width = (f64::from(size.width) * scale).ceil() as u32;
         let height = (f64::from(size.height) * scale).ceil() as u32;
-        let first = (top * scale).max(0.0) as u32 / TILE_SIZE;
-        let end = ((bottom * scale).ceil().max(0.0) as u32).min(height);
+        let steps = |range: Range<f64>, limit: u32| {
+            let first = (range.start * scale).max(0.0) as u32 / TILE_SIZE;
+            let end = ((range.end * scale).ceil().max(0.0) as u32).min(limit);
+            (first * TILE_SIZE..end).step_by(TILE_SIZE as usize)
+        };
         let mut tiles = Vec::new();
-        for y in (first * TILE_SIZE..end).step_by(TILE_SIZE as usize) {
-            for x in (0..width).step_by(TILE_SIZE as usize) {
+        for y in steps(y_range, height) {
+            for x in steps(x_range.clone(), width) {
                 tiles.push(TileKey {
                     document,
                     revision,
@@ -175,15 +185,33 @@ mod tests {
 
     #[test]
     fn tiles_cover_the_page_without_overlap() {
-        let tiles = layout().tiles(DocumentId(1), Revision(1), 0, 1.5, 0.0, 800.0);
+        let tiles = layout().tiles(DocumentId(1), Revision(1), 0, 1.5, 0.0..600.0, 0.0..800.0);
         let area: u32 = tiles.iter().map(|t| t.width * t.height).sum();
         assert_eq!(area, 900 * 1200);
     }
 
     #[test]
     fn tiles_are_limited_to_the_band() {
-        let tiles = layout().tiles(DocumentId(1), Revision(1), 0, 1.0, 520.0, 530.0);
+        let tiles = layout().tiles(DocumentId(1), Revision(1), 0, 1.0, 0.0..600.0, 520.0..530.0);
         assert!(tiles.iter().all(|t| t.y == 512));
         assert_eq!(tiles.len(), 2);
+    }
+
+    #[test]
+    fn a_huge_page_yields_only_the_tiles_in_the_ranges() {
+        let layout = Layout::new(vec![PageSize {
+            width: 1e8,
+            height: 1e8,
+        }]);
+        let tiles = layout.tiles(
+            DocumentId(1),
+            Revision(1),
+            0,
+            20.0,
+            5000.0..5010.0,
+            0.0..10.0,
+        );
+        assert_eq!(tiles.len(), 1);
+        assert_eq!(tiles[0].x, 100_000 / TILE_SIZE * TILE_SIZE);
     }
 }

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{ColorImage, Context, UserAttentionType, ViewportCommand, ViewportId};
 use reader_core::ViewerId;
@@ -13,6 +14,8 @@ use reader_core::workspace::{Command, Effect, Workspace};
 
 use crate::tiles::Tiles;
 
+pub const WORKER_LOST: &str = "The PDF worker stopped. Restart the reader.";
+
 pub struct State {
     pub workspace: Workspace,
     pub tiles: Tiles,
@@ -20,6 +23,9 @@ pub struct State {
     pub badges: BTreeMap<ViewerId, usize>,
     pub error: Option<String>,
     pub quitting: bool,
+    /// Nothing can be opened or drawn any more.
+    pub worker_lost: bool,
+    viewer_closed: Option<Instant>,
     worker: Sender<ToWorker>,
 }
 
@@ -31,6 +37,8 @@ impl State {
             badges: BTreeMap::new(),
             error: None,
             quitting: false,
+            worker_lost: false,
+            viewer_closed: None,
             worker,
         };
         state.sync_viewers();
@@ -40,6 +48,10 @@ impl State {
     /// Applies a command and sends its worker messages. Returns the window work.
     fn apply(&mut self, command: Command) -> Vec<Effect> {
         if matches!(command, Command::Open { .. }) {
+            if self.worker_lost {
+                self.error = Some(WORKER_LOST.into());
+                return vec![Effect::RepaintPanel];
+            }
             self.error = None;
         }
         let mut effects = self.workspace.apply(command);
@@ -75,6 +87,9 @@ impl State {
             .badges
             .extract_if(.., |viewer, _| !open.contains_key(viewer))
             .collect();
+        if !closed.is_empty() {
+            self.viewer_closed = Some(Instant::now());
+        }
         for (viewer, _) in closed {
             let messages = self.tiles.close_viewer(viewer);
             self.send(messages);
@@ -85,6 +100,12 @@ impl State {
                 self.badges.insert(*viewer, free.unwrap_or_default());
             }
         }
+    }
+
+    /// The compositor hands the focus of a closed viewer to another window.
+    pub fn viewer_just_closed(&self) -> bool {
+        self.viewer_closed
+            .is_some_and(|closed| closed.elapsed() < Duration::from_secs(1))
     }
 
     fn receive(&mut self, message: FromWorker) -> Vec<Effect> {
@@ -177,7 +198,14 @@ impl Shared {
             for message in receiver {
                 shared.update(&ctx, |state| state.receive(message));
             }
-            shared.fail(&ctx, "The PDF worker stopped. Restart the reader.".into());
+            let mut state = shared.lock();
+            state.worker_lost = true;
+            let viewers: Vec<_> = state.workspace.viewers.keys().copied().collect();
+            drop(state);
+            for viewer in viewers {
+                ctx.request_repaint_of(viewport_id(viewer));
+            }
+            shared.fail(&ctx, WORKER_LOST.into());
         });
     }
 
@@ -328,6 +356,19 @@ mod tests {
         state.tiles.show(viewer, vec![tile]);
         assert!(state.receive(message).is_empty());
         assert!(state.tiles.texture(&Context::default(), &tile).is_none());
+    }
+
+    #[test]
+    fn opening_after_the_worker_is_lost_reports_it() {
+        let (mut state, worker, viewer, document) = opened();
+        state.worker_lost = true;
+        state.apply(Command::Open {
+            viewer,
+            path: "/b.pdf".into(),
+        });
+        assert_eq!(state.error.as_deref(), Some(WORKER_LOST));
+        assert_eq!(state.workspace.view(viewer).unwrap().0.document, document);
+        assert!(worker.try_recv().is_err());
     }
 
     #[test]

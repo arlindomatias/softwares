@@ -10,7 +10,7 @@ use reader_core::protocol::OpenError;
 use reader_core::workspace::{Command, DocumentState};
 
 use crate::state::{Shared, viewport_id};
-use crate::viewer::{self, Bench, SHOW_PANEL, ZOOM_STEP};
+use crate::viewer::{self, Bench, ZOOM_STEP};
 
 pub struct App {
     shared: Arc<Shared>,
@@ -40,7 +40,8 @@ impl Field {
     ) -> (egui::Response, Option<ViewerId>) {
         let edit = TextEdit::singleline(&mut self.text).hint_text(hint);
         let response = ui.add_enabled(target.is_some(), edit.desired_width(width));
-        if response.gained_focus() {
+        // A click in a field that kept its focus also starts a new edit.
+        if response.gained_focus() || response.clicked() {
             self.viewer = target;
         }
         let entered = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -222,11 +223,17 @@ impl eframe::App for App {
         let focused = ctx.input(|i| i.viewport().focused == Some(true));
         let gained_focus = focused && !self.was_focused;
         self.was_focused = focused;
-        if self.shared.lock().workspace.panel_visible {
+        let state = self.shared.lock();
+        let visible = state.workspace.panel_visible;
+        let chosen = gained_focus && !state.viewer_just_closed();
+        drop(state);
+        if visible {
             egui::CentralPanel::default().show(ui, |ui| self.panel(ui));
-        } else if gained_focus || ctx.input_mut(|i| i.consume_shortcut(&SHOW_PANEL)) {
+        } else if chosen {
             // On Wayland the hidden panel can still be chosen in the task switcher.
             self.shared.run(&ctx, Command::ShowPanel);
+        } else {
+            viewer::forward_keys(&ctx, &self.shared);
         }
     }
 
@@ -281,6 +288,16 @@ mod tests {
         frame(app, ctx, vec![Event::PointerMoved(pos), click]);
     }
 
+    fn enter() -> Event {
+        Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
     fn page(app: &App, viewer: ViewerId) -> u32 {
         let state = app.shared.lock();
         state.workspace.view(viewer).unwrap().0.anchor.page + 1
@@ -325,20 +342,26 @@ mod tests {
     }
 
     #[test]
+    fn a_second_click_in_a_focused_field_takes_the_new_target() {
+        let (mut app, ctx, first, second) = two_viewers();
+        for viewer in [second, first] {
+            app.shared.run(&ctx, Command::FocusViewer(viewer));
+            button(&mut app, &ctx, PAGE, true);
+            button(&mut app, &ctx, PAGE, false);
+        }
+        frame(&mut app, &ctx, vec![Event::Text("7".into())]);
+        frame(&mut app, &ctx, vec![enter()]);
+        assert_eq!((page(&app, first), page(&app, second)), (7, 1));
+    }
+
+    #[test]
     fn a_page_entry_acts_on_the_viewer_that_was_the_target_when_it_started() {
         let (mut app, ctx, first, second) = two_viewers();
         button(&mut app, &ctx, PAGE, true);
         button(&mut app, &ctx, PAGE, false);
         app.shared.run(&ctx, Command::FocusViewer(first));
         frame(&mut app, &ctx, vec![Event::Text("7".into())]);
-        let enter = Event::Key {
-            key: Key::Enter,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        };
-        frame(&mut app, &ctx, vec![enter]);
+        frame(&mut app, &ctx, vec![enter()]);
         assert_eq!((page(&app, first), page(&app, second)), (1, 7));
     }
 }

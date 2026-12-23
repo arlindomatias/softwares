@@ -5,18 +5,33 @@ It needs Python 3.11 or newer and Linux. It uses only the standard library.
 
 ## Run
 
-Time our reader with its own signal:
+Time our reader with its own signal, off screen:
 
 ```bash
-python3 bench/first_page.py --pdf paper.pdf -- target/release/reader-desktop
+python3 bench/first_page.py --private-display --pdf paper.pdf \
+  --evict target/release/reader-pdf-worker --evict vendor/pdfium/lib/libpdfium.so \
+  -- target/release/reader-desktop
 ```
+
+Without `--private-display` it measures the real desktop.
+It then opens a window for every trial, and each one takes the keyboard focus.
 
 Compare with Evince. Run both programs with the same detector:
 
 ```bash
 python3 bench/first_page.py --detect pixels --pdf paper.pdf -- target/release/reader-desktop
-python3 bench/first_page.py --detect pixels --pdf paper.pdf \
+python3 bench/first_page.py --detect pixels --page-area 247,52,436,544 --pdf paper.pdf \
   --env GSK_RENDERER=cairo --version-command "evince --version" -- evince
+```
+
+`--page-area` leaves out the toolbar and sidebar of Evince 49.
+Check the area against the saved `page` image.
+
+Run any other program off screen:
+
+```bash
+python3 bench/off_screen.py --wayland -- target/debug/examples/live_check paper.pdf
+python3 bench/off_screen.py --timeout 5 --shot screen.png -- target/debug/reader-desktop paper.pdf
 ```
 
 Run the tests from this folder:

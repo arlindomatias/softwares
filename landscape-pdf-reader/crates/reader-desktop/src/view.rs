@@ -45,13 +45,8 @@ impl<'a> View<'a> {
         view
     }
 
-    fn canvas_width(&self) -> f64 {
-        let widths = self.layout.pages().iter().map(|p| f64::from(p.width));
-        widths.fold(0.0, f64::max)
-    }
-
     fn max_left(&self) -> f64 {
-        (self.canvas_width() - self.width / self.scale).max(0.0)
+        (self.layout.width() - self.width / self.scale).max(0.0)
     }
 
     fn max_top(&self) -> f64 {
@@ -65,7 +60,7 @@ impl<'a> View<'a> {
 
     /// The page corner in physical pixels. Whole pixels keep tiles sharp.
     fn page_origin(&self, page: u32) -> (f64, f64) {
-        let canvas = self.canvas_width() * self.scale;
+        let canvas = self.layout.width() * self.scale;
         let canvas_x = if canvas <= self.width {
             (self.width - canvas) / 2.0
         } else {
@@ -120,23 +115,16 @@ impl<'a> View<'a> {
         for page in self.visible_pages() {
             let top = self.top - self.layout.page_top(page);
             let bottom = top + self.height / self.scale;
-            let origin = self.page_origin(page).0;
-            tiles.extend(
-                self.layout
-                    .tiles(
-                        document,
-                        revision,
-                        page,
-                        self.scale,
-                        top - pixel,
-                        bottom + pixel,
-                    )
-                    .into_iter()
-                    .filter(|tile| {
-                        let left = origin + f64::from(tile.x);
-                        left < self.width && left + f64::from(tile.width) > 0.0
-                    }),
-            );
+            let left = -self.page_origin(page).0 / self.scale;
+            let right = left + self.width / self.scale;
+            tiles.extend(self.layout.tiles(
+                document,
+                revision,
+                page,
+                self.scale,
+                left - pixel..right + pixel,
+                top - pixel..bottom + pixel,
+            ));
         }
         tiles
     }

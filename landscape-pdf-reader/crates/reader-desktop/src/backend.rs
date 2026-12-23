@@ -71,12 +71,13 @@ pub fn start_worker(folder: &Path) -> io::Result<Backend> {
     Ok(Backend { sender, receiver })
 }
 
-/// Beside the worker, or in the `vendor` folder of the source tree.
+/// Beside the worker, or in the source tree that holds `target/<profile>`.
 fn find_library(folder: &Path) -> Option<PathBuf> {
     let beside = folder.join("libpdfium.so");
     let vendored = folder
-        .ancestors()
-        .map(|parent| parent.join("vendor/pdfium/lib/libpdfium.so"));
+        .parent()
+        .filter(|target| target.ends_with("target"))
+        .map(|target| target.with_file_name("vendor/pdfium/lib/libpdfium.so"));
     std::iter::once(beside)
         .chain(vendored)
         .find(|path| path.is_file())
