@@ -1,4 +1,4 @@
-//! The lists of the panel: Chapters, Pages, Notes and Search results.
+//! The sections of the panel: Chapters, Pages, Notes, Search results and Chat.
 
 use std::collections::{HashMap, HashSet};
 
@@ -12,6 +12,7 @@ use reader_core::protocol::{OutlineItem, TileKey};
 use reader_core::workspace::{Command, Document, DocumentState, Subtab, Workspace};
 use reader_core::{Colors, Destination, DocumentId, PageSize, Rotation, SubtabId, ViewerId};
 
+use crate::chat_pane::{self, ChatPane};
 use crate::input::{Action, keys};
 use crate::list::{self, Event, Row};
 use crate::overlay;
@@ -19,15 +20,17 @@ use crate::panel::{Cx, icon};
 use crate::search::{Line, Status};
 use crate::state::page_label;
 
-const COUNT: usize = 4;
-const NAMES: [&str; COUNT] = ["Chapters", "Pages", "Notes", "Search results"];
+const COUNT: usize = 5;
+const NAMES: [&str; COUNT] = ["Chapters", "Pages", "Notes", "Search results", "Chat"];
 const CHAPTERS: usize = 0;
 const PAGES: usize = 1;
 const NOTES: usize = 2;
 const SEARCH: usize = 3;
+const CHAT: usize = 4;
 const HEADER: f32 = 26.0;
 const DIVIDER: f32 = 6.0;
-const MIN_BODY: f32 = 90.0;
+/// The smallest heights of open sections.
+const MIN_BODY: [f32; COUNT] = [90.0, 90.0, 90.0, 90.0, 220.0];
 /// Outlines with more lines start with only the top level open.
 const LONG_OUTLINE: usize = 50;
 const THUMBNAIL_WIDTH: f32 = 112.0;
@@ -44,16 +47,18 @@ pub struct Sections {
     page: Option<(SubtabId, u32)>,
     /// The document whose Notes show those of an earlier version.
     reviewed: Option<DocumentId>,
+    chat: ChatPane,
 }
 
 impl Default for Sections {
     fn default() -> Self {
         Self {
-            open: [true, false, false, false],
-            weights: [1.0; COUNT],
+            open: [true, false, false, false, false],
+            weights: [1.0, 1.0, 1.0, 1.0, 3.0],
             chapters: HashMap::new(),
             page: None,
             reviewed: None,
+            chat: ChatPane::default(),
         }
     }
 }
@@ -74,14 +79,15 @@ fn body_heights(free: f32, open: [bool; COUNT], weights: [f32; COUNT]) -> [f32; 
     loop {
         let total: f32 = rest.iter().map(|i| weights[*i]).sum();
         let share = |i: usize| free * weights[i] / total;
-        let Some(place) = rest.iter().position(|i| share(*i) < MIN_BODY) else {
+        let Some(place) = rest.iter().position(|i| share(*i) < MIN_BODY[*i]) else {
             for i in rest {
                 heights[i] = share(i).floor();
             }
             return heights;
         };
-        heights[rest.remove(place)] = MIN_BODY;
-        free = (free - MIN_BODY).max(0.0);
+        let small = rest.remove(place);
+        heights[small] = MIN_BODY[small];
+        free = (free - MIN_BODY[small]).max(0.0);
         if rest.is_empty() {
             return heights;
         }
@@ -92,8 +98,8 @@ fn body_heights(free: f32, open: [bool; COUNT], weights: [f32; COUNT]) -> [f32; 
 fn drag_divider(heights: [f32; COUNT], above: usize, below: usize, dy: f32) -> [f32; COUNT] {
     let mut weights = heights;
     let dy = dy.clamp(
-        (MIN_BODY - heights[above]).min(0.0),
-        (heights[below] - MIN_BODY).max(0.0),
+        (MIN_BODY[above] - heights[above]).min(0.0),
+        (heights[below] - MIN_BODY[below]).max(0.0),
     );
     weights[above] += dy;
     weights[below] -= dy;
@@ -150,6 +156,8 @@ impl Sections {
         let documents = &cx.state.workspace.documents;
         self.chapters.retain(|id, _| documents.contains_key(id));
 
+        let reveal = std::mem::take(&mut cx.state.chat.reveal);
+        self.open[CHAT] |= reveal;
         let free = ui.available_height() - COUNT as f32 * HEADER;
         let heights = body_heights(free, self.open, self.weights);
         let total = heights.iter().sum::<f32>() + COUNT as f32 * HEADER;
@@ -167,6 +175,7 @@ impl Sections {
                     let note = match section {
                         SEARCH => cx.search().map(|(_, search)| search.summary()),
                         NOTES => count_notes(cx),
+                        CHAT => chat_pane::summary(cx),
                         _ => None,
                     };
                     self.header(ui, part(top, HEADER), section, note);
@@ -176,6 +185,9 @@ impl Sections {
                     }
                     let body = part(top, heights[section]);
                     top += heights[section];
+                    if reveal && section == CHAT {
+                        ui.scroll_to_rect(body, None);
+                    }
                     let inner = body.shrink2(vec2(2.0, 3.0));
                     let builder = UiBuilder::new().max_rect(inner).id_salt(NAMES[section]);
                     ui.scope_builder(builder, |ui| {
@@ -184,7 +196,8 @@ impl Sections {
                             CHAPTERS => self.chapters(ui, cx),
                             PAGES => thumbnails = self.pages(ui, cx),
                             NOTES => self.notes(ui, cx),
-                            _ => results(ui, cx),
+                            SEARCH => results(ui, cx),
+                            _ => self.chat.show(ui, cx),
                         }
                     });
                     let below = (section + 1..COUNT).find(|i| heights[*i] > 0.0);
@@ -837,12 +850,22 @@ mod tests {
 
     #[test]
     fn open_sections_share_the_height_and_keep_a_minimum() {
-        let heights = body_heights(600.0, [true, false, false, true], [1.0, 1.0, 1.0, 2.0]);
-        assert_eq!(heights, [200.0, 0.0, 0.0, 400.0]);
-        let heights = body_heights(300.0, [true, true, false, true], [10.0, 1.0, 1.0, 1.0]);
-        assert_eq!(heights, [120.0, 90.0, 0.0, 90.0]);
-        let heights = body_heights(100.0, [true, true, false, false], [1.0; COUNT]);
-        assert_eq!(heights, [90.0, 90.0, 0.0, 0.0]);
+        let heights = body_heights(
+            600.0,
+            [true, false, false, true, false],
+            [1.0, 1.0, 1.0, 2.0, 1.0],
+        );
+        assert_eq!(heights, [200.0, 0.0, 0.0, 400.0, 0.0]);
+        let heights = body_heights(
+            300.0,
+            [true, true, false, true, false],
+            [10.0, 1.0, 1.0, 1.0, 1.0],
+        );
+        assert_eq!(heights, [120.0, 90.0, 0.0, 90.0, 0.0]);
+        let heights = body_heights(100.0, [true, true, false, false, false], [1.0; COUNT]);
+        assert_eq!(heights, [90.0, 90.0, 0.0, 0.0, 0.0]);
+        let heights = body_heights(400.0, [true, false, false, false, true], [1.0; COUNT]);
+        assert_eq!(heights, [180.0, 0.0, 0.0, 0.0, 220.0]);
         assert_eq!(
             body_heights(100.0, [false; COUNT], [1.0; COUNT]),
             [0.0; COUNT]
@@ -851,10 +874,19 @@ mod tests {
 
     #[test]
     fn a_divider_stops_at_the_smallest_section() {
-        let heights = [200.0, 0.0, 0.0, 300.0];
-        assert_eq!(drag_divider(heights, 0, 3, 50.0), [250.0, 0.0, 0.0, 250.0]);
-        assert_eq!(drag_divider(heights, 0, 3, 900.0), [410.0, 0.0, 0.0, 90.0]);
-        assert_eq!(drag_divider(heights, 0, 3, -900.0), [90.0, 0.0, 0.0, 410.0]);
+        let heights = [200.0, 0.0, 0.0, 300.0, 0.0];
+        assert_eq!(
+            drag_divider(heights, 0, 3, 50.0),
+            [250.0, 0.0, 0.0, 250.0, 0.0]
+        );
+        assert_eq!(
+            drag_divider(heights, 0, 3, 900.0),
+            [410.0, 0.0, 0.0, 90.0, 0.0]
+        );
+        assert_eq!(
+            drag_divider(heights, 0, 3, -900.0),
+            [90.0, 0.0, 0.0, 410.0, 0.0]
+        );
     }
 
     #[test]

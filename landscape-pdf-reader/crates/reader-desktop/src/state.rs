@@ -22,6 +22,7 @@ use reader_core::{Colors, Destination, DocumentId, PageRect, Revision, SubtabId,
 use reader_services::UnboundedSender;
 
 use crate::bench::Probe;
+use crate::chat::Chat;
 use crate::input::Flick;
 use crate::notes::{Draft, Excerpt, Leaving, Notes, PATIENCE, Saving};
 use crate::search::{self, Search, Status};
@@ -69,6 +70,8 @@ pub enum Field {
     Find,
     /// The note of the chosen annotation.
     Note,
+    /// The question for the chat.
+    Question,
 }
 
 /// Where typed keys go. Wayland cannot move the focus between windows, and an X11
@@ -106,6 +109,7 @@ pub struct State {
     pub selecting: Option<ViewerId>,
     pub saving: Saving,
     pub translator: Translator,
+    pub chat: Chat,
     pub leaving: Option<Leaving>,
     /// A file dialog must open. It holds the viewer that asked for it.
     pub choose_file: Option<Option<ViewerId>>,
@@ -149,6 +153,7 @@ impl State {
             excerpt: None,
             selecting: None,
             saving: Saving::new(store),
+            chat: Chat::new(services.clone()),
             translator: Translator::new(services),
             leaving: None,
             choose_file: None,
@@ -223,6 +228,7 @@ impl State {
         self.stop_search(document);
         self.searches.remove(&document);
         self.close_notes(document);
+        self.chat.close(document);
         self.links.retain(|(id, ..), _| *id != document);
         self.texts.retain(|(id, ..), _| *id != document);
         self.first_subtabs.remove(&document);
@@ -592,6 +598,7 @@ impl State {
                 page,
                 glyphs,
             } => {
+                let asked = self.chat_text(document, revision, page, &glyphs);
                 // The entry is gone when the document was closed.
                 if let Some(entry) = self.texts.get_mut(&(document, revision, page)) {
                     *entry = Some(glyphs);
@@ -599,7 +606,7 @@ impl State {
                 self.drop_texts();
                 let viewers = self.workspace.viewers_of(document).into_iter();
                 let mut effects: Vec<_> = viewers.map(Effect::RepaintViewer).collect();
-                if self.excerpt.as_ref().is_some_and(|e| !e.complete) {
+                if asked || self.excerpt.as_ref().is_some_and(|e| !e.complete) {
                     effects.push(Effect::RepaintPanel);
                 }
                 effects
@@ -823,9 +830,14 @@ impl Shared {
         }
     }
 
-    /// Opens a search in the browser. This can take a while, so a thread does it.
+    /// Opens a search in the browser.
     pub fn search_web(self: &Arc<Self>, ctx: &Context, query: &str) {
-        let (shared, ctx, url) = (Arc::clone(self), ctx.clone(), web::google(query));
+        self.browse(ctx, web::google(query));
+    }
+
+    /// Opens a page in the browser. This can take a while, so a thread does it.
+    pub fn browse(self: &Arc<Self>, ctx: &Context, url: String) {
+        let (shared, ctx) = (Arc::clone(self), ctx.clone());
         thread::spawn(move || {
             if let Err(error) = web::open(&url) {
                 shared.fail(&ctx, error);

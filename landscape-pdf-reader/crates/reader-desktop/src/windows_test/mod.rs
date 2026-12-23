@@ -1,6 +1,7 @@
 //! Drives the panel and the viewers through egui with synthetic input. No window
 //! opens. Controls are found by the names that screen readers get.
 
+mod chat;
 mod panel;
 mod study;
 mod viewer;

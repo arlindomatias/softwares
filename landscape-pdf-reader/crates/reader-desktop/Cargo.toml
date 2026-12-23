@@ -11,6 +11,8 @@ reader-core.workspace = true
 reader-services.workspace = true
 reader-store.workspace = true
 rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 # winit does not report files that are dropped on a Wayland window.
 [target.'cfg(target_os = "linux")'.dependencies]

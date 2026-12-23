@@ -1,7 +1,7 @@
 //! Questions about a document: where they go, which text goes with them, and the
 //! pages that an answer cites.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A service that answers questions. All speak the chat format of OpenAI.
 pub struct Provider {
@@ -12,6 +12,8 @@ pub struct Provider {
     pub base: &'static str,
     pub model: &'static str,
     pub needs_key: bool,
+    /// Where the user gets a key.
+    pub key_page: &'static str,
     /// Shown before anything is sent.
     pub notice: &'static str,
 }
@@ -26,6 +28,7 @@ pub const PROVIDERS: [Provider; 5] = [
         base: "https://generativelanguage.googleapis.com/v1beta/openai",
         model: "gemini-helium",
         needs_key: true,
+        key_page: "https://aistudio.google.com/apikey",
         notice: "With a free key, Google uses the text to improve its products, and people may \
                  read it. Do not send confidential text.",
     },
@@ -35,6 +38,7 @@ pub const PROVIDERS: [Provider; 5] = [
         base: "https://api.openai.com/v1",
         model: "gpt-6-luna",
         needs_key: true,
+        key_page: "https://platform.openai.com/api-keys",
         notice: "Each request costs money. The API terms of OpenAI apply.",
     },
     Provider {
@@ -43,6 +47,7 @@ pub const PROVIDERS: [Provider; 5] = [
         base: "https://api.anthropic.com/v1",
         model: "claude-haiku-5-5",
         needs_key: true,
+        key_page: "https://platform.claude.com/settings/keys",
         notice: "Each request costs money. The API terms of Anthropic apply.",
     },
     Provider {
@@ -51,6 +56,7 @@ pub const PROVIDERS: [Provider; 5] = [
         base: "http://localhost:11434/v1",
         model: "",
         needs_key: false,
+        key_page: "",
         notice: "The text goes to a program on this computer.",
     },
     Provider {
@@ -59,6 +65,7 @@ pub const PROVIDERS: [Provider; 5] = [
         base: "",
         model: "",
         needs_key: false,
+        key_page: "",
         notice: "The terms of that service apply.",
     },
 ];
@@ -126,14 +133,6 @@ const PASSAGE: usize = 1_200;
 
 pub type Pages = BTreeMap<u32, String>;
 
-/// A part of a page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Passage<'a> {
-    page: u32,
-    index: usize,
-    text: &'a str,
-}
-
 /// Cuts at the end of a line if one is near.
 fn cut(text: &str, limit: usize) -> usize {
     let Some((end, _)) = text.char_indices().nth(limit) else {
@@ -145,21 +144,14 @@ fn cut(text: &str, limit: usize) -> usize {
     }
 }
 
-fn passages(pages: &Pages) -> Vec<Passage<'_>> {
-    let mut all = Vec::new();
-    for (page, text) in pages {
-        let mut rest = text.trim();
-        while !rest.is_empty() {
-            let (text, after) = rest.split_at(cut(rest, PASSAGE));
-            all.push(Passage {
-                page: *page,
-                index: all.len(),
-                text,
-            });
-            rest = after;
-        }
-    }
-    all
+/// Cuts text into passages.
+fn passages(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text.trim();
+    std::iter::from_fn(move || {
+        let (text, after) = rest.split_at(cut(rest, PASSAGE));
+        rest = after;
+        (!text.is_empty()).then_some(text)
+    })
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -168,62 +160,87 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
         .map(str::to_lowercase)
 }
 
+/// The text of a page, prepared for the choice of passages.
+#[derive(Default)]
+pub struct PageText {
+    pub text: String,
+    passages: Vec<Passage>,
+}
+
+struct Passage {
+    text: String,
+    characters: usize,
+    counts: HashMap<String, u32>,
+    words: u32,
+}
+
+impl PageText {
+    pub fn new(text: String) -> Self {
+        let passages = passages(&text).map(|text| {
+            let mut counts = HashMap::new();
+            let mut total = 0;
+            for word in words(text) {
+                *counts.entry(word).or_default() += 1;
+                total += 1;
+            }
+            Passage {
+                text: text.into(),
+                characters: text.chars().count(),
+                counts,
+                words: total,
+            }
+        });
+        Self {
+            passages: passages.collect(),
+            text,
+        }
+    }
+}
+
 /// The passages that match the words of `query` best (BM25), in page order. Empty
 /// when no word matches.
-pub fn find_passages(pages: &Pages, query: &str, limit: usize) -> Pages {
-    let all = passages(pages);
-    let wanted: HashSet<String> = words(query).collect();
-    let counts: Vec<(HashMap<String, f64>, f64)> = all
+pub fn find_passages(book: &BTreeMap<u32, PageText>, query: &str, limit: usize) -> Pages {
+    let all: Vec<(u32, &Passage)> = book
         .iter()
-        .map(|passage| {
-            let (mut found, mut length) = (HashMap::new(), 0.0);
-            for word in words(passage.text) {
-                length += 1.0;
-                if wanted.contains(&word) {
-                    *found.entry(word).or_default() += 1.0;
-                }
-            }
-            (found, length)
-        })
+        .flat_map(|(page, text)| text.passages.iter().map(|passage| (*page, passage)))
         .collect();
     let total = all.len() as f64;
-    let average = counts.iter().map(|(_, length)| length).sum::<f64>() / total.max(1.0);
-    let weight = |word: &String| {
-        let with = counts.iter().filter(|(found, _)| found.contains_key(word));
+    let length: f64 = all.iter().map(|(_, p)| f64::from(p.words)).sum();
+    let average = length / total.max(1.0);
+    let wanted: BTreeSet<String> = words(query).collect();
+    let mut scores = vec![0.0; all.len()];
+    for word in wanted {
+        let with = all.iter().filter(|(_, p)| p.counts.contains_key(&word));
         let with = with.count() as f64;
-        ((total - with + 0.5) / (with + 0.5) + 1.0).ln()
-    };
-    let weights: HashMap<&String, f64> = wanted.iter().map(|word| (word, weight(word))).collect();
-    let score = |(found, length): &(HashMap<String, f64>, f64)| -> f64 {
-        let part = |(word, count): (&String, &f64)| {
-            let rare = weights.get(word).copied().unwrap_or_default();
-            rare * count * 2.2 / (count + 1.2 * (0.25 + 0.75 * length / average))
-        };
-        found.iter().map(part).sum()
-    };
-    let mut ranked: Vec<(f64, &Passage)> = counts.iter().map(score).zip(&all).collect();
-    ranked.retain(|(score, _)| *score > 0.0);
-    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.index.cmp(&b.1.index)));
+        let rare = ((total - with + 0.5) / (with + 0.5) + 1.0).ln();
+        for (score, (_, passage)) in scores.iter_mut().zip(&all) {
+            if let Some(count) = passage.counts.get(&word) {
+                let count = f64::from(*count);
+                let long = 0.25 + 0.75 * f64::from(passage.words) / average;
+                *score += rare * count * 2.2 / (count + 1.2 * long);
+            }
+        }
+    }
+    let mut ranked: Vec<usize> = (0..all.len()).filter(|i| scores[*i] > 0.0).collect();
+    ranked.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]).then(a.cmp(b)));
     let mut left = limit;
-    let mut chosen: Vec<&Passage> = Vec::new();
-    for (_, passage) in ranked {
-        let length = passage.text.chars().count();
-        if length > left {
+    let mut chosen = BTreeSet::new();
+    for index in ranked {
+        let characters = all[index].1.characters;
+        if characters > left {
             break;
         }
-        left -= length;
-        chosen.push(passage);
+        left -= characters;
+        chosen.insert(index);
     }
-    chosen.sort_by_key(|passage| passage.index);
     let mut result = Pages::new();
-    let mut last = None;
-    for passage in chosen {
-        let text = result.entry(passage.page).or_default();
-        if !text.is_empty() && last != Some(passage.index.wrapping_sub(1)) {
+    for index in &chosen {
+        let (page, passage) = all[*index];
+        let text = result.entry(page).or_default();
+        if !text.is_empty() && !chosen.contains(&(index - 1)) {
             text.push_str("\n[...]\n");
         }
-        text.push_str(passage.text);
-        last = Some(passage.index);
+        text.push_str(&passage.text);
     }
     result
 }
@@ -236,16 +253,17 @@ pub fn length(pages: &Pages) -> usize {
 pub fn split(pages: &Pages, limit: usize) -> Vec<Pages> {
     let mut parts = vec![Pages::new()];
     let mut free = limit;
-    for passage in passages(pages) {
-        let length = passage.text.chars().count();
-        if length > free {
-            parts.push(Pages::new());
-            free = limit;
-        }
-        free = free.saturating_sub(length);
-        if let Some(part) = parts.last_mut() {
-            let text = part.entry(passage.page).or_default();
-            text.push_str(passage.text);
+    for (page, text) in pages {
+        for passage in passages(text) {
+            let length = passage.chars().count();
+            if length > free {
+                parts.push(Pages::new());
+                free = limit;
+            }
+            free = free.saturating_sub(length);
+            if let Some(part) = parts.last_mut() {
+                part.entry(*page).or_default().push_str(passage);
+            }
         }
     }
     parts.retain(|part| !part.is_empty());
@@ -358,6 +376,11 @@ mod tests {
         (0..).zip(texts).collect()
     }
 
+    fn book(texts: &[&str]) -> BTreeMap<u32, PageText> {
+        let texts = texts.iter().map(|text| PageText::new(text.to_string()));
+        (0..).zip(texts).collect()
+    }
+
     #[test]
     fn only_this_computer_is_reached_without_encryption() {
         for (text, clean) in [
@@ -398,7 +421,7 @@ mod tests {
     #[test]
     fn the_best_passages_are_kept_in_page_order() {
         let filler = "nothing of interest here. ".repeat(60);
-        let book = pages(&[
+        let book = book(&[
             &format!("{filler}calibration of the sensor"),
             &filler,
             &format!("{filler}the sensor and its calibration, calibration again"),
@@ -409,7 +432,7 @@ mod tests {
         let found = find_passages(&book, "calibration", 500);
         assert_eq!(found.len(), 1);
         assert!(find_passages(&book, "volcano", 9_000).is_empty());
-        assert!(find_passages(&Pages::new(), "volcano", 9_000).is_empty());
+        assert!(find_passages(&BTreeMap::new(), "volcano", 9_000).is_empty());
     }
 
     #[test]

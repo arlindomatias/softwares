@@ -5,14 +5,15 @@ use reader_desktop::Bench;
 use reader_desktop::backend::{start_fake, start_worker};
 use reader_desktop::{fake_services, fake_store};
 
-/// `$XDG_DATA_HOME` counts only when it is absolute.
-fn database() -> PathBuf {
-    let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
-    let data = data.filter(|path| path.is_absolute()).unwrap_or_else(|| {
+/// The folder of the reader in one of the XDG folders. The variable counts only
+/// when it is absolute.
+fn folder(variable: &str, fallback: &str) -> PathBuf {
+    let base = std::env::var_os(variable).map(PathBuf::from);
+    let base = base.filter(|path| path.is_absolute()).unwrap_or_else(|| {
         let home = std::env::home_dir().unwrap_or_default();
-        home.join(".local/share")
+        home.join(fallback)
     });
-    data.join("landscape-pdf-reader/notes.sqlite")
+    base.join("landscape-pdf-reader")
 }
 
 fn main() -> ExitCode {
@@ -46,12 +47,15 @@ fn main() -> ExitCode {
         _ => None,
     };
     // A benchmark never opens the notes or the key of the user.
-    let (store, services) = if fake || bench.is_some() {
-        (fake_store::start().0, fake_services::start().0)
+    let (store, services, settings) = if fake || bench.is_some() {
+        (fake_store::start().0, fake_services::start().0, None)
     } else {
-        (reader_store::start(database()), reader_services::start())
+        let database = folder("XDG_DATA_HOME", ".local/share").join("notes.sqlite");
+        let settings = folder("XDG_CONFIG_HOME", ".config").join("chat.json");
+        let store = reader_store::start(database);
+        (store, reader_services::start(), Some(settings))
     };
-    match reader_desktop::run(backend, store, services, file, bench, |_, _| {}) {
+    match reader_desktop::run(backend, store, services, file, settings, bench, |_, _| {}) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");

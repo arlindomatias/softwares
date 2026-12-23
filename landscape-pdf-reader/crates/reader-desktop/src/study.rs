@@ -93,7 +93,7 @@ impl Study {
         if cx.state.excerpt.is_some() {
             self.selection(ui, cx);
         } else {
-            ui.weak("Select text to copy, mark, translate or search it.");
+            ui.weak("Select text to copy, mark, translate, search or ask about it.");
         }
         false
     }
@@ -114,7 +114,7 @@ impl Study {
 
         let allowed = cx.state.can_annotate(document);
         let ready = complete && !excerpt.text.is_empty();
-        let (mut search, mut translate) = (false, false);
+        let (mut search, mut translate, mut ask) = (false, false, false);
         ui.horizontal_wrapped(|ui| {
             if ui.add_enabled(ready, Button::new("Copy")).clicked() {
                 ui.ctx().copy_text(excerpt.text.clone());
@@ -145,6 +145,7 @@ impl Study {
             let mut button = |text| ui.add_enabled(ready, Button::new(text)).clicked();
             translate = button("Translate");
             search = button("Search Google");
+            ask = button("Ask AI");
         });
         if let Err(reason) = allowed {
             ui.weak(reason);
@@ -163,6 +164,9 @@ impl Study {
             {
                 cx.update(|state| state.close_translation());
             }
+        }
+        if ask {
+            cx.update(|state| state.ask_ai());
         }
         if translate {
             self.query = None;
@@ -347,7 +351,7 @@ fn title(ui: &mut egui::Ui, cx: &Cx, name: &str, document: DocumentId, pages: (u
 }
 
 /// Text that scrolls when it is long. The keyboard reaches it too.
-fn read_only(ui: &mut egui::Ui, name: &str, mut text: &str, height: f32) {
+pub fn read_only(ui: &mut egui::Ui, name: &str, mut text: &str, height: f32) {
     ScrollArea::vertical()
         .id_salt(name)
         .max_height(height)

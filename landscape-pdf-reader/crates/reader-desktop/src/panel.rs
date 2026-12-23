@@ -12,6 +12,7 @@ use reader_core::protocol::OpenError;
 use reader_core::workspace::{Command, DocumentState, Effect, NightMode, Tool, Zoom};
 use reader_core::{Destination, DocumentId, SubtabId, ViewerId};
 
+use crate::chat_pane;
 use crate::input::{Action, ZOOM_STEP, act, key_actions, keys};
 use crate::list::context_menu;
 use crate::notes::PATIENCE;
@@ -198,6 +199,7 @@ impl Panel {
                 Some(chosen) => study::note_field(chosen),
                 None => return,
             },
+            Some(state::Field::Question) => chat_pane::question_field(),
             None => return,
         };
         ctx.memory_mut(|memory| memory.request_focus(id));

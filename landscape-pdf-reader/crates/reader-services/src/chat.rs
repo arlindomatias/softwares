@@ -211,7 +211,12 @@ impl Clients {
             let id = model.id.strip_prefix("models/").unwrap_or(&model.id);
             id.to_owned()
         };
-        let mut models: Vec<_> = list.data.into_iter().map(name).filter(chats).collect();
+        let mut models: Vec<_> = list
+            .data
+            .into_iter()
+            .map(name)
+            .filter(|id| chats(id))
+            .collect();
         models.sort();
         models.dedup();
         Ok(models)
@@ -219,7 +224,7 @@ impl Clients {
 }
 
 /// Leaves out models for sound, images and the like, as far as names tell.
-fn chats(id: &String) -> bool {
+fn chats(id: &str) -> bool {
     const OTHER: [&str; 14] = [
         "embedding",
         "tts",

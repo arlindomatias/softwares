@@ -1,7 +1,7 @@
 //! The translation of a selected text. Nothing is sent before `State::translate`.
 
 use reader_core::selection::Selection;
-use reader_core::services::{ApiKey, FromServices, KeyStatus, RequestId, ToServices};
+use reader_core::services::{Account, ApiKey, FromServices, KeyStatus, RequestId, ToServices};
 use reader_core::workspace::Effect;
 use reader_core::{DocumentId, SubtabId};
 use reader_services::UnboundedSender;
@@ -126,7 +126,9 @@ impl State {
         // The store may have been unlocked since.
         if matches!(translator.key, None | Some(KeyStatus::Unavailable(_))) {
             translator.key = None;
-            let _ = translator.sender.send(ToServices::CheckKey);
+            let _ = translator
+                .sender
+                .send(ToServices::CheckKey(Account::translator()));
         }
         vec![Effect::RepaintPanel]
     }
@@ -173,11 +175,15 @@ impl State {
     }
 
     pub fn set_key(&mut self, key: ApiKey, remember: bool) -> Vec<Effect> {
-        self.change_key(ToServices::SetKey { key, remember })
+        self.change_key(ToServices::SetKey {
+            account: Account::translator(),
+            key,
+            remember,
+        })
     }
 
     pub fn remove_key(&mut self) -> Vec<Effect> {
-        self.change_key(ToServices::RemoveKey)
+        self.change_key(ToServices::RemoveKey(Account::translator()))
     }
 
     fn change_key(&mut self, message: ToServices) -> Vec<Effect> {
@@ -195,7 +201,7 @@ impl State {
     pub fn receive_services(&mut self, message: FromServices) -> Vec<Effect> {
         let translator = &mut self.translator;
         let (answered, step) = match message {
-            FromServices::Key(status) => {
+            FromServices::Key(account, status) if account == Account::translator() => {
                 translator.key = Some(status);
                 return vec![Effect::RepaintPanel];
             }
@@ -211,6 +217,10 @@ impl State {
             } => {
                 translator.editing_key |= needs_key;
                 (request, Step::Failed(message))
+            }
+            other => {
+                self.chat.receive(other);
+                return vec![Effect::RepaintPanel];
             }
         };
         if let Some(current) = &mut translator.current

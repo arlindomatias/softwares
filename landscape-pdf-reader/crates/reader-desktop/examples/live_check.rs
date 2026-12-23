@@ -185,7 +185,15 @@ fn run() -> eframe::Result {
         let executable = std::env::current_exe().expect("the executable has a path");
         let target = executable.ancestors().nth(2).expect("it is in examples/");
         let backend = start_worker(target).expect("the worker starts");
-        return reader_desktop::run(backend, store, services, Some(file.into()), None, drive);
+        return reader_desktop::run(
+            backend,
+            store,
+            services,
+            Some(file.into()),
+            None,
+            None,
+            drive,
+        );
     }
     let file = std::env::temp_dir().join("reader-desktop-live.pdf");
     std::fs::write(&file, "").expect("the temporary folder is writable");
@@ -194,6 +202,7 @@ fn run() -> eframe::Result {
         store,
         services,
         Some(file.clone()),
+        None,
         None,
         drive,
     );

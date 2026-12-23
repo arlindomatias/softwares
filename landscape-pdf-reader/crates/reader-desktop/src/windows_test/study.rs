@@ -49,7 +49,7 @@ fn open(path: &str) -> (Desk, ViewerId, DocumentId) {
     (desk, viewer, document)
 }
 
-fn set(switch: &AtomicBool, value: bool) {
+pub fn set(switch: &AtomicBool, value: bool) {
     switch.store(value, Ordering::Relaxed);
 }
 

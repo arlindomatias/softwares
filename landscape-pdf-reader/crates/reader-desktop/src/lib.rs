@@ -3,6 +3,8 @@
 mod app;
 pub mod backend;
 mod bench;
+mod chat;
+mod chat_pane;
 mod fake;
 pub mod fake_services;
 pub mod fake_store;
@@ -58,6 +60,7 @@ pub fn run(
     store: Store,
     services: Services,
     file: Option<PathBuf>,
+    settings: Option<PathBuf>,
     bench: Option<Bench>,
     started: impl FnOnce(&Context, &Arc<Shared>) + 'static,
 ) -> eframe::Result {
@@ -68,6 +71,9 @@ pub fn run(
         services.sender,
         wayland,
     ));
+    if let Some(settings) = settings {
+        shared.lock().chat.keep_settings(settings);
+    }
     let state = Arc::clone(&shared);
     let options = eframe::NativeOptions {
         // The hidden panel is transparent on Wayland. See `Shared::show_panel`.

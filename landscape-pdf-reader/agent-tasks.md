@@ -94,6 +94,25 @@ It prints one JSON object per line on stdout:
 | `{"event":"selection","ms":8.2}` | From mouse release to the panel frame with the new excerpt. 30 lines. Added in milestone 3 |
 | `{"event":"done"}` | Last line |
 
+## Milestone 4: document chat
+
+One agent did this milestone on the branch `milestone-4`.
+
+| ID | Task | Done when |
+|---|---|---|
+| M4.1 | Define services, keys by account, passages, prompts and citations in `reader-core`. | Its tests pass |
+| M4.2 | Add a client for the chat format of OpenAI. | Tests pass with a stub and a wrong key |
+| M4.3 | Add the Chat section, its settings and Ask AI. | Text leaves only after the user saw it and confirmed |
+| M4.4 | Run the exit test off screen. | `milestone-4.md` has the results |
+| M4.5 | Ask a real service. | The user confirms an answer |
+
+### Milestone 4 rules
+
+- A test never sends document text to an AI service.
+- `Send` sends the prepared request that the panel shows, and nothing else.
+- A chat key goes only to the server it was entered for.
+- The text of a PDF is untrusted. An answer can only add text and page links.
+
 ## Later milestones
 
 Split these into tasks when the previous exit test passes. The Lead updates the contracts first in every milestone.
