@@ -20,6 +20,18 @@ from first_page import PRIVATE_MARK, BenchError, PrivateDisplay, stop, write_png
 
 BUTTONS = {"left": 1, "middle": 2, "right": 3}
 WHEEL = {"up": 4, "down": 5, "left": 6, "right": 7}
+TAKE_CLIPBOARD = """
+import sys, tkinter
+root = tkinter.Tk()
+root.withdraw()
+try:
+    text = root.clipboard_get()
+except tkinter.TclError:
+    text = ""
+root.clipboard_clear()
+root.update()
+sys.exit(0 if text.strip() else 3)
+"""
 MODIFIERS = {"ctrl": "Control_L", "shift": "Shift_L", "alt": "Alt_L", "super": "Super_L"}
 PAUSE = 0.02  # seconds between events, so that programs see them one by one
 
@@ -328,7 +340,8 @@ class Input:
 class App(Input):
     """Start a private display and a program on it. Stop both at the end."""
 
-    def __init__(self, command, window=None, screens=1, timeout=20, env=None):
+    def __init__(self, command, window=None, screens=1, timeout=20, env=None, quiet=False):
+        self.quiet = quiet
         self.command, self.first, self.timeout = command, window, timeout
         self.private = PrivateDisplay(screens)
         self.extra = env or {}
@@ -340,8 +353,10 @@ class App(Input):
             refuse_session(env)
             super().__init__(env)
             cleanup.callback(self.close)
+            output = subprocess.DEVNULL if self.quiet else None
             try:
                 self.process = subprocess.Popen(self.command, env=env, stdin=subprocess.DEVNULL,
+                                                stdout=output, stderr=output,
                                                 start_new_session=True)
             except OSError as error:
                 raise BenchError(f"cannot start the program: {error.strerror}") from None
@@ -376,6 +391,14 @@ class App(Input):
             return self.process.wait(timeout)
         except subprocess.TimeoutExpired:
             raise BenchError("the program did not exit") from None
+
+    def copied(self):
+        """Expect text on the clipboard, then empty it. The text is never shown."""
+        code = subprocess.run([sys.executable, "-c", TAKE_CLIPBOARD], env=self.private.env,
+                              stderr=subprocess.DEVNULL, timeout=20).returncode
+        if code:
+            raise BenchError("the clipboard has no text" if code == 3
+                             else "cannot read the clipboard, is tkinter installed?")
 
     def shot(self, path):
         """Save the whole private screen as PNG, all monitors side by side."""
@@ -446,6 +469,8 @@ def run_script(app, lines):
                 app.type(*args)
             elif name == "sleep":
                 time.sleep(float(*args))
+            elif name == "copied":
+                app.copied(*args)
             elif name == "shot":
                 app.shot(*args)
             else:

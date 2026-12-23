@@ -24,6 +24,8 @@ if mode == "noise":
 for number in range(299 if mode == "few-frames" else 300):
     # 10% of the frames of the slow reader miss the target.
     say(event="frame", ms=40.0 if mode == "slow" and number % 10 == 0 else 16.0)
+for number in range({"old": 0, "few-selections": 29, "many-selections": 31}.get(mode, 30)):
+    say(event="selection", ms=(150.0 if mode == "slow" else 5.0) + number)
 if mode == "damage":
     with open(pdf, "ab") as file:
         file.write(b"x")
