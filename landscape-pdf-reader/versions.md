@@ -8,6 +8,10 @@ Recorded on 2026-12-23.
 | PDFium | chromium/8179, Linux x64, without V8 | `scripts/fetch-pdfium.sh` |
 | `pdfium-render` | 0.9.8, feature `pdfium_8179` | `Cargo.toml` |
 | `eframe` | 0.38.1 | `Cargo.toml` |
+| `rusqlite` | 0.44.0 | `Cargo.lock` |
+| `reqwest` | 0.13.5 | `Cargo.lock` |
+| `keyring` | 4.2.0 | `Cargo.lock` |
+| `tokio` | 1.55.0 | `Cargo.lock` |
 
 PDFium archive SHA-256: `b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b`
 
