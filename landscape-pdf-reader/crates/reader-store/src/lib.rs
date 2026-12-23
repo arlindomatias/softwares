@@ -1,10 +1,18 @@
 //! Keeps annotations in a local SQLite database.
 
+mod database;
+mod fingerprint;
+#[cfg(test)]
+mod tests;
+mod worker;
+
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
 use reader_core::annotations::{FromStore, ToStore};
+
+use worker::{Event, Worker};
 
 pub struct Store {
     pub sender: Sender<ToStore>,
@@ -15,22 +23,28 @@ pub struct Store {
 
 /// Starts the store thread. The thread opens or creates `database`, and errors
 /// arrive as `LoadFailed` and `SaveFailed`, so reading works without a store.
+///
+/// A load is not answered if its document is closed or loaded again before it
+/// ends. A save that waits for a load is answered when that load ends, and one
+/// answer can cover several saves.
 pub fn start(database: PathBuf) -> Store {
     let (sender, requests) = channel();
     let (answers, receiver) = channel();
-    let thread = thread::spawn(move || {
-        // Filled in by M3.2.
-        let _ = &database;
+    let (events, incoming) = channel();
+    let mut worker = Worker::new(database, events.clone(), answers);
+    thread::spawn(move || {
         for request in requests {
-            if let ToStore::Load {
-                document, revision, ..
-            } = request
-            {
-                let _ = answers.send(FromStore::LoadFailed {
-                    document,
-                    revision,
-                    message: "the store is not implemented".into(),
-                });
+            if events.send(Event::Request(request)).is_err() {
+                return;
+            }
+        }
+        let _ = events.send(Event::End);
+    });
+    let thread = thread::spawn(move || {
+        for event in incoming {
+            worker.handle(event);
+            if worker.is_done() {
+                return;
             }
         }
     });
