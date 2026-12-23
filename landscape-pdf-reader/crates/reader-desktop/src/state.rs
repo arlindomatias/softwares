@@ -59,14 +59,14 @@ pub enum Field {
     Find,
 }
 
-/// Where typed keys go. Wayland cannot move the focus between windows, so the
-/// focused window passes its keys to the other one instead.
+/// Where typed keys go. Wayland cannot move the focus between windows, and an X11
+/// window manager may refuse to. The focused window then passes its keys on.
 pub struct Keyboard {
     /// The side whose window has the focus.
     pub typed_in: Side,
     pub passing: bool,
-    /// Keys on their way to the other side.
-    pub passed: Vec<Event>,
+    /// Keys on their way to a side.
+    pub passed: Vec<(Side, Event)>,
     /// Events of an unfinished pass that were already sorted.
     pub sorted: HashMap<ViewportId, usize>,
 }
@@ -679,10 +679,9 @@ impl Shared {
     }
 
     fn focus(&self, ctx: &Context, side: Side, window: ViewportId) {
-        if self.wayland {
-            let keyboard = &mut self.lock().keyboard;
-            keyboard.passing = keyboard.typed_in != side;
-        } else {
+        let keyboard = &mut self.lock().keyboard;
+        keyboard.passing = keyboard.typed_in != side;
+        if !self.wayland {
             ctx.send_viewport_cmd_to(window, ViewportCommand::Focus);
         }
         ctx.request_repaint_of(window);

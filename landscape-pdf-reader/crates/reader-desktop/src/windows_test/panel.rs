@@ -396,7 +396,30 @@ fn layout_controls_change_only_the_target() {
 /// Wayland cannot move the focus, so the focused window passes its keys on.
 #[test]
 fn keys_reach_the_other_window_on_wayland() {
-    let mut desk = Desk::new(true);
+    keys_reach_the_other_window(true);
+}
+
+#[test]
+fn keys_reach_the_other_window_when_x11_refuses_the_focus() {
+    keys_reach_the_other_window(false);
+}
+
+#[test]
+fn keys_typed_while_the_focus_moves_stay_in_order() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    desk.command_key(window, Key::F);
+    desk.text(window, "fig");
+    desk.frame(
+        PANEL,
+        vec![Event::WindowFocused(true), Event::Text("ure".into())],
+    );
+    desk.key(PANEL, Key::Enter, NONE);
+    assert_eq!(found(&mut desk, viewer), 44);
+}
+
+fn keys_reach_the_other_window(wayland: bool) {
+    let mut desk = Desk::new(wayland);
     let viewer = desk.target();
     desk.load(viewer, "/a.pdf");
     let window = viewport_id(viewer);

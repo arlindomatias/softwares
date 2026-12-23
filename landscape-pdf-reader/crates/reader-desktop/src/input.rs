@@ -126,11 +126,16 @@ fn movement(key: Key, modifiers: Modifiers) -> Option<Action> {
 }
 
 /// The actions of the keys pressed in this frame. A focused text field keeps
-/// every key except the two that only move the focus.
+/// every key except those of the search and of the windows.
 pub fn key_actions(ctx: &Context, side: Side) -> Vec<Action> {
     let typing = ctx.text_edit_focused();
-    let allowed =
-        |action: &Action| !typing || matches!(action, Action::Find | Action::SwitchWindow);
+    let allowed = |action: &Action| {
+        let kept = matches!(
+            action,
+            Action::Find | Action::SwitchWindow | Action::StepMatch { .. }
+        );
+        !typing || kept
+    };
     ctx.input(|input| {
         let pressed = input.events.iter().filter_map(|event| match event {
             Event::Key {
@@ -428,10 +433,10 @@ pub fn route_keys(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
     let mut state = shared.lock();
     let window = raw.viewport_id;
     let target = state.workspace.target().map(viewport_id);
-    let (side, other) = if window == ViewportId::ROOT {
-        (Side::Panel, target)
+    let (side, other_side, other) = if window == ViewportId::ROOT {
+        (Side::Panel, Side::Viewer, target)
     } else {
-        (Side::Viewer, Some(ViewportId::ROOT))
+        (Side::Viewer, Side::Panel, Some(ViewportId::ROOT))
     };
     let hidden = side == Side::Panel && !state.workspace.panel_visible;
     let keyboard = &mut state.keyboard;
@@ -448,8 +453,14 @@ pub fn route_keys(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
                 | Event::Cut
         )
     };
+    let sorted = raw.events.len();
+    if side == Side::Panel || Some(window) == target {
+        let mine = keyboard.passed.extract_if(.., |(to, _)| *to == side);
+        raw.events.extend(mine.map(|(_, event)| event));
+    }
+    let received = raw.events.len() > sorted;
     for event in new {
-        // The window was chosen by hand.
+        // The window got the focus.
         if matches!(
             event,
             Event::PointerButton { pressed: true, .. } | Event::WindowFocused(true)
@@ -461,10 +472,12 @@ pub fn route_keys(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
             raw.events.push(event);
             continue;
         }
+        // Keys that arrive where they were passed to show that the focus moved.
+        keyboard.passing &= keyboard.typed_in == side;
         keyboard.typed_in = side;
         match other {
             Some(other) if keyboard.passing || hidden => {
-                keyboard.passed.push(event);
+                keyboard.passed.push((other_side, event));
                 ctx.request_repaint_of(other);
             }
             _ => raw.events.push(event),
@@ -472,8 +485,7 @@ pub fn route_keys(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
     }
     let receives = side == Side::Panel || Some(window) == target;
     if receives && keyboard.typed_in != side {
-        raw.focused |= keyboard.passing || !keyboard.passed.is_empty();
-        raw.events.append(&mut keyboard.passed);
+        raw.focused |= keyboard.passing || received;
     }
     keyboard.sorted.insert(window, raw.events.len());
 }
