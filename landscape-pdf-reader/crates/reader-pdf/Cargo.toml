@@ -1,0 +1,13 @@
+[package]
+name = "reader-pdf"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "reader-pdf-worker"
+path = "src/main.rs"
+
+[dependencies]
+pdfium-render.workspace = true
+reader-core.workspace = true
