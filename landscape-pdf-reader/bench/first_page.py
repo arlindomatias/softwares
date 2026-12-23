@@ -25,6 +25,7 @@ HOME = str(Path.home())
 PAGE = mmap.PAGESIZE
 WIDTH, HEIGHT = 1280, 900
 TOLERANCE = 32  # largest difference per color channel that still counts as equal
+PRIVATE_MARK = b"_READER_BENCH_PRIVATE"
 SAMPLES = 2000  # ink pixels, and paper pixels, compared in every capture
 
 
@@ -223,7 +224,15 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Config
 
 
 class PrivateDisplay:
-    """An off-screen X display with its own D-Bus, settings and data folders."""
+    """An off-screen X display with its own D-Bus, settings and data folders.
+
+    One screen is a plain X server without a window manager. With more screens
+    the private KWin runs the X server and manages the windows.
+    """
+
+    def __init__(self, screens=1):
+        self.screens = screens
+        self.width, self.height = WIDTH * screens, HEIGHT
 
     def __enter__(self):
         for tool in ("kwin_wayland", "Xwayland", "dbus-daemon"):
@@ -251,19 +260,18 @@ class PrivateDisplay:
         bus = self.launch(["dbus-daemon", f"--config-file={root}/bus.conf", "--nofork",
                            "--print-address"], env, stdout=subprocess.PIPE)
         env["DBUS_SESSION_BUS_ADDRESS"] = bus.stdout.readline().decode().strip()
+        managed = []
+        if self.screens > 1:
+            managed = ["--output-count", str(self.screens), "--xwayland",
+                       f"sh -c 'echo $DISPLAY > {root}/number'"]
         self.launch(["kwin_wayland", "--virtual", "--width", str(WIDTH), "--height", str(HEIGHT),
-                     "--socket", "bench", "--no-lockscreen", "--no-global-shortcuts"], env)
+                     "--socket", "bench", "--no-lockscreen", "--no-global-shortcuts", *managed], env)
         deadline = time.monotonic() + 15
         while not (runtime / "bench").exists():
             if time.monotonic() > deadline:
                 raise BenchError("the private compositor did not start")
             time.sleep(0.05)
-        read, write = os.pipe()
-        self.launch(["Xwayland", "-geometry", f"{WIDTH}x{HEIGHT}", "-displayfd", str(write)],
-                    env | {"WAYLAND_DISPLAY": "bench"}, pass_fds=[write])
-        os.close(write)
-        number = os.read(read, 16).decode().strip() if select.select([read], [], [], 15)[0] else ""
-        os.close(read)
+        number = self.managed_number(root / "number") if managed else self.plain_number(env)
         if not number:
             raise BenchError("the private X server did not start")
         self.env = env | {"DISPLAY": f":{number}"}
@@ -279,6 +287,40 @@ class PrivateDisplay:
         self.display = x11.XOpenDisplay(f":{number}".encode())
         if not self.display:
             raise BenchError("cannot connect to the private X server")
+        # x11_input.py sends input only to a server that carries this mark.
+        x11.XInternAtom.restype = ctypes.c_ulong
+        x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+        x11.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+                                        ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_char_p, ctypes.c_int]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        mark = x11.XInternAtom(self.display, PRIVATE_MARK, 0)
+        x11.XChangeProperty(self.display, x11.XDefaultRootWindow(self.display), mark, 31, 8, 0,
+                            b"1", 1)
+        x11.XSync(self.display, 0)
+
+    def plain_number(self, env):
+        read, write = os.pipe()
+        self.launch(["Xwayland", "-geometry", f"{WIDTH}x{HEIGHT}", "-displayfd", str(write)],
+                    env | {"WAYLAND_DISPLAY": "bench"}, pass_fds=[write])
+        os.close(write)
+        number = os.read(read, 16).decode().strip() if select.select([read], [], [], 15)[0] else ""
+        os.close(read)
+        return number
+
+    def managed_number(self, path):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if path.exists() and path.read_text().endswith("\n"):
+                return path.read_text().strip().lstrip(":")
+            time.sleep(0.05)
+        return ""
+
+    def wayland_env(self):
+        env = self.env | {"WAYLAND_DISPLAY": "bench", "XDG_SESSION_TYPE": "wayland",
+                          "GDK_BACKEND": "wayland"}
+        del env["DISPLAY"]
+        return env
 
     def launch(self, command, env, stdout=subprocess.DEVNULL, **options):
         process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
@@ -300,11 +342,11 @@ class PrivateDisplay:
                 process.stdout.close()
         self.folder.cleanup()
 
-    def grab(self, box=(0, 0, WIDTH, HEIGHT)):
-        """Return the BGRX pixels of a region of the root window, children included."""
+    def grab(self, box=(0, 0, WIDTH, HEIGHT), window=None):
+        """Return the BGRX pixels of a region of a window, by default the root window."""
         x, y, width, height = box
-        image = self.x11.XGetImage(self.display, self.x11.XDefaultRootWindow(self.display),
-                                   x, y, width, height, 0xFFFFFFFF, 2)
+        window = window or self.x11.XDefaultRootWindow(self.display)
+        image = self.x11.XGetImage(self.display, window, x, y, width, height, 0xFFFFFFFF, 2)
         if not image:
             raise BenchError("screen capture failed")
         if image.contents.bits_per_pixel != 32:
@@ -358,15 +400,15 @@ def blank_pdf(source, target):
                             f"trailer<</Size {count}/Root 1 0 R>>\nstartxref\n{len(body)}\n%%EOF\n")
 
 
-def write_png(path, pixels):
+def write_png(path, pixels, width=WIDTH, height=HEIGHT):
     def chunk(kind, data):
         return (len(data).to_bytes(4, "big") + kind + data
                 + zlib.crc32(kind + data).to_bytes(4, "big"))
-    rgb = bytearray(WIDTH * HEIGHT * 3)
+    rgb = bytearray(width * height * 3)
     for channel in range(3):
         rgb[channel::3] = pixels[2 - channel::4]
-    rows = b"".join(b"\0" + rgb[y * WIDTH * 3:(y + 1) * WIDTH * 3] for y in range(HEIGHT))
-    header = WIDTH.to_bytes(4, "big") + HEIGHT.to_bytes(4, "big") + b"\x08\x02\0\0\0"
+    rows = b"".join(b"\0" + rgb[y * width * 3:(y + 1) * width * 3] for y in range(height))
+    header = width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x02\0\0\0"
     Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
                            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
@@ -492,7 +534,7 @@ def environment(args, executable):
         "kernel": platform.release(),
         "desktop": os.environ.get("XDG_CURRENT_DESKTOP"),
         "session_type": os.environ.get("XDG_SESSION_TYPE"),
-        "display": "private Xwayland, 1280x900, scale 1, software rendering"
+        "display": "private Xwayland, 1280x900, scale 1, composed in software"
                    if args.private_display else "user session",
         "screen_scale": 1 if args.private_display else args.screen_scale or screen_scale(),
         "cpu": field("/proc/cpuinfo", "model name"),

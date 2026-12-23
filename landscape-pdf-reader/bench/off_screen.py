@@ -21,11 +21,7 @@ def main():
         parser.error("--shot needs X11")
     try:
         with PrivateDisplay() as display:
-            env = dict(display.env)
-            if args.wayland:
-                del env["DISPLAY"]
-                env |= {"WAYLAND_DISPLAY": "bench", "XDG_SESSION_TYPE": "wayland",
-                        "GDK_BACKEND": "wayland"}
+            env = display.wayland_env() if args.wayland else display.env
             process = subprocess.Popen(args.command, env=env)
             try:
                 return process.wait(args.timeout)
