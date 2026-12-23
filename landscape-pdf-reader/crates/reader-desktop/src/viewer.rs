@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 use reader_core::layout::TileSource;
 use reader_core::protocol::{Link, TileKey};
+use reader_core::selection::{self, Selection};
 use reader_core::workspace::{Command, DocumentState, NightMode, Tool};
 use reader_core::{Colors, SubtabId, ViewerId};
 
@@ -18,6 +19,9 @@ use crate::tiles::CACHE_BYTES;
 use crate::view::View;
 
 const MATCH: Color32 = Color32::from_rgba_premultiplied(90, 75, 0, 90);
+const SELECTED: Color32 = Color32::from_rgba_premultiplied(20, 60, 120, 100);
+/// The most logical pixels a frame scrolls while a selection leaves the viewer.
+const DRAG_SCROLL: f32 = 24.0;
 const CURRENT_MATCH: Color32 = Color32::from_rgba_premultiplied(130, 60, 0, 130);
 
 pub fn show(ui: &mut egui::Ui, shared: &Arc<Shared>, viewer: ViewerId) {
@@ -109,6 +113,49 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         actions.push(Action::Scroll(-f64::from(drag.x), -f64::from(drag.y)));
     }
 
+    let selecting = surface.dragged_by(PointerButton::Primary) && !panning;
+    let started = surface.id.with("selection start");
+    if selecting && surface.drag_started() {
+        let position = ctx.input(|i| i.pointer.press_origin());
+        let start = position.and_then(|p| shared.lock().page_point(viewer, p - origin));
+        ctx.data_mut(|data| data.insert_temp(started, start.zip(shown_subtab(shared, viewer))));
+    }
+    let start: Option<((u32, Pos2), SubtabId)> = ctx.data(|data| data.get_temp(started)).flatten();
+    // The panel can change the subtab during a drag.
+    let start = start.filter(|(_, subtab)| shown_subtab(shared, viewer) == Some(*subtab));
+    if selecting
+        && let Some((start, _)) = start
+        && let Some(position) = surface.interact_pointer_pos()
+    {
+        let state = shared.lock();
+        let end = state.page_point(viewer, position - origin);
+        let carets = (state.caret(viewer, start)).zip(end.and_then(|end| state.caret(viewer, end)));
+        drop(state);
+        if let Some((start, end)) = carets {
+            let selection = Selection::new(start, end);
+            shared.run(ctx, Command::Select { viewer, selection });
+        }
+        let past = (position.y - area.bottom()).max(0.0) + (position.y - area.top()).min(0.0);
+        if past != 0.0 {
+            let dy = past.clamp(-DRAG_SCROLL, DRAG_SCROLL);
+            actions.push(Action::Scroll(0.0, f64::from(dy)));
+            ctx.request_repaint();
+        }
+    }
+    if surface.drag_stopped_by(PointerButton::Primary)
+        && !ctx.data(|data| data.get_temp(pans)).unwrap_or(hand)
+        && let Some(((page, _), _)) = start
+    {
+        let empty = shared
+            .lock()
+            .text(viewer, page)
+            .is_some_and(<[_]>::is_empty);
+        if empty {
+            let error = format!("Page {} has no text to select.", page + 1);
+            shared.fail(ctx, error);
+        }
+    }
+
     let hovered = link_at(surface.hover_pos());
     if surface.hovered() || surface.dragged() {
         ctx.set_cursor_icon(if panning {
@@ -120,6 +167,10 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         } else {
             CursorIcon::Text
         });
+    }
+    if surface.clicked() && !menu_open && !hand {
+        let selection = None;
+        shared.run(ctx, Command::Select { viewer, selection });
     }
     if surface.clicked()
         && !menu_open
@@ -137,13 +188,7 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
     }
     let menu_link = surface.id.with("menu link");
     if surface.secondary_clicked() {
-        let shown = shared
-            .lock()
-            .workspace
-            .viewers
-            .get(&viewer)
-            .and_then(|v| v.subtab);
-        let link = shown.zip(link_at(surface.interact_pointer_pos()));
+        let link = shown_subtab(shared, viewer).zip(link_at(surface.interact_pointer_pos()));
         ctx.data_mut(|data| data.insert_temp(menu_link, link));
     }
     surface.context_menu(|ui| {
@@ -153,6 +198,13 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
             link_menu(ui, shared, viewer, subtab, &link);
             ui.separator();
         }
+        let selection = (shared.lock().workspace.view(viewer)).and_then(|(s, _)| s.selection);
+        if selection.is_some() {
+            if (ui.add(egui::Button::new("Copy").shortcut_text("Ctrl+C"))).clicked() {
+                actions.push(Action::Copy);
+            }
+            ui.separator();
+        }
         let shortcut = keys(ui.ctx(), Action::ShowPanel);
         let button = egui::Button::new("Show Control Panel").shortcut_text(shortcut);
         if ui.add(button).clicked() {
@@ -160,6 +212,10 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
         }
     });
     actions
+}
+
+fn shown_subtab(shared: &Shared, viewer: ViewerId) -> Option<SubtabId> {
+    shared.lock().workspace.viewers.get(&viewer)?.subtab
 }
 
 fn link_menu(ui: &mut egui::Ui, shared: &Shared, viewer: ViewerId, subtab: SubtabId, link: &Link) {
@@ -207,6 +263,7 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
             boxes.push(view.page_rect(page).translate(area.min.to_vec2()));
         }
         marks = matches(state, &view, viewer);
+        marks.extend(selected(state, &view, viewer));
     } else if let Some((_, document)) = state.workspace.view(viewer) {
         note = Some(match &document.state {
             DocumentState::Ready => "This PDF has no pages",
@@ -268,6 +325,7 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
     // Fast scrolling must not fill the worker's queue with the links it passes.
     if settled {
         state.request_links(viewer);
+        state.request_texts(viewer);
     }
     complete
 }
@@ -295,6 +353,29 @@ fn matches(state: &State, view: &View, viewer: ViewerId) -> Vec<(Rect, Color32)>
                 let rect = subtab.layout.rotation().rect(*rect, *size);
                 marks.push((view.part_rect(*page, rect).expand(1.0), color));
             }
+        }
+    }
+    marks
+}
+
+/// Where the selected text on the visible pages is.
+fn selected(state: &State, view: &View, viewer: ViewerId) -> Vec<(Rect, Color32)> {
+    let mut marks = Vec::new();
+    let Some((subtab, document)) = state.workspace.view(viewer) else {
+        return marks;
+    };
+    let Some(selected) = subtab.selection else {
+        return marks;
+    };
+    for page in view.visible_pages() {
+        let (Some(glyphs), Some(size)) =
+            (state.text(viewer, page), document.pages.get(page as usize))
+        else {
+            continue;
+        };
+        for rect in selection::rects(glyphs, selected.on_page(page, glyphs.len())) {
+            let rect = subtab.layout.rotation().rect(rect, *size);
+            marks.push((view.part_rect(page, rect), SELECTED));
         }
     }
     marks

@@ -40,6 +40,8 @@ struct Desk {
     /// The named controls each window drew last.
     controls: BTreeMap<ViewportId, Vec<Control>>,
     windows: BTreeSet<ViewportId>,
+    /// The text copied last.
+    copied: Option<String>,
 }
 
 fn key_event(key: Key, modifiers: Modifiers) -> Vec<Event> {
@@ -63,13 +65,14 @@ impl Desk {
         ctx.options_mut(|options| options.zoom_with_keyboard = false);
         shared.listen(&ctx, backend.receiver);
         Self {
-            app: App::new(Arc::clone(&shared)),
+            app: App::new(Arc::clone(&shared), None),
             ctx,
             shared,
             time: 0.0,
             sizes: BTreeMap::new(),
             controls: BTreeMap::new(),
             windows: BTreeSet::new(),
+            copied: None,
         }
     }
 
@@ -167,6 +170,11 @@ impl Desk {
             None => app.ui(ui, &mut eframe::Frame::_new_kittest()),
         });
         output.textures_delta.clear();
+        for command in &output.platform_output.commands {
+            if let eframe::egui::OutputCommand::CopyText(text) = command {
+                self.copied = Some(text.clone());
+            }
+        }
         let update = output.platform_output.accesskit_update.unwrap();
         let controls = update.nodes.iter().filter_map(|(_, node)| {
             let bounds = node.bounds()?;

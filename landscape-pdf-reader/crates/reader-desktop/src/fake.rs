@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use reader_core::protocol::{
-    FromWorker, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker,
+    FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker,
 };
 use reader_core::{Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision};
 
@@ -90,7 +90,7 @@ impl Worker {
     fn receive(&mut self, message: ToWorker) -> Option<FromWorker> {
         match message {
             ToWorker::Render { .. } => self.renders.push_back(message),
-            ToWorker::Outline { .. } | ToWorker::Links { .. } => {
+            ToWorker::Outline { .. } | ToWorker::Links { .. } | ToWorker::Text { .. } => {
                 self.background.push_back(message);
             }
             ToWorker::Open {
@@ -183,6 +183,16 @@ impl Worker {
                 revision,
                 page,
                 links: links(page, self.fake(document, revision).plain),
+            }),
+            Some(ToWorker::Text {
+                document,
+                revision,
+                page,
+            }) => Some(FromWorker::Text {
+                document,
+                revision,
+                page,
+                glyphs: glyphs(page, self.fake(document, revision).plain),
             }),
             _ => self.search_page(),
         }
@@ -315,6 +325,24 @@ fn find(line: usize, text: &str, query: &str) -> Vec<Match> {
         }
     };
     lower.match_indices(query).map(found).collect()
+}
+
+fn glyphs(page: u32, plain: bool) -> Vec<Glyph> {
+    let mut glyphs = Vec::new();
+    for (line, text) in lines(page, plain).iter().enumerate() {
+        // Like PDFium, a line ends with white space.
+        glyphs.extend(
+            text.chars()
+                .chain([' '])
+                .enumerate()
+                .map(|(i, char)| Glyph {
+                    char,
+                    line: line as u32,
+                    rect: (char != ' ').then(|| letters(line, i, 1)),
+                }),
+        );
+    }
+    glyphs
 }
 
 fn links(page: u32, plain: bool) -> Vec<Link> {

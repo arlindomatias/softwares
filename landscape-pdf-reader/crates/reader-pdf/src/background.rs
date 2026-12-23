@@ -3,7 +3,7 @@
 use std::ops::ControlFlow;
 
 use pdfium_render::prelude::PdfRect;
-use reader_core::protocol::{FromWorker, Link, MAX_MATCHES, OutlineItem};
+use reader_core::protocol::{FromWorker, Glyph, Link, MAX_MATCHES, OutlineItem};
 use reader_core::{DocumentId, PageRect, RequestId, Revision};
 
 use crate::documents::{Chapter, Document, Documents};
@@ -15,6 +15,7 @@ const CHAPTERS_PER_STEP: usize = 64;
 /// Limits for one page, so that a hostile file cannot fill a frame.
 const MAX_LINKS: usize = 10_000;
 const MAX_LINK_TEXT: usize = 300;
+const MAX_GLYPHS: usize = 250_000;
 /// Characters compared with link areas in one step. Renders wait for a step.
 const MAX_COMPARED: usize = 250_000;
 
@@ -29,6 +30,8 @@ pub enum Task {
     Outline(Vec<Chapter>, bool),
     /// The page, its links once they are read, and how many have their text.
     Links(u32, Option<Vec<FoundLink>>, usize),
+    /// The page.
+    Text(u32),
     Search(Search),
 }
 
@@ -114,6 +117,12 @@ impl Job {
         let open = documents.get(document, revision);
         match &mut self.task {
             Task::Search(search) => search.step(open),
+            Task::Text(page) => ControlFlow::Break(FromWorker::Text {
+                document,
+                revision,
+                page: *page,
+                glyphs: open.map_or_else(Vec::new, |open| read_glyphs(open, *page)),
+            }),
             Task::Outline(chapters, complete) => {
                 let mut items = Vec::new();
                 let mut labels = Vec::new();
@@ -169,6 +178,17 @@ impl Job {
             }
         }
     }
+}
+
+fn read_glyphs(document: &mut Document, page: u32) -> Vec<Glyph> {
+    let glyphs = document.with_page(page, |page, page_box| {
+        let pdf_text = page.text().ok()?;
+        let chars = pdf_text.chars();
+        let text = PageText::new(&chars);
+        let usable = text.is_usable();
+        usable.then(|| text.glyphs(MAX_GLYPHS, &chars, page_box))
+    });
+    glyphs.flatten().unwrap_or_default()
 }
 
 fn read_links(document: &mut Document, page: u32) -> Vec<FoundLink> {

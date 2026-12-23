@@ -331,3 +331,140 @@ fn a_link_menu_keeps_its_document_when_the_viewer_changes() {
     assert_eq!(desk.document(viewer), document);
     assert_eq!(desk.place(viewer), (8, 0.0));
 }
+
+/// The middle left edge of a letter of the first visible page.
+fn letter(desk: &mut Desk, viewer: ViewerId, line: u32, column: usize) -> Pos2 {
+    desk.settle();
+    desk.wait(|state| {
+        let page = state.workspace.view(viewer).unwrap().0.anchor.page;
+        state.text(viewer, page).is_some()
+    });
+    desk.state(|state| {
+        let (subtab, document) = state.workspace.view(viewer).unwrap();
+        let page = subtab.anchor.page;
+        let glyphs = state.text(viewer, page).unwrap().iter();
+        let rect = glyphs.filter(|g| g.line == line).nth(column).unwrap().rect;
+        let mut rect = rect.unwrap();
+        rect.right = rect.left + 0.1;
+        let size = document.pages[page as usize];
+        let rect = subtab.layout.rotation().rect(rect, size);
+        state.view(viewer).unwrap().part_rect(page, rect).center()
+    })
+}
+
+fn select_tool(desk: &mut Desk, viewer: ViewerId) {
+    let tool = Tool::SelectText;
+    desk.run(Command::SetTool { viewer, tool });
+}
+
+fn copied(desk: &mut Desk, window: ViewportId) -> Option<String> {
+    desk.frame(window, vec![Event::Copy]);
+    desk.copied.take()
+}
+
+#[test]
+fn a_drag_selects_text_that_can_be_copied() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    select_tool(&mut desk, viewer);
+    assert_eq!(copied(&mut desk, window), None);
+    let (from, to) = (
+        letter(&mut desk, viewer, 0, 4),
+        letter(&mut desk, viewer, 1, 9),
+    );
+    desk.drag(window, to, from);
+    let expected = "samples were collected at three sites during the same season.\nFigure 4";
+    assert_eq!(copied(&mut desk, window).as_deref(), Some(expected));
+    assert_eq!(desk.place(viewer), (1, 0.0));
+
+    desk.menu(window, "Page", "Copy");
+    assert_eq!(desk.copied.take().as_deref(), Some(expected));
+    // Another subtab has its own selection.
+    let first = desk.subtab(viewer);
+    desk.command_key(window, Key::T);
+    assert_eq!(copied(&mut desk, window), None);
+    desk.run(Command::ShowSubtab {
+        viewer,
+        subtab: first,
+    });
+    assert_eq!(copied(&mut desk, window).as_deref(), Some(expected));
+    desk.click_at(window, pos2(400.0, 100.0), PointerButton::Primary);
+    assert_eq!(copied(&mut desk, window), None);
+}
+
+#[test]
+fn text_is_selected_on_turned_pages_and_across_pages() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    select_tool(&mut desk, viewer);
+    desk.command_key(window, Key::R);
+    let from = letter(&mut desk, viewer, 1, 0);
+    let to = letter(&mut desk, viewer, 1, 9);
+    desk.drag(window, from, to);
+    assert_eq!(copied(&mut desk, window).as_deref(), Some("Figure 4"));
+
+    let turn = Rotation::default();
+    desk.run(Command::SetRotation {
+        viewer,
+        rotation: turn,
+    });
+    desk.run(Command::GoTo {
+        viewer,
+        destination: Destination {
+            page: 0,
+            top: Some(550.0),
+        },
+    });
+    let from = letter(&mut desk, viewer, 23, 0);
+    let below = desk.state(|s| s.view(viewer).unwrap().page_rect(1).min);
+    let line = (200.0 + 4.0) * reader_core::workspace::PIXELS_PER_POINT as f32;
+    desk.wait(|state| state.text(viewer, 1).is_some());
+    desk.drag(
+        window,
+        from,
+        pos2(from.x + 6.0 * 8.0 / 0.75, below.y + line),
+    );
+    let expected = "See the Appendix for the full list of sites.\nFigure 4";
+    assert_eq!(copied(&mut desk, window).as_deref(), Some(expected));
+}
+
+#[test]
+fn a_page_without_text_says_so() {
+    let (mut desk, viewer) = Desk::open("/plain.pdf");
+    select_tool(&mut desk, viewer);
+    desk.settle();
+    desk.wait(|state| state.text(viewer, 0).is_some());
+    desk.drag(viewport_id(viewer), MIDDLE, MIDDLE + vec2(50.0, 50.0));
+    let error = desk.state(|state| state.error.clone());
+    assert_eq!(error.as_deref(), Some("Page 1 has no text to select."));
+}
+
+#[test]
+fn a_selection_below_the_window_scrolls() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    select_tool(&mut desk, viewer);
+    let from = letter(&mut desk, viewer, 0, 0);
+    desk.button(window, from, PointerButton::Primary, true);
+    let below = pos2(400.0, 950.0);
+    desk.frame(window, vec![Event::PointerMoved(below)]);
+    (0..60).for_each(|_| desk.frame(window, vec![]));
+    desk.button(window, below, PointerButton::Primary, false);
+    assert!(desk.place(viewer).0 > 1 || desk.place(viewer).1 > 300.0);
+    let text = copied(&mut desk, window).unwrap();
+    assert!(text.starts_with("The samples") && text.lines().count() > 20);
+}
+
+#[test]
+fn plus_and_minus_zoom_without_ctrl_except_while_typing() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    for window in [viewport_id(viewer), PANEL] {
+        desk.key(window, Key::Plus, Modifiers::SHIFT);
+        assert_eq!(desk.zoom(viewer), 1.25);
+        desk.key(window, Key::Minus, NONE);
+        assert_eq!(desk.zoom(viewer), 1.0);
+    }
+    desk.click(PANEL, "Find");
+    desk.key(PANEL, Key::Plus, NONE);
+    assert_eq!(desk.zoom(viewer), 1.0);
+}

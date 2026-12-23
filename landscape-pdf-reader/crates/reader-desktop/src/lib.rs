@@ -13,6 +13,7 @@ pub mod state;
 mod tiles;
 mod view;
 mod viewer;
+mod wayland_drop;
 #[cfg(test)]
 mod windows_test;
 
@@ -25,6 +26,7 @@ use crate::app::App;
 use crate::backend::Backend;
 pub use crate::bench::Bench;
 use crate::state::Shared;
+use crate::wayland_drop::WaylandDrops;
 
 /// winit prefers Wayland under the same condition.
 fn is_wayland() -> bool {
@@ -67,7 +69,8 @@ pub fn run(
                 bench::start(bench, &shared, &cc.egui_ctx);
             }
             started(&cc.egui_ctx, &shared);
-            Ok(Box::new(App::new(shared)))
+            let drops = WaylandDrops::listen(cc, &shared);
+            Ok(Box::new(App::new(shared, drops)))
         }),
     )
 }

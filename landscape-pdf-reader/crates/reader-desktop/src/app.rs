@@ -9,19 +9,23 @@ use crate::input;
 use crate::panel::Panel;
 use crate::state::{Shared, file_name, viewport_id};
 use crate::viewer;
+use crate::wayland_drop::WaylandDrops;
 
 pub struct App {
     shared: Arc<Shared>,
     panel: Panel,
     was_focused: bool,
+    /// Stops listening when the windows close.
+    _drops: Option<WaylandDrops>,
 }
 
 impl App {
-    pub fn new(shared: Arc<Shared>) -> Self {
+    pub fn new(shared: Arc<Shared>, drops: Option<WaylandDrops>) -> Self {
         Self {
             shared,
             panel: Panel::default(),
             was_focused: true,
+            _drops: drops,
         }
     }
 
@@ -59,7 +63,8 @@ impl eframe::App for App {
     }
 
     /// Also runs while the compositor sends the panel no frames.
-    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        self.shared.show_file_dialog(ctx, frame);
         if ctx.input(|i| i.viewport().close_requested()) && !self.shared.lock().quitting {
             self.shared.run(ctx, Command::ClosePanel);
             if !self.shared.lock().quitting {
@@ -71,6 +76,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.show_viewers(&ctx);
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        self.shared
+            .open_dropped(&ctx, dropped.into_iter().map(|file| file.path().to_owned()));
 
         let focused = ctx.input(|i| i.viewport().focused == Some(true));
         let gained_focus = focused && !self.was_focused;

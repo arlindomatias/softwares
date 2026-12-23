@@ -225,8 +225,9 @@ fn without_a_viewer_tabs_and_open_bring_one_back() {
     let file = std::env::temp_dir().join(format!("reader-panel-{}.pdf", std::process::id()));
     std::fs::write(&file, "").unwrap();
     desk.click(PANEL, "Open");
-    desk.text(PANEL, file.to_str().unwrap());
-    desk.key(PANEL, Key::Enter, NONE);
+    assert_eq!(desk.state(|state| state.choose_file), Some(None));
+    let files = [file.clone()].into_iter();
+    desk.shared.open_dropped(&desk.ctx, files);
     desk.wait(|state| state.workspace.documents.len() == 2);
     let _ = std::fs::remove_file(&file);
     let viewer = desk.target();

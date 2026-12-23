@@ -14,4 +14,5 @@ eframe = "=0.38.1"
 egui = { version = "=0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
 pdfium-render = { version = "=0.9.8", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
+rfd = "0.18"
 serde = { version = "1", features = ["derive"] }

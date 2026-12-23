@@ -196,6 +196,19 @@ impl<'a> View<'a> {
         Some((page, (offset * points as f32).to_pos2()))
     }
 
+    /// The visible page nearest to a logical position, and the nearest point on it
+    /// after the rotation.
+    pub fn nearest_page(&self, position: Pos2) -> Option<(u32, Pos2)> {
+        let distance = |page: &u32| self.page_rect(*page).distance_sq_to_pos(position);
+        let page = self
+            .visible_pages()
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+        let points = f64::from(self.pixels_per_point) / self.scale;
+        let rect = self.page_rect(page);
+        let offset = rect.clamp(position) - rect.min;
+        Some((page, (offset * points as f32).to_pos2()))
+    }
+
     pub fn visible_tiles(&self, source: TileSource) -> Vec<TileKey> {
         let pixel = 1.0 / self.scale;
         let mut tiles = Vec::new();

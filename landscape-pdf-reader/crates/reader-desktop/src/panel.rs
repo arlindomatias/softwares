@@ -28,13 +28,10 @@ const TAB_ROWS: f32 = 3.0;
 pub struct Panel {
     /// The target when the pointer was last pressed in the panel.
     pressed: Option<ViewerId>,
-    path: Field,
     page: Field,
     find: Field,
     /// Whose query is in the Find field.
     find_document: Option<DocumentId>,
-    /// The path field is shown.
-    opening: bool,
     renaming: Option<(SubtabId, String)>,
     /// A document that waits for a confirmation to close.
     closing: Option<DocumentId>,
@@ -147,14 +144,16 @@ impl Panel {
         }
         let entered = |i: &egui::InputState| i.events.contains(&egui::Event::WindowFocused(true));
         if std::mem::take(&mut cx.state.panel_entered) || ctx.input(entered) {
-            for field in [&mut self.path, &mut self.find, &mut self.page] {
+            for field in [&mut self.find, &mut self.page] {
                 field.viewer = target;
             }
         }
         self.take_focus(&ctx, &mut cx);
 
         self.top_row(ui, &mut cx, current);
-        self.path_row(ui, &mut cx);
+        if cx.state.workspace.documents.is_empty() {
+            ui.weak("Click Open or drop a PDF here.");
+        }
         self.document_tabs(ui, &mut cx);
         self.subtabs(ui, &mut cx);
         ui.separator();
@@ -174,10 +173,6 @@ impl Panel {
     /// Focuses the field that a shortcut asked for.
     fn take_focus(&mut self, ctx: &Context, cx: &mut Cx) {
         let id = match cx.state.focus_field.take() {
-            Some(state::Field::Open) => {
-                self.opening = true;
-                "path"
-            }
             Some(state::Field::Find) => {
                 let query = Id::unique("find");
                 select_all(ctx, query, &self.find.text);
@@ -262,28 +257,6 @@ impl Panel {
         }
         if item(ui, true, "Quit", Action::Quit) {
             cx.act(Action::Quit);
-        }
-    }
-
-    fn path_row(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        if !self.opening && !cx.state.workspace.documents.is_empty() {
-            return;
-        }
-        let field = (
-            "path",
-            "Path of a PDF file",
-            "Path of a PDF file, then Enter",
-        );
-        let target = cx.target;
-        let (response, entered) = self.path.show(ui, field, f32::INFINITY, true, target);
-        if entered && !self.path.text.trim().is_empty() {
-            let (viewer, path) = (self.path.viewer, self.path.text.trim().into());
-            cx.jobs
-                .push(Box::new(move |shared, ctx| shared.open(ctx, viewer, path)));
-            self.path.text.clear();
-        }
-        if response.lost_focus() {
-            self.opening = false;
         }
     }
 

@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use reader_core::protocol::{
-    FromWorker, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker, read_message,
-    write_message,
+    FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker,
+    read_message, write_message,
 };
+use reader_core::selection;
 use reader_core::{
     Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision, Rotation,
 };
@@ -1044,4 +1045,43 @@ fn a_render_does_not_wait_for_the_text_of_many_links() {
     };
     assert_eq!(links.len(), 200);
     assert!(links.iter().all(|link| link.text.contains("word")));
+}
+
+#[test]
+fn the_text_of_a_page_has_places_and_lines() {
+    let mut worker = Worker::start();
+    worker.open(&book("glyphs.pdf")).unwrap();
+    let mut glyphs = |page| {
+        worker.send(&ToWorker::Text {
+            document: DOCUMENT,
+            revision: REVISION,
+            page,
+        });
+        match worker.receive() {
+            FromWorker::Text {
+                page: p, glyphs, ..
+            } if p == page => glyphs,
+            other => panic!("unexpected reply: {other:?}"),
+        }
+    };
+    let first = glyphs(0);
+    let text = selection::text(&first, 0..first.len());
+    assert_eq!(
+        text.trim_end(),
+        "Deep residual learning for A\u{c7}\u{c3}O, see\nFigure 4 on the next page"
+    );
+    // The baseline of "Figure" is 44 points from the top.
+    let caret = selection::caret_at(&first, 9.0, 42.0).unwrap();
+    assert_eq!(selection::text(&first, caret..caret + 8), "Figure 4");
+    let turned = glyphs(1);
+    let rects = selection::rects(&turned, 0..6);
+    assert_eq!(rects.len(), 1);
+    assert!(rects[0].bottom - rects[0].top > rects[0].right - rects[0].left);
+    // Text outside the crop box has no place.
+    let cropped = glyphs(2);
+    let place = |g: &&Glyph| g.rect.is_some();
+    let shown: String = cropped.iter().filter(place).map(|g| g.char).collect();
+    assert_eq!(shown, "croppedresidual");
+    assert!(glyphs(3).is_empty());
+    assert!(glyphs(5).is_empty());
 }

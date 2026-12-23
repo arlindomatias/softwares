@@ -2,6 +2,7 @@
 
 pub mod layout;
 pub mod protocol;
+pub mod selection;
 pub mod workspace;
 
 use serde::{Deserialize, Serialize};
@@ -60,6 +61,18 @@ impl Rotation {
             width: page.height,
             height: page.width,
         }
+    }
+
+    /// Where a point of the rotated page is on `page` before the rotation.
+    pub fn point_before(self, x: f32, y: f32, page: PageSize) -> (f32, f32) {
+        let point = PageRect {
+            left: x,
+            top: y,
+            right: x,
+            bottom: y,
+        };
+        let back = Self::new(4 - self.quarter_turns()).rect(point, self.size(page));
+        (back.left, back.top)
     }
 
     /// Where a rectangle of `page` is after the rotation.
@@ -128,6 +141,16 @@ mod tests {
             rect = turn.rect(rect, page);
         }
         assert_eq!(rect, start);
+        for turns in 0..4 {
+            let turn = Rotation::new(turns);
+            let turned = turn.rect(start, page_a());
+            let center = (
+                (turned.left + turned.right) / 2.0,
+                (turned.top + turned.bottom) / 2.0,
+            );
+            let center = turn.point_before(center.0, center.1, page_a());
+            assert_eq!(center, (60.0, 35.0));
+        }
         let half = Rotation::new(2);
         let twice = turn.rect(turn.rect(start, page_a()), turn.size(page_a()));
         assert_eq!(half.rect(start, page_a()), twice);

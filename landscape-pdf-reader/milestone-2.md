@@ -84,7 +84,6 @@ Raising a covered viewer on X11 has no window test, because the test display ref
 - A link over several lines has one rectangle.
 - Accents drawn as separate marks are not found by search.
 - A PDF that claims a million pages can take seconds to open. Other documents wait.
-- Open takes a typed path. There is no file chooser.
 - The first character missing from the built-in fonts causes one search of the system fonts. It took about 0.2 s.
 - The milestone 1 limits still hold, except that closing a document now frees it.
 

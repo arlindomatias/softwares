@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::layout::{Anchor, Layout, PageMode};
 use crate::protocol::{OpenError, OutlineItem};
+use crate::selection::Selection;
 use crate::{Destination, DocumentId, PageSize, Revision, Rotation, SubtabId, ViewerId};
 
 pub const MIN_ZOOM: f64 = 0.1;
@@ -107,6 +108,7 @@ pub struct Subtab {
     pub anchor: Anchor,
     pub zoom: Zoom,
     pub tool: Tool,
+    pub selection: Option<Selection>,
     /// Holds the page mode and the rotation. Empty until the document is ready.
     pub layout: Arc<Layout>,
     back: Vec<Anchor>,
@@ -274,6 +276,10 @@ pub enum Command {
     SetTool {
         viewer: ViewerId,
         tool: Tool,
+    },
+    Select {
+        viewer: ViewerId,
+        selection: Option<Selection>,
     },
     SetNightMode(NightMode),
 
@@ -521,6 +527,13 @@ impl Workspace {
             Command::SetTool { viewer, tool } => self.change(viewer, |subtab, _| {
                 std::mem::replace(&mut subtab.tool, tool) != tool
             }),
+            Command::Select { viewer, selection } => {
+                let mut effects = self.change(viewer, |subtab, _| {
+                    std::mem::replace(&mut subtab.selection, selection) != selection
+                });
+                effects.retain(|effect| *effect != Effect::RepaintPanel);
+                effects
+            }
             Command::SetNightMode(night) => {
                 self.night = night;
                 let mut effects = vec![Effect::RepaintPanel];
@@ -601,6 +614,7 @@ impl Workspace {
                 anchor: Anchor::page_top(0),
                 zoom: Zoom::Factor(1.0),
                 tool: Tool::default(),
+                selection: None,
                 layout: Arc::default(),
                 back: Vec::new(),
                 forward: Vec::new(),
@@ -676,6 +690,7 @@ impl Workspace {
         name: Option<String>,
     ) -> Option<SubtabId> {
         let mut copy = self.subtabs.get(&from)?.clone();
+        copy.selection = None;
         copy.name = clean_name(name);
         copy.back.clear();
         copy.forward.clear();

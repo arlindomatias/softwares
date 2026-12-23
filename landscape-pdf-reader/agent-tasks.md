@@ -53,7 +53,7 @@ Work happens on the branch `milestone-2`. It merges to `main` after M2.6.
 | M2.5 | Lead | Merge the branches. Run the primary workflow with the real worker. | M2.2, M2.3, M2.4 | Page 12 and Figure 4 stay independent on one and two screens |
 | M2.6 | Reviewer | Check the code and the exit test. | M2.5 | Every exit test has a recorded result |
 
-Text selection arrives in milestone 3. In milestone 2 the Select Text tool only changes the pointer and stops drag panning.
+Milestone 2 ended without text selection. It came later, with copying, before the rest of milestone 3. The logic is in `crates/reader-core/src/selection.rs`. The selection pane, underlines, highlights and notes are still milestone 3 work.
 
 ### Interaction benchmark contract
 

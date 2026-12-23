@@ -48,7 +48,7 @@ pub enum ToWorker {
         document: DocumentId,
     },
     /// Renders run in the order received, before any waiting background work.
-    /// `Outline`, `Links` and `Search` are background work. A search yields to
+    /// `Outline`, `Links`, `Text` and `Search` are background work. A search yields to
     /// renders after every page.
     Render {
         request: RequestId,
@@ -66,6 +66,12 @@ pub enum ToWorker {
     },
     /// Answered with `Links`.
     Links {
+        document: DocumentId,
+        revision: Revision,
+        page: u32,
+    },
+    /// Answered with `Text`.
+    Text {
         document: DocumentId,
         revision: Revision,
         page: u32,
@@ -127,6 +133,13 @@ pub enum FromWorker {
         page: u32,
         links: Vec<Link>,
     },
+    /// Empty for a page without text, such as a scan, or a stale revision.
+    Text {
+        document: DocumentId,
+        revision: Revision,
+        page: u32,
+        glyphs: Vec<Glyph>,
+    },
     Found {
         request: RequestId,
         page: u32,
@@ -160,6 +173,19 @@ pub struct Link {
     pub destination: Destination,
     /// The text under the link on one line. It can be empty.
     pub text: String,
+}
+
+/// Stands for a hyphen that splits a word between two lines.
+pub const SOFT_HYPHEN: char = '\u{ad}';
+
+/// One character of a page, in reading order.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Glyph {
+    /// White space is one `' '`.
+    pub char: char,
+    pub line: u32,
+    /// `None` for a character that is not displayed.
+    pub rect: Option<PageRect>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -11,8 +11,11 @@ use eframe::egui::{
     ColorImage, Context, Event, Key, Pos2, Theme, UserAttentionType, Vec2, ViewportCommand,
     ViewportId, vec2,
 };
-use reader_core::protocol::{FromWorker, Link, TileKey, ToWorker};
-use reader_core::workspace::{Command, Document, DocumentState, Effect, NightMode, Workspace};
+use reader_core::protocol::{FromWorker, Glyph, Link, TileKey, ToWorker};
+use reader_core::selection::{self, Caret};
+use reader_core::workspace::{
+    Command, Document, DocumentState, Effect, NightMode, Tool, Workspace,
+};
 use reader_core::{Colors, Destination, DocumentId, PageRect, Revision, SubtabId, ViewerId};
 
 use crate::bench::Probe;
@@ -26,6 +29,8 @@ pub const WORKER_LOST: &str = "The PDF worker stopped. Restart the reader.";
 const PANEL_DELAY: Duration = Duration::from_millis(100);
 /// Points kept above a match.
 const MATCH_MARGIN: f32 = 72.0;
+/// Pages whose text stays in memory when they are neither shown nor selected.
+const MAX_TEXTS: usize = 200;
 
 /// The size of a viewer window and its wheel state.
 #[derive(Clone, Copy)]
@@ -55,7 +60,6 @@ pub enum Side {
 /// A text field of the panel that a shortcut focuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
-    Open,
     Find,
 }
 
@@ -81,7 +85,13 @@ pub struct State {
     pub screens: BTreeMap<ViewerId, Screen>,
     /// `None` until the worker answers.
     pub links: HashMap<(DocumentId, Revision, u32), Option<Vec<Link>>>,
+    /// `None` until the worker answers.
+    pub texts: HashMap<(DocumentId, Revision, u32), Option<Vec<Glyph>>>,
     pub searches: BTreeMap<DocumentId, Search>,
+    /// A file dialog must open. It holds the viewer that asked for it.
+    pub choose_file: Option<Option<ViewerId>>,
+    /// The file dialog is open.
+    pub choosing_file: bool,
     pub keyboard: Keyboard,
     pub focus_field: Option<Field>,
     /// The keyboard just moved to the panel. A field that kept its focus then
@@ -107,7 +117,10 @@ impl State {
             badges: BTreeMap::new(),
             screens: BTreeMap::new(),
             links: HashMap::new(),
+            texts: HashMap::new(),
             searches: BTreeMap::new(),
+            choose_file: None,
+            choosing_file: false,
             keyboard: Keyboard {
                 typed_in: Side::Panel,
                 passing: false,
@@ -169,6 +182,7 @@ impl State {
         self.stop_search(document);
         self.searches.remove(&document);
         self.links.retain(|(id, ..), _| *id != document);
+        self.texts.retain(|(id, ..), _| *id != document);
         self.first_subtabs.remove(&document);
         self.outlines_requested.retain(|(id, _)| *id != document);
         let messages = self.tiles.close_document(document);
@@ -287,6 +301,87 @@ impl State {
                 }]);
             }
         }
+    }
+
+    /// Asks for the text of the pages that are selected or can be.
+    pub fn request_texts(&mut self, viewer: ViewerId) {
+        let (Some((subtab, shown)), Some(view)) = (self.workspace.view(viewer), self.view(viewer))
+        else {
+            return;
+        };
+        let (document, revision) = (subtab.document, shown.revision);
+        let mut pages: Vec<u32> = Vec::new();
+        if subtab.tool == Tool::SelectText {
+            pages.extend(view.visible_pages());
+        }
+        pages.extend(subtab.selection.iter().flat_map(|s| s.pages()));
+        for page in pages {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.texts.entry((document, revision, page))
+            {
+                entry.insert(None);
+                self.send([ToWorker::Text {
+                    document,
+                    revision,
+                    page,
+                }]);
+            }
+        }
+    }
+
+    fn drop_texts(&mut self) {
+        if self.texts.len() <= MAX_TEXTS {
+            return;
+        }
+        let mut kept = HashSet::new();
+        for viewer in self.workspace.viewers.keys() {
+            if let (Some((subtab, _)), Some(view)) =
+                (self.workspace.view(*viewer), self.view(*viewer))
+            {
+                kept.extend(view.visible_pages().map(|page| (subtab.document, page)));
+            }
+        }
+        for subtab in self.workspace.subtabs.values() {
+            let pages = subtab.selection.iter().flat_map(|s| s.pages());
+            kept.extend(pages.map(|page| (subtab.document, page)));
+        }
+        self.texts
+            .retain(|(id, _, page), text| text.is_none() || kept.contains(&(*id, *page)));
+    }
+
+    /// The glyphs of a page, once the worker sent them.
+    pub fn text(&self, viewer: ViewerId, page: u32) -> Option<&[Glyph]> {
+        let (subtab, document) = self.workspace.view(viewer)?;
+        let key = (subtab.document, document.revision, page);
+        self.texts.get(&key)?.as_deref()
+    }
+
+    /// The page nearest to a position in a viewer, and the point before `Rotation`.
+    pub fn page_point(&self, viewer: ViewerId, position: Pos2) -> Option<(u32, Pos2)> {
+        let (subtab, document) = self.workspace.view(viewer)?;
+        let (page, point) = self.view(viewer)?.nearest_page(position)?;
+        let size = *document.pages.get(page as usize)?;
+        let rotation = subtab.layout.rotation();
+        Some((page, rotation.point_before(point.x, point.y, size).into()))
+    }
+
+    /// `None` until the text of the page is there, and for a page without text.
+    pub fn caret(&self, viewer: ViewerId, (page, point): (u32, Pos2)) -> Option<Caret> {
+        let index = selection::caret_at(self.text(viewer, page)?, point.x, point.y)?;
+        Some(Caret { page, index })
+    }
+
+    pub fn selected_text(&self, viewer: ViewerId) -> String {
+        let view = self.workspace.view(viewer);
+        let Some(selected) = view.and_then(|(subtab, _)| subtab.selection) else {
+            return String::new();
+        };
+        let pages = selected.pages().filter_map(|page| {
+            let glyphs = self.text(viewer, page)?;
+            let text = selection::text(glyphs, selected.on_page(page, glyphs.len()));
+            Some(text.trim_end().to_owned()).filter(|text| !text.is_empty())
+        });
+        pages.collect::<Vec<_>>().join("\n")
     }
 
     /// Starts a search from the page shown in `viewer`. The worker runs one
@@ -435,6 +530,20 @@ impl State {
                 if let Some(entry) = self.links.get_mut(&(document, revision, page)) {
                     *entry = Some(links);
                 }
+                let viewers = self.workspace.viewers_of(document).into_iter();
+                viewers.map(Effect::RepaintViewer).collect()
+            }
+            FromWorker::Text {
+                document,
+                revision,
+                page,
+                glyphs,
+            } => {
+                // The entry is gone when the document was closed.
+                if let Some(entry) = self.texts.get_mut(&(document, revision, page)) {
+                    *entry = Some(glyphs);
+                }
+                self.drop_texts();
                 let viewers = self.workspace.viewers_of(document).into_iter();
                 viewers.map(Effect::RepaintViewer).collect()
             }
@@ -631,6 +740,50 @@ impl Shared {
         thread::spawn(move || match path.canonicalize() {
             Ok(path) => shared.run_in(&ctx, viewer, |viewer| Command::Open { viewer, path }),
             Err(error) => shared.fail(&ctx, format!("{}: {error}", path.display())),
+        });
+    }
+
+    /// Opens files that were dropped on the panel in the target viewer.
+    pub fn open_dropped(self: &Arc<Self>, ctx: &Context, paths: impl Iterator<Item = PathBuf>) {
+        for path in paths {
+            let target = self.lock().workspace.target();
+            self.open(ctx, target, path);
+        }
+    }
+
+    /// Asks the root pass for a file dialog. Only it knows the window to attach it to.
+    pub fn choose_file(&self, ctx: &Context, viewer: Option<ViewerId>) {
+        self.lock().choose_file = Some(viewer);
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// Opens the dialog that `choose_file` asked for, on its own thread.
+    pub fn show_file_dialog(self: &Arc<Self>, ctx: &Context, frame: &eframe::Frame) {
+        let mut state = self.lock();
+        let Some(viewer) = state.choose_file.take() else {
+            return;
+        };
+        if std::mem::replace(&mut state.choosing_file, true) {
+            return;
+        }
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Open PDF")
+            .add_filter("PDF", &["pdf", "PDF"]);
+        if state.workspace.panel_visible {
+            dialog = dialog.set_parent(frame);
+        }
+        drop(state);
+        let (shared, ctx) = (Arc::clone(self), ctx.clone());
+        thread::spawn(move || {
+            let path = dialog.pick_file();
+            let mut state = shared.lock();
+            state.choosing_file = false;
+            // The viewer can be closed while the dialog is open.
+            let viewer = viewer.filter(|viewer| state.workspace.viewers.contains_key(viewer));
+            drop(state);
+            if let Some(path) = path {
+                shared.open(&ctx, viewer, path);
+            }
         });
     }
 

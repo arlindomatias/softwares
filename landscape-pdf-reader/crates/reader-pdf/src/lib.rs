@@ -146,6 +146,11 @@ impl Queue {
                 revision,
                 page,
             } => (document, revision, Task::Links(page, None, 0)),
+            ToWorker::Text {
+                document,
+                revision,
+                page,
+            } => (document, revision, Task::Text(page)),
             ToWorker::Search {
                 request,
                 document,

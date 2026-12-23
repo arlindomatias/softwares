@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use pdfium_render::prelude::*;
 use reader_core::PageRect;
-use reader_core::protocol::Match;
+use reader_core::protocol::{self, Match, SOFT_HYPHEN};
 
 use crate::geometry::PageBox;
 
@@ -96,6 +96,29 @@ impl PageText {
         (matches, false)
     }
 
+    /// The first `limit` characters and where they are displayed.
+    pub fn glyphs(
+        &self,
+        limit: usize,
+        chars: &PdfPageTextChars,
+        page: &PageBox,
+    ) -> Vec<protocol::Glyph> {
+        let glyph = |glyph: &Glyph| protocol::Glyph {
+            char: glyph.char.unwrap_or(SOFT_HYPHEN),
+            line: glyph.line,
+            rect: Self::rect(glyph, chars, page),
+        };
+        self.glyphs.iter().take(limit).map(glyph).collect()
+    }
+
+    /// `None` for white space and for a character outside the crop box.
+    fn rect(glyph: &Glyph, chars: &PdfPageTextChars, page: &PageBox) -> Option<PageRect> {
+        if glyph.char == Some(' ') {
+            return None;
+        }
+        page.rect(&chars.get(glyph.index).ok()?.loose_bounds().ok()?)
+    }
+
     /// Glyph ranges that match, without overlaps.
     fn find(&self, query: &Query) -> Vec<Range<usize>> {
         let mut folded = Vec::with_capacity(self.glyphs.len());
@@ -128,11 +151,7 @@ impl PageText {
     ) -> Vec<PageRect> {
         let mut rects: Vec<(u32, PageRect)> = Vec::new();
         for glyph in &self.glyphs[range] {
-            if glyph.char == Some(' ') {
-                continue;
-            }
-            let bounds = chars.get(glyph.index).and_then(|c| c.loose_bounds());
-            let Some(rect) = bounds.ok().and_then(|b| page.rect(&b)) else {
+            let Some(rect) = Self::rect(glyph, chars, page) else {
                 continue;
             };
             match rects.last_mut() {

@@ -45,6 +45,7 @@ pub enum Action {
     StepMatch {
         forward: bool,
     },
+    Copy,
     Find,
     Open,
     SwitchWindow,
@@ -57,7 +58,7 @@ const CTRL: Modifiers = Modifiers::CTRL;
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 
 /// Shortcuts of both windows. Menus and tooltips show the first of an action.
-const SHORTCUTS: [(Modifiers, Key, Action); 26] = [
+const SHORTCUTS: [(Modifiers, Key, Action); 31] = [
     (CTRL_SHIFT, Key::P, Action::ShowPanel),
     (CTRL, Key::O, Action::Open),
     (CTRL, Key::F, Action::Find),
@@ -90,6 +91,16 @@ const SHORTCUTS: [(Modifiers, Key, Action); 26] = [
     (CTRL_SHIFT, Key::Plus, Action::ZoomBy(ZOOM_STEP, None)),
     (CTRL_SHIFT, Key::Equals, Action::ZoomBy(ZOOM_STEP, None)),
     (CTRL, Key::Minus, Action::ZoomBy(1.0 / ZOOM_STEP, None)),
+    (NONE, Key::Plus, Action::ZoomBy(ZOOM_STEP, None)),
+    (NONE, Key::Equals, Action::ZoomBy(ZOOM_STEP, None)),
+    // Plus needs Shift on most keyboards.
+    (Modifiers::SHIFT, Key::Plus, Action::ZoomBy(ZOOM_STEP, None)),
+    (
+        Modifiers::SHIFT,
+        Key::Equals,
+        Action::ZoomBy(ZOOM_STEP, None),
+    ),
+    (NONE, Key::Minus, Action::ZoomBy(1.0 / ZOOM_STEP, None)),
     (CTRL, Key::Home, Action::Start),
     (CTRL, Key::End, Action::End),
 ];
@@ -137,24 +148,21 @@ pub fn key_actions(ctx: &Context, side: Side) -> Vec<Action> {
         !typing || kept
     };
     ctx.input(|input| {
-        let pressed = input.events.iter().filter_map(|event| match event {
+        let in_viewer = side == Side::Viewer;
+        let action = |event: &Event| match event {
             Event::Key {
                 key,
                 pressed: true,
                 modifiers,
                 ..
-            } => Some((*key, *modifiers)),
+            } => shortcut(*key, *modifiers)
+                .or_else(|| movement(*key, *modifiers).filter(|_| in_viewer)),
+            // egui reports Ctrl+C as this event. The panel copies its own text.
+            Event::Copy => in_viewer.then_some(Action::Copy),
             _ => None,
-        });
-        pressed
-            .filter_map(|(key, modifiers)| {
-                shortcut(key, modifiers).or_else(|| {
-                    let moves = side == Side::Viewer;
-                    moves.then(|| movement(key, modifiers)).flatten()
-                })
-            })
-            .filter(allowed)
-            .collect()
+        };
+        let actions = input.events.iter().filter_map(action);
+        actions.filter(allowed).collect()
     })
 }
 
@@ -168,7 +176,7 @@ pub fn act(
 ) {
     match action {
         Action::Find => return shared.focus_panel(ctx, Some(Field::Find)),
-        Action::Open => return shared.focus_panel(ctx, Some(Field::Open)),
+        Action::Open => return shared.choose_file(ctx, viewer),
         Action::ShowPanel => return shared.run(ctx, Command::ShowPanel),
         Action::Quit => return shared.run(ctx, Command::Quit),
         Action::SwitchWindow if side == Side::Viewer => return shared.focus_panel(ctx, None),
@@ -179,6 +187,13 @@ pub fn act(
     };
     match action {
         Action::SwitchWindow => return shared.focus_viewer(ctx, viewer),
+        Action::Copy => {
+            let text = shared.lock().selected_text(viewer);
+            if !text.is_empty() {
+                ctx.copy_text(text);
+            }
+            return;
+        }
         Action::StepMatch { forward } => {
             return shared.update(ctx, |state| state.step_match(viewer, forward));
         }
@@ -518,6 +533,10 @@ mod tests {
         assert_eq!(shortcut(Key::F, CTRL_SHIFT), None);
         assert_eq!(shortcut(Key::ArrowLeft, Modifiers::ALT), Some(Action::Back));
         assert_eq!(movement(Key::ArrowDown, Modifiers::ALT), None);
+        let zoom_in = Some(Action::ZoomBy(ZOOM_STEP, None));
+        assert_eq!(shortcut(Key::Plus, NONE), zoom_in);
+        assert_eq!(shortcut(Key::Plus, Modifiers::SHIFT), zoom_in);
+        assert_eq!(shortcut(Key::Minus, Modifiers::SHIFT), None);
         assert_eq!(movement(Key::A, NONE), None);
     }
 
