@@ -9,7 +9,7 @@ import { createApp } from './app.ts'
 import { systemOpen } from './opener.ts'
 
 const PORT = 4317
-const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css' }
+const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml' }
 
 function openBrowser(port: number) {
   const url = `http://127.0.0.1:${port}`
