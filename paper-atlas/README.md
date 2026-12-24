@@ -33,6 +33,18 @@ It runs on 64-bit Intel or AMD Linux with glibc 2.28 or newer. Node is not neede
 - A `library.sqlite` in the same folder is used first, so both can travel together.
 - After a copy, the file may need permission to run: `chmod +x paper-atlas`.
 
+## Ubuntu package
+
+Build it after `npm install`, then install it:
+
+```bash
+scripts/build-deb.sh
+sudo apt install ./release/deb/paper-atlas_0.1.0_amd64.deb
+```
+
+- Paper Atlas appears in the application menu and opens in the browser.
+- `sudo apt remove paper-atlas` removes the program and keeps the library.
+
 ## Library file
 
 - The first run creates `~/.local/share/paper-atlas/library.sqlite`.

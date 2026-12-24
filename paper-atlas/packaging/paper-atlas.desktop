@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Paper Atlas
+GenericName=Article Library
+GenericName[pt_BR]=Biblioteca de artigos
+Comment=Organize scientific articles and PDFs
+Comment[pt_BR]=Organize artigos científicos e PDFs
+Exec=paper-atlas
+Icon=paper-atlas
+Categories=Office;Database;
+Terminal=false
