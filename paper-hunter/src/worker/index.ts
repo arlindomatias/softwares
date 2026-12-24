@@ -113,8 +113,8 @@ api.post('/refresh', async (c) => {
   const client = await ncbi(c)
   const now = Date.now()
   if (start) {
-    const feeds = feed ? [feed] : (await listFeeds(c.env.DB)).filter((f) => !f.paused).map((f) => f.id)
-    for (const id of feeds) await planJobs(c.env.DB, now, id)
+    const { results } = await c.env.DB.prepare('SELECT id FROM feeds WHERE paused = 0 AND (?1 IS NULL OR id = ?1)').bind(feed ?? null).all<{ id: number }>()
+    for (const { id } of results) await planJobs(c.env.DB, now, id)
   }
   return c.json({ more: (await runStep(c.env.DB, client, now, feed)) || (await hydrateSaved(c.env.DB, client)) })
 })

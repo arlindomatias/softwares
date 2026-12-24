@@ -161,12 +161,14 @@ export async function runStep(db: D1Database, ncbi: Ncbi, now: number, feedId?: 
   return true
 }
 
-/** Fetches saved articles that have no metadata yet, as after an import. */
-export async function hydrateSaved(db: D1Database, ncbi: Ncbi): Promise<boolean> {
-  const { results } = await db
+export const unfetchedSaved = (db: D1Database) =>
+  db
     .prepare(`SELECT pmid FROM article_state WHERE saved = 1 AND pmid NOT IN (SELECT pmid FROM articles) LIMIT ?`)
     .bind(BATCH)
-    .all<{ pmid: number }>()
+
+/** Fetches saved articles that have no metadata yet, as after an import. */
+export async function hydrateSaved(db: D1Database, ncbi: Ncbi): Promise<boolean> {
+  const { results } = await unfetchedSaved(db).all<{ pmid: number }>()
   if (!results.length) return false
   const articles = await ncbi.fetchArticles(results.map((row) => row.pmid))
   const found = new Set(articles.map((article) => article.pmid))

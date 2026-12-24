@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import { cleanUp, planJobs, runStep } from '../src/worker/collect.ts'
+import { cleanUp, planJobs, runStep, unfetchedSaved } from '../src/worker/collect.ts'
 import { Ncbi } from '../src/worker/ncbi.ts'
 import { openDatabase } from './db.ts'
 
@@ -166,4 +166,18 @@ test('clean-up keeps saved articles and recent history', async () => {
   const { results } = await db.prepare('SELECT pmid FROM articles ORDER BY pmid').all()
   expect(results).toEqual([{ pmid: 1 }, { pmid: 3 }])
   expect(await count('feed_articles')).toBe(2)
+})
+
+test('the check for saved articles does not read every reading mark', async () => {
+  await db.prepare('DELETE FROM article_state').run()
+  await db
+    .prepare(
+      `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)
+       INSERT INTO article_state (pmid, read, saved) SELECT i, 1, i = 1000 FROM n`,
+    )
+    .run()
+  const { results, meta } = await unfetchedSaved(db).all()
+  expect(results).toEqual([{ pmid: 1000 }])
+  expect(meta.rows_read).toBeLessThan(10)
+  await db.prepare('DELETE FROM article_state').run()
 })
