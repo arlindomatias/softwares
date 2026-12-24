@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest'
-import type { ArticlePage, Backup, Feed, StateResult } from '../src/shared/types.ts'
+import type { ArticlePage, Backup, Feed, StateResult, Usage } from '../src/shared/types.ts'
 import type { Env } from '../src/worker/env.ts'
 import worker from '../src/worker/index.ts'
 import { decrypt } from '../src/worker/settings.ts'
@@ -37,6 +37,7 @@ vi.stubGlobal('fetch', async (input: string, init?: { body: URLSearchParams }) =
   return new Response(`<PubmedArticleSet>${init!.body.get('id')!.split(',').map(record).join('')}</PubmedArticleSet>`)
 })
 
+const tasks: Promise<unknown>[] = []
 const call = (path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) =>
   worker.fetch(
     new Request(ORIGIN + path, {
@@ -45,6 +46,7 @@ const call = (path: string, method = 'GET', body?: unknown, headers: Record<stri
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
     env,
+    { waitUntil: (task: Promise<unknown>) => tasks.push(task) } as unknown as ExecutionContext,
   )
 const json = async <T>(response: Response | Promise<Response>) => (await (await response).json()) as T
 const cookies = (response: Response) => response.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ')
@@ -56,7 +58,8 @@ async function login() {
 }
 
 beforeEach(async () => {
-  const tables = ['sync_jobs', 'feed_articles', 'articles', 'feeds', 'article_state', 'applied_ops', 'settings']
+  await Promise.all(tasks.splice(0))
+  const tables = ['sync_jobs', 'feed_articles', 'articles', 'feeds', 'article_state', 'applied_ops', 'settings', 'usage']
   await env.DB.batch(tables.map((t) => env.DB.prepare(`DELETE FROM ${t}`)))
   google = { sub: '1', email: 'owner@example.org' }
   cookie = cookies(await login())
@@ -166,4 +169,16 @@ test('restores a backup into an empty database without duplicates or secrets', a
 test('finds a free PDF through PubMed Central', async () => {
   await call('/api/settings', 'PUT', { email: 'reader@example.org' })
   expect(await json(call('/api/articles/11/pdf?doi=10.1/x'))).toEqual({ url: 'https://pmc.ncbi.nlm.nih.gov/articles/PMC7/pdf/' })
+})
+
+test('adds up the database rows used today', async () => {
+  await Promise.all(tasks.splice(0))
+  const before = await json<Usage>(call('/api/usage'))
+  await Promise.all(tasks.splice(0))
+  await call('/api/state', 'POST', [{ id: 'q', pmid: 11, field: 'read', value: true, base: 0 }])
+  await Promise.all(tasks.splice(0))
+  const after = await json<Usage>(call('/api/usage'))
+  expect(after.read).toBeGreaterThan(before.read)
+  expect(after.written).toBeGreaterThan(before.written + 2)
+  expect((await call('/api/usage', 'GET', undefined, { cookie: '' })).status).toBe(401)
 })

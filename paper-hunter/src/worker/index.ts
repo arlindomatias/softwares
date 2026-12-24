@@ -10,6 +10,7 @@ import {
   applyChanges, createFeed, exportBackup, getArticle, importBackup, listArticles, listFeeds, removeFeed, updateFeed,
   withState,
 } from './store.ts'
+import { getUsage, measure } from './usage.ts'
 
 type App = { Bindings: Env }
 const app = new Hono<App>()
@@ -60,6 +61,8 @@ api.put('/settings', async (c) => {
   if (statements.length) await c.env.DB.batch(statements)
   return c.body(null, 204)
 })
+
+api.get('/usage', async (c) => c.json(await getUsage(c.env.DB, Date.now())))
 
 api.get('/journals', async (c) => c.json(await (await ncbi(c)).findJournals(required(c.req.query('q'), 'Journal'))))
 
@@ -166,13 +169,27 @@ api.post('/import', async (c) => {
 
 app.route('/api', api)
 
+async function runSchedule(env: Env, now: number) {
+  if (new Date(now).toISOString().slice(11, 16) === '04:00') return cleanUp(env.DB, now)
+  const client = await ncbiClient(env)
+  if (!client) return
+  await planJobs(env.DB, now)
+  if (!(await runStep(env.DB, client, now))) await hydrateSaved(env.DB, client)
+}
+
 export default {
-  fetch: app.fetch,
+  async fetch(request: Request, env, ctx) {
+    const { db, save } = measure(env.DB)
+    const response = await app.fetch(request, { ...env, DB: db }, ctx)
+    ctx.waitUntil(save(Date.now()))
+    return response
+  },
   async scheduled(controller, env) {
-    if (new Date(controller.scheduledTime).toISOString().slice(11, 16) === '04:00') return cleanUp(env.DB, controller.scheduledTime)
-    const client = await ncbiClient(env)
-    if (!client) return
-    await planJobs(env.DB, controller.scheduledTime)
-    if (!(await runStep(env.DB, client, controller.scheduledTime))) await hydrateSaved(env.DB, client)
+    const { db, save } = measure(env.DB)
+    try {
+      await runSchedule({ ...env, DB: db }, controller.scheduledTime)
+    } finally {
+      await save(controller.scheduledTime)
+    }
   },
 } satisfies ExportedHandler<Env>

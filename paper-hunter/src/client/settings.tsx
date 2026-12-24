@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import type { Backup, ImportSummary, Settings as Data } from '../shared/types.ts'
+import type { Backup, ImportSummary, Settings as Data, Usage } from '../shared/types.ts'
 import { api, messageOf } from './api.ts'
 import { plural } from './format.ts'
 import { local } from './local.ts'
@@ -12,6 +12,34 @@ window.addEventListener('beforeinstallprompt', (event) => {
   installPrompt = event as typeof installPrompt
   window.dispatchEvent(new Event('installable'))
 })
+
+/** Daily limits of the free Cloudflare D1 plan. */
+const QUOTA = [['Reads', 'read', 5_000_000], ['Writes', 'written', 100_000]] as const
+
+function Quota() {
+  const [usage, setUsage] = useState<Usage | null>(null)
+  useEffect(() => {
+    api<Usage>('/api/usage').then(setUsage).catch(() => {})
+  }, [])
+  const reset = new Date(new Date().setUTCHours(24, 0, 0, 0)).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  return (
+    <section>
+      <h2>Daily quota</h2>
+      <p>What is left today of the free Cloudflare database plan. It resets at {reset}.</p>
+      {usage && QUOTA.map(([label, key, limit]) => {
+        const left = Math.max(0, 1 - usage[key] / limit)
+        return (
+          <div key={key} className="quota">
+            <p><span>{label}</span><span>{Math.floor(left * 1000) / 10}% left</span></p>
+            <meter min={0} max={1} low={0.2} optimum={1} value={left} aria-label={`${label} left today`} />
+            <p className="hint">{usage[key].toLocaleString('en')} of {limit.toLocaleString('en')} rows used</p>
+          </div>
+        )
+      })}
+      <p className="hint">Counts this app only. Other apps in the same Cloudflare account share the quota.</p>
+    </section>
+  )
+}
 
 export function Settings({ onChange }: { onChange: () => Promise<void> }) {
   const { pending } = useMarks()
@@ -122,6 +150,7 @@ export function Settings({ onChange }: { onChange: () => Promise<void> }) {
         <p>{pending ? `Pending sync: ${plural(pending, 'change')}` : 'Everything is synced'}</p>
         {pending > 0 && <button onClick={() => void flush()}>Sync now</button>}
       </section>
+      <Quota />
       <section>
         <h2>Backup</h2>
         <p>A backup holds your feeds, saved articles and reading marks. It never includes your API key.</p>

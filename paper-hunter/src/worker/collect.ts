@@ -212,5 +212,6 @@ export async function cleanUp(db: D1Database, now: number): Promise<void> {
       )
       .bind(shift(today, -90)),
     db.prepare(`DELETE FROM applied_ops WHERE applied_at < ?`).bind(now - 30 * DAY),
+    db.prepare(`DELETE FROM usage WHERE day < ?`).bind(shift(today, -30)),
   ])
 }

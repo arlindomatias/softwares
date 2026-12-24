@@ -100,6 +100,12 @@ export interface Settings {
   email: string
 }
 
+/** Database rows used today, in UTC. */
+export interface Usage {
+  read: number
+  written: number
+}
+
 export interface Preview extends SearchResult {
   items: ArticleItem[]
 }

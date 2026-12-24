@@ -144,6 +144,10 @@ aside { display: none; background: var(--page); overflow-y: auto; }
 .shelf span:nth-child(3n + 1) { height: 100%; width: 34px; }
 .shelf span:nth-child(4n) { height: 68%; }
 
+.quota p { display: flex; justify-content: space-between; margin: 0; }
+.quota meter { display: block; width: 100%; height: 1rem; }
+.quota { width: 100%; }
+
 @media (min-width: 60rem) {
   .app { grid-template: 1fr / 13rem minmax(24rem, 30rem) 1fr; }
   nav { grid-area: 1 / 1; flex-direction: column; border: 0; border-right: 1px solid var(--rule); padding: 1.2rem 0; }
