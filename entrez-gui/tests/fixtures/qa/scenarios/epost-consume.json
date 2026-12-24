@@ -1,9 +1,0 @@
-{
-  "name": "epost-consume",
-  "description": "epost reads IDs from stdin and returns result",
-  "exitCode": 0,
-  "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<ePostResult>\n  <QueryKey>1</QueryKey>\n  <WebEnv>MCID_epost_123</WebEnv>\n</ePostResult>\n",
-  "stderr": "",
-  "delayMs": 0,
-  "sleepMs": 0
-}

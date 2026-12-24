@@ -1,9 +1,0 @@
-{
-  "name": "partial-output",
-  "description": "Command produces partial stdout, truncated at limit",
-  "exitCode": 0,
-  "stdout": "REPEAT_THIS_LINE_TO_EXCEED_LIMIT\n",
-  "stderr": "",
-  "delayMs": 0,
-  "sleepMs": 0
-}

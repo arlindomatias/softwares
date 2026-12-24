@@ -34,10 +34,10 @@ Automated-test rules:
 
 1. `ENTREZ_LIVE_TEST` unset means all live checks skip, not fail.
 2. Unit, integration, and E2E suites must pass with network access blocked at the test-runner level.
-3. Fake runners return fixture bytes, delays, signals, and exit codes from scenario descriptors; they never call NCBI.
+3. Fake runners return fixture bytes, delays, signals, and exit codes defined in each test; they never call NCBI.
 4. `src/core/**` tests inject `ProcessRunner`, `Clock`, `FileSystem`, `Logger`, `SecretStore`, and `DialogPort` doubles.
 5. Integration tests use a fresh temporary `userData` directory per test and delete it afterward.
-6. E2E tests configure `settings.binaryDirectory` to `tests/fixtures/qa/offline-binaries/**` so product code is exercised without altering host PATH.
+6. E2E tests configure `settings.binaryDirectory` to `tests/fixtures/qa/offline-binaries/linux/` so product code is exercised without altering host PATH.
 
 ## 3. Required fixture set
 
@@ -59,19 +59,14 @@ Fixtures must be small, deterministic, English-only, and contain no real persona
 | `tests/fixtures/core/epost.success.xml` | core-engineer | `ePostResult` with WebEnv, query_key, and count. |
 | `tests/fixtures/core/xml.malformed.xml` | core-engineer | Mismatched tags and truncation. |
 | `tests/fixtures/core/xml.entity-attack.xml` | core-engineer | DTD with an external/general entity declaration; must never be resolved. |
-| `tests/fixtures/core/runner.nonzero.json` | core-engineer | Fake-runner scenario: staged stdout/stderr and exit code 3. |
-| `tests/fixtures/core/runner.timeout.json` | core-engineer | Fake-runner scenario: delay longer than test timeout. |
-| `tests/fixtures/core/runner.output-limit.json` | core-engineer | Fake-runner scenario: stdout exceeds the test limit. |
 | `tests/fixtures/core/free-command.valid.txt` | core-engineer | Valid multi-stage pipeline including `xtract`. |
 | `tests/fixtures/core/free-command.injection.txt` | core-engineer | Corpus of rejected vectors: pipes in quotes, `;`, `&&`, redirection, substitution, unknown executable, absolute path, newline, NUL, forbidden xtract file flag. |
 | `tests/fixtures/core/help/*.help.txt` | core-engineer | Captured `-help` output for the seven Free Command tools and `nquire` from the pinned EDirect version. |
 | `tests/fixtures/core/settings.v0.json` | core-engineer | Legacy settings record requiring migration. |
 | `tests/fixtures/core/settings.v1.json` | core-engineer | Valid current settings record. |
 | `tests/fixtures/core/settings.future.json` | core-engineer | `schemaVersion: 2` record that must be rejected. |
-| `tests/fixtures/qa/offline-binaries/**` | qa-engineer | Deterministic fake tool scripts for Linux/macOS and `.cmd` wrappers for Windows. |
-| `tests/fixtures/qa/scenarios/*.json` | qa-engineer | E2E scenario descriptors for success, failure, timeout, and cancellation. |
+| `tests/fixtures/qa/offline-binaries/linux/**` | qa-engineer | Deterministic fake tool scripts for Linux. |
 | `tests/fixtures/qa/export.expected.txt`, `.xml`, `.csv`, `.tsv`, `.json` | qa-engineer | Golden export outputs derived from core fixtures. |
-| `tests/fixtures/qa/fake-userdata/**` | qa-engineer | Prebuilt settings/history records for migration and import tests. |
 
 ## 4. Acceptance criteria
 

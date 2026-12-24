@@ -1,9 +1,0 @@
-{
-  "name": "xss-script",
-  "description": "Script-like XML for XSS fixture (rendered inert)",
-  "exitCode": 0,
-  "stdout": "<?xml version=\"1.0\"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM \"javascript:alert(1)\">]><eSearchResult><Count>&xxe;</Count></eSearchResult>",
-  "stderr": "",
-  "delayMs": 0,
-  "sleepMs": 0
-}

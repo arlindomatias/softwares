@@ -1,9 +1,0 @@
-{
-  "name": "upstream-error",
-  "description": "Command exits 0 but contains upstream error document",
-  "exitCode": 0,
-  "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><eSearchResult><Count>0</Count><ErrorMessage>Rate limited. Please retry later.</ErrorMessage></eSearchResult>",
-  "stderr": "",
-  "delayMs": 0,
-  "sleepMs": 0
-}
