@@ -21,6 +21,7 @@ mod tiles;
 mod translation;
 mod view;
 mod viewer;
+#[cfg(target_os = "linux")]
 mod wayland_drop;
 mod web;
 #[cfg(test)]
@@ -37,16 +38,29 @@ use crate::app::App;
 use crate::backend::Backend;
 pub use crate::bench::Bench;
 use crate::state::Shared;
+#[cfg(target_os = "linux")]
 use crate::wayland_drop::WaylandDrops;
+
+/// winit reports dropped files itself on other systems.
+#[cfg(not(target_os = "linux"))]
+struct WaylandDrops;
+
+#[cfg(not(target_os = "linux"))]
+impl WaylandDrops {
+    fn listen(_: &eframe::CreationContext, _: &Arc<Shared>) -> Option<Self> {
+        None
+    }
+}
 
 /// Wayland takes the icon of a window from the desktop file with this name.
 const APP_ID: &str = "landscape-pdf-reader";
 
 /// winit prefers Wayland under the same condition.
 fn is_wayland() -> bool {
-    ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+    cfg!(target_os = "linux")
+        && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
 }
 
 fn set_options(ctx: &eframe::egui::Context) {

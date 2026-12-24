@@ -1,7 +1,9 @@
 use std::collections::HashMap;
-use std::fs::{self, File};
-use std::os::fd::AsRawFd;
+use std::fs::{self, File, Metadata};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::ptr;
 
@@ -31,6 +33,41 @@ const MAX_TITLE: usize = 300;
 const MAX_LABEL: usize = 32;
 /// Bytes of all labels. A document above it shows page numbers.
 const MAX_LABELS: usize = 16 * 1024 * 1024;
+
+/// The store makes the same one in `fingerprint.rs`.
+#[cfg(unix)]
+fn file_id(file: &Metadata) -> FileId {
+    let seconds = file.mtime().saturating_mul(1_000_000_000);
+    FileId {
+        device: file.dev(),
+        inode: file.ino(),
+        size: file.size(),
+        mtime: seconds.saturating_add(file.mtime_nsec()),
+    }
+}
+
+/// Rust gives no file number on Windows. The creation time takes its place.
+#[cfg(windows)]
+fn file_id(file: &Metadata) -> FileId {
+    FileId {
+        device: 0,
+        inode: file.creation_time(),
+        size: file.file_size(),
+        mtime: file.last_write_time() as i64,
+    }
+}
+
+/// The file that was just checked, even if its path changes now.
+#[cfg(unix)]
+fn pdfium_path(file: &File, _: &Path) -> String {
+    use std::os::fd::AsRawFd;
+    format!("/proc/self/fd/{}", file.as_raw_fd())
+}
+
+#[cfg(windows)]
+fn pdfium_path(_: &File, path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
 
 /// A chapter with its depth and target.
 pub type Chapter = (String, u32, Option<Target>);
@@ -74,14 +111,8 @@ impl<'a> Documents<'a> {
         }
         let file = File::open(path).map_err(unreadable)?;
         let opened = file.metadata().map_err(unreadable)?;
-        let seconds = opened.mtime().saturating_mul(1_000_000_000);
-        let opened = FileId {
-            device: opened.dev(),
-            inode: opened.ino(),
-            size: opened.size(),
-            mtime: seconds.saturating_add(opened.mtime_nsec()),
-        };
-        let (pdf, labels) = self.load(&file).map_err(open_error)?;
+        let opened = file_id(&opened);
+        let (pdf, labels) = self.load(&file, path).map_err(open_error)?;
         let pages = pdf.pages();
         // A damaged page must not block the others. Rendering it fails later.
         let sizes: Vec<PageSize> = pages
@@ -114,10 +145,13 @@ impl<'a> Documents<'a> {
 
     /// PDFium's own file access is read-only. The labels are read here because
     /// `pdfium-render` can only read them by loading every page.
-    fn load(&self, file: &File) -> Result<(PdfDocument<'a>, Vec<String>), PdfiumError> {
+    fn load(
+        &self,
+        file: &File,
+        path: &Path,
+    ) -> Result<(PdfDocument<'a>, Vec<String>), PdfiumError> {
         let pdfium = self.pdfium.bindings();
-        // The file that was just checked, even if its path changes now.
-        let path = format!("/proc/self/fd/{}", file.as_raw_fd());
+        let path = pdfium_path(file, path);
         let mut labels = Vec::new();
         let mut bytes = 0;
         // SAFETY: the handle is only used here until `PdfDocument` takes it. Each

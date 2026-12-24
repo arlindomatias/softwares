@@ -5,13 +5,13 @@ use std::sync::Arc;
 use eframe::egui::{self, Context, RawInput, ViewportBuilder, ViewportCommand, ViewportId};
 use reader_core::workspace::Command;
 
+use crate::WaylandDrops;
 use crate::bench;
 use crate::input;
 use crate::notes::PATIENCE;
 use crate::panel::Panel;
 use crate::state::{Shared, file_name, viewport_id};
 use crate::viewer;
-use crate::wayland_drop::WaylandDrops;
 
 pub struct App {
     shared: Arc<Shared>,

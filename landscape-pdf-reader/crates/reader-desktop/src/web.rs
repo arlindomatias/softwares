@@ -31,14 +31,18 @@ pub fn google(query: &str) -> String {
 
 #[cfg(not(test))]
 pub fn open(url: &str) -> Result<(), String> {
-    launch("xdg-open", url)
+    if cfg!(windows) {
+        // `start` of cmd would read the `&` in an address as a command.
+        return launch("rundll32", &["url.dll,FileProtocolHandler", url]);
+    }
+    launch("xdg-open", &[url])
 }
 
 /// Tests never start a browser.
 #[cfg(test)]
 pub fn open(url: &str) -> Result<(), String> {
     if url.contains("fail") {
-        return launch("/missing/browser", url);
+        return launch("/missing/browser", &[url]);
     }
     OPENED.lock().unwrap().push(url.into());
     Ok(())
@@ -48,11 +52,11 @@ pub fn open(url: &str) -> Result<(), String> {
 pub static OPENED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Runs a program and waits for its end, which can be when the browser closes.
-fn launch(program: &str, url: &str) -> Result<(), String> {
+fn launch(program: &str, arguments: &[&str]) -> Result<(), String> {
     use std::process::{Command, Stdio};
     let start = std::time::Instant::now();
     let status = Command::new(program)
-        .arg(url)
+        .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -90,9 +94,9 @@ mod tests {
 
     #[test]
     fn a_failed_launch_is_reported_without_the_query() {
-        assert_eq!(launch("true", "secret"), Ok(()));
+        assert_eq!(launch("true", &["secret"]), Ok(()));
         for program in ["false", "/missing/browser"] {
-            let error = launch(program, "secret").unwrap_err();
+            let error = launch(program, &["secret"]).unwrap_err();
             assert!(error.starts_with("The browser could not be opened"));
             assert!(!error.contains("secret"));
         }

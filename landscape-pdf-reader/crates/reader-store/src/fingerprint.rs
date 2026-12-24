@@ -2,7 +2,10 @@
 
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
@@ -35,10 +38,12 @@ const ATTEMPTS: usize = 3;
 /// The coarsest file time in use is the two seconds of FAT.
 const SETTLED: Duration = Duration::from_secs(3);
 
+#[cfg(unix)]
 fn nanoseconds(seconds: i64, rest: i64) -> i64 {
     seconds.saturating_mul(1_000_000_000).saturating_add(rest)
 }
 
+#[cfg(unix)]
 pub fn stamp(file: &Metadata) -> Stamp {
     Stamp {
         size: file.size() as i64,
@@ -47,12 +52,34 @@ pub fn stamp(file: &Metadata) -> Stamp {
     }
 }
 
+#[cfg(unix)]
 pub fn file_id(file: &Metadata) -> FileId {
     FileId {
         device: file.dev(),
         inode: file.ino(),
         size: file.size(),
         mtime: nanoseconds(file.mtime(), file.mtime_nsec()),
+    }
+}
+
+#[cfg(windows)]
+pub fn stamp(file: &Metadata) -> Stamp {
+    let written = file.last_write_time() as i64;
+    Stamp {
+        size: file.file_size() as i64,
+        mtime: written,
+        changed: written,
+    }
+}
+
+/// The PDF worker makes the same one in `documents.rs`.
+#[cfg(windows)]
+pub fn file_id(file: &Metadata) -> FileId {
+    FileId {
+        device: 0,
+        inode: file.creation_time(),
+        size: file.file_size(),
+        mtime: file.last_write_time() as i64,
     }
 }
 
@@ -86,6 +113,10 @@ pub fn recognize(
         let hash = hash(file.take(before.len()), cancel)?;
         let after = fs::metadata(path)?;
         if (file_id(&before), stamp(&before)) == (file_id(&after), stamp(&after)) {
+            // Rust gives no `ctime` on Windows, so a file is always read there.
+            if cfg!(windows) {
+                return Ok(Fingerprint { hash, stamp: None });
+            }
             let last = stamp(&before).mtime.max(stamp(&before).changed);
             let last = Duration::from_nanos(u64::try_from(last).unwrap_or(0));
             let age = started.duration_since(SystemTime::UNIX_EPOCH + last);

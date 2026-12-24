@@ -4,8 +4,17 @@
 set -euo pipefail
 
 BUILD=8179
-SHA256=b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b
-URL="https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/$BUILD/pdfium-linux-x64.tgz"
+case "$(uname -s)" in
+  MINGW* | MSYS*)
+    NAME=pdfium-win-x64
+    SHA256=836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6
+    ;;
+  *)
+    NAME=pdfium-linux-x64
+    SHA256=b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b
+    ;;
+esac
+URL="https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/$BUILD/$NAME.tgz"
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"

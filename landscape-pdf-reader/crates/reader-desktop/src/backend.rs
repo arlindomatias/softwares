@@ -1,6 +1,7 @@
 //! The channel pair between the interface and the PDF worker.
 //! `start_worker` runs the PDFium process. `start_fake` serves generated pages.
 
+use std::env::consts::EXE_SUFFIX;
 use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,7 +18,7 @@ pub struct Backend {
 /// Starts the PDF worker process found in `folder`. Closing the sender ends it.
 /// The receiver closes when the worker stops.
 pub fn start_worker(folder: &Path) -> io::Result<Backend> {
-    let worker = folder.join("reader-pdf-worker");
+    let worker = folder.join(format!("reader-pdf-worker{EXE_SUFFIX}"));
     if !worker.is_file() {
         return Err(io::Error::other(format!(
             "{} is missing. Run cargo build --workspace.",
@@ -26,7 +27,14 @@ pub fn start_worker(folder: &Path) -> io::Result<Backend> {
     }
     let library = find_library(folder)
         .ok_or_else(|| io::Error::other("PDFium is missing. Run scripts/fetch-pdfium.sh."))?;
-    let mut child = Command::new(worker)
+    let mut command = Command::new(worker);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command
         .arg(library)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -69,11 +77,16 @@ pub fn start_worker(folder: &Path) -> io::Result<Backend> {
 
 /// Beside the worker, or in the source tree that holds `target/<profile>`.
 fn find_library(folder: &Path) -> Option<PathBuf> {
-    let beside = folder.join("libpdfium.so");
+    let (name, source) = if cfg!(windows) {
+        ("pdfium.dll", "vendor/pdfium/bin")
+    } else {
+        ("libpdfium.so", "vendor/pdfium/lib")
+    };
+    let beside = folder.join(name);
     let vendored = folder
         .parent()
         .filter(|target| target.ends_with("target"))
-        .map(|target| target.with_file_name("vendor/pdfium/lib/libpdfium.so"));
+        .map(|target| target.with_file_name(source).join(name));
     std::iter::once(beside)
         .chain(vendored)
         .find(|path| path.is_file())

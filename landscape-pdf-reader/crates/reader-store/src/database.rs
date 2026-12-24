@@ -1,10 +1,11 @@
 //! The SQLite file. Every change is one transaction.
 
+use std::borrow::Cow;
 use std::error::Error;
-use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::fs::{DirBuilder, OpenOptions};
 use std::io::ErrorKind;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::Duration;
 
@@ -62,18 +63,17 @@ PRAGMA user_version = 2;
 
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(folder) = path.parent() {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)?;
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        builder.recursive(true).create(folder)?;
     }
-    // SQLite would create the file readable by everyone.
-    let created = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path);
-    if let Err(error) = created
+    // SQLite would create the file readable by everyone. On Windows the folder of
+    // the user is private already.
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    options.mode(0o600);
+    if let Err(error) = options.write(true).create_new(true).open(path)
         && error.kind() != ErrorKind::AlreadyExists
     {
         return Err(error.into());
@@ -104,11 +104,31 @@ pub fn open(path: &Path) -> Result<Connection> {
     check_version(&connection)?;
     // Also keeps a finished transaction through a power failure.
     connection.pragma_update(None, "synchronous", "EXTRA")?;
+    #[cfg(unix)]
+    keep_private(path)?;
+    Ok(connection)
+}
+
+#[cfg(unix)]
+fn keep_private(path: &Path) -> Result<()> {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
     if fs::metadata(path)?.permissions().mode() & 0o077 != 0 {
         // A read-only database still shows its notes.
         let _ = fs::set_permissions(path, Permissions::from_mode(0o600));
     }
-    Ok(connection)
+    Ok(())
+}
+
+#[cfg(unix)]
+fn path_key(path: &Path) -> Cow<'_, [u8]> {
+    use std::os::unix::ffi::OsStrExt;
+    path.as_os_str().as_bytes().into()
+}
+
+#[cfg(windows)]
+fn path_key(path: &Path) -> Cow<'_, [u8]> {
+    path.to_string_lossy().into_owned().into_bytes().into()
 }
 
 fn version(connection: &Connection) -> rusqlite::Result<i64> {
@@ -135,7 +155,7 @@ fn change(connection: &mut Connection) -> Result<Transaction<'_>> {
 /// What was recorded for a path.
 pub fn known(connection: &Connection, path: &Path) -> Result<Option<Fingerprint>> {
     let query = "SELECT content, size, mtime, changed FROM files WHERE path = ?1";
-    let known = connection.query_row(query, [path.as_os_str().as_bytes()], |row| {
+    let known = connection.query_row(query, [path_key(path)], |row| {
         let stamp = match (row.get(1)?, row.get(2)?, row.get(3)?) {
             (Some(size), Some(mtime), Some(changed)) => Some(Stamp {
                 size,
@@ -213,7 +233,7 @@ pub fn record(
         "INSERT OR REPLACE INTO files (path, content, size, mtime, changed)
             VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
-            path.as_os_str().as_bytes(),
+            path_key(path),
             file.hash,
             file.stamp.map(|stamp| stamp.size),
             file.stamp.map(|stamp| stamp.mtime),

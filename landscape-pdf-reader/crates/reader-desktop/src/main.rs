@@ -1,3 +1,6 @@
+// Without this, Windows opens a console beside the reader.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -5,9 +8,34 @@ use reader_desktop::Bench;
 use reader_desktop::backend::{start_fake, start_worker};
 use reader_desktop::{fake_services, fake_store};
 
-/// The folder of the reader in one of the XDG folders. The variable counts only
-/// when it is absolute.
-fn folder(variable: &str, fallback: &str) -> PathBuf {
+/// The variable and the fallback of the folder for notes and the one for settings.
+const FOLDERS: [(&str, &str); 2] = if cfg!(windows) {
+    [
+        ("LOCALAPPDATA", "AppData/Local"),
+        ("APPDATA", "AppData/Roaming"),
+    ]
+} else {
+    [
+        ("XDG_DATA_HOME", ".local/share"),
+        ("XDG_CONFIG_HOME", ".config"),
+    ]
+};
+
+/// Windows shows no console, so an error needs a window.
+fn fail(error: &str) -> ExitCode {
+    eprintln!("{error}");
+    #[cfg(windows)]
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title("Landscape PDF Reader")
+        .set_description(error)
+        .show();
+    ExitCode::FAILURE
+}
+
+/// The folder of the reader in one of `FOLDERS`. The variable counts only when it
+/// is absolute.
+fn folder((variable, fallback): (&str, &str)) -> PathBuf {
     let base = std::env::var_os(variable).map(PathBuf::from);
     let base = base.filter(|path| path.is_absolute()).unwrap_or_else(|| {
         let home = std::env::home_dir().unwrap_or_default();
@@ -35,10 +63,7 @@ fn main() -> ExitCode {
         let folder = std::env::current_exe().unwrap_or_default();
         match start_worker(folder.parent().unwrap_or(&folder)) {
             Ok(backend) => backend,
-            Err(error) => {
-                eprintln!("Cannot start the PDF worker: {error}");
-                return ExitCode::FAILURE;
-            }
+            Err(error) => return fail(&format!("Cannot start the PDF worker: {error}")),
         }
     };
     let bench = match std::env::var("READER_BENCH").as_deref() {
@@ -50,16 +75,13 @@ fn main() -> ExitCode {
     let (store, services, settings) = if fake || bench.is_some() {
         (fake_store::start().0, fake_services::start().0, None)
     } else {
-        let database = folder("XDG_DATA_HOME", ".local/share").join("notes.sqlite");
-        let settings = folder("XDG_CONFIG_HOME", ".config").join("chat.json");
+        let database = folder(FOLDERS[0]).join("notes.sqlite");
+        let settings = folder(FOLDERS[1]).join("chat.json");
         let store = reader_store::start(database);
         (store, reader_services::start(), Some(settings))
     };
     match reader_desktop::run(backend, store, services, file, settings, bench, |_, _| {}) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{error}");
-            ExitCode::FAILURE
-        }
+        Err(error) => fail(&error.to_string()),
     }
 }

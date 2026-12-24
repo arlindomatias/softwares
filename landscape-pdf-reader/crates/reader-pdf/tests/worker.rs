@@ -1,8 +1,7 @@
 //! Drives the real worker binary over its stdin and stdout.
 
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -15,10 +14,17 @@ use reader_core::{
     Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision, Rotation,
 };
 
-const LIBRARY: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../vendor/pdfium/lib/libpdfium.so"
-);
+const LIBRARY: &str = if cfg!(windows) {
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../vendor/pdfium/bin/pdfium.dll"
+    )
+} else {
+    concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../vendor/pdfium/lib/libpdfium.so"
+    )
+};
 const DOCUMENT: DocumentId = DocumentId(1);
 const REVISION: Revision = Revision(1);
 
@@ -159,11 +165,20 @@ fn write_pdf(name: &str, objects: &[String], trailer: &str) -> PathBuf {
     write_file(name, pdf.as_bytes())
 }
 
+fn set_read_only(path: &Path, value: bool) -> std::io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_readonly(value);
+    fs::set_permissions(path, permissions)
+}
+
 fn write_file(name: &str, content: &[u8]) -> PathBuf {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    // Windows does not delete a read-only file.
+    #[cfg(windows)]
+    let _ = set_read_only(&path, false);
     let _ = fs::remove_file(&path);
     fs::write(&path, content).unwrap();
-    fs::set_permissions(&path, Permissions::from_mode(0o444)).unwrap();
+    set_read_only(&path, true).unwrap();
     path
 }
 

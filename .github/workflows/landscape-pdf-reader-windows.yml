@@ -1,0 +1,98 @@
+name: Landscape PDF Reader for Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Also publish it as a GitHub release
+        type: boolean
+        default: false
+  push: # TEMPORARY
+    branches: [windows]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: landscape-pdf-reader
+
+env:
+  # The program then needs no Visual C++ package.
+  RUSTFLAGS: -C target-feature=+crt-static
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: landscape-pdf-reader
+      - run: scripts/fetch-pdfium.sh
+      - run: cargo build --workspace --all-targets
+      - run: cargo test --workspace --no-fail-fast
+      - name: Drive real windows with a real PDF
+        env:
+          LIVE_CHECK_FPS: 1
+        run: |
+          python bench/make_fixture.py Methods.pdf
+          target/debug/examples/live_check.exe Methods.pdf
+
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: landscape-pdf-reader
+      - run: scripts/fetch-pdfium.sh
+      - run: cargo build --release --workspace --locked
+      - name: Collect the files
+        run: |
+          out=dist/landscape-pdf-reader
+          mkdir -p "$out"
+          cp target/release/reader-desktop.exe "$out/Landscape PDF Reader.exe"
+          cp target/release/reader-pdf-worker.exe vendor/pdfium/bin/pdfium.dll "$out"
+          cp ../LICENSE "$out/LICENSE.txt"
+          cp vendor/pdfium/LICENSE "$out/LICENSE-PDFium.txt"
+          cp -r vendor/pdfium/licenses "$out/licenses-PDFium"
+      - name: Start the collected program
+        shell: pwsh
+        run: |
+          python bench/make_fixture.py Methods.pdf
+          $file = (Resolve-Path Methods.pdf).Path
+          $reader = Start-Process "dist/landscape-pdf-reader/Landscape PDF Reader.exe" "`"$file`"" -PassThru
+          Start-Sleep 10
+          if ($reader.HasExited) { throw "The reader ended with code $($reader.ExitCode)" }
+          Get-Process reader-pdf-worker | Out-Null
+          Stop-Process $reader
+      - uses: actions/upload-artifact@v7
+        with:
+          name: landscape-pdf-reader-windows-x64
+          path: landscape-pdf-reader/dist
+          if-no-files-found: error
+
+  release:
+    if: inputs.release
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: landscape-pdf-reader-windows-x64
+          path: landscape-pdf-reader/dist
+      - run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          file="landscape-pdf-reader-$version-windows-x64.zip"
+          (cd dist && zip -r "../$file" landscape-pdf-reader)
+          gh release create "landscape-pdf-reader-v$version" "$file" \
+            --target "$GITHUB_SHA" --title "Landscape PDF Reader $version" --generate-notes

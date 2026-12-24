@@ -1,6 +1,5 @@
-use std::fs::{self, File, Permissions};
+use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -49,9 +48,16 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = fs::set_permissions(self.0.join("data"), Permissions::from_mode(0o700));
+        #[cfg(unix)]
+        let _ = set_mode(&self.0.join("data"), 0o700);
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
 }
 
 /// The file at a path, as the PDF worker would report it.
@@ -195,9 +201,13 @@ fn a_restart_keeps_everything() {
     assert_eq!(store.load(A, &pdf), (all, vec![]));
     store.end();
     assert_eq!(Sha256::digest(fs::read(&pdf).unwrap()), hash);
-    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode(&folder.database()), 0o600);
-    assert_eq!(mode(folder.database().parent().unwrap()), 0o700);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&folder.database()), 0o600);
+        assert_eq!(mode(folder.database().parent().unwrap()), 0o700);
+    }
 }
 
 #[test]
@@ -393,6 +403,7 @@ fn a_lock_at_the_end_reports_the_loss() {
     ));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_read_only_folder_shows_notes_and_keeps_edits() {
     let folder = Folder::new();
@@ -403,14 +414,14 @@ fn a_read_only_folder_shows_notes_and_keeps_edits() {
     store.end();
 
     let data = folder.database().parent().unwrap().to_path_buf();
-    fs::set_permissions(&data, Permissions::from_mode(0o500)).unwrap();
+    set_mode(&data, 0o500).unwrap();
     if File::create(data.join("probe")).is_ok() {
         return; // Permissions do not stop root.
     }
     let store = start(folder.database());
     assert_eq!(store.load(A, &pdf).0, [note(1, "one")]);
     assert_eq!(unsaved(store.ask(put(A, &[note(2, "two")]))), 1);
-    fs::set_permissions(&data, Permissions::from_mode(0o700)).unwrap();
+    set_mode(&data, 0o700).unwrap();
     assert_eq!(store.ask(ToStore::Retry), FromStore::Saved);
     store.end();
 }
@@ -538,6 +549,7 @@ fn a_save_right_before_the_end_is_stored() {
     store.end();
 }
 
+#[cfg(unix)]
 #[test]
 fn an_unchanged_file_is_not_read_again() {
     let folder = Folder::new();
