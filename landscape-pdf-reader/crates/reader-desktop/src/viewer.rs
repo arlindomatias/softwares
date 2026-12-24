@@ -314,6 +314,9 @@ fn draw(ui: &egui::Ui, state: &mut State, viewer: ViewerId, area: Rect) -> bool 
         note = Some(match &document.state {
             DocumentState::Ready => "This PDF has no pages",
             DocumentState::Loading => "Opening...",
+            DocumentState::Failed(error) if error.needs_password() => {
+                "This PDF needs a password. Enter it in the Control Panel."
+            }
             DocumentState::Failed(_) => "This PDF could not be opened",
         });
     }

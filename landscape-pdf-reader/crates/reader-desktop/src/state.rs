@@ -13,7 +13,7 @@ use eframe::egui::{
 };
 use reader_core::annotations::{AnnotationId, FromStore, ToStore};
 use reader_core::layout::Anchor;
-use reader_core::protocol::{FromWorker, Glyph, Link, TileKey, ToWorker};
+use reader_core::protocol::{FromWorker, Glyph, Link, Password, TileKey, ToWorker};
 use reader_core::selection::{self, Caret};
 use reader_core::services::{FromServices, ToServices};
 use reader_core::session::Session;
@@ -82,6 +82,8 @@ pub enum Field {
     Note,
     /// The question for the chat.
     Question,
+    /// The password of the target's document.
+    Password,
 }
 
 /// Where typed keys go. Wayland cannot move the focus between windows, and an X11
@@ -147,6 +149,8 @@ pub struct State {
     pub quitting: bool,
     /// Nothing can be opened or drawn any more.
     pub worker_lost: bool,
+    /// For a new worker. They are never stored.
+    passwords: HashMap<DocumentId, Password>,
     /// The document that the worker reads.
     working: Option<DocumentId>,
     /// The last time that each document stopped the worker.
@@ -200,6 +204,7 @@ impl State {
             error: None,
             quitting: false,
             worker_lost: false,
+            passwords: HashMap::new(),
             working: None,
             crashes: HashMap::new(),
             first_subtabs: HashMap::new(),
@@ -244,6 +249,7 @@ impl State {
                         document: *document,
                         revision: *revision,
                         path: path.clone(),
+                        password: self.passwords.get(document).cloned(),
                     }]);
                 }
                 Effect::CloseDocument(document) => self.free(*document),
@@ -263,6 +269,7 @@ impl State {
         self.links.retain(|(id, ..), _| *id != document);
         self.texts.retain(|(id, ..), _| *id != document);
         self.first_subtabs.remove(&document);
+        self.passwords.remove(&document);
         self.outlines_requested.retain(|(id, _)| *id != document);
         let messages = self.tiles.close_document(document);
         self.send(messages);
@@ -622,6 +629,11 @@ impl State {
         self.apply_now(Command::Reload { failed })
     }
 
+    pub fn unlock(&mut self, document: DocumentId, password: Password) -> Vec<Effect> {
+        self.passwords.insert(document, password);
+        self.apply(Command::Retry(document))
+    }
+
     fn receive(&mut self, message: FromWorker) -> Vec<Effect> {
         match message {
             FromWorker::Working { document } => {
@@ -660,11 +672,25 @@ impl State {
                 document,
                 revision,
                 error,
-            } => self.apply(Command::OpenFailed {
-                document,
-                revision,
-                error,
-            }),
+            } => {
+                let locked = error.needs_password();
+                if locked {
+                    self.passwords.remove(&document);
+                }
+                let mut effects = self.apply(Command::OpenFailed {
+                    document,
+                    revision,
+                    error,
+                });
+                let shown = (self.workspace.target()).and_then(|v| self.workspace.view(v));
+                if locked && shown.is_some_and(|(subtab, _)| subtab.document == document) {
+                    self.focus_field = Some(Field::Password);
+                    if !self.workspace.panel_visible {
+                        effects.extend(self.apply(Command::ShowPanel));
+                    }
+                }
+                effects
+            }
             FromWorker::Outline {
                 document,
                 revision,

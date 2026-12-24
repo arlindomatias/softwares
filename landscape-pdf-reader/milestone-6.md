@@ -45,6 +45,25 @@ Checked on 2026-12-24 with the release build on private displays with KWin.
 - If there is no answer in 5 seconds, it opens the file by itself.
 - The installed menu entry offers the reader for PDFs. The default program stays the same.
 
+## PDFs with a password
+
+Checked on 2026-12-24 with the release build on a private X11 display.
+
+| Check | Result |
+|---|---|
+| Wrong password, then the right one | Passed. The panel says that the first one is wrong |
+| Files encrypted with RC4 40, RC4 128, AES 128 and AES 256 | Passed. AES 256 in a worker test |
+| A password with an accent | Passed in a worker test |
+| Kill the PDF worker with the file open | Passed. The page came back without a question |
+| Start the reader again | Passed. It asked for the password and showed the same page |
+| Search all files of the reader for the password and for page text | Passed. Nothing found |
+| SHA-256 of the PDF before and after | Unchanged |
+
+- The password stays in memory until the document closes. It goes to the PDF worker through its input.
+- Marks in such a file are stored without the marked text. Your own notes are stored.
+- Names of its subtabs are not stored, because they can come from the text.
+- A file that opens without a question is treated like any other, even if it is encrypted.
+
 ## Known limits
 
 - On Wayland with a hidden panel, the viewer only asks for attention in the task bar.
@@ -55,4 +74,4 @@ Checked on 2026-12-24 with the release build on private displays with KWin.
 - A search that ran during a crash stops. It must be started again.
 - A path that is not valid Unicode is not restored.
 - Session and recovery were not checked on Wayland.
-- Nothing of this milestone was checked on Windows.
+- On Windows only the automatic tests ran. They passed for session and handover, not yet for passwords.

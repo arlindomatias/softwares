@@ -8,7 +8,7 @@ use eframe::egui::{
     vec2,
 };
 use reader_core::layout::PageMode;
-use reader_core::protocol::OpenError;
+use reader_core::protocol::{OpenError, Password};
 use reader_core::workspace::{Command, DocumentState, Effect, NightMode, Tool, Zoom};
 use reader_core::{Destination, DocumentId, SubtabId, ViewerId};
 
@@ -43,6 +43,8 @@ pub struct Panel {
     shown: Option<SubtabId>,
     sections: Sections,
     study: Study,
+    /// A locked document and what was typed for it.
+    password: (Option<DocumentId>, String),
 }
 
 /// What the parts of the panel read and change.
@@ -171,6 +173,7 @@ impl Panel {
         layout_row(ui, &mut cx);
         self.tools(ui, &mut cx);
         status(ui, &mut cx);
+        self.unlock(ui, &mut cx);
         self.notices(ui, &mut cx);
         ui.add_space(2.0);
         let mut area = ui.available_rect_before_wrap();
@@ -200,9 +203,41 @@ impl Panel {
                 None => return,
             },
             Some(state::Field::Question) => chat_pane::question_field(),
+            Some(state::Field::Password) => Id::unique("password"),
             None => return,
         };
         ctx.memory_mut(|memory| memory.request_focus(id));
+    }
+
+    /// Asks for the password of the target's document. It is never stored.
+    fn unlock(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let view = cx.target.and_then(|viewer| cx.state.workspace.view(viewer));
+        let locked = view.and_then(|(subtab, document)| match &document.state {
+            DocumentState::Failed(error) if error.needs_password() => Some(subtab.document),
+            _ => None,
+        });
+        if self.password.0 != locked {
+            self.password = (locked, String::new());
+        }
+        let Some(document) = locked else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            let edit = TextEdit::singleline(&mut self.password.1)
+                .id(Id::unique("password"))
+                .password(true)
+                .hint_text("Password")
+                .desired_width(200.0);
+            let response = ui.add(edit);
+            set_name(&response, "PDF password");
+            let entered = response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let some = !self.password.1.is_empty();
+            let clicked = ui.add_enabled(some, Button::new("Unlock")).clicked();
+            if some && (entered || clicked) {
+                let password = Password(std::mem::take(&mut self.password.1));
+                cx.update(move |state| state.unlock(document, password));
+            }
+        });
     }
 
     fn top_row(&mut self, ui: &mut egui::Ui, cx: &mut Cx, current: Option<ViewerId>) {
@@ -834,6 +869,7 @@ fn confirm_quit(ctx: &Context, cx: &mut Cx) {
 fn describe(error: &OpenError) -> String {
     match error {
         OpenError::PasswordRequired => "a password is required".into(),
+        OpenError::WrongPassword => "the password is wrong".into(),
         OpenError::Crashed => {
             "it stopped the PDF worker twice. Open the file again for a new attempt".into()
         }

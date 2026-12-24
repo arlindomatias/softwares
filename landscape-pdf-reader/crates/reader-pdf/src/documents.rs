@@ -7,7 +7,7 @@ use std::path::Path;
 use std::ptr;
 
 use pdfium_render::prelude::*;
-use reader_core::protocol::{FileId, MAX_FRAME, OpenError, TileKey};
+use reader_core::protocol::{FileId, MAX_FRAME, OpenError, Password, TileKey};
 use reader_core::{Colors, Destination, DocumentId, PageSize, Revision};
 
 use crate::geometry::{PageBox, Target};
@@ -102,6 +102,7 @@ impl<'a> Documents<'a> {
         id: DocumentId,
         revision: Revision,
         path: &Path,
+        password: Option<&Password>,
     ) -> Result<(FileId, Vec<PageSize>), OpenError> {
         self.close(id);
         let unreadable = |e: std::io::Error| OpenError::Unreadable(e.to_string());
@@ -111,7 +112,13 @@ impl<'a> Documents<'a> {
         }
         let file = File::open(path).map_err(unreadable)?;
         let opened = file_id(&file).map_err(unreadable)?;
-        let (pdf, labels) = self.load(&file, path).map_err(open_error)?;
+        // C text ends at a zero, so no password can hold one.
+        let password = password.map(|password| password.0.replace('\0', ""));
+        let loaded = self.load(&file, path, password.as_deref());
+        let (pdf, labels) = loaded.map_err(|error| match open_error(error) {
+            OpenError::PasswordRequired if password.is_some() => OpenError::WrongPassword,
+            error => error,
+        })?;
         let pages = pdf.pages();
         // A damaged page must not block the others. Rendering it fails later.
         let sizes: Vec<PageSize> = pages
@@ -148,6 +155,7 @@ impl<'a> Documents<'a> {
         &self,
         file: &File,
         path: &Path,
+        password: Option<&str>,
     ) -> Result<(PdfDocument<'a>, Vec<String>), PdfiumError> {
         let pdfium = self.pdfium.bindings();
         let path = pdfium_path(file, path);
@@ -156,7 +164,7 @@ impl<'a> Documents<'a> {
         // SAFETY: the handle is only used here until `PdfDocument` takes it. Each
         // buffer has the length that PDFium is told.
         let pdf = unsafe {
-            let handle = pdfium.FPDF_LoadDocument(&path, None);
+            let handle = pdfium.FPDF_LoadDocument(&path, password);
             if !handle.is_null() {
                 for page in 0..pdfium.FPDF_GetPageCount(handle) {
                     let length = pdfium.FPDF_GetPageLabel(handle, page, ptr::null_mut(), 0);

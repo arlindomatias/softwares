@@ -4,6 +4,8 @@
 //! is landscape and page 11 has no text. A file name with "plain" has no
 //! outline, labels or text. One with "long" has 600 pages.
 //!
+//! A file name with "protected" needs the password "secret".
+//!
 //! A file name with "crash" and a search for "crash" end the worker.
 
 use std::collections::{HashMap, VecDeque};
@@ -11,7 +13,8 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use reader_core::protocol::{
-    FileId, FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker,
+    FileId, FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, Password, TileKey,
+    ToWorker,
 };
 use reader_core::{Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision};
 
@@ -116,8 +119,9 @@ impl Worker {
                 document,
                 revision,
                 path,
+                password,
             } => {
-                return Some(match open(&path) {
+                return Some(match open(&path, password.as_ref()) {
                     Ok(fake) => {
                         self.documents.insert((document, revision), fake);
                         FromWorker::Opened {
@@ -262,11 +266,18 @@ impl Worker {
     }
 }
 
-fn open(path: &Path) -> Result<Fake, OpenError> {
+fn open(path: &Path, password: Option<&Password>) -> Result<Fake, OpenError> {
     if path.extension().is_none_or(|e| e != "pdf") {
         return Err(OpenError::Malformed("not a .pdf file".into()));
     }
     let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    if name.contains("protected") {
+        match password {
+            None => return Err(OpenError::PasswordRequired),
+            Some(password) if password.0 != "secret" => return Err(OpenError::WrongPassword),
+            Some(_) => {}
+        }
+    }
     Ok(Fake {
         pages: if name.contains("long") { 600 } else { 12 },
         plain: name.contains("plain"),
@@ -495,6 +506,7 @@ mod tests {
             document: DocumentId(1),
             revision: Revision(1),
             path: path.into(),
+            password: None,
         };
         backend.sender.send(open).unwrap();
         let answer = backend.receiver.recv().unwrap();

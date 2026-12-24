@@ -68,7 +68,8 @@ pub fn run(
                 document,
                 revision,
                 path,
-            }) => match documents.open(document, revision, &path) {
+                password,
+            }) => match documents.open(document, revision, &path, password.as_ref()) {
                 Ok((file, pages)) => FromWorker::Opened {
                     document,
                     revision,

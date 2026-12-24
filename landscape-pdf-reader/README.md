@@ -94,11 +94,13 @@ Translation and chat are optional. Each needs your own API key, except a model o
 | Open tabs and positions | `~/.local/share/landscape-pdf-reader/session.json` | `%LOCALAPPDATA%\landscape-pdf-reader\session.json` |
 | Chat settings, without keys | `~/.config/landscape-pdf-reader/chat.json` | `%APPDATA%\landscape-pdf-reader\chat.json` |
 
+The password of a PDF is never stored. The reader asks again at each start.
+
 Conversations are not stored. They end when the document closes.
 
 ## Limits
 
-- PDFs with a password do not open.
+- In a PDF with a password, marks keep their place but not their text. Its subtabs lose their names at the next start.
 - Scanned pages have no text to select, search or send.
 - Only the first running reader keeps its open tabs. One started without a file beside it is empty.
 - Local models for summaries, translation and images are planned, but on hold.

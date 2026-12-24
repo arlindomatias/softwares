@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use reader_core::protocol::{
-    FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, TileKey, ToWorker,
-    read_message, write_message,
+    FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, Password, TileKey,
+    ToWorker, read_message, write_message,
 };
 use reader_core::selection;
 use reader_core::{
@@ -81,10 +81,20 @@ impl Worker {
         path: &Path,
         revision: Revision,
     ) -> Result<Vec<PageSize>, OpenError> {
+        self.open_with(path, revision, None)
+    }
+
+    fn open_with(
+        &mut self,
+        path: &Path,
+        revision: Revision,
+        password: Option<&str>,
+    ) -> Result<Vec<PageSize>, OpenError> {
         self.send(&ToWorker::Open {
             document: DOCUMENT,
             revision,
             path: path.into(),
+            password: password.map(|password| Password(password.into())),
         });
         match self.receive() {
             FromWorker::Opened {
@@ -979,6 +989,7 @@ fn closing_or_reopening_ends_a_search_once() {
         document: DOCUMENT,
         revision: Revision(2),
         path,
+        password: None,
     };
     send_together(&mut worker, &[search(2, "word", 0), OUTLINE, open]);
     assert!(matches!(worker.receive(), FromWorker::Opened { .. }));
@@ -1119,6 +1130,7 @@ fn the_worker_names_the_document_before_it_reads_it() {
             document,
             revision: REVISION,
             path: "/nonexistent.pdf".into(),
+            password: None,
         });
     }
     let mut seen = Vec::new();
@@ -1140,4 +1152,29 @@ fn the_worker_names_the_document_before_it_reads_it() {
             ("answer", two)
         ]
     );
+}
+
+#[test]
+fn a_password_opens_a_protected_file() {
+    // One page with "A protected page", written with `mutool clean -E aes-256`.
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/protected.pdf");
+    let before = fs::read(&path).unwrap();
+    let mut worker = Worker::start();
+    let mut open = |password| worker.open_with(&path, REVISION, password);
+    assert_eq!(open(None), Err(OpenError::PasswordRequired));
+    for wrong in ["", "cafe", "caf\u{e9}\u{e9}"] {
+        assert_eq!(open(Some(wrong)), Err(OpenError::WrongPassword));
+    }
+    assert_eq!(open(Some("caf\u{e9}")).unwrap().len(), 1);
+    worker.send(&ToWorker::Text {
+        document: DOCUMENT,
+        revision: REVISION,
+        page: 0,
+    });
+    let FromWorker::Text { glyphs, .. } = worker.receive() else {
+        panic!("no text");
+    };
+    let text: String = glyphs.iter().map(|glyph| glyph.char).collect();
+    assert!(text.contains("A protected page"), "{text}");
+    assert_eq!(fs::read(&path).unwrap(), before);
 }

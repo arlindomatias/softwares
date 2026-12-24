@@ -297,6 +297,8 @@ impl State {
     ) -> (Vec<Effect>, Option<AnnotationId>) {
         let (mut edits, mut first) = (Vec::new(), None);
         let time = now();
+        let opened = self.workspace.documents.get(&document);
+        let protected = opened.is_some_and(|opened| opened.protected);
         for page in selected.pages() {
             let Some(glyphs) = self.glyphs(document, page) else {
                 return (Vec::new(), None);
@@ -323,7 +325,12 @@ impl State {
                 kind,
                 ink: first_ink(kind),
                 rects,
-                text: selection::text(glyphs, range).trim().to_owned(),
+                // Notes are stored, and a protected text must not be.
+                text: if protected {
+                    String::new()
+                } else {
+                    selection::text(glyphs, range).trim().to_owned()
+                },
                 note: String::new(),
                 created: time,
                 modified: time,

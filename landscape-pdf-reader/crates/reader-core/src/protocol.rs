@@ -4,6 +4,7 @@
 //! worker's stdin and stdout. Each frame is a little-endian u32 length followed
 //! by a postcard payload. Worker logs go to stderr.
 
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
@@ -43,6 +44,7 @@ pub enum ToWorker {
         document: DocumentId,
         revision: Revision,
         path: PathBuf,
+        password: Option<Password>,
     },
     Close {
         document: DocumentId,
@@ -91,6 +93,16 @@ pub enum ToWorker {
     StopSearch {
         request: RequestId,
     },
+}
+
+/// The password of a PDF. It is kept only in memory, and debug output never shows it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Password(pub String);
+
+impl fmt::Debug for Password {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Password(hidden)")
+    }
 }
 
 /// Names the file that the worker opened. Later its path can hold another one.
@@ -217,10 +229,17 @@ pub struct Match {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OpenError {
     PasswordRequired,
+    WrongPassword,
     /// The desktop sets this. The document stopped the worker again and again.
     Crashed,
     Unreadable(String),
     Malformed(String),
+}
+
+impl OpenError {
+    pub fn needs_password(&self) -> bool {
+        matches!(self, Self::PasswordRequired | Self::WrongPassword)
+    }
 }
 
 pub fn write_message<T: Serialize>(out: &mut impl Write, message: &T) -> io::Result<()> {

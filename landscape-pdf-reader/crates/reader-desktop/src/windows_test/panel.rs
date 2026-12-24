@@ -1,6 +1,8 @@
 use super::*;
+use reader_core::annotations::Kind;
 use reader_core::layout::PageMode;
 use reader_core::protocol::OpenError;
+use reader_core::selection::{Caret, Selection};
 use reader_core::workspace::{Document, Tool, Zoom};
 use reader_core::{Colors, Destination};
 
@@ -713,4 +715,70 @@ fn a_file_from_another_program_opens_as_a_tab() {
     open(&mut desk);
     let error = desk.state(|state| state.error.clone().unwrap());
     assert!(error.contains("new.pdf"));
+}
+
+#[test]
+fn a_password_opens_a_protected_document() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.run(Command::ClosePanel);
+    desk.run(Command::Open {
+        viewer,
+        path: "/protected.pdf".into(),
+    });
+    let failed = |desk: &mut Desk, error: OpenError| {
+        let failed = DocumentState::Failed(error);
+        desk.wait(|state| state.workspace.view(viewer).unwrap().1.state == failed);
+        desk.settle();
+    };
+    failed(&mut desk, OpenError::PasswordRequired);
+    assert!(desk.state(|state| state.workspace.panel_visible));
+    // The field has the keyboard.
+    desk.text(PANEL, "wrong");
+    desk.key(PANEL, Key::Enter, NONE);
+    failed(&mut desk, OpenError::WrongPassword);
+    let said = "protected.pdf: the password is wrong";
+    assert!(desk.labels.iter().any(|label| label == said));
+    desk.text(PANEL, "secret");
+    desk.click(PANEL, "Unlock");
+    let ready = |state: &State| {
+        state
+            .workspace
+            .view(viewer)
+            .unwrap()
+            .1
+            .annotations
+            .is_some()
+    };
+    desk.wait(ready);
+    desk.settle();
+    assert!(!desk.labels.iter().any(|label| label == "PDF password"));
+
+    // A new worker needs no second question.
+    desk.shared
+        .update(&desk.ctx, |state| state.find(viewer, "crash"));
+    desk.wait(|state| state.worker_lost || state.error.is_some());
+    desk.wait(|state| {
+        let document = state.workspace.view(viewer).unwrap().1;
+        document.revision.0 == 4 && document.state == DocumentState::Ready
+    });
+
+    // Marked text and names are not stored.
+    let document = desk.document(viewer);
+    desk.run(Command::SetTool {
+        viewer,
+        tool: Tool::SelectText,
+    });
+    desk.wait(|state| state.text(viewer, 0).is_some());
+    let caret = |index| Caret { page: 0, index };
+    let selected = Selection::new(caret(0), caret(9)).unwrap();
+    desk.shared.update(&desk.ctx, |state| {
+        state.mark(document, selected, Kind::Highlight).0
+    });
+    desk.settle();
+    desk.state(|state| {
+        let shown = &state.workspace.documents[&document];
+        let notes = shown.annotations.as_ref().unwrap().in_page_order();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].text.is_empty());
+    });
 }

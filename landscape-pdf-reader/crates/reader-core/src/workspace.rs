@@ -45,6 +45,8 @@ pub struct Document {
     pub labels: Vec<String>,
     /// `None` until the store answers. They cannot be changed before that.
     pub annotations: Option<Annotations>,
+    /// It needs a password. Text from it must not be stored.
+    pub protected: bool,
 }
 
 impl Document {
@@ -57,6 +59,7 @@ impl Document {
             outline: None,
             labels: Vec::new(),
             annotations: None,
+            protected: false,
         }
     }
 
@@ -252,6 +255,8 @@ pub enum Command {
     Reload {
         failed: Option<DocumentId>,
     },
+    /// Loads a failed document again.
+    Retry(DocumentId),
     /// Worker answers. Obsolete revisions are ignored.
     Opened {
         document: DocumentId,
@@ -465,6 +470,13 @@ impl Workspace {
         match command {
             Command::Open { viewer, path } => self.open(viewer, path),
             Command::Restore(session) => self.restore(session),
+            Command::Retry(document) => {
+                let mut effects: Vec<_> = self.retry(document).into_iter().collect();
+                let viewers = self.viewers_of(document).into_iter();
+                effects.extend(viewers.map(Effect::RepaintViewer));
+                effects.push(Effect::RepaintPanel);
+                effects
+            }
             Command::Reload { failed } => self.reload(failed),
             Command::Opened {
                 document,
@@ -757,7 +769,8 @@ impl Workspace {
             for (subtab_id, subtab) in self.subtabs_of(*id) {
                 places.insert(subtab_id, (documents.len(), subtabs.len()));
                 subtabs.push(SavedSubtab {
-                    name: subtab.name.clone(),
+                    // A name can be the text of a link or a chapter.
+                    name: subtab.name.clone().filter(|_| !document.protected),
                     anchor: subtab.anchor,
                     zoom: subtab.zoom,
                     tool: subtab.tool,
@@ -918,7 +931,10 @@ impl Workspace {
                     subtab.set_layout(&pages, mode, rotation);
                 }
             }
-            Err(error) => document.state = DocumentState::Failed(error),
+            Err(error) => {
+                document.protected |= error.needs_password();
+                document.state = DocumentState::Failed(error);
+            }
         }
         let viewers = self.viewers_of(id).into_iter();
         let mut effects: Vec<_> = viewers.map(Effect::RepaintViewer).collect();
@@ -1843,5 +1859,37 @@ mod tests {
         let load =
             |e: &Effect| matches!(e, Effect::LoadDocument { document, .. } if *document == b);
         assert!(effects.iter().any(load));
+    }
+
+    #[test]
+    fn a_protected_document_keeps_its_place_and_stores_no_names() {
+        let (mut workspace, viewer, document) = one_viewer();
+        workspace.apply(Command::GoTo {
+            viewer,
+            destination: Destination { page: 5, top: None },
+        });
+        let subtab = shown(&workspace, viewer);
+        workspace.apply(Command::RenameSubtab {
+            subtab,
+            name: "Chapter".into(),
+        });
+        let name = |w: &Workspace| w.session(|_| None).documents[0].subtabs[0].name.clone();
+        assert_eq!(name(&workspace), Some("Chapter".into()));
+
+        workspace.apply(Command::Reload { failed: None });
+        workspace.apply(Command::OpenFailed {
+            document,
+            revision: Revision(2),
+            error: OpenError::PasswordRequired,
+        });
+        let effects = workspace.apply(Command::Retry(document));
+        assert!(matches!(&effects[0], Effect::LoadDocument { revision, .. } if revision.0 == 3));
+        workspace.apply(Command::Opened {
+            document,
+            revision: Revision(3),
+            pages: pages(),
+        });
+        assert_eq!(workspace.view(viewer).unwrap().0.anchor.page, 5);
+        assert_eq!(name(&workspace), None);
     }
 }
