@@ -12,7 +12,7 @@ use reader_core::{DocumentId, PageRect, Revision};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
-use crate::fingerprint::{Fingerprint, file_id, recognize, stamp};
+use crate::fingerprint::{Fingerprint, file_id_at, recognize, stamp};
 use crate::worker::{Event, Worker};
 use crate::{Store, start};
 
@@ -62,7 +62,7 @@ fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
 
 /// The file at a path, as the PDF worker would report it.
 fn shown(path: &Path) -> FileId {
-    fs::metadata(path).map_or(FileId::default(), |file| file_id(&file))
+    file_id_at(path).unwrap_or_default()
 }
 
 fn load(document: DocumentId, path: &Path) -> ToStore {

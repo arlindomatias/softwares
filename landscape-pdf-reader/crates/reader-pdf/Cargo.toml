@@ -11,3 +11,6 @@ path = "src/main.rs"
 [dependencies]
 pdfium-render.workspace = true
 reader-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true

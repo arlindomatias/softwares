@@ -1,9 +1,8 @@
 use std::collections::HashMap;
-use std::fs::{self, File, Metadata};
+use std::fs::{self, File};
+use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-#[cfg(windows)]
-use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 use std::ptr;
 
@@ -36,25 +35,26 @@ const MAX_LABELS: usize = 16 * 1024 * 1024;
 
 /// The store makes the same one in `fingerprint.rs`.
 #[cfg(unix)]
-fn file_id(file: &Metadata) -> FileId {
+fn file_id(file: &File) -> io::Result<FileId> {
+    let file = file.metadata()?;
     let seconds = file.mtime().saturating_mul(1_000_000_000);
-    FileId {
+    Ok(FileId {
         device: file.dev(),
         inode: file.ino(),
         size: file.size(),
         mtime: seconds.saturating_add(file.mtime_nsec()),
-    }
+    })
 }
 
-/// Rust gives no file number on Windows. The creation time takes its place.
 #[cfg(windows)]
-fn file_id(file: &Metadata) -> FileId {
-    FileId {
-        device: 0,
-        inode: file.creation_time(),
+fn file_id(file: &File) -> io::Result<FileId> {
+    let file = winapi_util::file::information(file)?;
+    Ok(FileId {
+        device: file.volume_serial_number(),
+        inode: file.file_index(),
         size: file.file_size(),
-        mtime: file.last_write_time() as i64,
-    }
+        mtime: file.last_write_time().unwrap_or(0) as i64,
+    })
 }
 
 /// The file that was just checked, even if its path changes now.
@@ -110,8 +110,7 @@ impl<'a> Documents<'a> {
             return Err(OpenError::Unreadable("not a regular file".into()));
         }
         let file = File::open(path).map_err(unreadable)?;
-        let opened = file.metadata().map_err(unreadable)?;
-        let opened = file_id(&opened);
+        let opened = file_id(&file).map_err(unreadable)?;
         let (pdf, labels) = self.load(&file, path).map_err(open_error)?;
         let pages = pdf.pages();
         // A damaged page must not block the others. Rendering it fails later.

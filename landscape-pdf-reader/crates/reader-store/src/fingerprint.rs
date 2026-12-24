@@ -53,7 +53,12 @@ pub fn stamp(file: &Metadata) -> Stamp {
 }
 
 #[cfg(unix)]
-pub fn file_id(file: &Metadata) -> FileId {
+pub fn file_id(file: &File) -> io::Result<FileId> {
+    Ok(metadata_id(&file.metadata()?))
+}
+
+#[cfg(unix)]
+fn metadata_id(file: &Metadata) -> FileId {
     FileId {
         device: file.dev(),
         inode: file.ino(),
@@ -74,13 +79,25 @@ pub fn stamp(file: &Metadata) -> Stamp {
 
 /// The PDF worker makes the same one in `documents.rs`.
 #[cfg(windows)]
-pub fn file_id(file: &Metadata) -> FileId {
-    FileId {
-        device: 0,
-        inode: file.creation_time(),
+pub fn file_id(file: &File) -> io::Result<FileId> {
+    let file = winapi_util::file::information(file)?;
+    Ok(FileId {
+        device: file.volume_serial_number(),
+        inode: file.file_index(),
         size: file.file_size(),
-        mtime: file.last_write_time() as i64,
-    }
+        mtime: file.last_write_time().unwrap_or(0) as i64,
+    })
+}
+
+/// The file at a path. Opening a pipe would wait, so Unix does not open it.
+#[cfg(unix)]
+pub fn file_id_at(path: &Path) -> io::Result<FileId> {
+    Ok(metadata_id(&fs::metadata(path)?))
+}
+
+#[cfg(windows)]
+pub fn file_id_at(path: &Path) -> io::Result<FileId> {
+    file_id(&File::open(path)?)
 }
 
 /// `shown` is the file that the reader sees, and `known` is what the store
@@ -99,7 +116,7 @@ pub fn recognize(
         let started = SystemTime::now();
         let file = File::open(path)?;
         let before = file.metadata()?;
-        if file_id(&before) != shown {
+        if file_id(&file)? != shown {
             return Err(io::Error::other(
                 "the file changed after it was opened. Close it and open it again",
             ));
@@ -112,7 +129,7 @@ pub fn recognize(
         // The limit ends the reading of a file that grows.
         let hash = hash(file.take(before.len()), cancel)?;
         let after = fs::metadata(path)?;
-        if (file_id(&before), stamp(&before)) == (file_id(&after), stamp(&after)) {
+        if (shown, stamp(&before)) == (file_id_at(path)?, stamp(&after)) {
             // Rust gives no `ctime` on Windows, so a file is always read there.
             if cfg!(windows) {
                 return Ok(Fingerprint { hash, stamp: None });

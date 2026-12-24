@@ -8,3 +8,6 @@ rust-version.workspace = true
 reader-core.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
