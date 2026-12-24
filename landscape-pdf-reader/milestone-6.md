@@ -1,6 +1,6 @@
 # Milestone 6: release validation
 
-In progress. Tasks are in `agent-tasks.md`.
+All tasks in `agent-tasks.md` are done. The checks at the end need a real desktop.
 
 ## Session and recovery
 
@@ -84,11 +84,69 @@ Checked on 2026-12-24 in the Ubuntu 24.04.5 base image, without root and without
 - `lintian` reports that PDFium holds other libraries and is not stripped. It ships as its project built it.
 - Not checked on a full Ubuntu desktop or with a real graphics card.
 
+## Release checks
+
+Run on 2026-12-24 with the release build on Ubuntu 26.04.1 and an RTX 3060. All windows were on private displays.
+
+### Time
+
+First page on X11, 30 trials for each case, no failures. The target is a p95 of 1000 ms, and it is met.
+
+| PDF | Warm median / p95 (ms) | Cold median / p95 (ms) |
+|---|---|---|
+| Two-column paper | 607 / 643 | 645 / 668 |
+| Long book | 611 / 634 | 648 / 661 |
+| Graphics manual | 620 / 635 | 645 / 670 |
+| Large scan | 670 / 713 | 718 / 773 |
+
+| Measure | X11 | Wayland | Target |
+|---|---|---|---|
+| Subtab switch, p95 | 52.8 ms | 22.6 ms | 100 ms, met |
+| Selection, p95 | 151.4 ms | 26.7 ms | 100 ms, missed on X11 |
+| Frames within 16.7 ms | 0% | 54.5% | 95%, missed |
+| Frames above 25 ms | 330 of 330 | 0 of 330 | None |
+
+These values are like those of milestones 2 and 3. The private X11 display is slow itself. `milestone-2.md` has the frames of a real display.
+
+### Memory
+
+Shared memory is divided between its users. One run each.
+
+| State | Reader and PDF worker |
+|---|---|
+| Graphics manual, 30 screens scrolled | 185 MB |
+| Two more viewers with the long book and the scan | 281 MB |
+| Those two documents closed, windows still open | 258 MB |
+| Evince with the graphics manual, 30 screens scrolled | 235 MB |
+
+### Failures and privacy
+
+| Check | Result |
+|---|---|
+| Cut, empty and wrong files, a locked PDF and a scan | Passed. The first tab came back in 0.23 s |
+| Read, select and copy, traced with `bench/network_check.py` | Passed. No network use |
+| Wrong API key against a local stub | Passed. The panel says that the key was refused |
+| Service that never answers | Passed. A mark made meanwhile was stored, and the page stayed. The 180 s limit was not waited for |
+| No password store | Passed. The key stays in memory. No file of the reader holds it |
+| Keys in a private GNOME Keyring | Passed with `scripts/test-vault.sh` |
+| Marks over a turned and a cropped page, from a read-only folder | Passed at 100% and 150%. They stay in place after a rotation and a restart |
+| Marks in both night modes | Passed. They stay on the words and the text is readable |
+| Remove the screen with both windows, X11 | Passed. They moved to the other screen, and back later |
+| Remove a screen and change the scale from 100% to 150%, Wayland | Passed. The reader went on and drew at the new scale |
+| SHA-256 of the PDFs before and after | Unchanged |
+
+### Still to check by hand
+
+- The package on a full Ubuntu 24.04 desktop.
+- A PDF opened from a real file manager.
+- Two real monitors with different scales.
+
 ## Known limits
 
 - On Wayland with a hidden panel, the viewer only asks for attention in the task bar.
 - Starting the reader without a file still opens a second, empty one.
 
+- Text that lies sideways on a turned page is copied from the last line to the first.
 - Window positions are not restored. Only sizes are.
 - Back and forward history, searches and selections are not restored.
 - A search that ran during a crash stops. It must be started again.

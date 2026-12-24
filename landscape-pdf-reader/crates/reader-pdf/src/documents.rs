@@ -390,6 +390,9 @@ fn open_error(error: PdfiumError) -> OpenError {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FileError) => {
             OpenError::Unreadable("PDFium could not read the file".into())
         }
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => {
+            OpenError::Malformed("the file is damaged or incomplete".into())
+        }
         other => OpenError::Malformed(format!("{other:?}")),
     }
 }
