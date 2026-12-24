@@ -1,6 +1,6 @@
 # Milestone 6: release validation
 
-All tasks in `agent-tasks.md` are done. The checks at the end need a real desktop.
+Done on 2026-12-24. All tasks in `agent-tasks.md` are done.
 
 ## Session and recovery
 
@@ -135,11 +135,16 @@ Shared memory is divided between its users. One run each.
 | Remove a screen and change the scale from 100% to 150%, Wayland | Passed. The reader went on and drew at the new scale |
 | SHA-256 of the PDFs before and after | Unchanged |
 
-### Still to check by hand
+### Checks by hand
 
-- The package on a full Ubuntu 24.04 desktop.
-- A PDF opened from a real file manager.
-- Two real monitors with different scales.
+The user ran these on a real desktop with Ubuntu 26.04 on 2026-12-24.
+
+| Check | Result |
+|---|---|
+| A PDF opened from the file manager | Passed |
+| Windows moved between two monitors with different scales | Passed |
+
+The package was not tried on a full Ubuntu 24.04 desktop. It was installed and started in a minimal copy of that system. The user accepted this.
 
 ## Known limits
 

@@ -123,7 +123,7 @@ One session does these tasks in order. Milestone 5 is on hold.
 | M6.2 | Open a file from the file manager as a tab in the running reader. | Done on 2026-12-24. See `milestone-6.md` |
 | M6.3 | Open PDFs that need a password. | Done on 2026-12-24. See `milestone-6.md` |
 | M6.4 | Build the `.deb` package. | Done on 2026-12-24. See `milestone-6.md` |
-| M6.5 | Run the release checks of the plan. | Done on 2026-12-24. `milestone-6.md` lists what needs a real desktop |
+| M6.5 | Run the release checks of the plan. | Done on 2026-12-24. Results are in `milestone-6.md` |
 
 ## Later milestones
 
