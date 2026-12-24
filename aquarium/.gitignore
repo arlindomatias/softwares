@@ -1,0 +1,6 @@
+screenshots/
+__pycache__/
+.pytest_cache/
+cache/
+save/
+build/

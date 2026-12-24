@@ -1,0 +1,68 @@
+name: Build Paper Atlas
+
+# Every push that touches the project is tested on both systems.
+# A tag such as paper-atlas-v0.1.0 also publishes the executables as a release.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    tags: ["paper-atlas-v*"]
+    paths: ["paper-atlas/**", ".github/workflows/build-paper-atlas.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux, file: paper-atlas-linux.tar.gz }
+          - { os: windows-latest, name: windows, file: paper-atlas-windows.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: paper-atlas
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: paper-atlas/package-lock.json
+      - run: npm ci
+      - name: Type check, test and package
+        run: npx concurrently npm:typecheck npm:test npm:package
+      - run: npm run smoke
+        timeout-minutes: 3
+      # The tarball keeps the executable bit.
+      - name: Name the download
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            mv release/paper-atlas.exe release/paper-atlas-windows.exe
+          else
+            tar -czf release/paper-atlas-linux.tar.gz -C release paper-atlas
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paper-atlas-${{ matrix.name }}
+          path: paper-atlas/release/${{ matrix.file }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/paper-atlas-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" paper-atlas-linux.tar.gz paper-atlas-windows.exe --repo "$GITHUB_REPOSITORY" --verify-tag --title "Paper Atlas ${TAG#paper-atlas-v}" --generate-notes
