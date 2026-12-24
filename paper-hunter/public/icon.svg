@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="1254" height="1254" fill="white" stroke="#021538" stroke-linejoin="round" stroke-linecap="round">
+<title>Paper Hunter — micropipeta atravessando um artigo científico</title>
+<g id="flecha" stroke-width="19">
+<path d="M870 446L978 380L1000 412L870 510Z"/>
+<path fill="#ff6937" d="M950 290L1205 184L1091 437L1062 368L988 419Q981 396 961 388L1022 325Z"/>
+</g>
+<g id="artigo" stroke-width="36">
+<path d="M322 155H744Q757 155 768 166L908 306Q919 317 919 334V1041Q919 1102 858 1102H320Q257 1102 257 1040V220Q257 155 322 155Z"/>
+<path d="M750 159V295Q750 328 782 328H914" fill="none" stroke-width="32"/>
+<path d="M351 311H666M351 394H589" stroke-width="48"/>
+</g>
+<g id="grafico" fill="#00a78e" stroke="none">
+<rect x="596" y="937" width="74" height="96" rx="14"/>
+<rect x="686" y="887" width="74" height="146" rx="14"/>
+<rect x="779" y="832" width="73" height="201" rx="14"/>
+<path stroke="#021538" stroke-width="22" d="M580 1026H865"/>
+</g>
+<g id="micropipeta" stroke-width="20">
+<path fill="#021538" stroke="none" d="M481 663Q550 677 553 624Q554 690 608 705Q558 706 555 764Q537 680 481 663Z"/>
+<path stroke-width="12" d="M450 740L532 683C556 666 582 696 565 718L500 800Z"/>
+<path d="M381 779L429 731C453 705 536 805 511 832L464 879Z"/>
+<path d="M91 1041L173 977L222 1041L138 1105Z"/>
+<g fill="#00b9ae">
+<ellipse cx="111" cy="1081" rx="43" ry="84" transform="rotate(-39 111 1081)"/>
+<path d="M154 980Q188 959 173 911C135 797 254 739 301 772Q318 785 293 791C231 807 225 904 278 867L405 757C466 784 524 869 461 919L316 1041Q278 1072 246 1065Z"/>
+<path d="M158 998C135 964 177 940 207 969C236 994 274 1051 242 1071Q226 1081 210 1055Z"/>
+</g>
+<path stroke-width="23" d="M301 937L333 978M343 905L375 946M384 871L415 913"/>
+</g></svg>

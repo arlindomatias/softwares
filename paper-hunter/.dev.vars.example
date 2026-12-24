@@ -1,0 +1,6 @@
+APP_SECRET=replace-with-a-long-random-value
+OWNER_EMAIL=you@example.org
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# Skips Google on localhost only.
+DEV_LOGIN=true
