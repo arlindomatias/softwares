@@ -8,6 +8,7 @@ import { api, ApiError, messageOf, OFFLINE } from './api.ts'
 import { Reader, StoredList } from './articles.tsx'
 import { Explore } from './explore.tsx'
 import { FeedForm, FeedHeader, FeedList } from './feeds.tsx'
+import { formatTime } from './format.ts'
 import { local } from './local.ts'
 import { currentState, flush, loadPending, mark, resolveConflict, syncLibrary, useMarks } from './marks.ts'
 import { Settings } from './settings.tsx'
@@ -86,12 +87,15 @@ function App() {
       setUpdating(true)
       try {
         let more = true
+        let paused: number | null = null
         for (let step = 0; more && step < 100; step++) {
-          ;({ more } = await api<{ more: boolean }>('/api/refresh', 'POST', { feed, start: start && step === 0 }))
+          const result = await api<{ more: boolean; waitUntil: number | null }>('/api/refresh', 'POST', { feed, start: start && step === 0 })
+          more = result.more
+          paused ??= result.waitUntil
           if (step % 5 === 0) await reload()
         }
         await reload()
-        setError('')
+        setError(paused ? `PubMed asked for a pause. Some feeds can update after ${formatTime(paused)}.` : '')
       } catch (reason) {
         setError(messageOf(reason))
       }

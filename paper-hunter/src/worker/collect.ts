@@ -135,6 +135,16 @@ async function process(db: D1Database, ncbi: Ncbi, job: Job, now: number): Promi
   await db.batch(statements)
 }
 
+/** Lets a manual refresh skip the wait after a failure, unless PubMed asked for fewer requests. Returns when that wait ends. */
+export async function skipWait(db: D1Database, now: number, feedId?: number): Promise<number | null> {
+  const waiting = `not_before > ?1 AND (?2 IS NULL OR feed_id = ?2) AND feed_id IN (SELECT id FROM feeds WHERE paused = 0)`
+  const [, left] = await db.batch<{ until: number | null }>([
+    db.prepare(`UPDATE sync_jobs SET not_before = 0 WHERE ${waiting} AND last_error NOT LIKE '%HTTP 429'`).bind(now, feedId ?? null),
+    db.prepare(`SELECT MIN(not_before) AS until FROM sync_jobs WHERE ${waiting}`).bind(now, feedId ?? null),
+  ])
+  return left!.results[0]!.until
+}
+
 /** Runs one small batch. Returns false when nothing is due. */
 export async function runStep(db: D1Database, ncbi: Ncbi, now: number, feedId?: number): Promise<boolean> {
   const job = await db

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
-import { cleanUp, planJobs, runStep, unfetchedSaved } from '../src/worker/collect.ts'
+import { cleanUp, planJobs, runStep, skipWait, unfetchedSaved } from '../src/worker/collect.ts'
 import { Ncbi } from '../src/worker/ncbi.ts'
 import { openDatabase } from './db.ts'
 
@@ -91,6 +91,38 @@ test('resumes after a failure in the middle without losing results', async () =>
   await drain(NOW + 300_000)
   expect(await count('articles')).toBe(120)
   expect(await feed()).toMatchObject({ completed_at: NOW + 300_000, last_error: null })
+})
+
+test('tries again when PubMed is briefly down', async () => {
+  records = days(1)
+  fail = (_, call) => (call <= 2 ? new Response('', { status: 502 }) : null)
+  expect((await ncbi.search('a', { type: 'crdt', from: '2026-12-01', to: '2026-12-24' }, 0, 5)).pmids).toEqual([1])
+  expect(calls).toHaveLength(3)
+})
+
+test('gives up after two more tries, and at once on other errors', async () => {
+  const search = () => ncbi.search('a', { type: 'crdt', from: '2026-12-01', to: '2026-12-24' }, 0, 5)
+  fail = () => new Response('', { status: 503 })
+  await expect(search()).rejects.toThrow('HTTP 503')
+  expect(calls).toHaveLength(3)
+  calls = []
+  fail = () => new Response('', { status: 400 })
+  await expect(search()).rejects.toThrow('HTTP 400')
+  expect(calls).toHaveLength(1)
+})
+
+test('a manual refresh skips the wait after a failure but not a pause PubMed asked for', async () => {
+  records = days(1)
+  await planJobs(db, NOW)
+  const wait = (error: string) =>
+    db.prepare('UPDATE sync_jobs SET not_before = ?, last_error = ?').bind(NOW + 60_000, error).run()
+  await wait('PubMed returned HTTP 429')
+  expect(await skipWait(db, NOW, 1)).toBe(NOW + 60_000)
+  expect(await runStep(db, ncbi, NOW)).toBe(false)
+  await wait('PubMed returned HTTP 502')
+  expect(await skipWait(db, NOW, 1)).toBe(null)
+  expect(await runStep(db, ncbi, NOW)).toBe(true)
+  expect(await count('articles')).toBe(1)
 })
 
 test('rejects a truncated answer', async () => {

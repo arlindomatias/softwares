@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono'
 import type { Backup, FeedInput, StateChange } from '../shared/types.ts'
 import { auth, ownerOnly, sameOrigin } from './auth.ts'
-import { cleanUp, hydrateSaved, isoDay, planJobs, runStep } from './collect.ts'
+import { cleanUp, hydrateSaved, isoDay, planJobs, runStep, skipWait } from './collect.ts'
 import type { Env } from './env.ts'
 import { Ncbi, NcbiError } from './ncbi.ts'
 import { findPdf } from './pdf.ts'
@@ -112,11 +112,13 @@ api.post('/refresh', async (c) => {
   const { feed, start } = await c.req.json<{ feed?: number; start?: boolean }>()
   const client = await ncbi(c)
   const now = Date.now()
+  let waitUntil: number | null = null
   if (start) {
+    waitUntil = await skipWait(c.env.DB, now, feed)
     const { results } = await c.env.DB.prepare('SELECT id FROM feeds WHERE paused = 0 AND (?1 IS NULL OR id = ?1)').bind(feed ?? null).all<{ id: number }>()
     for (const { id } of results) await planJobs(c.env.DB, now, id)
   }
-  return c.json({ more: (await runStep(c.env.DB, client, now, feed)) || (await hydrateSaved(c.env.DB, client)) })
+  return c.json({ more: (await runStep(c.env.DB, client, now, feed)) || (await hydrateSaved(c.env.DB, client)), waitUntil })
 })
 
 api.get('/articles', async (c) => {

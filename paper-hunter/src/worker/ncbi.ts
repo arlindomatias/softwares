@@ -5,6 +5,8 @@ const BASE = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/'
 /** PubMed serves only the first 9,999 records of a search. */
 export const SEARCH_LIMIT = 9999
 const SPACING_MS = 110
+/** Waits before trying again when PubMed is busy or down. */
+const RETRY_MS = [500, 1500]
 
 export class NcbiError extends Error {
   constructor(message: string, readonly retryAfter = 0) {
@@ -29,7 +31,7 @@ let nextSlot = 0
 export class Ncbi {
   constructor(private readonly options: NcbiOptions) {}
 
-  private async call(endpoint: string, params: Record<string, string>): Promise<Response> {
+  private async call(endpoint: string, params: Record<string, string>, attempt = 0): Promise<Response> {
     const slot = Math.max(Date.now(), nextSlot)
     nextSlot = slot + SPACING_MS
     if (slot > Date.now()) await new Promise((resolve) => setTimeout(resolve, slot - Date.now()))
@@ -39,7 +41,13 @@ export class Ncbi {
     if (email) body.set('email', email)
     const response = await request(BASE + endpoint, { method: 'POST', body })
     if (!response.ok) {
-      throw new NcbiError(`PubMed returned HTTP ${response.status}`, Number(response.headers.get('retry-after')) || 0)
+      const retryAfter = Number(response.headers.get('retry-after')) || 0
+      const wait = Math.max(RETRY_MS[attempt] ?? Infinity, retryAfter * 1000)
+      if ((response.status === 429 || response.status >= 500) && wait <= 3000) {
+        await new Promise((resolve) => setTimeout(resolve, wait))
+        return this.call(endpoint, params, attempt + 1)
+      }
+      throw new NcbiError(`PubMed returned HTTP ${response.status}`, retryAfter)
     }
     return response
   }
