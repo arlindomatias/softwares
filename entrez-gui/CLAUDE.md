@@ -2,7 +2,7 @@
 
 Electron + TypeScript GUI for NCBI Entrez Direct. Structure: none (a tool, not a data analysis).
 Read `AGENTS.md` (rules, ownership, frozen docs) and `docs/STATUS.md` (full records) first.
-Folder of `arlindomatias/softwares` since 2026-12-24, imported with its history from `arlindomatias/entrez-gui`. That repository keeps its own pull requests and the tag `v0.1.0`. Pull requests 6 to 14 are in `arlindomatias/projects`.
+Folder of `arlindomatias/softwares` since 2026-12-24, imported with its history from `arlindomatias/entrez-gui`. That repository was deleted on the same day, with its pull requests, the tag `v0.1.0` and the branch `ci-macos-windows`. Pull requests 6 to 14 are in `arlindomatias/projects`.
 
 ## How to run
 - `npm ci`, then `npm run dev` (hot reload). Node.js 22.12 or later.
@@ -18,7 +18,7 @@ Folder of `arlindomatias/softwares` since 2026-12-24, imported with its history 
 - Pull requests 8 to 14 of `projects`: search through `nquire`, process-tree kill, small view fixes, handlers split, database picker.
 - Extraction to this repository, installers removed (ADR-009), README rewritten. Backup of `projects` from before the extraction: `~/github-backups/entrez-gui-20261220/`.
 - Pull request 1 of this repository: titles in search results for seven more databases.
-- Published at https://github.com/arlindomatias/entrez-gui (public, CI passing). The old folder left `projects` in its pull request 15.
+- Published as its own public repository, since deleted. The old folder left `projects` in its pull request 15.
 
 ## Done (2026-12-21)
 - Titles in search results for 14 more databases. Only `snp`, `dbvar`, and `genome` have none (reasons in `docs/STATUS.md`).
