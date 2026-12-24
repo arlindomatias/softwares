@@ -109,3 +109,7 @@ cargo clippy --workspace --all-targets
 - [Plan](landscape-pdf-reader-plan.md) and [task list](agent-tasks.md)
 - [Pinned versions](versions.md)
 - Test results: [reading prototype](milestone-1.md), [workspace](milestone-2.md), [study tools](milestone-3.md), [chat](milestone-4.md)
+
+## License
+
+[MIT](../LICENSE)
