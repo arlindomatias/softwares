@@ -78,6 +78,7 @@ Windows can warn about an unknown publisher, because the program is not signed.
 | `Alt+Left`, `Alt+Right` | Back, forward |
 | `F6` | Switch between the windows |
 | `Ctrl+Shift+P` | Show the Control Panel |
+| `Left`, `Right` | Previous or next page. A page wider than the window moves sideways first |
 | `Ctrl+Plus`, `Ctrl+Minus` | Zoom |
 | `Ctrl+0`, `Ctrl+1`, `Ctrl+2` | Fit page, 100%, fit width |
 | `Ctrl+R` | Rotate |

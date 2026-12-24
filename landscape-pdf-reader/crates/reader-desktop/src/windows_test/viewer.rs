@@ -76,6 +76,43 @@ fn the_wheel_scrolls_and_zooms_around_the_pointer_with_ctrl() {
 }
 
 #[test]
+fn side_arrows_turn_the_page() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    for mode in [PageMode::Continuous, PageMode::Single] {
+        set_mode(&mut desk, viewer, mode, Zoom::Factor(1.0));
+        desk.key(window, Key::Home, NONE);
+        desk.key(window, Key::ArrowDown, NONE);
+        desk.key(window, Key::ArrowRight, NONE);
+        assert_eq!(desk.place(viewer), (2, 0.0));
+        desk.key(window, Key::ArrowLeft, NONE);
+        assert_eq!(desk.place(viewer), (1, 0.0));
+        desk.key(window, Key::ArrowLeft, NONE);
+        assert_eq!(desk.place(viewer), (1, 0.0));
+        desk.key(window, Key::End, NONE);
+        let end = desk.place(viewer);
+        desk.key(window, Key::ArrowRight, NONE);
+        assert_eq!(desk.place(viewer), end);
+    }
+    set_mode(&mut desk, viewer, PageMode::Facing, Zoom::FitPage);
+    desk.key(window, Key::Home, NONE);
+    desk.key(window, Key::ArrowRight, NONE);
+    assert_eq!(desk.place(viewer), (3, 0.0));
+
+    // A wide page moves sideways until its edge.
+    set_mode(&mut desk, viewer, PageMode::Single, Zoom::Factor(3.0));
+    desk.key(window, Key::Home, NONE);
+    let mut presses = 0;
+    while desk.place(viewer).0 == 1 {
+        desk.key(window, Key::ArrowRight, NONE);
+        presses += 1;
+        assert!(presses < 100);
+    }
+    assert!(presses > 2, "{presses}");
+    assert_eq!(desk.place(viewer), (2, 0.0));
+}
+
+#[test]
 fn one_page_modes_turn_at_the_edges() {
     let (mut desk, viewer) = Desk::open("/a.pdf");
     let window = viewport_id(viewer);

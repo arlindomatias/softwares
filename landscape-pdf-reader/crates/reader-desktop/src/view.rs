@@ -114,6 +114,12 @@ impl<'a> View<'a> {
         (left, top)
     }
 
+    /// The current row is not wider than the viewer.
+    pub fn row_fits(&self) -> bool {
+        let row = self.row();
+        row.end - row.start <= self.width / self.scale
+    }
+
     /// The horizontal `ScrollBy` distance that centers a row that fits.
     pub fn center_row(&self) -> f64 {
         let (row, window) = (self.row(), self.width / self.scale);

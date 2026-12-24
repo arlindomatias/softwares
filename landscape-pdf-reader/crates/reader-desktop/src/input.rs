@@ -25,6 +25,10 @@ pub enum Action {
     Step {
         forward: bool,
     },
+    /// Right or left arrow. A page wider than the viewer moves sideways first.
+    Side {
+        forward: bool,
+    },
     /// The next or previous row in the modes that show one row.
     Turn {
         forward: bool,
@@ -131,8 +135,8 @@ fn movement(key: Key, modifiers: Modifiers) -> Option<Action> {
     Some(match key {
         Key::ArrowUp => Action::Scroll(0.0, -ARROW_STEP),
         Key::ArrowDown => Action::Scroll(0.0, ARROW_STEP),
-        Key::ArrowLeft => Action::Scroll(-ARROW_STEP, 0.0),
-        Key::ArrowRight => Action::Scroll(ARROW_STEP, 0.0),
+        Key::ArrowLeft => Action::Side { forward: false },
+        Key::ArrowRight => Action::Side { forward: true },
         Key::PageUp => Action::Step { forward: false },
         Key::PageDown => Action::Step { forward: true },
         Key::Home => Action::Start,
@@ -319,6 +323,18 @@ fn commands(state: &State, viewer: ViewerId, action: Action) -> Vec<Command> {
             let height = f64::from(state.screen(viewer).size.y) * PAGE_STEP;
             let by = if forward { height } else { -height };
             scroll(view.scroll_by(0.0, by))
+        }
+        Action::Side { forward } => {
+            let by = if forward { ARROW_STEP } else { -ARROW_STEP };
+            let sideways = (!view.row_fits()).then(|| view.scroll_by(by, 0.0));
+            scroll(sideways.flatten()).or_else(|| {
+                if forward {
+                    let next = layout.next_page(subtab.anchor.page);
+                    next.map(|_| Command::NextPage(viewer))
+                } else {
+                    Some(Command::PreviousPage(viewer))
+                }
+            })
         }
         Action::Turn { .. } if layout.mode().is_continuous() => None,
         Action::Turn { forward: true } => {
