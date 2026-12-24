@@ -8,6 +8,7 @@ mod chat_pane;
 mod fake;
 pub mod fake_services;
 pub mod fake_store;
+pub mod handover;
 mod input;
 mod list;
 mod notes;
@@ -32,11 +33,12 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Context, ViewportBuilder};
 use reader_services::Services;
-use reader_store::{SessionFile, Store};
+use reader_store::Store;
 
 use crate::app::App;
 use crate::backend::Backend;
 pub use crate::bench::Bench;
+use crate::handover::First;
 use crate::state::{Shared, window_size};
 #[cfg(target_os = "linux")]
 use crate::wayland_drop::WaylandDrops;
@@ -49,6 +51,10 @@ struct WaylandDrops;
 impl WaylandDrops {
     fn listen(_: &eframe::CreationContext, _: &Arc<Shared>) -> Option<Self> {
         None
+    }
+
+    fn raiser(&self) -> Box<dyn Fn(String) + Send> {
+        Box::new(|_| {})
     }
 }
 
@@ -71,12 +77,14 @@ fn set_options(ctx: &eframe::egui::Context) {
     });
 }
 
-/// Files that the reader keeps, besides the notes.
+/// Files that the reader keeps.
 pub struct Files {
+    pub notes: PathBuf,
     /// The settings of the chat.
     pub settings: PathBuf,
-    /// The open documents.
-    pub session: PathBuf,
+    /// The open documents. A second reader starts empty and leaves the session of
+    /// the first alone.
+    pub first: Option<First>,
 }
 
 /// Runs the windows until the user quits and the store wrote everything. `started` runs before the first frame.
@@ -96,11 +104,13 @@ pub fn run(
         services.sender,
         wayland,
     ));
-    let mut session = None;
+    let (mut session, mut listener) = (None, None);
     if let Some(files) = files {
         shared.lock().chat.keep_settings(files.settings);
-        // A second reader starts empty and leaves the session of the first alone.
-        session = SessionFile::claim(files.session).map(Arc::new);
+        if let Some(first) = files.first {
+            session = Some(Arc::new(first.session));
+            listener = first.listener;
+        }
     }
     let last = session.as_ref().map(|file| file.load());
     let panel_size = last.as_ref().and_then(|last| window_size(last.panel?));
@@ -144,9 +154,16 @@ pub fn run(
             }
             started(&cc.egui_ctx, &shared);
             let drops = WaylandDrops::listen(cc, &shared);
+            if let Some(drops) = &drops {
+                shared.lock().raise_panel = Some(drops.raiser());
+            }
+            if let Some(listener) = listener {
+                handover::serve(listener, &shared, &cc.egui_ctx);
+            }
             Ok(Box::new(App::new(shared, drops)))
         }),
     );
+    state.lock().quitting = true;
     // Without windows nothing was restored, and an empty session must not replace it.
     if let (Some(file), Ok(())) = (kept, &result) {
         state.save_session(&file);

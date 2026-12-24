@@ -31,13 +31,15 @@ cargo build --release --workspace
 scripts/install-desktop.sh
 ```
 
-The last command adds the reader to the application menu. The menu entry opens the program in this folder. Run the command again if you move the folder.
+The last command adds the reader to the application menu and to **Open With** for PDFs in the file manager. It does not change your default PDF program. The menu entry opens the program in this folder. Run the command again if you move the folder.
 
 You can also start it from a terminal:
 
 ```bash
 target/release/reader-desktop file.pdf
 ```
+
+If the reader already runs, the file opens there as a tab.
 
 ## Build for Windows
 
@@ -98,7 +100,7 @@ Conversations are not stored. They end when the document closes.
 
 - PDFs with a password do not open.
 - Scanned pages have no text to select, search or send.
-- Only the first running reader keeps its open tabs. A second one starts empty.
+- Only the first running reader keeps its open tabs. One started without a file beside it is empty.
 - Local models for summaries, translation and images are planned, but on hold.
 - There is no `.deb` package and no Windows installer yet.
 - The Windows version passed automatic tests only. Nobody used it on a real computer yet.

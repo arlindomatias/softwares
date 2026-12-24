@@ -25,10 +25,34 @@ Checked on 2026-12-24 with the release build on a private X11 display.
 - Opening that document again is a new attempt.
 - If the worker stops twice without a known document, the reader must be restarted.
 
+## Files from the file manager
+
+Checked on 2026-12-24 with the release build on private displays with KWin.
+
+| Check | Result |
+|---|---|
+| Open a second PDF while the reader runs | Passed. It opened as a tab and the new process ended |
+| Open the same PDF again | Passed. No second tab |
+| Open a file that does not exist | Passed. The running reader shows the error |
+| Open two PDFs at once with no reader running | Passed. One reader has both |
+| Start after a crash that left the socket behind | Passed |
+| Windows come forward on X11 | Passed. The viewer has the keyboard |
+| Windows come forward on Wayland, from a GTK window | Passed. The panel and the viewer came forward |
+| Open a file while the first reader closes | Passed in a unit test |
+
+- The first reader listens on `session.sock` beside `session.json`. Windows uses a named pipe.
+- A new reader sends the full path and an activation token, then ends.
+- If there is no answer in 5 seconds, it opens the file by itself.
+- The installed menu entry offers the reader for PDFs. The default program stays the same.
+
 ## Known limits
+
+- On Wayland with a hidden panel, the viewer only asks for attention in the task bar.
+- Starting the reader without a file still opens a second, empty one.
 
 - Window positions are not restored. Only sizes are.
 - Back and forward history, searches and selections are not restored.
 - A search that ran during a crash stops. It must be started again.
 - A path that is not valid Unicode is not restored.
-- Not checked on Wayland or on Windows.
+- Session and recovery were not checked on Wayland.
+- Nothing of this milestone was checked on Windows.

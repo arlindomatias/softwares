@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use reader_desktop::backend::{start_fake, start_worker};
+use reader_desktop::handover::{self, Start};
 use reader_desktop::{Bench, Files};
 use reader_desktop::{fake_services, fake_store};
 
@@ -57,6 +58,26 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    let bench = match std::env::var("READER_BENCH").as_deref() {
+        Ok("first-page") => Some(Bench::FirstPage),
+        Ok("interaction") => Some(Bench::Interaction),
+        _ => None,
+    };
+    // A benchmark never opens the notes or the key of the user.
+    let mut files = None;
+    if !fake && bench.is_none() {
+        let data = folder(FOLDERS[0]);
+        let first = match handover::start(&data.join("session.json"), file.as_deref()) {
+            Start::First(first) => Some(first),
+            Start::Second => None,
+            Start::Done => return ExitCode::SUCCESS,
+        };
+        files = Some(Files {
+            notes: data.join("notes.sqlite"),
+            settings: folder(FOLDERS[1]).join("chat.json"),
+            first,
+        });
+    }
     let backend = if fake {
         start_fake()
     } else {
@@ -66,23 +87,12 @@ fn main() -> ExitCode {
             Err(error) => return fail(&format!("Cannot start the PDF worker: {error}")),
         }
     };
-    let bench = match std::env::var("READER_BENCH").as_deref() {
-        Ok("first-page") => Some(Bench::FirstPage),
-        Ok("interaction") => Some(Bench::Interaction),
-        _ => None,
-    };
-    // A benchmark never opens the notes or the key of the user.
-    let (store, services, files) = if fake || bench.is_some() {
-        (fake_store::start().0, fake_services::start().0, None)
-    } else {
-        let data = folder(FOLDERS[0]);
-        let database = data.join("notes.sqlite");
-        let files = Files {
-            settings: folder(FOLDERS[1]).join("chat.json"),
-            session: data.join("session.json"),
-        };
-        let store = reader_store::start(database);
-        (store, reader_services::start(), Some(files))
+    let (store, services) = match &files {
+        Some(files) => (
+            reader_store::start(files.notes.clone()),
+            reader_services::start(),
+        ),
+        None => (fake_store::start().0, fake_services::start().0),
     };
     match reader_desktop::run(backend, store, services, file, files, bench, |_, _| {}) {
         Ok(()) => ExitCode::SUCCESS,

@@ -9,6 +9,7 @@ Recorded on 2026-12-23.
 | `pdfium-render` | 0.9.8, feature `pdfium_8179` | `Cargo.toml` |
 | `eframe` | 0.38.1 | `Cargo.toml` |
 | `rusqlite` | 0.44.0 | `Cargo.lock` |
+| `interprocess` | 2.4.11 | `Cargo.lock` |
 | `reqwest` | 0.13.5 | `Cargo.lock` |
 | `keyring` | 4.2.0 | `Cargo.lock` |
 | `serde_json` | 1.0.157 | `Cargo.lock` |

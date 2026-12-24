@@ -7,6 +7,7 @@ rust-version.workspace = true
 [dependencies]
 eframe.workspace = true
 egui.workspace = true
+interprocess.workspace = true
 reader-core.workspace = true
 reader-services.workspace = true
 reader-store.workspace = true
@@ -19,6 +20,7 @@ serde_json.workspace = true
 rustix = { version = "1", features = ["event", "pipe"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 # Puts the icon into the program file.
 [target.'cfg(windows)'.build-dependencies]

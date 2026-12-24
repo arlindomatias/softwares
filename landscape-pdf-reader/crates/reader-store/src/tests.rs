@@ -824,14 +824,14 @@ fn a_database_of_version_1_is_upgraded() {
 fn one_reader_owns_the_session() {
     let folder = Folder::new();
     let path = folder.0.join("data/session.json");
-    let first = SessionFile::claim(path.clone()).unwrap();
+    let first = SessionFile::claim(path.clone()).unwrap().unwrap();
     assert_eq!(first.load(), Session::default());
     let session = Session {
         panel: Some([500.0, 700.0]),
         ..Session::default()
     };
     first.save(|| session.clone()).unwrap();
-    assert!(SessionFile::claim(path.clone()).is_none());
+    assert!(SessionFile::claim(path.clone()).unwrap().is_none());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -847,7 +847,7 @@ fn one_reader_owns_the_session() {
     first.save(|| session.clone()).unwrap();
     drop(first);
 
-    let second = SessionFile::claim(path.clone()).unwrap();
+    let second = SessionFile::claim(path.clone()).unwrap().unwrap();
     assert_eq!(second.load(), session);
     fs::write(&path, "{ damaged").unwrap();
     assert_eq!(second.load(), Session::default());

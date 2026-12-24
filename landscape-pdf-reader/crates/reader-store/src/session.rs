@@ -1,6 +1,6 @@
 //! The file with the open documents. One running reader owns it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -18,21 +18,26 @@ pub struct SessionFile {
 }
 
 impl SessionFile {
-    /// `None` when another reader owns the file, or when there is no place for it.
-    pub fn claim(path: PathBuf) -> Option<Self> {
-        private::folder(path.parent()?).ok()?;
+    /// `None` when another reader owns the file.
+    pub fn claim(path: PathBuf) -> io::Result<Option<Self>> {
+        if let Some(folder) = path.parent() {
+            private::folder(folder)?;
+        }
         let lock = private::options()
             .write(true)
             .create(true)
             .truncate(false)
-            .open(path.with_extension("lock"))
-            .ok()?;
-        lock.try_lock().ok()?;
-        Some(Self {
+            .open(path.with_extension("lock"))?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => return Err(error),
+        }
+        Ok(Some(Self {
             path,
             saved: Mutex::new(None),
             _lock: lock,
-        })
+        }))
     }
 
     /// A missing or damaged file is an empty session.

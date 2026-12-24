@@ -1,29 +1,34 @@
 //! Files dropped on the Control Panel under Wayland. winit 0.30 reports them only
-//! on X11, so this listens on winit's connection with its own event queue.
+//! on X11, so this listens on winit's connection with its own event queue. It also
+//! brings the panel forward, which winit cannot do there.
 
 use std::ffi::{OsString, c_void};
-use std::io::{PipeWriter, Read};
+use std::io::{PipeReader, PipeWriter, Read, Write};
 use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
 use eframe::CreationContext;
 use eframe::egui::Context;
 use eframe::wgpu::rwh::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use rustix::event::{PollFd, PollFlags, poll};
-use wayland_backend::client::Backend;
+use wayland_backend::client::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::protocol::wl_seat::{self, WlSeat};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
 };
+
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 
 use crate::state::Shared;
 
@@ -32,12 +37,35 @@ const FILES: &str = "text/uri-list";
 const MAX_LIST: u64 = 1024 * 1024;
 
 pub struct WaylandDrops {
-    /// Closing it ends the thread.
-    stop: Option<PipeWriter>,
+    orders: Orders,
     thread: Option<JoinHandle<()>>,
 }
 
+struct Orders {
+    /// An activation token for the panel, or `None` to end the thread.
+    sender: Sender<Option<String>>,
+    /// One byte for each order wakes the thread.
+    wake: Arc<PipeWriter>,
+}
+
+impl Orders {
+    fn give(&self, order: Option<String>) {
+        if self.sender.send(order).is_ok() {
+            let _ = (&*self.wake).write_all(&[0]);
+        }
+    }
+}
+
 impl WaylandDrops {
+    /// Brings the panel forward with an activation token.
+    pub fn raiser(&self) -> Box<dyn Fn(String) + Send> {
+        let orders = Orders {
+            sender: self.orders.sender.clone(),
+            wake: Arc::clone(&self.orders.wake),
+        };
+        Box::new(move |token| orders.give(Some(token)))
+    }
+
     /// `None` when the windows are not on Wayland.
     pub fn listen(cc: &CreationContext, shared: &Arc<Shared>) -> Option<Self> {
         let RawDisplayHandle::Wayland(display) = cc.display_handle().ok()?.as_raw() else {
@@ -61,10 +89,29 @@ impl WaylandDrops {
             panel: window.surface.as_ptr() as usize,
             offer: None,
         };
-        let (stopped, stop) = std::io::pipe().ok()?;
-        let thread = thread::spawn(move || run(&connection, queue, listener, stopped));
+        let activation = globals.bind(&handle, 1..=1, ()).ok();
+        // SAFETY: the surface of the panel lives as long as the application, which
+        // joins the thread when it is dropped.
+        let surface = unsafe {
+            ObjectId::from_ptr(WlSurface::interface(), window.surface.as_ptr().cast()).ok()?
+        };
+        let panel = WlSurface::from_id(&connection, surface).ok()?;
+        let raise = move |token| {
+            let activation: Option<&XdgActivationV1> = activation.as_ref();
+            if let Some(activation) = activation {
+                activation.activate(token, &panel);
+            }
+        };
+        let (woken, wake) = std::io::pipe().ok()?;
+        let (sender, receiver) = channel();
+        let thread =
+            thread::spawn(move || run(&connection, queue, listener, woken, &receiver, raise));
+        let orders = Orders {
+            sender,
+            wake: Arc::new(wake),
+        };
         Some(Self {
-            stop: Some(stop),
+            orders,
             thread: Some(thread),
         })
     }
@@ -72,7 +119,7 @@ impl WaylandDrops {
 
 impl Drop for WaylandDrops {
     fn drop(&mut self) {
-        self.stop = None;
+        self.orders.give(None);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -83,7 +130,9 @@ fn run(
     connection: &Connection,
     mut queue: EventQueue<Listener>,
     mut listener: Listener,
-    stopped: impl AsFd,
+    mut woken: PipeReader,
+    orders: &Receiver<Option<String>>,
+    raise: impl Fn(String),
 ) {
     while queue.dispatch_pending(&mut listener).is_ok() && connection.flush().is_ok() {
         let Some(guard) = queue.prepare_read() else {
@@ -92,15 +141,20 @@ fn run(
         let socket = guard.connection_fd();
         let mut ready = [
             PollFd::new(&socket, PollFlags::IN),
-            PollFd::new(&stopped, PollFlags::IN),
+            PollFd::new(&woken, PollFlags::IN),
         ];
         let result = poll(&mut ready, None);
-        if !ready[1].revents().is_empty() {
-            return;
-        }
+        let ordered = !ready[1].revents().is_empty();
         let received = result.is_ok() && !ready[0].revents().is_empty();
         if received && guard.read().is_err() {
             return;
+        }
+        if ordered {
+            let _ = woken.read_exact(&mut [0]);
+            match orders.recv() {
+                Ok(Some(token)) => raise(token),
+                _ => return,
+            }
         }
     }
 }
@@ -230,6 +284,7 @@ impl Dispatch<WlSeat, ()> for Listener {
 }
 
 delegate_noop!(Listener: ignore WlDataDeviceManager);
+delegate_noop!(Listener: ignore XdgActivationV1);
 
 /// The local files of a `text/uri-list`.
 fn paths(list: &[u8]) -> Vec<PathBuf> {

@@ -114,6 +114,8 @@ pub struct State {
     /// The sizes that restored viewers had. Their windows open with them.
     pub first_sizes: BTreeMap<ViewerId, Vec2>,
     pub panel_size: Option<Vec2>,
+    /// Brings the panel forward on Wayland with the token of another program.
+    pub raise_panel: Option<Box<dyn Fn(String) + Send>>,
     /// `None` until the worker answers.
     pub links: HashMap<(DocumentId, Revision, u32), Option<Vec<Link>>>,
     /// `None` until the worker answers.
@@ -169,6 +171,7 @@ impl State {
             screens: BTreeMap::new(),
             first_sizes: BTreeMap::new(),
             panel_size: None,
+            raise_panel: None,
             links: HashMap::new(),
             texts: HashMap::new(),
             searches: BTreeMap::new(),
@@ -1006,6 +1009,37 @@ impl Shared {
             Ok(path) => shared.run_in(&ctx, viewer, |viewer| Command::Open { viewer, path }),
             Err(error) => shared.fail(&ctx, format!("{}: {error}", path.display())),
         });
+    }
+
+    /// Opens a file that another program chose, such as the file manager, and
+    /// brings its window forward.
+    pub fn open_from_outside(&self, ctx: &Context, path: &Path, token: Option<String>) {
+        match path.canonicalize() {
+            Ok(path) => self.run_in(ctx, None, |viewer| Command::Open { viewer, path }),
+            Err(error) => {
+                self.fail(ctx, format!("{}: {error}", path.display()));
+                self.run(ctx, Command::ShowPanel);
+            }
+        }
+        let state = self.lock();
+        if state.workspace.panel_visible
+            && let (Some(raise), Some(token)) = (&state.raise_panel, token)
+        {
+            raise(token);
+        }
+        if let Some(viewer) = state.workspace.target() {
+            let send = |command| ctx.send_viewport_cmd_to(viewport_id(viewer), command);
+            if self.wayland {
+                // The viewer follows if the panel came forward. Otherwise the
+                // task bar marks it.
+                send(ViewportCommand::RequestUserAttention(
+                    UserAttentionType::Informational,
+                ));
+            } else {
+                send(ViewportCommand::Minimized(false));
+                send(ViewportCommand::Focus);
+            }
+        }
     }
 
     /// Opens files that were dropped on the panel in the target viewer.

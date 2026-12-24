@@ -679,3 +679,38 @@ fn a_restart_opens_the_same_documents() {
     next.settle();
     assert_eq!([next.anchor(viewers[0]), next.anchor(viewers[1])], places);
 }
+
+#[test]
+fn a_file_from_another_program_opens_as_a_tab() {
+    let folder = std::env::temp_dir().join(format!("outside-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("new.pdf");
+    std::fs::write(&file, "").unwrap();
+    let (mut desk, first, second) = Desk::two_viewers();
+    let old = desk.document(first);
+    let open = |desk: &mut Desk| {
+        desk.shared.open_from_outside(&desk.ctx, &file, None);
+        desk.settle();
+    };
+    open(&mut desk);
+    let new = desk.document(second);
+    assert_eq!(desk.state(|state| state.workspace.documents.len()), 3);
+
+    // Again from another window. The one that shows the file is used.
+    desk.run(Command::FocusViewer(first));
+    open(&mut desk);
+    assert_eq!(desk.target(), second);
+    assert_eq!([desk.document(first), desk.document(second)], [old, new]);
+
+    // Without a window it gets a new one.
+    desk.run(Command::CloseViewer(first));
+    desk.run(Command::CloseViewer(second));
+    open(&mut desk);
+    let viewer = desk.target();
+    assert_eq!(desk.document(viewer), new);
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    open(&mut desk);
+    let error = desk.state(|state| state.error.clone().unwrap());
+    assert!(error.contains("new.pdf"));
+}
