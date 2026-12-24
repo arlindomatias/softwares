@@ -1,0 +1,1 @@
+esearch -db pubmed -query cancer | efetch -format xml | xtract -pattern PubmedArticle -element MedlineCitation/PMID

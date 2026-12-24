@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<eInfoResult>
+  <DbInfo>
+    <DbName>pubmed</DbName>
+    <MenuName>PubMed</MenuName>
+    <LinkList>
+      <Link>
+        <Name>pubmed_pmc</Name>
+        <Menu>PMC Links</Menu>
+        <Description>Free full text articles in PMC</Description>
+        <DbTo>pmc</DbTo>
+      </Link>
+      <Link>
+        <Name>pubmed_protein</Name>
+        <Menu>Protein Links</Menu>
+        <Description>Published protein sequences</Description>
+        <DbTo>protein</DbTo>
+      </Link>
+      <Link>
+        <Name>pubmed_protein_refseq</Name>
+        <Menu>Protein (RefSeq) Links</Menu>
+        <Description>Link to Protein RefSeqs</Description>
+        <DbTo>protein</DbTo>
+      </Link>
+    </LinkList>
+  </DbInfo>
+</eInfoResult>

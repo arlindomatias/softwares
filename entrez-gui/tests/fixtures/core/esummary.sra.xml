@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261220-0313m.1</DbBuild>
+  <DocumentSummary>
+    <Id>48187094</Id>
+    <ExpXml>
+      <Summary>
+        <Title>Characterization of Nasal Polyposis with or without asthma by a multi-omics approach</Title>
+        <Platform instrument_model="Illumina NovaSeq 6000">ILLUMINA</Platform>
+      </Summary>
+      <Experiment acc="ERX15353887" ver="1" status="public" name="Characterization of Nasal Polyposis (experiment name)"/>
+      <Study acc="ERP185689" name="Characterization of Nasal Polyposis (study name)"/>
+      <Organism taxid="9606" ScientificName="Homo sapiens"/>
+    </ExpXml>
+    <Runs><Run acc="ERR15000001" total_spots="27348600"/></Runs>
+    <ExtLinks></ExtLinks>
+    <CreateDate>2026/12/10 00:00</CreateDate>
+    <UpdateDate>2026/12/12 00:00</UpdateDate>
+  </DocumentSummary>
+</DocumentSummarySet>

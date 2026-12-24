@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<GBSet>
+  <GBSeq>
+    <GBSeq_locus>NM_000000</GBSeq_locus>
+    <GBSeq_accession-version>NM_000000.1</GBSeq_accession-version>
+    <GBSeq_definition>Example sequence, mRNA</GBSeq_definition>
+    <GBSeq_organism>Homo sapiens</GBSeq_organism>
+    <GBSeq_feature-table>
+      <GBFeature>
+        <GBFeature_key>source</GBFeature_key>
+        <GBFeature_location>1..100</GBFeature_location>
+      </GBFeature>
+      <GBFeature>
+        <GBFeature_key>CDS</GBFeature_key>
+        <GBFeature_location>10..90</GBFeature_location>
+      </GBFeature>
+    </GBSeq_feature-table>
+  </GBSeq>
+</GBSet>

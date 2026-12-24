@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261215-2015.4</DbBuild>
+  <DocumentSummary>
+    <Id>5043810</Id>
+    <obj_type>single nucleotide variant</obj_type>
+    <accession>VCV005043810</accession>
+    <accession_version>VCV005043810.1</accession_version>
+    <title>NM_005901.6(SMAD2):c.866C&gt;T (p.Thr289Ile)</title>
+    <variation_set>
+      <variation>
+        <measure_id>5154163</measure_id>
+        <variation_name>NM_005901.6(SMAD2):c.866C&gt;T (p.Thr289Ile)</variation_name>
+        <cdna_change>c.866C&gt;T</cdna_change>
+      </variation>
+    </variation_set>
+    <germline_classification>
+      <description>Uncertain significance</description>
+    </germline_classification>
+  </DocumentSummary>
+</DocumentSummarySet>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261218-2315.1</DbBuild>
+  <DocumentSummary>
+    <Id>517013</Id>
+    <DispProductName>
+      <string>phosphatidylinositol transfer family protein</string>
+    </DispProductName>
+    <DispDescription>
+      <string>phosphatidylinositol transfer family protein catalyzes the transfer of phosphatidylinositol (PI) between membranes, and may also catalyze the transfer of phosphatidic acid (PA) and other PA derivatives such as phosphatidylcholine between membranes</string>
+    </DispDescription>
+    <DispFamilyAcc>231733</DispFamilyAcc>
+  </DocumentSummary>
+</DocumentSummarySet>

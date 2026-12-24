@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261219-1917.1</DbBuild>
+  <DocumentSummary>
+    <Id>200295572</Id>
+    <Accession>GSE295572</Accession>
+    <title>Influenza A virus persistently affects the lung macrophage pool</title>
+    <summary>Infections with influenza A virus (IAV) and allergic asthma are frequent conditions.</summary>
+    <GPL>24247</GPL>
+    <GSE>295572</GSE>
+    <taxon>Mus musculus</taxon>
+    <entryType>GSE</entryType>
+    <gdsType>Expression profiling by high throughput sequencing</gdsType>
+    <PDAT>2026/12/16</PDAT>
+    <Samples>
+      <Sample>
+        <Accession>GSM8953309</Accession>
+        <Title>whole lung, IAV, rep 1</Title>
+      </Sample>
+      <Sample>
+        <Accession>GSM8953306</Accession>
+        <Title>whole lung, mock, rep 1</Title>
+      </Sample>
+    </Samples>
+  </DocumentSummary>
+</DocumentSummarySet>

@@ -1,0 +1,9 @@
+{
+  "name": "cancellation",
+  "description": "Command is cancelled via abort signal",
+  "exitCode": 0,
+  "stdout": "",
+  "stderr": "",
+  "delayMs": 0,
+  "sleepMs": 5000
+}

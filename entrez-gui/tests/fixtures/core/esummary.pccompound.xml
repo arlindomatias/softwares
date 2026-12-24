@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261218-1705m.1</DbBuild>
+  <DocumentSummary>
+    <Id>2244</Id>
+    <CID>2244</CID>
+    <CreateDate>2004/09/16 00:00</CreateDate>
+    <SynonymList>
+      <string>aspirin</string>
+      <string>ACETYLSALICYLIC ACID</string>
+      <string>50-78-2</string>
+    </SynonymList>
+    <IUPACName>2-acetyloxybenzoic acid</IUPACName>
+    <MolecularFormula>C9H8O4</MolecularFormula>
+    <MolecularWeight>180.16</MolecularWeight>
+  </DocumentSummary>
+</DocumentSummarySet>

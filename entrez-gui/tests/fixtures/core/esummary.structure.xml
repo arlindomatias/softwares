@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DbBuild>Build261216-1900.1</DbBuild>
+  <DocumentSummary>
+    <Id>289546</Id>
+    <PdbAcc>9YL1</PdbAcc>
+    <PdbDescr>Human CI-M6PR/IGF2R (cation-independent mannose-6-phosphate receptor) cryo-EM structure low pH conformation</PdbDescr>
+    <OrganismList>
+      <string>Homo sapiens</string>
+    </OrganismList>
+  </DocumentSummary>
+</DocumentSummarySet>

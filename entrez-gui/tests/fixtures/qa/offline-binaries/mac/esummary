@@ -1,0 +1,40 @@
+#!/bin/sh
+# Fake esummary script for testing. (macOS)
+# With -id, prints one DocumentSummary per requested ID in the order given
+# (the first ID of the fixtures keeps its fixed title and authors); without
+# -id (history on stdin) it prints the single fixed document.
+ids=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -id) ids="$2"; shift ;;
+  esac
+  shift
+done
+[ -n "$ids" ] || ids=12345
+echo '<?xml version="1.0" encoding="UTF-8" ?>
+<eSummaryResult>
+  <DocumentSummarySet status="OK">'
+for id in $(echo "$ids" | tr ',' ' '); do
+  if [ "$id" = "12345" ]; then
+    echo '    <DocumentSummary uid="12345">
+      <Id>12345</Id>
+      <Title>Example cancer study</Title>
+      <AuthorList>
+        <Author>Smith J</Author>
+        <Author>Doe A</Author>
+      </AuthorList>
+      <PubDate>2024</PubDate>
+    </DocumentSummary>'
+  else
+    echo "    <DocumentSummary uid=\"$id\">
+      <Id>$id</Id>
+      <Title>Example title $id</Title>
+      <AuthorList>
+        <Author>Roe B</Author>
+      </AuthorList>
+      <PubDate>2023 Mar</PubDate>
+    </DocumentSummary>"
+  fi
+done
+echo '  </DocumentSummarySet></eSummaryResult>'
+exit 0

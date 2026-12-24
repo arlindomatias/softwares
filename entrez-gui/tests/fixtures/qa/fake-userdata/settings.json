@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "settings": {
+    "schemaVersion": 1,
+    "binaryPath": null,
+    "binaryDirectory": "/home/testuser/edirect",
+    "allowWindowsScriptWrappers": true,
+    "timeoutMs": 30000,
+    "stdoutLimitBytes": 8388608,
+    "stderrLimitBytes": 1048576,
+    "maxRows": 1000,
+    "defaultFetchFormat": "xml",
+    "theme": "system",
+    "locale": "en"
+  },
+  "updatedAt": "2026-01-15T10:30:00Z"
+}

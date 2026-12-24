@@ -1,0 +1,12 @@
+#!/bin/sh
+# Fake esearch script for testing.
+# Entrez Direct 27.x answers PubMed queries with an ENTREZ_DIRECT message that
+# has a Count but no WebEnv/QueryKey.
+cat <<'EOF'
+<ENTREZ_DIRECT>
+  <Db>pubmed</Db>
+  <Query>cancer</Query>
+  <Count>2</Count>
+</ENTREZ_DIRECT>
+EOF
+exit 0

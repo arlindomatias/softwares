@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<eLinkResult>
+  <LinkSet>
+    <DbFrom>pubmed</DbFrom>
+    <IdList>
+      <Id>12345</Id>
+    </IdList>
+    <LinkSetDb>
+      <DbTo>pubmed</DbTo>
+      <LinkName>pubmed_pubmed</LinkName>
+      <Link><Id>99999</Id></Link>
+      <Link><Id>88888</Id></Link>
+    </LinkSetDb>
+    <LinkSetDb>
+      <DbTo>pmc</DbTo>
+      <LinkName>pubmed_pmc</LinkName>
+      <Link><Id>77777</Id></Link>
+    </LinkSetDb>
+  </LinkSet>
+</eLinkResult>

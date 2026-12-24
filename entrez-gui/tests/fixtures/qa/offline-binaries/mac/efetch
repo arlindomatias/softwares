@@ -1,0 +1,28 @@
+#!/bin/sh
+# Fake efetch script for testing (macOS): UID list or PubMed XML.
+case " $* " in
+  *" -format uid "*)
+    printf '12345\n67890\n'
+    exit 0
+    ;;
+esac
+cat <<'EOF'
+<?xml version="1.0" encoding="UTF-8" ?>
+<PubmedArticleSet>
+  <PubmedArticle>
+    <MedlineCitation>
+      <PMID>12345</PMID>
+      <Article>
+        <ArticleTitle>Example cancer study</ArticleTitle>
+        <Abstract>
+          <AbstractText>A short abstract.</AbstractText>
+        </Abstract>
+        <AuthorList>
+          <Author><LastName>Smith</LastName><ForeName>John</ForeName></Author>
+        </AuthorList>
+      </Article>
+    </MedlineCitation>
+  </PubmedArticle>
+</PubmedArticleSet>
+EOF
+exit 0

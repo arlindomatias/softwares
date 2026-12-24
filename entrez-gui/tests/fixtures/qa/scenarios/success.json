@@ -1,0 +1,9 @@
+{
+  "name": "success",
+  "description": "Valid command that exits 0 with expected output",
+  "exitCode": 0,
+  "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<!DOCTYPE eSearchResult PUBLIC \"-//NLM//DTD esearch 20060628//EN\" \"https://eutils.ncbi.nlm.nih.gov/eutils/dtd/20060628/esearch.dtd\">\n<eSearchResult>\n  <Count>2</Count>\n  <RetMax>2</RetMax>\n  <RetStart>0</RetStart>\n  <IdList>\n    <Id>12345</Id>\n    <Id>67890</Id>\n  </IdList>\n  <TranslationSet/>\n  <QueryTranslation>cancer[All Fields]</QueryTranslation>\n</eSearchResult>\n",
+  "stderr": "",
+  "delayMs": 0,
+  "sleepMs": 0
+}

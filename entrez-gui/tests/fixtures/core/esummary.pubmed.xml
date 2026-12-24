@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE DocumentSummarySet>
+<DocumentSummarySet status="OK">
+  <DocumentSummary>
+    <Id>12345</Id>
+    <PubDate>2014 Oct</PubDate>
+    <EPubDate>2014 Aug 12</EPubDate>
+    <Source>Example J</Source>
+    <Authors>
+      <Author>
+        <Name>Athlin &#xc5;</Name>
+        <AuthType>Author</AuthType>
+      </Author>
+      <Author>
+        <Name>Smith J</Name>
+        <AuthType>Author</AuthType>
+      </Author>
+      <Author>
+        <Name>Doe A</Name>
+        <AuthType>Author</AuthType>
+      </Author>
+      <Author>
+        <Name>Roe B</Name>
+        <AuthType>Author</AuthType>
+      </Author>
+    </Authors>
+    <Title>Cancer &amp; asthma: a cohort study.</Title>
+    <SortPubDate>2014/10/01 00:00</SortPubDate>
+    <Volume>45</Volume>
+  </DocumentSummary>
+  <DocumentSummary>
+    <Id>67890</Id>
+    <EPubDate>2013 Dec 24</EPubDate>
+    <Source>Another J</Source>
+    <Authors>
+      <Author>
+        <Name>Lee K</Name>
+        <AuthType>Author</AuthType>
+      </Author>
+    </Authors>
+    <Title>Second example study.</Title>
+  </DocumentSummary>
+</DocumentSummarySet>

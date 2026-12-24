@@ -1,0 +1,6 @@
+{
+  "stdout": "REPEAT_THIS_LINE_TO_EXCEED_LIMIT\n",
+  "stderr": "",
+  "exitCode": 0,
+  "repeatStdoutBytes": 10485760
+}

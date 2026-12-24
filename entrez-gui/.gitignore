@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+build/
+*.tsbuildinfo
+
+# Test outputs
+coverage/
+.vitest/
+test-results/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+*.suo
+*.njs
+
+# Secrets and personal data
+*.env
+.env
+*.key
+*.pem
+
+# Logs
+logs/
+*.log

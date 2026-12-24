@@ -1,0 +1,8 @@
+LOCUS       ABC123                  100 bp    DNA     linear   SYN 01-JAN-2024
+DEFINITION  Example record 1.
+ACCESSION   ABC123
+//
+LOCUS       DEF456                  200 bp    DNA     linear   SYN 01-JAN-2024
+DEFINITION  Example record 2.
+ACCESSION   DEF456
+//
