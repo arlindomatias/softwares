@@ -1,8 +1,8 @@
 # Milestone 4: document chat
 
-Checked on 2026-12-23 with `Methods.pdf` from `bench/make_fixture.py`.
+Checked on 2026-12-23 and 2026-12-24 with `Methods.pdf` from `bench/make_fixture.py`.
 Windows ran on private displays with real pointer and key input.
-A local stub stood in for the AI service. No document text reached a real one.
+A local stub stood in for the AI service. The user tried a real one.
 
 ## Exit test
 
@@ -12,10 +12,10 @@ Ask about a selection and a distant chapter. Switch documents mid-response and v
 |---|---|
 | Ask about a selection, real program | Passed. Only the rules, the selected text and the question were sent |
 | Ask about a distant chapter, real program | Passed. The passages sent included the chapter. A citation opened page 79 |
-| Switch documents during an answer | Passed in a window test with synthetic input. Not repeated with the real program |
+| Switch documents during an answer, real program | Passed. The answer finished in its own document. The other stayed empty |
 | SHA-256 of the PDF before and after | Unchanged |
 | Select and copy, traced with `bench/network_check.py` | Passed. No network use |
-| Answer from a real AI service | Not tested. It needs the key of the user |
+| Answer from a real AI service | Passed. The user confirmed it on 2026-12-24 |
 
 ## Services
 
