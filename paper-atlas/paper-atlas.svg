@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1254" height="1254" viewBox="0 0 1254 1254" stroke-linejoin="round">
+<title>Paper Atlas — rede de artigos científicos</title>
+<g id="mapa">
+<path fill="#fff" d="M68 276Q68 237 107 222L397 101L627 200L857 101L1147 222Q1185 238 1185 276V1128Q1185 1195 1118 1176L857 1080L627 1176L397 1080L135 1176Q68 1195 68 1128Z"/>
+<path fill="#cef8f2" d="M397 101L627 200L857 101V1080L627 1176L397 1080Z"/>
+<g fill="#96dfd8">
+<path d="M75 265L110 235C177 234 132 260 125 278Q151 291 139 306C188 281 215 340 199 353C162 374 204 402 162 423C150 454 110 446 120 489Q100 498 119 527Q114 539 99 508L75 504Z
+M75 616Q121 627 110 681C151 723 158 642 186 682C214 705 255 716 205 730Q195 751 169 750C165 796 116 793 120 842Q92 850 109 789C97 753 168 704 75 695Z
+M1040 211C998 204 1031 248 995 232Q980 263 1018 260C1037 297 1058 275 1072 290Q1054 330 1106 343C1083 408 1124 427 1142 378L1176 358V248L1062 200Z
+M1175 570C1131 521 1083 548 1078 573Q1047 569 1050 598C979 624 1057 710 1082 701C1113 691 1146 728 1127 741Q1107 755 1118 779C1088 817 1091 888 1112 868Q1111 851 1132 841Q1134 812 1175 817Z
+M558 1143Q567 1116 584 1105Q584 1070 629 1076C685 1045 606 1043 635 1030Q687 1023 706 1005C746 998 750 1053 781 1019S797 1050 856 1030V1080L627 1176Z"/>
+<path d="M166 268C191 253 179 233 195 239Q201 200 219 233C269 245 247 262 228 258Q215 281 196 274Q149 296 166 268M246 209Q268 190 303 202Q304 212 282 211Q258 237 246 209M91 553Q113 521 165 570Q145 583 91 553"/>
+<ellipse cx="107" cy="868" rx="13" ry="9"/><ellipse cx="182" cy="580" rx="15" ry="8"/>
+</g>
+<path stroke="#051a41" fill="none" stroke-width="15" d="M397 105V1080M857 105V1080"/>
+<path stroke="#051a41" fill="none" stroke-width="37" d="M68 276Q68 237 107 222L397 101L627 200L857 101L1147 222Q1185 238 1185 276V1128Q1185 1195 1118 1176L857 1080L627 1176L397 1080L135 1176Q68 1195 68 1128Z"/>
+</g>
+<g id="conexoes" fill="none" stroke-width="20">
+<path stroke="#0995ec" d="M310 386H960M940 415L969 910M974 415L1003 910M280 915L624 640M300 942L644 667"/>
+<path stroke="#f7bf19" d="M310 422H960M284 435L240 891M317 435L273 891M623 645L965 931M601 671L943 957"/>
+<path stroke="#fa7052" d="M310 395L620 663M288 421L598 689M280 935H985M280 968H985"/>
+<path stroke="#17c8b0" d="M950 395L624 661M972 421L646 687"/>
+</g>
+<g id="pontos">
+<ellipse cx="307" cy="429" rx="109" ry="100" fill="#19c9b1"/>
+<ellipse cx="957" cy="429" rx="109" ry="101" fill="#fa7052"/>
+<ellipse cx="283" cy="951" rx="113" ry="101" fill="#f8c11d"/>
+<ellipse cx="973" cy="951" rx="113" ry="105" fill="#19c9b1"/>
+<ellipse cx="627" cy="691" rx="148" ry="142" fill="#2ba5f2"/>
+</g>
+<g id="artigos" stroke="#041336" stroke-width="16" fill="#fff" stroke-linecap="round">
+<g transform="translate(304 380) scale(1)"><path d="M-67-72Q-67-88-51-88H25L67-47V71Q67 87 51 87H-51Q-67 87-67 71Z"/><path stroke-width="13" d="M24-85V-39H65" fill="none"/><path stroke-width="18" d="M-34 5H32M-34 42H32"/></g>
+<g transform="translate(964 380) scale(1)"><path d="M-67-72Q-67-88-51-88H25L67-47V71Q67 87 51 87H-51Q-67 87-67 71Z"/><path stroke-width="13" d="M24-85V-39H65" fill="none"/><path stroke-width="18" d="M-34 5H32M-34 42H32"/></g>
+<g transform="translate(285 895) scale(1.03)"><path d="M-67-72Q-67-88-51-88H25L67-47V71Q67 87 51 87H-51Q-67 87-67 71Z"/><path stroke-width="13" d="M24-85V-39H65" fill="none"/><path stroke-width="18" d="M-34 5H32M-34 42H32"/></g>
+<g transform="translate(978 895) scale(1.03)"><path d="M-67-72Q-67-88-51-88H25L67-47V71Q67 87 51 87H-51Q-67 87-67 71Z"/><path stroke-width="13" d="M24-85V-39H65" fill="none"/><path stroke-width="18" d="M-34 5H32M-34 42H32"/></g>
+<g transform="translate(630 644) scale(1.38)"><path d="M-67-72Q-67-88-51-88H25L67-47V71Q67 87 51 87H-51Q-67 87-67 71Z"/><path stroke-width="13" d="M24-85V-39H65" fill="none"/><path stroke-width="18" d="M-34 5H32M-34 42H32"/></g>
+</g></svg>

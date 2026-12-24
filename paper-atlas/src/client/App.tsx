@@ -12,6 +12,7 @@ import { Menu, menuBelow, type MenuItem, type MenuState } from './Menu.tsx'
 import { Sidebar } from './Sidebar.tsx'
 import { NO_SELECTION, Table, only, type Selection } from './Table.tsx'
 import { FIELDS, useUrlQuery } from './url.ts'
+import logo from '../../paper-atlas.svg'
 
 function Splitter({ label, width, sign, onResize }: { label: string; width: number; sign: 1 | -1; onResize: (width: number) => void }) {
   const start = useRef({ x: 0, width: 0 })
@@ -355,6 +356,7 @@ export function App() {
   return (
     <div className="app">
       <header className="toolbar">
+        <img className="logo" src={logo} alt="Paper Atlas" />
         <div className="search" role="search">
           <Icon name="search" />
           <input
