@@ -49,6 +49,7 @@ impl App {
             let shared = Arc::clone(&self.shared);
             let builder = ViewportBuilder::default()
                 .with_title(title)
+                .with_app_id(crate::APP_ID)
                 .with_inner_size([900.0, 900.0])
                 .with_transparent(false);
             ctx.show_viewport_deferred(viewport_id(viewer), builder, move |ui, _| {

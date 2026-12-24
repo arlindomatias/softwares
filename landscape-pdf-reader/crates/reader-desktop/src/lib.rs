@@ -39,6 +39,9 @@ pub use crate::bench::Bench;
 use crate::state::Shared;
 use crate::wayland_drop::WaylandDrops;
 
+/// Wayland takes the icon of a window from the desktop file with this name.
+const APP_ID: &str = "landscape-pdf-reader";
+
 /// winit prefers Wayland under the same condition.
 fn is_wayland() -> bool {
     ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
@@ -75,17 +78,21 @@ pub fn run(
         shared.lock().chat.keep_settings(settings);
     }
     let state = Arc::clone(&shared);
+    // Made from `landscape-suave.svg`. The viewers inherit it.
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../icon.png"))
+        .expect("the icon is a valid PNG");
     let options = eframe::NativeOptions {
         // The hidden panel is transparent on Wayland. See `Shared::show_panel`.
         viewport: ViewportBuilder::default()
             .with_title("Control Panel")
+            .with_icon(icon)
             .with_inner_size([440.0, 900.0])
             .with_min_inner_size([320.0, 320.0])
             .with_transparent(wayland),
         ..Default::default()
     };
     let result = eframe::run_native(
-        "landscape-pdf-reader",
+        APP_ID,
         options,
         Box::new(move |cc| {
             // Ctrl with plus and minus zooms the page, not the interface.

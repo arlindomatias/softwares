@@ -1,0 +1,111 @@
+<img src="landscape-suave.svg" alt="" width="96">
+
+# Landscape PDF Reader
+
+A fast PDF reader for Linux with two windows. One window shows only the page. The other, the Control Panel, holds the tabs, tools, notes and chat.
+
+The reader never changes your PDFs. Reading, search and notes work offline.
+
+## Features
+
+- **Two or more windows.** Read the text in one and keep a figure open in another.
+- **Subtabs.** Each one keeps its own page, zoom, selection and history in the same PDF.
+- **Page layouts.** Single, continuous, facing and continuous facing pages, with rotation.
+- **Night mode.** Dark pages, or a dark panel with the original page colors.
+- **Navigation.** Chapters, thumbnails, links, history and full-text search.
+- **Notes.** Highlight, underline, strike out and point notes, with undo and redo.
+- **Translation.** DeepL translates the selected text.
+- **Chat.** Ask about a selection, a page or the whole document. Answers link to the pages.
+
+## Install
+
+You need Linux on x86-64, a C compiler, `curl` and [rustup](https://rustup.rs). It was tested on Ubuntu 26.04 with KDE Plasma.
+
+```bash
+sudo apt install build-essential curl
+git clone https://github.com/arlindomatias/softwares.git
+cd softwares/landscape-pdf-reader
+scripts/fetch-pdfium.sh
+cargo build --release --workspace
+scripts/install-desktop.sh
+```
+
+The last command adds the reader to the application menu. The menu entry opens the program in this folder. Run the command again if you move the folder.
+
+You can also start it from a terminal:
+
+```bash
+target/release/reader-desktop file.pdf
+```
+
+## Shortcuts
+
+| Keys | Action |
+|---|---|
+| `Ctrl+O` | Open a PDF |
+| `Ctrl+F` | Find |
+| `F3`, `Shift+F3` | Next or previous match |
+| `Ctrl+T`, `Ctrl+W` | New subtab, close subtab |
+| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next or previous subtab |
+| `Alt+Left`, `Alt+Right` | Back, forward |
+| `F6` | Switch between the windows |
+| `Ctrl+Shift+P` | Show the Control Panel |
+| `Ctrl+Plus`, `Ctrl+Minus` | Zoom |
+| `Ctrl+0`, `Ctrl+1`, `Ctrl+2` | Fit page, 100%, fit width |
+| `Ctrl+R` | Rotate |
+| `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
+| `Ctrl+Q` | Quit |
+
+Hold `Space` to drag the page while you select text.
+
+## Online services
+
+Translation and chat are optional. Each needs your own API key, except a model on your computer.
+
+| Use | Services |
+|---|---|
+| Translation | DeepL |
+| Chat | Gemini, OpenAI, Claude, Ollama, or another address with the OpenAI chat format |
+
+- Selecting text sends nothing.
+- The panel shows what will be sent, and to whom. You send it with a button.
+- Keys stay in the password store of the system.
+- With a free Gemini or DeepL key, the service may keep and use your text.
+
+## Your data
+
+| Content | Place |
+|---|---|
+| Notes | `~/.local/share/landscape-pdf-reader/notes.sqlite` |
+| Chat settings, without keys | `~/.config/landscape-pdf-reader/chat.json` |
+
+Conversations are not stored. They end when the document closes.
+
+## Limits
+
+- PDFs with a password do not open.
+- Scanned pages have no text to select, search or send.
+- Open tabs are not restored at the next start.
+- Local models for summaries, translation and images are planned, but on hold.
+- There is no `.deb` package yet.
+
+## Development
+
+```bash
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets
+```
+
+| Folder | Content |
+|---|---|
+| `crates/reader-core` | State, commands and messages, without interface code |
+| `crates/reader-desktop` | Windows, input and Control Panel |
+| `crates/reader-pdf` | Separate process that reads PDFs with PDFium |
+| `crates/reader-store` | Notes in SQLite |
+| `crates/reader-services` | Translation, chat and keys |
+| `bench` | Benchmarks and window tests off screen |
+
+- [Plan](landscape-pdf-reader-plan.md) and [task list](agent-tasks.md)
+- [Pinned versions](versions.md)
+- Test results: [reading prototype](milestone-1.md), [workspace](milestone-2.md), [study tools](milestone-3.md), [chat](milestone-4.md)
