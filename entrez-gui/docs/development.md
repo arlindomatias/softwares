@@ -12,8 +12,8 @@
 
 ```bash
 # Clone the repository
-git clone https://github.com/arlindomatias/entrez-gui.git
-cd entrez-gui
+git clone https://github.com/arlindomatias/softwares.git
+cd softwares/entrez-gui
 
 # Install the exact versions of package-lock.json
 npm ci
@@ -81,7 +81,7 @@ Runs the Playwright tests against the built app (`npm run build` first) and the 
 
 The process-tree tests (`tests/unit/core/realRunnerKillTree.test.ts`, `tests/integration/process-tree.test.ts`, `tests/e2e/process-tree.spec.ts`) start real shell scripts with `sleep` children, record their PIDs in a temp file, and check that the PIDs are gone after Cancel, timeout, output limit, window close, quit, and SIGINT. They are skipped on Windows, wait on conditions, and kill only the PIDs they recorded.
 
-The GitHub Actions workflow `.github/workflows/ci.yml` runs all of these checks on Linux.
+The GitHub Actions workflow `.github/workflows/entrez-gui.yml`, at the root of the `softwares` repository, runs all of these checks on Linux.
 
 ```bash
 # Specific test suites

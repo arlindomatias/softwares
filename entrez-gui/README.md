@@ -1,6 +1,6 @@
 # entrez-gui
 
-[![CI](https://github.com/arlindomatias/entrez-gui/actions/workflows/ci.yml/badge.svg)](https://github.com/arlindomatias/entrez-gui/actions/workflows/ci.yml)
+[![CI](https://github.com/arlindomatias/softwares/actions/workflows/entrez-gui.yml/badge.svg)](https://github.com/arlindomatias/softwares/actions/workflows/entrez-gui.yml)
 
 A desktop app to search and download NCBI data (PubMed, Gene, Protein, SRA, GEO DataSets, and the other Entrez databases) without writing commands. It runs the official [Entrez Direct](https://www.ncbi.nlm.nih.gov/books/NBK179288/) tools on your computer and shows their results in tables you can page, select, and export.
 
@@ -34,8 +34,8 @@ Rows selected in one view can be sent to the next one, and results can be export
 There is no installer: the app runs from the source code.
 
 ```bash
-git clone https://github.com/arlindomatias/entrez-gui.git
-cd entrez-gui
+git clone https://github.com/arlindomatias/softwares.git
+cd softwares/entrez-gui
 npm ci
 npm start
 ```

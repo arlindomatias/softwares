@@ -2,13 +2,13 @@
 
 Electron + TypeScript GUI for NCBI Entrez Direct. Structure: none (a tool, not a data analysis).
 Read `AGENTS.md` (rules, ownership, frozen docs) and `docs/STATUS.md` (full records) first.
-Own repository since 2026-12-20, extracted with its history from `arlindomatias/projects` (pull requests 6 to 14 are there).
+Folder of `arlindomatias/softwares` since 2026-12-24, imported with its history from `arlindomatias/entrez-gui`. That repository keeps its own pull requests and the tag `v0.1.0`. Pull requests 6 to 14 are in `arlindomatias/projects`.
 
 ## How to run
 - `npm ci`, then `npm run dev` (hot reload). Node.js 22.12 or later.
 - Built app: `npm start` (builds, then opens it). No installers (ADR-009).
 - Checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:integration`, `npm run build`, then `npm run test:e2e`.
-- CI: `.github/workflows/ci.yml`.
+- CI: `.github/workflows/entrez-gui.yml` at the root of `softwares`.
 
 ## Done (2026-12-19)
 - Pull request 6: tests and docs aligned with Entrez Direct 27; CI added; output cap applied only to the final pipeline stage; `EMAIL` passed to the tools; uncaught pipe error fixed; history sessions and `xtract` fixed after a live NCBI test.

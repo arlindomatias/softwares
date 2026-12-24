@@ -1,30 +1,36 @@
-name: CI
+name: entrez-gui
 
 on:
   push:
     branches: [main]
+    paths: ["entrez-gui/**", ".github/workflows/entrez-gui.yml"]
   pull_request:
+    paths: ["entrez-gui/**", ".github/workflows/entrez-gui.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: entrez-gui-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: entrez-gui
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version-file: .nvmrc
+          node-version-file: entrez-gui/.nvmrc
           cache: npm
+          cache-dependency-path: entrez-gui/package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
