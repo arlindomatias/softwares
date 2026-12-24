@@ -64,6 +64,26 @@ Checked on 2026-12-24 with the release build on a private X11 display.
 - Names of its subtabs are not stored, because they can come from the text.
 - A file that opens without a question is treated like any other, even if it is encrypted.
 
+## Ubuntu package
+
+Checked on 2026-12-24 in the Ubuntu 24.04.5 base image, without root and without a desktop.
+
+| Check | Result |
+|---|---|
+| Build in 24.04 with `scripts/build-deb.sh` | Passed. The package has 14 MB |
+| Install in a second, clean image without development tools | Passed. Only required packages were installed |
+| Open two PDFs with the installed program on X11 | Passed. Both are tabs in one reader, and the page is drawn |
+| Open a PDF with the installed program on Wayland | Passed. The program ran and opened it |
+| `application/pdf` in the list of programs | Passed |
+| Remove the package | Passed. Notes and session stay |
+| SHA-256 of both PDFs before and after | Unchanged |
+
+- The program is in `/usr/lib/landscape-pdf-reader`. The command is `landscape-pdf-reader`.
+- The licenses of PDFium and of 384 Rust crates are in `/usr/share/doc`.
+- `chown` was disabled in the clean image, because it fails without root.
+- `lintian` reports that PDFium holds other libraries and is not stripped. It ships as its project built it.
+- Not checked on a full Ubuntu desktop or with a real graphics card.
+
 ## Known limits
 
 - On Wayland with a hidden panel, the viewer only asks for attention in the task bar.
@@ -74,4 +94,4 @@ Checked on 2026-12-24 with the release build on a private X11 display.
 - A search that ran during a crash stops. It must be started again.
 - A path that is not valid Unicode is not restored.
 - Session and recovery were not checked on Wayland.
-- On Windows only the automatic tests ran. They passed for session and handover, not yet for passwords.
+- On Windows only the automatic tests ran. They passed for session, handover and passwords.

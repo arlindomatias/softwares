@@ -41,6 +41,20 @@ target/release/reader-desktop file.pdf
 
 If the reader already runs, the file opens there as a tab.
 
+## Build a package for Ubuntu
+
+The package works on Ubuntu 24.04 and newer. Build it on Ubuntu 24.04, because one from a newer system does not start there.
+
+```bash
+sudo apt install build-essential curl git python3 desktop-file-utils
+scripts/build-deb.sh
+sudo apt install ./target/deb/landscape-pdf-reader_0.1.0_amd64.deb
+```
+
+It adds the reader to the menu and to **Open With**. Your default PDF program stays the same. Removing the package keeps your notes.
+
+If you ran `scripts/install-desktop.sh` before, delete `~/.local/share/applications/landscape-pdf-reader.desktop`. Otherwise the menu still opens the program in this folder.
+
 ## Build for Windows
 
 GitHub builds the program for 64-bit Windows. You need no Windows computer.
@@ -104,7 +118,7 @@ Conversations are not stored. They end when the document closes.
 - Scanned pages have no text to select, search or send.
 - Only the first running reader keeps its open tabs. One started without a file beside it is empty.
 - Local models for summaries, translation and images are planned, but on hold.
-- There is no `.deb` package and no Windows installer yet.
+- There is no download of the Ubuntu package and no Windows installer yet.
 - The Windows version passed automatic tests only. Nobody used it on a real computer yet.
 
 ## Development

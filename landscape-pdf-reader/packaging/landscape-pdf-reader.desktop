@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Landscape PDF Reader
+GenericName=PDF Reader
+Comment=Read PDFs in two windows
+Exec=landscape-pdf-reader %f
+Icon=landscape-pdf-reader
+Categories=Office;Viewer;
+MimeType=application/pdf;
+StartupNotify=true
+StartupWMClass=landscape-pdf-reader

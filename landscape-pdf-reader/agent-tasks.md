@@ -122,7 +122,7 @@ One session does these tasks in order. Milestone 5 is on hold.
 | M6.1 | Restore the session. Recover from a PDF worker crash. | Done on 2026-12-24. See `milestone-6.md` |
 | M6.2 | Open a file from the file manager as a tab in the running reader. | Done on 2026-12-24. See `milestone-6.md` |
 | M6.3 | Open PDFs that need a password. | Done on 2026-12-24. See `milestone-6.md` |
-| M6.4 | Build the `.deb` package. | It installs on a clean Ubuntu system |
+| M6.4 | Build the `.deb` package. | Done on 2026-12-24. See `milestone-6.md` |
 | M6.5 | Run the release checks of the plan. | Every check has a result |
 
 ## Later milestones
