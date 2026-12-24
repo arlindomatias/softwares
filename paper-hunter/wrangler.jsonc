@@ -6,6 +6,6 @@
   "assets": { "directory": "./dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/auth/*"] },
   "triggers": { "crons": ["* * * * *"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "paper-hunter", "database_id": "local", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "paper-hunter", "database_id": "b993ec0e-5f23-4d72-b5ce-768ef05b776e", "migrations_dir": "migrations" }
   ]
 }

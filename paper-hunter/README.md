@@ -4,7 +4,7 @@ Follow biomedical journals and PubMed searches in one chronological feed. Instal
 
 Each installation serves one person. You use your own free accounts and your own NCBI API key.
 
-Status: in development. The app works locally. It has not been deployed yet.
+Status: pilot. Deployed on Cloudflare, with daily use still being validated.
 
 ## Run locally
 
