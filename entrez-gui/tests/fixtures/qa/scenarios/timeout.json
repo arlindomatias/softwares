@@ -1,9 +1,0 @@
-{
-  "name": "timeout",
-  "description": "Command exceeds timeout threshold",
-  "exitCode": 0,
-  "stdout": "",
-  "stderr": "",
-  "delayMs": 60000,
-  "sleepMs": 0
-}

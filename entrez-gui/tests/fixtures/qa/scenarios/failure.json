@@ -1,9 +1,0 @@
-{
-  "name": "failure",
-  "description": "Command exits non-zero with error stderr",
-  "exitCode": 1,
-  "stdout": "",
-  "stderr": "error: command failed\n",
-  "delayMs": 0,
-  "sleepMs": 0
-}

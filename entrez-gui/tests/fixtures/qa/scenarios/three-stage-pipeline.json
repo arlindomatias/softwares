@@ -1,9 +1,0 @@
-{
-  "name": "three-stage-pipeline",
-  "description": "Three-stage pipeline: esearch | efetch | xtract",
-  "exitCode": 0,
-  "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<PubmedArticleSet>\n  <PubmedArticle>\n    <MedlineCitation>\n      <PMID>12345</PMID>\n      <Article>\n        <ArticleTitle>Example cancer study</ArticleTitle>\n        <Abstract>\n          <AbstractText>A short abstract.</AbstractText>\n        </Abstract>\n        <AuthorList>\n          <Author><LastName>Smith</LastName><ForeName>John</ForeName></Author>\n        </AuthorList>\n      </Article>\n    </MedlineCitation>\n  </PubmedArticle>\n</PubmedArticleSet>\n",
-  "stderr": "",
-  "delayMs": 0,
-  "sleepMs": 0
-}

@@ -1,9 +1,0 @@
-{
-  "name": "rate-limited",
-  "description": "Rate-limited response from Entrez",
-  "exitCode": 0,
-  "stdout": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><eSearchResult><Count>0</Count><ErrorMessage>Rate limited. Please retry later.</ErrorMessage></eSearchResult>",
-  "stderr": "",
-  "delayMs": 0,
-  "sleepMs": 0
-}
