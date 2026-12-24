@@ -2,7 +2,7 @@
 
 # Landscape PDF Reader
 
-A fast PDF reader for Linux with two windows. One window shows only the page. The other, the Control Panel, holds the tabs, tools, notes and chat.
+A fast PDF reader for Linux and Windows with two windows. One window shows only the page. The other, the Control Panel, holds the tabs, tools, notes and chat.
 
 The reader never changes your PDFs. Reading, search and notes work offline.
 
@@ -17,7 +17,7 @@ The reader never changes your PDFs. Reading, search and notes work offline.
 - **Translation.** DeepL translates the selected text.
 - **Chat.** Ask about a selection, a page or the whole document. Answers link to the pages.
 
-## Install
+## Install on Linux
 
 You need Linux on x86-64, a C compiler, `curl` and [rustup](https://rustup.rs). It was tested on Ubuntu 26.04 with KDE Plasma.
 
@@ -37,6 +37,17 @@ You can also start it from a terminal:
 ```bash
 target/release/reader-desktop file.pdf
 ```
+
+## Build for Windows
+
+GitHub builds the program for 64-bit Windows. You need no Windows computer.
+
+1. Open **Actions** and choose **Landscape PDF Reader for Windows**.
+2. Click **Run workflow**. Tick the box to also publish a GitHub release.
+3. When it ends, download `landscape-pdf-reader-windows-x64` from the page of the run.
+4. Extract the folder and open `Landscape PDF Reader.exe`. Keep its files together.
+
+Windows can warn about an unknown publisher, because the program is not signed.
 
 ## Shortcuts
 
@@ -74,10 +85,10 @@ Translation and chat are optional. Each needs your own API key, except a model o
 
 ## Your data
 
-| Content | Place |
-|---|---|
-| Notes | `~/.local/share/landscape-pdf-reader/notes.sqlite` |
-| Chat settings, without keys | `~/.config/landscape-pdf-reader/chat.json` |
+| Content | Linux | Windows |
+|---|---|---|
+| Notes | `~/.local/share/landscape-pdf-reader/notes.sqlite` | `%LOCALAPPDATA%\landscape-pdf-reader\notes.sqlite` |
+| Chat settings, without keys | `~/.config/landscape-pdf-reader/chat.json` | `%APPDATA%\landscape-pdf-reader\chat.json` |
 
 Conversations are not stored. They end when the document closes.
 
@@ -87,7 +98,8 @@ Conversations are not stored. They end when the document closes.
 - Scanned pages have no text to select, search or send.
 - Open tabs are not restored at the next start.
 - Local models for summaries, translation and images are planned, but on hold.
-- There is no `.deb` package yet.
+- There is no `.deb` package and no Windows installer yet.
+- The Windows version passed automatic tests only. Nobody used it on a real computer yet.
 
 ## Development
 

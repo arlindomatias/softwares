@@ -7,8 +7,6 @@ on:
         description: Also publish it as a GitHub release
         type: boolean
         default: false
-  push: # TEMPORARY
-    branches: [windows]
 
 permissions:
   contents: read

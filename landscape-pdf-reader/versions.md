@@ -5,7 +5,7 @@ Recorded on 2026-12-23.
 | Component | Version | Pinned in |
 |---|---|---|
 | Rust | 1.100.1 | `rust-toolchain.toml` |
-| PDFium | chromium/8179, Linux x64, without V8 | `scripts/fetch-pdfium.sh` |
+| PDFium | chromium/8179, Linux and Windows x64, without V8 | `scripts/fetch-pdfium.sh` |
 | `pdfium-render` | 0.9.8, feature `pdfium_8179` | `Cargo.toml` |
 | `eframe` | 0.38.1 | `Cargo.toml` |
 | `rusqlite` | 0.44.0 | `Cargo.lock` |
@@ -14,7 +14,9 @@ Recorded on 2026-12-23.
 | `serde_json` | 1.0.157 | `Cargo.lock` |
 | `tokio` | 1.55.0 | `Cargo.lock` |
 
-PDFium archive SHA-256: `b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b`
+PDFium archive SHA-256 for Linux: `b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b`
+
+PDFium archive SHA-256 for Windows: `836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6`
 
 Build 8179 is the newest one that `pdfium-render` 0.9.8 supports. Upgrade both together.
 
