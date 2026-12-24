@@ -81,7 +81,7 @@ impl Desk {
         ctx.enable_accesskit();
         ctx.set_embed_viewports(false);
         crate::set_options(&ctx);
-        shared.listen(&ctx, backend.receiver);
+        shared.listen(&ctx, backend.receiver, backend.restart);
         shared.listen_store(&ctx, store.receiver);
         shared.listen_services(&ctx, services.receiver);
         Self {

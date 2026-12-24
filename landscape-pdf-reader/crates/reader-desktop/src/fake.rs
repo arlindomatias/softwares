@@ -3,6 +3,8 @@
 //! A document has twelve pages with text, an outline, labels and links. Page 4
 //! is landscape and page 11 has no text. A file name with "plain" has no
 //! outline, labels or text. One with "long" has 600 pages.
+//!
+//! A file name with "crash" and a search for "crash" end the worker.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
@@ -75,6 +77,10 @@ pub fn serve(requests: &Receiver<ToWorker>, answers: &Sender<FromWorker>) {
         }
         let mut received = Vec::new();
         for message in first.into_iter().chain(requests.try_iter()) {
+            if let Some(document) = crashes(&message) {
+                let _ = answers.send(FromWorker::Working { document });
+                return;
+            }
             received.extend(worker.receive(message));
         }
         let answer = worker.work();
@@ -83,6 +89,19 @@ pub fn serve(requests: &Receiver<ToWorker>, answers: &Sender<FromWorker>) {
                 return;
             }
         }
+    }
+}
+
+/// The document whose work ends the worker.
+fn crashes(message: &ToWorker) -> Option<DocumentId> {
+    match message {
+        ToWorker::Open { document, path, .. } if path.to_string_lossy().contains("crash") => {
+            Some(*document)
+        }
+        ToWorker::Search {
+            document, query, ..
+        } if query == "crash" => Some(*document),
+        _ => None,
     }
 }
 

@@ -13,6 +13,7 @@ The reader never changes your PDFs. Reading, search and notes work offline.
 - **Page layouts.** Single, continuous, facing and continuous facing pages, with rotation.
 - **Night mode.** Dark pages, or a dark panel with the original page colors.
 - **Navigation.** Chapters, thumbnails, links, history and full-text search.
+- **Session.** The next start opens the same documents at the same pages.
 - **Notes.** Highlight, underline, strike out and point notes, with undo and redo.
 - **Translation.** DeepL translates the selected text.
 - **Chat.** Ask about a selection, a page or the whole document. Answers link to the pages.
@@ -88,6 +89,7 @@ Translation and chat are optional. Each needs your own API key, except a model o
 | Content | Linux | Windows |
 |---|---|---|
 | Notes | `~/.local/share/landscape-pdf-reader/notes.sqlite` | `%LOCALAPPDATA%\landscape-pdf-reader\notes.sqlite` |
+| Open tabs and positions | `~/.local/share/landscape-pdf-reader/session.json` | `%LOCALAPPDATA%\landscape-pdf-reader\session.json` |
 | Chat settings, without keys | `~/.config/landscape-pdf-reader/chat.json` | `%APPDATA%\landscape-pdf-reader\chat.json` |
 
 Conversations are not stored. They end when the document closes.
@@ -96,7 +98,7 @@ Conversations are not stored. They end when the document closes.
 
 - PDFs with a password do not open.
 - Scanned pages have no text to select, search or send.
-- Open tabs are not restored at the next start.
+- Only the first running reader keeps its open tabs. A second one starts empty.
 - Local models for summaries, translation and images are planned, but on hold.
 - There is no `.deb` package and no Windows installer yet.
 - The Windows version passed automatic tests only. Nobody used it on a real computer yet.

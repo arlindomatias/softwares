@@ -123,6 +123,13 @@ impl Tiles {
         self.cancel_hidden()
     }
 
+    /// The worker is gone, and with it every request. All documents load again.
+    pub fn forget(&mut self) {
+        self.entries.clear();
+        self.requests.clear();
+        self.failed.clear();
+    }
+
     /// Frees everything kept for a document.
     pub fn close_document(&mut self, document: DocumentId) -> Vec<ToWorker> {
         for tiles in self.visible.values_mut() {

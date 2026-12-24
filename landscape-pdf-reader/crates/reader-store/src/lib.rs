@@ -1,7 +1,9 @@
-//! Keeps annotations in a local SQLite database.
+//! Keeps annotations in a local SQLite database, and the session in a small file.
 
 mod database;
 mod fingerprint;
+mod private;
+mod session;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -12,6 +14,7 @@ use std::thread::{self, JoinHandle};
 
 use reader_core::annotations::{FromStore, ToStore};
 
+pub use session::SessionFile;
 use worker::{Event, Worker};
 
 pub struct Store {

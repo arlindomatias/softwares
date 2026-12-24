@@ -105,6 +105,11 @@ pub struct FileId {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum FromWorker {
+    /// The next work is for this document. Sent when it differs from the last one.
+    /// If the worker then crashes, this document is the likely cause.
+    Working {
+        document: DocumentId,
+    },
     Opened {
         document: DocumentId,
         revision: Revision,
@@ -212,6 +217,8 @@ pub struct Match {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OpenError {
     PasswordRequired,
+    /// The desktop sets this. The document stopped the worker again and again.
+    Crashed,
     Unreadable(String),
     Malformed(String),
 }

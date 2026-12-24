@@ -12,15 +12,19 @@ use eframe::egui::{
     ViewportId, vec2,
 };
 use reader_core::annotations::{AnnotationId, FromStore, ToStore};
+use reader_core::layout::Anchor;
 use reader_core::protocol::{FromWorker, Glyph, Link, TileKey, ToWorker};
 use reader_core::selection::{self, Caret};
 use reader_core::services::{FromServices, ToServices};
+use reader_core::session::Session;
 use reader_core::workspace::{
     Command, Document, DocumentState, Effect, NightMode, Tool, Workspace,
 };
 use reader_core::{Colors, Destination, DocumentId, PageRect, Revision, SubtabId, ViewerId};
 use reader_services::UnboundedSender;
+use reader_store::SessionFile;
 
+use crate::backend::Restart;
 use crate::bench::Probe;
 use crate::chat::Chat;
 use crate::input::Flick;
@@ -36,6 +40,12 @@ pub const WORKER_LOST: &str = "The PDF worker stopped. Restart the reader.";
 const PANEL_DELAY: Duration = Duration::from_millis(100);
 /// Points kept above a match.
 const MATCH_MARGIN: f32 = 72.0;
+/// A document that stops the worker twice in this time is not loaded again.
+const CRASH_LOOP: Duration = Duration::from_secs(60);
+/// The longest time that a new position exists only in memory.
+const SESSION_INTERVAL: Duration = Duration::from_secs(2);
+/// Limits for the saved size of a window.
+const WINDOW_SIZES: (f32, f32) = (320.0, 10_000.0);
 /// Pages whose text stays in memory when they are neither shown nor selected.
 const MAX_TEXTS: usize = 200;
 
@@ -88,12 +98,22 @@ pub struct Keyboard {
     pub sorted: HashMap<ViewportId, usize>,
 }
 
+/// The size for a restored window. The file that held it can be damaged.
+pub fn window_size(size: [f32; 2]) -> Option<Vec2> {
+    let (least, most) = WINDOW_SIZES;
+    let limit = |side: f32| side.is_finite().then(|| side.clamp(least, most));
+    Some(vec2(limit(size[0])?, limit(size[1])?))
+}
+
 pub struct State {
     pub workspace: Workspace,
     pub tiles: Tiles,
     /// Badge numbers. An open viewer keeps its number when another one closes.
     pub badges: BTreeMap<ViewerId, usize>,
     pub screens: BTreeMap<ViewerId, Screen>,
+    /// The sizes that restored viewers had. Their windows open with them.
+    pub first_sizes: BTreeMap<ViewerId, Vec2>,
+    pub panel_size: Option<Vec2>,
     /// `None` until the worker answers.
     pub links: HashMap<(DocumentId, Revision, u32), Option<Vec<Link>>>,
     /// `None` until the worker answers.
@@ -125,6 +145,10 @@ pub struct State {
     pub quitting: bool,
     /// Nothing can be opened or drawn any more.
     pub worker_lost: bool,
+    /// The document that the worker reads.
+    working: Option<DocumentId>,
+    /// The last time that each document stopped the worker.
+    crashes: HashMap<Option<DocumentId>, Instant>,
     /// The subtab each document was opened with.
     first_subtabs: HashMap<DocumentId, SubtabId>,
     outlines_requested: HashSet<(DocumentId, Revision)>,
@@ -143,6 +167,8 @@ impl State {
             tiles: Tiles::default(),
             badges: BTreeMap::new(),
             screens: BTreeMap::new(),
+            first_sizes: BTreeMap::new(),
+            panel_size: None,
             links: HashMap::new(),
             texts: HashMap::new(),
             searches: BTreeMap::new(),
@@ -171,6 +197,8 @@ impl State {
             error: None,
             quitting: false,
             worker_lost: false,
+            working: None,
+            crashes: HashMap::new(),
             first_subtabs: HashMap::new(),
             outlines_requested: HashSet::new(),
             viewer_closed: None,
@@ -534,8 +562,69 @@ impl State {
         effects
     }
 
+    /// Opens what the last run had open.
+    pub fn restore(&mut self, session: Session) -> Vec<Effect> {
+        let sizes: Vec<_> = session.viewers.iter().map(|viewer| viewer.size).collect();
+        let effects = self.apply(Command::Restore(session));
+        let sizes = self.workspace.viewers.keys().zip(sizes);
+        self.first_sizes = sizes
+            .filter_map(|(viewer, size)| Some((*viewer, window_size(size?)?)))
+            .collect();
+        effects
+    }
+
+    pub fn session(&self) -> Session {
+        let size = |viewer| {
+            let screen = self.screens.get(&viewer).map(|screen| screen.size);
+            let size = screen.or(self.first_sizes.get(&viewer).copied());
+            size.map(<[f32; 2]>::from)
+        };
+        Session {
+            panel: self.panel_size.map(<[f32; 2]>::from),
+            ..self.workspace.session(size)
+        }
+    }
+
+    /// Decides what a new worker loads again. `None` means that no worker helps.
+    /// `Some(Some(_))` names a document that must not be loaded again.
+    fn crashed(&mut self) -> Option<Option<DocumentId>> {
+        let cause = self.working.take();
+        let last = self.crashes.insert(cause, Instant::now());
+        let again = last.is_some_and(|last| last.elapsed() < CRASH_LOOP);
+        match (again, cause) {
+            (true, None) => None,
+            (true, cause) => Some(cause),
+            (false, cause) => {
+                let document = cause.and_then(|id| self.workspace.documents.get(&id));
+                let cause = document.map_or("The PDF worker stopped".into(), |document| {
+                    format!("{} stopped the PDF worker", file_name(&document.path))
+                });
+                self.error = Some(format!("{cause}. It was started again."));
+                Some(None)
+            }
+        }
+    }
+
+    /// Everything that the lost worker was asked for is asked again.
+    fn restarted(&mut self, worker: Sender<ToWorker>, failed: Option<DocumentId>) -> Vec<Effect> {
+        self.worker = worker;
+        self.tiles.forget();
+        self.links.clear();
+        self.texts.clear();
+        for search in self.searches.values_mut() {
+            if search.status == Status::Running {
+                search.status = Status::Stopped;
+            }
+        }
+        self.apply_now(Command::Reload { failed })
+    }
+
     fn receive(&mut self, message: FromWorker) -> Vec<Effect> {
         match message {
+            FromWorker::Working { document } => {
+                self.working = Some(document);
+                Vec::new()
+            }
             FromWorker::Opened {
                 document,
                 revision,
@@ -548,6 +637,11 @@ impl State {
                     pages,
                 });
                 for viewer in self.workspace.viewers_of(document) {
+                    // A restored position stays as it was.
+                    let view = self.workspace.view(viewer);
+                    if view.is_none_or(|(subtab, _)| subtab.anchor != Anchor::page_top(0)) {
+                        continue;
+                    }
                     let (dx, dy) = (self.view(viewer).map_or(0.0, |v| v.center_row()), 0.0);
                     if dx != 0.0 {
                         effects.extend(self.apply(Command::ScrollBy { viewer, dx, dy }));
@@ -786,11 +880,31 @@ impl Shared {
 
     /// Receives worker messages on a thread, so they arrive even when the
     /// compositor stops asking a covered window for frames.
-    pub fn listen(self: &Arc<Self>, ctx: &Context, receiver: Receiver<FromWorker>) {
+    ///
+    /// A worker that ends is replaced.
+    pub fn listen(
+        self: &Arc<Self>,
+        ctx: &Context,
+        mut receiver: Receiver<FromWorker>,
+        restart: Restart,
+    ) {
         let (shared, ctx) = (Arc::clone(self), ctx.clone());
         thread::spawn(move || {
-            for message in receiver {
-                shared.update(&ctx, |state| state.receive(message));
+            loop {
+                for message in &receiver {
+                    shared.update(&ctx, |state| state.receive(message));
+                }
+                let mut state = shared.lock();
+                if state.quitting {
+                    return;
+                }
+                let decision = state.crashed();
+                drop(state);
+                let Some((failed, (sender, answers))) = decision.zip(restart().ok()) else {
+                    break;
+                };
+                receiver = answers;
+                shared.update(&ctx, |state| state.restarted(sender, failed));
             }
             let mut state = shared.lock();
             state.worker_lost = true;
@@ -820,6 +934,24 @@ impl Shared {
                 shared.update(&ctx, |state| state.receive_services(message));
             }
         });
+    }
+
+    /// Writes the session while the reader runs, so that a crash or the end of the
+    /// desktop session loses little. No frame is needed for it.
+    pub fn keep_session(self: &Arc<Self>, file: &Arc<SessionFile>) {
+        let (shared, file) = (Arc::clone(self), Arc::clone(file));
+        thread::spawn(move || {
+            loop {
+                thread::sleep(SESSION_INTERVAL);
+                shared.save_session(&file);
+            }
+        });
+    }
+
+    pub fn save_session(&self, file: &SessionFile) {
+        if let Err(error) = file.save(|| self.lock().session()) {
+            eprintln!("The open documents were not saved: {error}");
+        }
     }
 
     /// Also runs while the panel is covered.

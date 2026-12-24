@@ -48,7 +48,7 @@ Both readers off screen, warm cache, 30 trials, no failures. Measured after the 
 - It can also return when another application closes and the compositor focuses it.
 - A PDF changed in place while open can render blank pages without an error.
 - The worker is a separate process, but it has no sandbox and no render timeout.
-- After a worker crash the reader must be restarted.
+- After a worker crash the reader must be restarted. Milestone 6 removed this limit.
 - Documents stay open until the application quits.
 
 ## Not tested

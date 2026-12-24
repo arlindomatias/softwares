@@ -60,6 +60,15 @@ impl Worker {
     }
 
     fn receive(&mut self) -> FromWorker {
+        loop {
+            let message = self.receive_any();
+            if !matches!(message, FromWorker::Working { .. }) {
+                return message;
+            }
+        }
+    }
+
+    fn receive_any(&mut self) -> FromWorker {
         read_message(&mut self.stdout).unwrap().unwrap()
     }
 
@@ -1100,4 +1109,35 @@ fn the_text_of_a_page_has_places_and_lines() {
     assert_eq!(shown, "croppedresidual");
     assert!(glyphs(3).is_empty());
     assert!(glyphs(5).is_empty());
+}
+
+#[test]
+fn the_worker_names_the_document_before_it_reads_it() {
+    let mut worker = Worker::start();
+    for document in [DOCUMENT, DOCUMENT, DocumentId(2)] {
+        worker.send(&ToWorker::Open {
+            document,
+            revision: REVISION,
+            path: "/nonexistent.pdf".into(),
+        });
+    }
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        seen.push(match worker.receive_any() {
+            FromWorker::Working { document } => ("working", document),
+            FromWorker::OpenFailed { document, .. } => ("answer", document),
+            other => panic!("{other:?}"),
+        });
+    }
+    let (one, two) = (DOCUMENT, DocumentId(2));
+    assert_eq!(
+        seen,
+        [
+            ("working", one),
+            ("answer", one),
+            ("answer", one),
+            ("working", two),
+            ("answer", two)
+        ]
+    );
 }

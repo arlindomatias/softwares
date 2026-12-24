@@ -37,20 +37,22 @@ impl App {
             .badges
             .iter()
             .map(|(viewer, badge)| {
+                let size = state.first_sizes.get(viewer).copied();
                 let name = state.workspace.view(*viewer).map_or_else(
                     || "Landscape PDF Reader".into(),
                     |(_, document)| file_name(&document.path),
                 );
-                (*viewer, format!("V{badge} - {name}"))
+                let size = size.unwrap_or(egui::vec2(900.0, 900.0));
+                (*viewer, format!("V{badge} - {name}"), size)
             })
             .collect();
         drop(state);
-        for (viewer, title) in viewers {
+        for (viewer, title, size) in viewers {
             let shared = Arc::clone(&self.shared);
             let builder = ViewportBuilder::default()
                 .with_title(title)
                 .with_app_id(crate::APP_ID)
-                .with_inner_size([900.0, 900.0])
+                .with_inner_size(size)
                 .with_transparent(false);
             ctx.show_viewport_deferred(viewport_id(viewer), builder, move |ui, _| {
                 viewer::show(ui, &shared, viewer);
@@ -98,6 +100,7 @@ impl eframe::App for App {
         self.was_focused = focused;
         let mut state = self.shared.lock();
         state.keyboard.sorted.remove(&ViewportId::ROOT);
+        state.panel_size = Some(ui.max_rect().size());
         let visible = state.workspace.panel_visible;
         let chosen = gained_focus && !state.viewer_just_closed();
         drop(state);

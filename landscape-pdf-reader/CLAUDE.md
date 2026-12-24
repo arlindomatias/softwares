@@ -11,6 +11,7 @@ The full specification is `landscape-pdf-reader-plan.md`. Read only the section 
 - Milestones 1, 2, 3 and 4 passed their exit tests.
 - Results and known limits: `milestone-1.md`, `milestone-2.md`, `milestone-3.md`, `milestone-4.md`.
 - Scrolling is smooth on a real display when the GPU clock is high. KWin with NVIDIA power saving loses frames in every program.
+- Milestone 6 is in progress. Session restore and worker recovery work. See `milestone-6.md`.
 - Milestone 5, local models, is on hold. The user decided this on 2026-12-24.
 - Chat uses Gemini by default. The user can change service and model.
 - Translation uses DeepL, chosen by the user. Azure was dropped.

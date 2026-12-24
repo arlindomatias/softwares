@@ -10,14 +10,35 @@ use std::thread;
 
 use reader_core::protocol::{FromWorker, ToWorker, read_message, write_message};
 
+pub type Channels = (Sender<ToWorker>, Receiver<FromWorker>);
+/// Starts another worker after the last one ended. It knows no document.
+pub type Restart = Box<dyn Fn() -> io::Result<Channels> + Send>;
+
 pub struct Backend {
     pub sender: Sender<ToWorker>,
     pub receiver: Receiver<FromWorker>,
+    pub restart: Restart,
+}
+
+impl Backend {
+    fn new(restart: Restart) -> io::Result<Self> {
+        let (sender, receiver) = restart()?;
+        Ok(Self {
+            sender,
+            receiver,
+            restart,
+        })
+    }
 }
 
 /// Starts the PDF worker process found in `folder`. Closing the sender ends it.
 /// The receiver closes when the worker stops.
 pub fn start_worker(folder: &Path) -> io::Result<Backend> {
+    let folder = folder.to_owned();
+    Backend::new(Box::new(move || spawn(&folder)))
+}
+
+fn spawn(folder: &Path) -> io::Result<Channels> {
     let worker = folder.join(format!("reader-pdf-worker{EXE_SUFFIX}"));
     if !worker.is_file() {
         return Err(io::Error::other(format!(
@@ -72,7 +93,7 @@ pub fn start_worker(folder: &Path) -> io::Result<Backend> {
         drop(output);
         let _ = child.wait();
     });
-    Ok(Backend { sender, receiver })
+    Ok((sender, receiver))
 }
 
 /// Beside the worker, or in the source tree that holds `target/<profile>`.
@@ -94,8 +115,11 @@ fn find_library(folder: &Path) -> Option<PathBuf> {
 
 /// Serves generated pages without PDFium. See `fake.rs` for the documents.
 pub fn start_fake() -> Backend {
-    let (sender, requests) = channel();
-    let (answers, receiver) = channel();
-    thread::spawn(move || crate::fake::serve(&requests, &answers));
-    Backend { sender, receiver }
+    let start = || {
+        let (sender, requests) = channel();
+        let (answers, receiver) = channel();
+        thread::spawn(move || crate::fake::serve(&requests, &answers));
+        Ok((sender, receiver))
+    };
+    Backend::new(Box::new(start)).expect("a thread always starts")
 }

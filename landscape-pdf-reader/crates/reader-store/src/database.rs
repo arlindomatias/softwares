@@ -2,10 +2,7 @@
 
 use std::borrow::Cow;
 use std::error::Error;
-use std::fs::{DirBuilder, OpenOptions};
 use std::io::ErrorKind;
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::time::Duration;
 
@@ -16,6 +13,7 @@ use rusqlite::{
 };
 
 use crate::fingerprint::{Fingerprint, Hash, Stamp};
+use crate::private;
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -63,17 +61,11 @@ PRAGMA user_version = 2;
 
 pub fn open(path: &Path) -> Result<Connection> {
     if let Some(folder) = path.parent() {
-        let mut builder = DirBuilder::new();
-        #[cfg(unix)]
-        builder.mode(0o700);
-        builder.recursive(true).create(folder)?;
+        private::folder(folder)?;
     }
-    // SQLite would create the file readable by everyone. On Windows the folder of
-    // the user is private already.
-    let mut options = OpenOptions::new();
-    #[cfg(unix)]
-    options.mode(0o600);
-    if let Err(error) = options.write(true).create_new(true).open(path)
+    // SQLite would create the file readable by everyone.
+    let created = private::options().write(true).create_new(true).open(path);
+    if let Err(error) = created
         && error.kind() != ErrorKind::AlreadyExists
     {
         return Err(error.into());

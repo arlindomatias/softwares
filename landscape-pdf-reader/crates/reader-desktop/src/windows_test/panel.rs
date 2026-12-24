@@ -1,6 +1,8 @@
 use super::*;
 use reader_core::layout::PageMode;
-use reader_core::workspace::{Tool, Zoom};
+use reader_core::protocol::OpenError;
+use reader_core::workspace::{Document, Tool, Zoom};
+use reader_core::{Colors, Destination};
 
 use crate::search::Status;
 
@@ -580,4 +582,100 @@ fn a_key_is_released_in_the_window_that_got_the_press() {
     desk.frame(window, vec![space[1].clone()]);
     desk.frame(PANEL, vec![]);
     assert!(!down(&desk, PANEL));
+}
+
+#[test]
+fn a_new_worker_shows_the_same_place() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    desk.run(Command::GoTo {
+        viewer: first,
+        destination: Destination {
+            page: 6,
+            top: Some(100.0),
+        },
+    });
+    desk.settle();
+    let before = desk.anchor(first);
+    let document = desk.document(first);
+    desk.shared
+        .update(&desk.ctx, |state| state.find(first, "crash"));
+    desk.wait(|state| state.workspace.documents[&document].revision.0 == 2);
+    desk.wait(|state| {
+        let ready = |d: &Document| d.state == DocumentState::Ready;
+        state.workspace.documents.values().all(ready) && state.tiles.cached(Colors::Original)
+    });
+    assert_eq!(desk.anchor(first), before);
+    let error = desk.state(|state| state.error.clone().unwrap());
+    assert_eq!(error, "a.pdf stopped the PDF worker. It was started again.");
+    assert!(!desk.state(|state| state.worker_lost));
+
+    // The same document again. The other one goes on.
+    let other = desk.document(second);
+    desk.shared
+        .update(&desk.ctx, |state| state.find(first, "crash"));
+    let failed = DocumentState::Failed(OpenError::Crashed);
+    desk.wait(|state| state.workspace.documents[&document].state == failed);
+    desk.wait(|state| state.workspace.documents[&other].state == DocumentState::Ready);
+
+    // The reader can open it again and finds the same place.
+    desk.load(first, "/a.pdf");
+    assert_eq!(desk.anchor(first), before);
+}
+
+#[test]
+fn a_file_that_always_crashes_is_given_up() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.run(Command::Open {
+        viewer,
+        path: "/crash.pdf".into(),
+    });
+    let failed = DocumentState::Failed(OpenError::Crashed);
+    desk.wait(|state| {
+        let mut documents = state.workspace.documents.values();
+        documents.any(|document| document.state == failed)
+    });
+    desk.wait(|state| {
+        let mut documents = state.workspace.documents.values();
+        documents.any(|document| document.state == DocumentState::Ready)
+    });
+    desk.settle();
+    assert!(
+        desk.labels
+            .iter()
+            .any(|l| l.contains("stopped the PDF worker twice"))
+    );
+}
+
+#[test]
+fn a_restart_opens_the_same_documents() {
+    let (mut desk, first, second) = Desk::two_viewers();
+    desk.sizes.insert(viewport_id(second), vec2(700.0, 500.0));
+    desk.run(Command::GoTo {
+        viewer: second,
+        destination: Destination {
+            page: 8,
+            top: Some(60.0),
+        },
+    });
+    desk.settle();
+    let session = desk.state(State::session);
+    let places = [desk.anchor(first), desk.anchor(second)];
+
+    let mut next = Desk::new(false);
+    next.shared
+        .update(&next.ctx, |state| state.restore(session.clone()));
+    let viewers: Vec<_> = next.state(|s| s.workspace.viewers.keys().copied().collect());
+    assert_eq!(next.target(), viewers[1]);
+    assert_eq!(
+        next.state(|state| state.first_sizes[&viewers[1]]),
+        vec2(700.0, 500.0)
+    );
+    next.sizes
+        .insert(viewport_id(viewers[1]), vec2(700.0, 500.0));
+    next.wait(|state| {
+        let mut documents = state.workspace.documents.values();
+        documents.all(|d| d.state == DocumentState::Ready && d.annotations.is_some())
+    });
+    next.settle();
+    assert_eq!([next.anchor(viewers[0]), next.anchor(viewers[1])], places);
 }

@@ -36,7 +36,7 @@ impl PageMode {
 }
 
 /// A page-relative position. It survives zoom changes and window resizing.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Anchor {
     pub page: u32,
     /// Points from the left edge of the canvas.

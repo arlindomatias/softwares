@@ -3375,6 +3375,7 @@ version = "0.1.0"
 dependencies = [
  "reader-core",
  "rusqlite",
+ "serde_json",
  "sha2",
  "winapi-util",
 ]

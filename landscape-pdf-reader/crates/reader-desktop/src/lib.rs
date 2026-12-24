@@ -32,12 +32,12 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Context, ViewportBuilder};
 use reader_services::Services;
-use reader_store::Store;
+use reader_store::{SessionFile, Store};
 
 use crate::app::App;
 use crate::backend::Backend;
 pub use crate::bench::Bench;
-use crate::state::Shared;
+use crate::state::{Shared, window_size};
 #[cfg(target_os = "linux")]
 use crate::wayland_drop::WaylandDrops;
 
@@ -71,13 +71,21 @@ fn set_options(ctx: &eframe::egui::Context) {
     });
 }
 
+/// Files that the reader keeps, besides the notes.
+pub struct Files {
+    /// The settings of the chat.
+    pub settings: PathBuf,
+    /// The open documents.
+    pub session: PathBuf,
+}
+
 /// Runs the windows until the user quits and the store wrote everything. `started` runs before the first frame.
 pub fn run(
     backend: Backend,
     store: Store,
     services: Services,
     file: Option<PathBuf>,
-    settings: Option<PathBuf>,
+    files: Option<Files>,
     bench: Option<Bench>,
     started: impl FnOnce(&Context, &Arc<Shared>) + 'static,
 ) -> eframe::Result {
@@ -88,9 +96,15 @@ pub fn run(
         services.sender,
         wayland,
     ));
-    if let Some(settings) = settings {
-        shared.lock().chat.keep_settings(settings);
+    let mut session = None;
+    if let Some(files) = files {
+        shared.lock().chat.keep_settings(files.settings);
+        // A second reader starts empty and leaves the session of the first alone.
+        session = SessionFile::claim(files.session).map(Arc::new);
     }
+    let last = session.as_ref().map(|file| file.load());
+    let panel_size = last.as_ref().and_then(|last| window_size(last.panel?));
+    let kept = session.clone();
     let state = Arc::clone(&shared);
     // Made from `landscape-suave.svg`. The viewers inherit it.
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../icon.png"))
@@ -100,7 +114,7 @@ pub fn run(
         viewport: ViewportBuilder::default()
             .with_title("Control Panel")
             .with_icon(icon)
-            .with_inner_size([440.0, 900.0])
+            .with_inner_size(panel_size.unwrap_or(egui::vec2(440.0, 900.0)))
             .with_min_inner_size([320.0, 320.0])
             .with_transparent(wayland),
         ..Default::default()
@@ -112,9 +126,15 @@ pub fn run(
             // Ctrl with plus and minus zooms the page, not the interface.
             set_options(&cc.egui_ctx);
             cc.egui_ctx.set_theme(egui::Theme::Light);
-            shared.listen(&cc.egui_ctx, backend.receiver);
+            shared.listen(&cc.egui_ctx, backend.receiver, backend.restart);
             shared.listen_store(&cc.egui_ctx, store.receiver);
             shared.listen_services(&cc.egui_ctx, services.receiver);
+            if let Some(last) = last {
+                shared.update(&cc.egui_ctx, |state| state.restore(last));
+            }
+            if let Some(file) = &session {
+                shared.keep_session(file);
+            }
             let viewer = shared.lock().workspace.target();
             if let Some(file) = file {
                 shared.open(&cc.egui_ctx, viewer, file);
@@ -127,6 +147,10 @@ pub fn run(
             Ok(Box::new(App::new(shared, drops)))
         }),
     );
+    // Without windows nothing was restored, and an empty session must not replace it.
+    if let (Some(file), Ok(())) = (kept, &result) {
+        state.save_session(&file);
+    }
     state.lock().close_store();
     let _ = store.thread.join();
     result

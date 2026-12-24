@@ -8,13 +8,14 @@ use std::time::Duration;
 
 use reader_core::annotations::{Annotation, AnnotationId, Edit, FromStore, Ink, Kind, ToStore};
 use reader_core::protocol::FileId;
+use reader_core::session::Session;
 use reader_core::{DocumentId, PageRect, Revision};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 use crate::fingerprint::{Fingerprint, file_id_at, recognize, stamp};
 use crate::worker::{Event, Worker};
-use crate::{Store, start};
+use crate::{SessionFile, Store, start};
 
 const A: DocumentId = DocumentId(1);
 const B: DocumentId = DocumentId(2);
@@ -817,4 +818,37 @@ fn a_database_of_version_1_is_upgraded() {
     let store = start(folder.database());
     assert_eq!(store.load(A, &pdf).0, [note(1, "one")]);
     store.end();
+}
+
+#[test]
+fn one_reader_owns_the_session() {
+    let folder = Folder::new();
+    let path = folder.0.join("data/session.json");
+    let first = SessionFile::claim(path.clone()).unwrap();
+    assert_eq!(first.load(), Session::default());
+    let session = Session {
+        panel: Some([500.0, 700.0]),
+        ..Session::default()
+    };
+    first.save(|| session.clone()).unwrap();
+    assert!(SessionFile::claim(path.clone()).is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // The same session is not written again.
+    fs::remove_file(&path).unwrap();
+    first.save(|| session.clone()).unwrap();
+    assert!(!path.exists());
+    first.save(Session::default).unwrap();
+    first.save(|| session.clone()).unwrap();
+    drop(first);
+
+    let second = SessionFile::claim(path.clone()).unwrap();
+    assert_eq!(second.load(), session);
+    fs::write(&path, "{ damaged").unwrap();
+    assert_eq!(second.load(), Session::default());
 }

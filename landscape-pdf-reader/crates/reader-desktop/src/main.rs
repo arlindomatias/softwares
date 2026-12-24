@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use reader_desktop::Bench;
 use reader_desktop::backend::{start_fake, start_worker};
+use reader_desktop::{Bench, Files};
 use reader_desktop::{fake_services, fake_store};
 
 /// The variable and the fallback of the folder for notes and the one for settings.
@@ -72,15 +72,19 @@ fn main() -> ExitCode {
         _ => None,
     };
     // A benchmark never opens the notes or the key of the user.
-    let (store, services, settings) = if fake || bench.is_some() {
+    let (store, services, files) = if fake || bench.is_some() {
         (fake_store::start().0, fake_services::start().0, None)
     } else {
-        let database = folder(FOLDERS[0]).join("notes.sqlite");
-        let settings = folder(FOLDERS[1]).join("chat.json");
+        let data = folder(FOLDERS[0]);
+        let database = data.join("notes.sqlite");
+        let files = Files {
+            settings: folder(FOLDERS[1]).join("chat.json"),
+            session: data.join("session.json"),
+        };
         let store = reader_store::start(database);
-        (store, reader_services::start(), Some(settings))
+        (store, reader_services::start(), Some(files))
     };
-    match reader_desktop::run(backend, store, services, file, settings, bench, |_, _| {}) {
+    match reader_desktop::run(backend, store, services, file, files, bench, |_, _| {}) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&error.to_string()),
     }

@@ -16,6 +16,8 @@ use std::thread;
 use pdfium_render::prelude::Pdfium;
 use reader_core::protocol::{FromWorker, ToWorker, read_message, write_message};
 
+use reader_core::DocumentId;
+
 use background::{Job, Search, Task};
 use documents::Documents;
 
@@ -41,6 +43,7 @@ pub fn run(
     });
 
     let mut queue = Queue::default();
+    let mut working = None;
     loop {
         if queue.ready.is_empty() && queue.background.is_empty() {
             match receiver.recv() {
@@ -54,6 +57,11 @@ pub fn run(
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
+        }
+        if let Some(document) = queue.next_document()
+            && working.replace(document) != Some(document)
+        {
+            write_message(&mut output, &FromWorker::Working { document })?;
         }
         let reply = match queue.ready.pop_front() {
             Some(ToWorker::Open {
@@ -120,6 +128,16 @@ struct Queue {
 }
 
 impl Queue {
+    /// The document that the next step reads.
+    fn next_document(&self) -> Option<DocumentId> {
+        match self.ready.front() {
+            Some(ToWorker::Open { document, .. }) => Some(*document),
+            Some(ToWorker::Render { tile, .. }) => Some(tile.document),
+            Some(_) => None,
+            None => Some(self.background.front()?.document),
+        }
+    }
+
     fn add(&mut self, message: ToWorker) {
         let (document, revision, task) = match message {
             ToWorker::Cancel { request: cancelled } => {
@@ -181,7 +199,7 @@ impl Queue {
 mod tests {
     use super::*;
     use reader_core::protocol::TileKey;
-    use reader_core::{Colors, DocumentId, RequestId, Revision, Rotation};
+    use reader_core::{Colors, RequestId, Revision, Rotation};
 
     fn render(request: u64) -> ToWorker {
         ToWorker::Render {

@@ -834,6 +834,9 @@ fn confirm_quit(ctx: &Context, cx: &mut Cx) {
 fn describe(error: &OpenError) -> String {
     match error {
         OpenError::PasswordRequired => "a password is required".into(),
+        OpenError::Crashed => {
+            "it stopped the PDF worker twice. Open the file again for a new attempt".into()
+        }
         OpenError::Unreadable(message) => format!("cannot be read, {message}"),
         OpenError::Malformed(message) => format!("not a valid PDF, {message}"),
     }

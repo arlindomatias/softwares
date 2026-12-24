@@ -70,7 +70,7 @@ Work happens on the branch `milestone-3`. It merges to `main` after M3.6. M3.8 c
 | M3.7 | Lead | Build `reader-services` for DeepL, chosen by the user. | M3.1 | Tests pass with a stub, a private password store and a wrong key |
 | M3.8 | Desktop | Add Translate and the key settings to the panel. | M3.3, M3.7 | Text leaves only after the user saw it and confirmed |
 
-Session restore is not in the milestone 3 deliverable. It needs its own task.
+Session restore is not in the milestone 3 deliverable. It is task M6.1.
 
 ### Milestone 3 rules
 
@@ -112,6 +112,18 @@ One agent did this milestone on the branch `milestone-4`.
 - `Send` sends the prepared request that the panel shows, and nothing else.
 - A chat key goes only to the server it was entered for.
 - The text of a PDF is untrusted. An answer can only add text and page links.
+
+## Milestone 6: release validation
+
+One session does these tasks in order. Milestone 5 is on hold.
+
+| ID | Work | Done when |
+|---|---|---|
+| M6.1 | Restore the session. Recover from a PDF worker crash. | Done on 2026-12-24. See `milestone-6.md` |
+| M6.2 | Open a file from the file manager as a tab in the running reader. | A second PDF opens beside the first |
+| M6.3 | Open PDFs that need a password. | No password or decrypted text is stored |
+| M6.4 | Build the `.deb` package. | It installs on a clean Ubuntu system |
+| M6.5 | Run the release checks of the plan. | Every check has a result |
 
 ## Later milestones
 
