@@ -18,7 +18,7 @@ The full specification is `landscape-pdf-reader-plan.md`. Read only the section 
 - Notes: `~/.local/share/landscape-pdf-reader/notes.sqlite`. Tests never open it.
 - Files open by dialog, by drop on the panel, or by command line. `wayland_drop.rs` exists because winit 0.30 has no drops on Wayland.
 - Task list: `agent-tasks.md`. Pinned versions: `versions.md`.
-- Windows builds run by hand in `.github/workflows/landscape-pdf-reader-windows.yml`. Only its runner tested them.
+- Windows and Ubuntu packages are built by hand in `.github/workflows/landscape-pdf-reader-windows.yml`. Only its runner tested the Windows ones.
 - Update this section when a milestone passes its exit test.
 
 ## Stack

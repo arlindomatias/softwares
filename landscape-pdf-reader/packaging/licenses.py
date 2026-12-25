@@ -1,14 +1,15 @@
 """Print the licenses of the Rust crates in the program, for the package.
 
-python3 packaging/licenses.py > THIRD-PARTY.txt
+python3 packaging/licenses.py [target] > THIRD-PARTY.txt
 """
 
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
-TARGET = "x86_64-unknown-linux-gnu"
+TARGET = sys.argv[1] if len(sys.argv) > 1 else "x86_64-unknown-linux-gnu"
 FILES = re.compile(r"(licen[sc]e|copying|copyright|notice|unlicense)", re.IGNORECASE)
 
 
