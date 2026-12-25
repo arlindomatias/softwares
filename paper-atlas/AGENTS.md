@@ -13,7 +13,7 @@ Decisions are in `docs/plan.md` and win over the brief. Read both, `docs/api.md`
 - Do not change contracts, install packages or commit. Report what you need instead.
 - Dependencies are recent majors. Check their types in `node_modules` before using an API.
 - Node runs the server without a build: imports end in `.ts`, types use `import type`, no enums or parameter properties.
-- Code and comments are English, few comments. Text shown to the user is Brazilian Portuguese.
+- Code and comments are English, few comments. Text shown to the user is `tr(english, portuguese)`. English is the default.
 - Simplest code that works. No extra features.
 - Never send personal data, such as an email, to Crossref or any other service.
 - Tests never touch the network, the real config, the real cache or `xdg-open`.

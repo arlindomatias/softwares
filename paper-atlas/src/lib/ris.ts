@@ -1,6 +1,7 @@
 import { parseDoi } from './doi.ts'
 import { splitSuffix } from './names.ts'
 import type { ArticleData, ArticleType, Author } from './types.ts'
+import { tr } from './language.ts'
 
 const READ_TYPES: Record<string, ArticleType> = {
   JOUR: 'article', EJOUR: 'article', JFULL: 'article', MGZN: 'article', NEWS: 'article', INPR: 'article',
@@ -59,7 +60,7 @@ export function parseRis(text: string): { articles: ArticleData[]; errors: strin
     records++
     const article = toArticle(fields)
     if (article.title) articles.push(article)
-    else errors.push(`Registro ${records}: sem título.`)
+    else errors.push(tr(`Record ${records}: no title.`, `Registro ${records}: sem título.`))
     fields = last = null
   }
 
@@ -83,7 +84,7 @@ export function parseRis(text: string): { articles: ArticleData[]; errors: strin
     }
   }
   finish()
-  if (!records && text.trim()) errors.push('Nenhum registro RIS encontrado.')
+  if (!records && text.trim()) errors.push(tr('No RIS records found.', 'Nenhum registro RIS encontrado.'))
   return { articles, errors }
 }
 

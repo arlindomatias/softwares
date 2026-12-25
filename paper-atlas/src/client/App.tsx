@@ -13,6 +13,7 @@ import { Sidebar } from './Sidebar.tsx'
 import { NO_SELECTION, Table, only, type Selection } from './Table.tsx'
 import { FIELDS, useUrlQuery } from './url.ts'
 import logo from '../../paper-atlas.svg'
+import { LANGUAGES, LOCALE, language, setLanguage, tr } from './i18n.ts'
 
 function Splitter({ label, width, sign, onResize }: { label: string; width: number; sign: 1 | -1; onResize: (width: number) => void }) {
   const start = useRef({ x: 0, width: 0 })
@@ -231,9 +232,12 @@ export function App() {
 
   function confirmDelete(ids: number[]) {
     setConfirmation({
-      title: 'Excluir artigos',
-      message: `Excluir ${ids.length === 1 ? 'o artigo selecionado' : `os ${ids.length} artigos selecionados`}? Os PDFs guardados também serão apagados. Não é possível desfazer.`,
-      action: 'Excluir',
+      title: tr('Delete articles', 'Excluir artigos'),
+      message: tr(
+        `Delete ${ids.length === 1 ? 'the selected article' : `the ${ids.length} selected articles`}? Stored PDFs are deleted too. This cannot be undone.`,
+        `Excluir ${ids.length === 1 ? 'o artigo selecionado' : `os ${ids.length} artigos selecionados`}? Os PDFs guardados também serão apagados. Não é possível desfazer.`,
+      ),
+      action: tr('Delete', 'Excluir'),
       run: async () => {
         await bulk(ids, { type: 'delete' })
         setSelection(NO_SELECTION)
@@ -253,7 +257,7 @@ export function App() {
     }
     try {
       await navigator.clipboard.writeText(text)
-      setStatus({ text: 'Citação copiada.' })
+      setStatus({ text: tr('Citation copied.', 'Citação copiada.') })
     } catch {
       setManualCopy(text)
     }
@@ -271,7 +275,7 @@ export function App() {
       link.download = name
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 10_000)
-      setStatus({ text: `Arquivo exportado: ${name}` })
+      setStatus({ text: tr(`File exported: ${name}`, `Arquivo exportado: ${name}`) })
     } catch (e) {
       reload()
       fail(e)
@@ -279,7 +283,7 @@ export function App() {
   }
 
   async function importFile(file: File) {
-    setStatus({ text: `Importando ${file.name}...` })
+    setStatus({ text: tr(`Importing ${file.name}...`, `Importando ${file.name}...`) })
     const result = await change(() => api.importFile(file))
     if (result) setSummary(result)
   }
@@ -287,7 +291,7 @@ export function App() {
   async function openInSystem(id: number, target: 'viewer' | 'directory') {
     try {
       const { path } = await api.open(id, target)
-      setStatus({ text: `Aberto: ${path}` })
+      setStatus({ text: tr(`Opened: ${path}`, `Aberto: ${path}`) })
     } catch (e) {
       fail(e)
     }
@@ -302,36 +306,36 @@ export function App() {
     const chosen = rows.filter((r) => ids.includes(r.id))
     const sorted = folders.map((f) => ({ id: f.id, name: path(f) })).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
     return [
-      { label: 'Adicionar à pasta', items: sorted.map((f) => ({ label: f.name, run: () => bulk(ids, { type: 'addFolder', folderId: f.id }) })) },
+      { label: tr('Add to folder', 'Adicionar à pasta'), items: sorted.map((f) => ({ label: f.name, run: () => bulk(ids, { type: 'addFolder', folderId: f.id }) })) },
       {
-        label: 'Remover da pasta',
+        label: tr('Remove from folder', 'Remover da pasta'),
         items: sorted.filter((f) => chosen.some((r) => r.folderIds.includes(f.id)))
           .map((f) => ({ label: f.name, run: () => bulk(ids, { type: 'removeFolder', folderId: f.id }) })),
       },
       ...(inFolder ? [{
-        label: `Mover de "${inFolder.name}" para`,
+        label: tr(`Move from "${inFolder.name}" to`, `Mover de "${inFolder.name}" para`),
         items: sorted.filter((f) => f.id !== inFolder.id)
           .map((f) => ({ label: f.name, run: () => bulk(ids, { type: 'moveFolder', from: inFolder.id, to: f.id }) })),
-      }, { label: `Remover de "${inFolder.name}"`, run: () => bulk(ids, { type: 'removeFolder', folderId: inFolder.id }) }] : []),
-      { label: 'Adicionar etiqueta', line: true, items: tags.map((t) => ({ label: t.name, run: () => bulk(ids, { type: 'addTag', tagId: t.id }) })) },
+      }, { label: tr(`Remove from "${inFolder.name}"`, `Remover de "${inFolder.name}"`), run: () => bulk(ids, { type: 'removeFolder', folderId: inFolder.id }) }] : []),
+      { label: tr('Add tag', 'Adicionar etiqueta'), line: true, items: tags.map((t) => ({ label: t.name, run: () => bulk(ids, { type: 'addTag', tagId: t.id }) })) },
       {
-        label: 'Remover etiqueta',
+        label: tr('Remove tag', 'Remover etiqueta'),
         items: tags.filter((t) => chosen.some((r) => r.tagIds.includes(t.id)))
           .map((t) => ({ label: t.name, run: () => bulk(ids, { type: 'removeTag', tagId: t.id }) })),
       },
-      { label: 'Marcar como lido', line: true, run: () => bulk(ids, { type: 'read', value: true }) },
-      { label: 'Marcar como não lido', run: () => bulk(ids, { type: 'read', value: false }) },
-      { label: 'Adicionar aos favoritos', run: () => bulk(ids, { type: 'favorite', value: true }) },
-      { label: 'Remover dos favoritos', run: () => bulk(ids, { type: 'favorite', value: false }) },
-      { label: 'Copiar citação', line: true, items: STYLES.map(([style, label]) => ({ label, run: () => cite(ids, style) })) },
-      { label: 'Exportar...', run: () => setExporting(true) },
-      { label: 'Excluir...', line: true, danger: true, run: () => confirmDelete(ids) },
+      { label: tr('Mark as read', 'Marcar como lido'), line: true, run: () => bulk(ids, { type: 'read', value: true }) },
+      { label: tr('Mark as unread', 'Marcar como não lido'), run: () => bulk(ids, { type: 'read', value: false }) },
+      { label: tr('Add to favorites', 'Adicionar aos favoritos'), run: () => bulk(ids, { type: 'favorite', value: true }) },
+      { label: tr('Remove from favorites', 'Remover dos favoritos'), run: () => bulk(ids, { type: 'favorite', value: false }) },
+      { label: tr('Copy citation', 'Copiar citação'), line: true, items: STYLES.map(([style, label]) => ({ label, run: () => cite(ids, style) })) },
+      { label: tr('Export...', 'Exportar...'), run: () => setExporting(true) },
+      { label: tr('Delete...', 'Excluir...'), line: true, danger: true, run: () => confirmDelete(ids) },
     ]
   }
 
   function view(row: ArticleSummary | Article) {
     if (row.hasPdf) setViewer(row)
-    else setStatus({ text: 'Este artigo não tem PDF.' })
+    else setStatus({ text: tr('This article has no PDF.', 'Este artigo não tem PDF.') })
   }
 
   const sort = (s: SortKey) =>
@@ -351,7 +355,7 @@ export function App() {
 
   const folder = folders.find((f) => query.scope === `folder:${f.id}`)
 
-  if (closed) return <p className="closed" role="status">O Paper Atlas foi encerrado. Você já pode fechar esta aba.</p>
+  if (closed) return <p className="closed" role="status">{tr('Paper Atlas has stopped. You can close this tab.', 'O Paper Atlas foi encerrado. Você já pode fechar esta aba.')}</p>
 
   return (
     <div className="app">
@@ -361,8 +365,8 @@ export function App() {
           <Icon name="search" />
           <input
             type="search"
-            aria-label="Pesquisar"
-            placeholder="Pesquisar..."
+            aria-label={tr('Search', 'Pesquisar')}
+            placeholder={tr('Search...', 'Pesquisar...')}
             value={term}
             onChange={(e) => setTerm(e.target.value)}
             onKeyDown={(e) => {
@@ -371,15 +375,18 @@ export function App() {
             }}
           />
         </div>
-        <select aria-label="Campo da pesquisa" value={query.field} onChange={(e) => setQuery({ field: e.target.value as typeof query.field, q: term })}>
+        <select aria-label={tr('Search field', 'Campo da pesquisa')} value={query.field} onChange={(e) => setQuery({ field: e.target.value as typeof query.field, q: term })}>
           {FIELDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
         <span className="gap" />
-        <button className="primary" onClick={() => setAddTab('doi')}><Icon name="plus" />Adicionar</button>
-        <button onClick={() => importInput.current!.click()}><Icon name="import" />Importar</button>
-        <button onClick={() => setExporting(true)}><Icon name="export" />Exportar</button>
-        <button onClick={() => setLibrary(true)}><Icon name="database" />Biblioteca</button>
-        {canQuit && <button onClick={() => api.quit().then(() => setClosed(true), fail)}><Icon name="close" />Sair</button>}
+        <button className="primary" onClick={() => setAddTab('doi')}><Icon name="plus" />{tr('Add', 'Adicionar')}</button>
+        <button onClick={() => importInput.current!.click()}><Icon name="import" />{tr('Import', 'Importar')}</button>
+        <button onClick={() => setExporting(true)}><Icon name="export" />{tr('Export', 'Exportar')}</button>
+        <button onClick={() => setLibrary(true)}><Icon name="database" />{tr('Library', 'Biblioteca')}</button>
+        {canQuit && <button onClick={() => api.quit().then(() => setClosed(true), fail)}><Icon name="close" />{tr('Quit', 'Sair')}</button>}
+        <select aria-label={tr('Language', 'Idioma')} value={language} onChange={(e) => setLanguage(e.target.value as typeof language)}>
+          {LANGUAGES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
         <input ref={importInput} type="file" accept=".bib,.ris" hidden onChange={(e) => {
           const file = e.target.files?.[0]
           if (file) importFile(file)
@@ -398,9 +405,9 @@ export function App() {
           onCreateFolder={(name, parentId) => change(() => api.createFolder(name, parentId))}
           onRenameFolder={(id, name) => change(() => api.renameFolder(id, name))}
           onDeleteFolder={(f) => setConfirmation({
-            title: 'Excluir pasta',
-            message: `Excluir a pasta "${f.name}" e as subpastas? Os artigos continuam na biblioteca.`,
-            action: 'Excluir',
+            title: tr('Delete folder', 'Excluir pasta'),
+            message: tr(`Delete the folder "${f.name}" and its subfolders? The articles stay in the library.`, `Excluir a pasta "${f.name}" e as subpastas? Os artigos continuam na biblioteca.`),
+            action: tr('Delete', 'Excluir'),
             run: async () => {
               await change(() => api.deleteFolder(f.id))
               if (query.scope.startsWith('folder:')) setQuery({ scope: 'all' })
@@ -409,16 +416,16 @@ export function App() {
           onCreateTag={(name) => change(() => api.createTag(name))}
           onRenameTag={(id, name) => change(() => api.renameTag(id, name))}
           onDeleteTag={(tag) => setConfirmation({
-            title: 'Excluir etiqueta',
-            message: `Excluir a etiqueta "${tag.name}"? Os artigos continuam na biblioteca.`,
-            action: 'Excluir',
+            title: tr('Delete tag', 'Excluir etiqueta'),
+            message: tr(`Delete the tag "${tag.name}"? The articles stay in the library.`, `Excluir a etiqueta "${tag.name}"? Os artigos continuam na biblioteca.`),
+            action: tr('Delete', 'Excluir'),
             run: async () => {
               await change(() => api.deleteTag(tag.id))
               if (query.scope === `tag:${tag.id}`) setQuery({ scope: 'all' })
             },
           })}
         />
-        <Splitter label="Largura da barra lateral" width={sideWidth} sign={1} onResize={setSideWidth} />
+        <Splitter label={tr('Sidebar width', 'Largura da barra lateral')} width={sideWidth} sign={1} onResize={setSideWidth} />
 
         <section className="center-pane" aria-busy={loaded !== key}>
           <Table
@@ -436,34 +443,34 @@ export function App() {
           />
           {!rows.length && (
             <div className="empty" role="status">
-              {loaded === null ? 'Carregando...' : loadError ? (
+              {loaded === null ? tr('Loading...', 'Carregando...') : loadError ? (
                 <>
                   <p className="error">{loadError}</p>
-                  <button onClick={reload}>Tentar novamente</button>
-                  <button onClick={() => setLibrary(true)}>Escolher biblioteca</button>
+                  <button onClick={reload}>{tr('Try again', 'Tentar novamente')}</button>
+                  <button onClick={() => setLibrary(true)}>{tr('Choose library', 'Escolher biblioteca')}</button>
                 </>
-              ) : query.q ? 'Nenhum artigo encontrado.' : query.scope === 'all' ? (
+              ) : query.q ? tr('No articles found.', 'Nenhum artigo encontrado.') : query.scope === 'all' ? (
                 <>
-                  <p>A biblioteca está vazia.</p>
-                  <button className="primary" onClick={() => setAddTab('doi')}>Adicionar artigo</button>
+                  <p>{tr('The library is empty.', 'A biblioteca está vazia.')}</p>
+                  <button className="primary" onClick={() => setAddTab('doi')}>{tr('Add article', 'Adicionar artigo')}</button>
                 </>
-              ) : 'Nenhum artigo aqui.'}
+              ) : tr('No articles here.', 'Nenhum artigo aqui.')}
             </div>
           )}
           {viewer && (
             <div className="viewer">
               <header>
                 <span title={viewer.title}>{viewer.title}</span>
-                <button autoFocus onClick={() => setViewer(null)}><Icon name="close" />Fechar PDF</button>
+                <button autoFocus onClick={() => setViewer(null)}><Icon name="close" />{tr('Close PDF', 'Fechar PDF')}</button>
               </header>
-              <iframe key={`${viewer.id} ${viewer.updatedAt}`} title={`PDF de ${viewer.title}`} src={`/api/articles/${viewer.id}/pdf`} />
+              <iframe key={`${viewer.id} ${viewer.updatedAt}`} title={tr(`PDF of ${viewer.title}`, `PDF de ${viewer.title}`)} src={`/api/articles/${viewer.id}/pdf`} />
             </div>
           )}
         </section>
-        <Splitter label="Largura dos detalhes" width={detailsWidth} sign={-1} onResize={setDetailsWidth} />
+        <Splitter label={tr('Details width', 'Largura dos detalhes')} width={detailsWidth} sign={-1} onResize={setDetailsWidth} />
 
-        <aside className="details" aria-label="Detalhes do artigo">
-          <h2>Detalhes do artigo</h2>
+        <aside className="details" aria-label={tr('Article details', 'Detalhes do artigo')}>
+          <h2>{tr('Article details', 'Detalhes do artigo')}</h2>
           {article ? (
             <Details
               key={article.id}
@@ -480,16 +487,16 @@ export function App() {
               onRefresh={async () => {
                 setBusy(true)
                 const fresh = await change(() => api.refresh(article.id))
-                if (fresh) setStatus({ text: 'Dados atualizados pelo DOI.' })
+                if (fresh) setStatus({ text: tr('Data updated from the DOI.', 'Dados atualizados pelo DOI.') })
                 setBusy(false)
               }}
               onView={() => view(article)}
               onOpen={(target) => openInSystem(article.id, target)}
               onAttach={(file) => change(() => api.attachPdf(article.id, file))}
               onRemovePdf={() => setConfirmation({
-                title: 'Remover PDF',
-                message: 'Apagar o PDF guardado neste artigo? Os dados do artigo continuam.',
-                action: 'Remover',
+                title: tr('Remove PDF', 'Remover PDF'),
+                message: tr('Delete the PDF stored in this article? The article data stays.', 'Apagar o PDF guardado neste artigo? Os dados do artigo continuam.'),
+                action: tr('Remove', 'Remover'),
                 run: async () => {
                   await change(() => api.removePdf(article.id))
                   if (viewer?.id === article.id) setViewer(null)
@@ -499,7 +506,7 @@ export function App() {
             />
           ) : selected.length > 1 ? (
             <div className="details-body">
-              <p className="big">{selected.length} artigos selecionados</p>
+              <p className="big">{selected.length} {tr('articles selected', 'artigos selecionados')}</p>
               <div className="bulk">
                 {bulkItems(selected).map((item) => (
                   <button
@@ -516,17 +523,17 @@ export function App() {
               </div>
             </div>
           ) : (
-            <p className="hint">{singleId === null ? 'Selecione um artigo.' : 'Carregando...'}</p>
+            <p className="hint">{singleId === null ? tr('Select an article.', 'Selecione um artigo.') : tr('Loading...', 'Carregando...')}</p>
           )}
         </aside>
       </main>
 
       <footer className="statusbar">
-        <span>{rows.length.toLocaleString('pt-BR')} artigo(s){selected.length > 1 && `, ${selected.length} selecionados`}</span>
+        <span>{rows.length.toLocaleString(LOCALE)} {tr('article(s)', 'artigo(s)')}{selected.length > 1 && `, ${selected.length} ${tr('selected', 'selecionados')}`}</span>
         <span className={status?.error ? 'error' : ''} role={status?.error ? 'alert' : 'status'}>{status?.text}</span>
       </footer>
 
-      {dropping && <div className="drop-hint">Solte os PDFs para adicionar</div>}
+      {dropping && <div className="drop-hint">{tr('Drop the PDFs to add them', 'Solte os PDFs para adicionar')}</div>}
       {menu && <Menu menu={menu} onClose={closeMenu} />}
       {addTab && (
         <AddDialog
@@ -559,9 +566,9 @@ export function App() {
       )}
       {confirmation && <Confirm confirmation={confirmation} onClose={() => setConfirmation(null)} />}
       {manualCopy !== null && (
-        <Modal title="Copiar citação" onClose={() => setManualCopy(null)} wide>
-          <textarea data-focus readOnly rows={10} aria-label="Citação" value={manualCopy} onFocus={(e) => e.target.select()} />
-          <footer><button onClick={() => setManualCopy(null)}>Fechar</button></footer>
+        <Modal title={tr('Copy citation', 'Copiar citação')} onClose={() => setManualCopy(null)} wide>
+          <textarea data-focus readOnly rows={10} aria-label={tr('Citation', 'Citação')} value={manualCopy} onFocus={(e) => e.target.select()} />
+          <footer><button onClick={() => setManualCopy(null)}>{tr('Close', 'Fechar')}</button></footer>
         </Modal>
       )}
     </div>

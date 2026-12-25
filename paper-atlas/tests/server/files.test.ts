@@ -70,7 +70,7 @@ describe('pdf', () => {
   it('reduces names to a safe basename', () => {
     expect(safeName('/etc/passwd')).toBe('passwd.pdf')
     expect(safeName('..\\..\\.bashrc')).toBe('bashrc.pdf')
-    expect(safeName('..')).toBe('artigo.pdf')
+    expect(safeName('..')).toBe('article.pdf')
     expect(diskName('a: b?.pdf', 'linux')).toBe('a: b?.pdf')
     expect(diskName('a: b?.pdf', 'win32')).toBe('a_ b_.pdf')
     expect(diskName('NUL.pdf', 'win32')).toBe('_NUL.pdf')

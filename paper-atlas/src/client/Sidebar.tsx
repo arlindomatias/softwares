@@ -2,10 +2,11 @@ import { useState } from 'react'
 import type { Counts, Folder, Scope, Tag } from '../lib/types.ts'
 import { Icon, type IconName } from './icons.tsx'
 import { DRAG_TYPE } from './Table.tsx'
+import { tr } from './i18n.ts'
 
 const FILTERS: [keyof Counts, string, IconName][] = [
-  ['all', 'Todos', 'all'], ['recent', 'Adicionados recentemente', 'recent'], ['favorites', 'Favoritos', 'star'],
-  ['unread', 'Não lidos', 'unread'], ['unfiled', 'Sem pasta', 'unfiled'], ['review', 'Revisar dados', 'review'],
+  ['all', tr('All', 'Todos'), 'all'], ['recent', tr('Recently added', 'Adicionados recentemente'), 'recent'], ['favorites', tr('Favorites', 'Favoritos'), 'star'],
+  ['unread', tr('Unread', 'Não lidos'), 'unread'], ['unfiled', tr('Unfiled', 'Sem pasta'), 'unfiled'], ['review', tr('Needs review', 'Revisar dados'), 'review'],
 ]
 
 type Editing =
@@ -80,7 +81,7 @@ export function Sidebar(props: Props) {
     return (
       <li className="node" style={{ paddingLeft: depth * 14 + 20 }}>
         <Icon name="folder" />
-        <NameInput initial="" label="Nome da nova pasta" onDone={(name) => {
+        <NameInput initial="" label={tr('New folder name', 'Nome da nova pasta')} onDone={(name) => {
           setEditing(null)
           if (name) props.onCreateFolder(name, parentId)
         }} />
@@ -125,7 +126,7 @@ export function Sidebar(props: Props) {
                 <button
                   className="twisty"
                   aria-expanded={open}
-                  aria-label={`${open ? 'Recolher' : 'Expandir'} ${folder.name}`}
+                  aria-label={`${open ? tr('Collapse', 'Recolher') : tr('Expand', 'Expandir')} ${folder.name}`}
                   onClick={() => setClosed((c) => {
                     const next = new Set(c)
                     if (!next.delete(folder.id)) next.add(folder.id)
@@ -140,7 +141,7 @@ export function Sidebar(props: Props) {
               {rename ? (
                 <>
                   <Icon name="folder" />
-                  <NameInput initial={folder.name} label="Novo nome da pasta" onDone={(name) => {
+                  <NameInput initial={folder.name} label={tr('New name for the folder', 'Novo nome da pasta')} onDone={(name) => {
                     setEditing(null)
                     if (name) props.onRenameFolder(folder.id, name)
                   }} />
@@ -156,9 +157,9 @@ export function Sidebar(props: Props) {
                     },
                   })}
                   <span className="actions">
-                    {action('plus', `Nova subpasta em ${folder.name}`, addChild)}
-                    {action('edit', `Renomear pasta ${folder.name}`, startRename)}
-                    {action('trash', `Excluir pasta ${folder.name}`, () => props.onDeleteFolder(folder))}
+                    {action('plus', tr(`New subfolder in ${folder.name}`, `Nova subpasta em ${folder.name}`), addChild)}
+                    {action('edit', tr(`Rename folder ${folder.name}`, `Renomear pasta ${folder.name}`), startRename)}
+                    {action('trash', tr(`Delete folder ${folder.name}`, `Excluir pasta ${folder.name}`), () => props.onDeleteFolder(folder))}
                   </span>
                 </>
               )}
@@ -175,8 +176,8 @@ export function Sidebar(props: Props) {
   }
 
   return (
-    <nav className="sidebar" aria-label="Biblioteca">
-      <h2>Minha biblioteca</h2>
+    <nav className="sidebar" aria-label={tr('Library', 'Biblioteca')}>
+      <h2>{tr('My library', 'Minha biblioteca')}</h2>
       <ul>
         {FILTERS.map(([key, label, icon]) => (
           <li key={key} className={`node ${scope === key ? 'current' : ''}`}>
@@ -185,17 +186,17 @@ export function Sidebar(props: Props) {
         ))}
       </ul>
       <h2>
-        Pastas
-        {action('plus', 'Nova pasta', () => setEditing({ kind: 'folder', id: null, parentId: null }))}
+        {tr('Folders', 'Pastas')}
+        {action('plus', tr('New folder', 'Nova pasta'), () => setEditing({ kind: 'folder', id: null, parentId: null }))}
       </h2>
       <ul>
         {tree(null, 0)}
         {newFolder(null, 0)}
       </ul>
-      {!folders.length && !editing && <p className="hint">Nenhuma pasta.</p>}
+      {!folders.length && !editing && <p className="hint">{tr('No folders.', 'Nenhuma pasta.')}</p>}
       <h2>
-        Etiquetas
-        {action('plus', 'Nova etiqueta', () => setEditing({ kind: 'tag', id: null }))}
+        {tr('Tags', 'Etiquetas')}
+        {action('plus', tr('New tag', 'Nova etiqueta'), () => setEditing({ kind: 'tag', id: null }))}
       </h2>
       <ul>
         {tags.map((tag) => {
@@ -205,7 +206,7 @@ export function Sidebar(props: Props) {
               {editing?.kind === 'tag' && editing.id === tag.id ? (
                 <>
                   <Icon name="tag" />
-                  <NameInput initial={tag.name} label="Novo nome da etiqueta" onDone={(name) => {
+                  <NameInput initial={tag.name} label={tr('New name for the tag', 'Novo nome da etiqueta')} onDone={(name) => {
                     setEditing(null)
                     if (name) props.onRenameTag(tag.id, name)
                   }} />
@@ -221,8 +222,8 @@ export function Sidebar(props: Props) {
                     },
                   })}
                   <span className="actions">
-                    {action('edit', `Renomear etiqueta ${tag.name}`, startRename)}
-                    {action('trash', `Excluir etiqueta ${tag.name}`, () => props.onDeleteTag(tag))}
+                    {action('edit', tr(`Rename tag ${tag.name}`, `Renomear etiqueta ${tag.name}`), startRename)}
+                    {action('trash', tr(`Delete tag ${tag.name}`, `Excluir etiqueta ${tag.name}`), () => props.onDeleteTag(tag))}
                   </span>
                 </>
               )}
@@ -232,14 +233,14 @@ export function Sidebar(props: Props) {
         {editing?.kind === 'tag' && editing.id === null && (
           <li className="node">
             <Icon name="tag" />
-            <NameInput initial="" label="Nome da nova etiqueta" onDone={(name) => {
+            <NameInput initial="" label={tr('New tag name', 'Nome da nova etiqueta')} onDone={(name) => {
               setEditing(null)
               if (name) props.onCreateTag(name)
             }} />
           </li>
         )}
       </ul>
-      {!tags.length && !editing && <p className="hint">Nenhuma etiqueta.</p>}
+      {!tags.length && !editing && <p className="hint">{tr('No tags.', 'Nenhuma etiqueta.')}</p>}
     </nav>
   )
 }

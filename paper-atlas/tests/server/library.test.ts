@@ -68,7 +68,7 @@ describe('library', () => {
     writeFileSync(join(dir, 'x.txt'), '')
     const listing = (await send('GET', `/fs?dir=${encodeURIComponent(dir)}`)).json
     expect(listing).toMatchObject({ dir, directories: ['b'], libraries: ['x.sqlite'] })
-    expect((await send('GET', '/fs?dir=/')).json.parent).toBe(process.platform === 'win32' ? 'Unidades' : null)
+    expect((await send('GET', '/fs?dir=/')).json.parent).toBe(process.platform === 'win32' ? 'Drives' : null)
     expect((await send('GET', '/fs?dir=relative')).status).toBe(400)
   })
 })

@@ -2,7 +2,7 @@
 
 A local article library in the style of the legacy Mendeley Desktop.
 Metadata and PDFs live in one SQLite file that you can move or sync.
-The interface is in Brazilian Portuguese.
+The interface is in English by default. The toolbar switches it to Brazilian Portuguese.
 
 ## Run
 
@@ -29,7 +29,7 @@ It runs on 64-bit Intel or AMD Linux with glibc 2.28 or newer. Node is not neede
 
 - Open the file. It starts the server and shows the library in the browser.
 - Open it again to return to a running library.
-- **Sair** stops the program. Closing the tab does not.
+- **Quit** stops the program. Closing the tab does not.
 - A `library.sqlite` in the same folder is used first, so both can travel together.
 - After a copy, the file may need permission to run: `chmod +x paper-atlas`.
 
@@ -39,7 +39,7 @@ Build it after `npm install`, then install it:
 
 ```bash
 scripts/build-deb.sh
-sudo apt install ./release/deb/paper-atlas_0.1.0_amd64.deb
+sudo apt install ./release/deb/paper-atlas_0.2.0_amd64.deb
 ```
 
 - Paper Atlas appears in the application menu and opens in the browser.

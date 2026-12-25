@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { normalize } from '../lib/normalize.ts'
 import type { LibraryInfo } from '../lib/types.ts'
 import { bad, Fail } from './errors.ts'
+import { tr } from '../lib/language.ts'
 
 const SCHEMA = readFileSync(new URL('schema.sql', import.meta.url), 'utf8')
 const TABLES = ['articles', 'pdfs', 'folders', 'article_folders', 'tags', 'article_tags']
@@ -36,7 +37,7 @@ function check(path: string, deep: boolean) {
     if (version !== 1 || !TABLES.every((t) => names.includes(t))) throw new Error('not a library')
     if (deep && db.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok') throw new Error('corrupt')
   } catch {
-    throw bad('O arquivo não é uma biblioteca do Paper Atlas ou está danificado.')
+    throw bad(tr('The file is not a Paper Atlas library or is damaged.', 'O arquivo não é uma biblioteca do Paper Atlas ou está danificado.'))
   } finally {
     db?.close()
   }
@@ -63,9 +64,9 @@ function createNew(path: string): DatabaseSync {
 }
 
 function newTarget(path: string) {
-  if (lstatSync(path, { throwIfNoEntry: false })) throw new Fail('conflict', 'Já existe um arquivo nesse caminho.')
+  if (lstatSync(path, { throwIfNoEntry: false })) throw new Fail('conflict', tr('A file already exists at this path.', 'Já existe um arquivo nesse caminho.'))
   if (!statSync(dirname(path), { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Fail('not_found', 'A pasta de destino não existe.')
+    throw new Fail('not_found', tr('The destination folder does not exist.', 'A pasta de destino não existe.'))
   }
 }
 
@@ -119,7 +120,7 @@ export function createLibrary({ dbPath, configDir, homeDir }: LibraryOptions) {
   }
 
   function db(): DatabaseSync {
-    if (configError) throw new Fail('conflict', `O arquivo de configuração é inválido: ${configFile}`)
+    if (configError) throw new Fail('conflict', tr(`The configuration file is invalid: ${configFile}`, `O arquivo de configuração é inválido: ${configFile}`))
     const file = identity(path)
     if (handle && handle.file === file) return handle.db
     handle?.db.close()
@@ -130,7 +131,7 @@ export function createLibrary({ dbPath, configDir, homeDir }: LibraryOptions) {
       mkdirSync(dirname(path), { recursive: true })
       use(createNew(path), path)
     } else {
-      throw new Fail('conflict', `A biblioteca não foi encontrada: ${path}`)
+      throw new Fail('conflict', tr(`The library was not found: ${path}`, `A biblioteca não foi encontrada: ${path}`))
     }
     return handle!.db
   }
@@ -142,10 +143,10 @@ export function createLibrary({ dbPath, configDir, homeDir }: LibraryOptions) {
 
   /** On any failure the current library stays open and configured. */
   function change(target: string, mode: 'open' | 'create' | 'move'): LibraryInfo {
-    if (!isAbsolute(target)) throw bad('Informe o caminho completo do arquivo.')
+    if (!isAbsolute(target)) throw bad(tr('Enter the full path of the file.', 'Informe o caminho completo do arquivo.'))
     const next = resolve(target)
     if (mode === 'open') {
-      if (!statSync(next, { throwIfNoEntry: false })?.isFile()) throw new Fail('not_found', 'Arquivo não encontrado.')
+      if (!statSync(next, { throwIfNoEntry: false })?.isFile()) throw new Fail('not_found', tr('File not found.', 'Arquivo não encontrado.'))
       const opened = openExisting(next)
       try {
         save(next)

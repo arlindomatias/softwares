@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { normalize } from '../lib/normalize.ts'
 import type { Article, ArticleData, ArticleSummary, Scope, SearchField, SortKey } from '../lib/types.ts'
 import { bad, Fail } from './errors.ts'
+import { tr } from '../lib/language.ts'
 
 type Row = Record<string, SQLOutputValue>
 
@@ -40,7 +41,7 @@ function toSummary(row: Row): ArticleSummary {
 
 export function getArticle(db: DatabaseSync, id: number): Article {
   const row = db.prepare(`SELECT ${SUMMARY}, a.abstract FROM articles a WHERE a.id = ?`).get(id)
-  if (!row) throw new Fail('not_found', 'Artigo não encontrado.')
+  if (!row) throw new Fail('not_found', tr('Article not found.', 'Artigo não encontrado.'))
   return { ...toSummary(row), abstract: row.abstract as string }
 }
 
@@ -51,7 +52,7 @@ export function findByDoi(db: DatabaseSync, doi: string): number | undefined {
 export function assertNewDoi(db: DatabaseSync, doi: string | null, ownId?: number) {
   if (!doi) return
   const id = findByDoi(db, doi)
-  if (id !== undefined && id !== ownId) throw new Fail('duplicate', 'Já existe um artigo com este DOI.', id)
+  if (id !== undefined && id !== ownId) throw new Fail('duplicate', tr('An article with this DOI already exists.', 'Já existe um artigo com este DOI.'), id)
 }
 
 function columns(data: ArticleData): Record<string, SQLInputValue> {
@@ -116,7 +117,7 @@ export function setPdf(db: DatabaseSync, id: number, filename: string, bytes: Ui
 
 export function getPdf(db: DatabaseSync, id: number): { filename: string; data: Uint8Array } {
   const row = db.prepare('SELECT filename, data FROM pdfs WHERE article_id = ?').get(id)
-  if (!row) throw new Fail('not_found', 'Este artigo não tem PDF.')
+  if (!row) throw new Fail('not_found', tr('This article has no PDF.', 'Este artigo não tem PDF.'))
   return { filename: row.filename as string, data: row.data as Uint8Array }
 }
 
@@ -138,7 +139,7 @@ function scopeFilter(scope: string): { sql: string; params: SQLInputValue[] } {
     return { sql: 'a.added_at >= ?', params: [new Date(Date.now() - RECENT_MS).toISOString()] }
   }
   const match = /^(folder|tag):(\d+)$/.exec(scope)
-  if (!match) throw bad('Filtro inválido.')
+  if (!match) throw bad(tr('Invalid filter.', 'Filtro inválido.'))
   const params = [Number(match[2])]
   if (match[1] === 'tag') {
     return { sql: 'a.id IN (SELECT article_id FROM article_tags WHERE tag_id = ?)', params }
@@ -183,8 +184,8 @@ export interface ListQuery {
 export function listArticles(db: DatabaseSync, query: ListQuery): ArticleSummary[] {
   const { scope = 'all', q = '', field = 'all', sort, dir = sort ? 'asc' : 'desc' } = query
   const key = sort ?? 'addedAt'
-  if (field !== 'all' && !Object.hasOwn(FIELDS, field)) throw bad('Campo de busca inválido.')
-  if (!Object.hasOwn(SORTS, key) || (dir !== 'asc' && dir !== 'desc')) throw bad('Ordenação inválida.')
+  if (field !== 'all' && !Object.hasOwn(FIELDS, field)) throw bad(tr('Invalid search field.', 'Campo de busca inválido.'))
+  if (!Object.hasOwn(SORTS, key) || (dir !== 'asc' && dir !== 'desc')) throw bad(tr('Invalid sort order.', 'Ordenação inválida.'))
 
   const filter = scopeFilter(scope)
   const where = [filter.sql]

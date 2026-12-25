@@ -3,6 +3,7 @@ import type { Article, ExportFormat, ImportSummary, LibraryInfo, PdfUploadResult
 import { ApiFailure, api, type Listing } from './api.ts'
 import { AutoTextarea, FORM_FIELDS, TYPES, fromText } from './fields.tsx'
 import { Icon } from './icons.tsx'
+import { LOCALE, tr } from './i18n.ts'
 
 export function Modal({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -23,7 +24,7 @@ export function Modal({ title, onClose, wide, children }: { title: string; onClo
     }}>
       <header>
         <h1 id={id}>{title}</h1>
-        <button className="plain" aria-label="Fechar" onClick={onClose}><Icon name="close" /></button>
+        <button className="plain" aria-label={tr('Close', 'Fechar')} onClick={onClose}><Icon name="close" /></button>
       </header>
       <div className="content">{children}</div>
     </dialog>
@@ -42,7 +43,7 @@ export function Confirm({ confirmation, onClose }: { confirmation: Confirmation;
     <Modal title={confirmation.title} onClose={onClose}>
       <p>{confirmation.message}</p>
       <footer>
-        <button data-focus onClick={onClose}>Cancelar</button>
+        <button data-focus onClick={onClose}>{tr('Cancel', 'Cancelar')}</button>
         <button className="primary" onClick={() => {
           onClose()
           confirmation.run()
@@ -55,7 +56,7 @@ export function Confirm({ confirmation, onClose }: { confirmation: Confirmation;
 export type AddTab = 'doi' | 'pdf' | 'manual'
 
 const UPLOAD_STATUS: Record<PdfUploadResult['status'], string> = {
-  added: 'Adicionado', review: 'Revisar dados', duplicate: 'Duplicado', attached: 'PDF anexado', error: 'Erro',
+  added: tr('Added', 'Adicionado'), review: tr('Needs review', 'Revisar dados'), duplicate: tr('Duplicate', 'Duplicado'), attached: tr('PDF attached', 'PDF anexado'), error: tr('Error', 'Erro'),
 }
 
 interface AddProps {
@@ -91,13 +92,13 @@ export function AddDialog(props: AddProps) {
     <p className="error" role="alert">
       {error.message}{' '}
       {error.articleId !== undefined && (
-        <button type="button" className="link" onClick={() => props.onShow(error.articleId!)}>Ver artigo existente</button>
+        <button type="button" className="link" onClick={() => props.onShow(error.articleId!)}>{tr('View existing article', 'Ver artigo existente')}</button>
       )}
     </p>
   )
 
   return (
-    <Modal title="Adicionar artigo" onClose={props.onClose} wide>
+    <Modal title={tr('Add article', 'Adicionar artigo')} onClose={props.onClose} wide>
       <div className="tabs" role="tablist">
         {([['doi', 'DOI'], ['pdf', 'PDF'], ['manual', 'Manual']] as const).map(([value, label]) => (
           <button key={value} role="tab" aria-selected={tab === value} onClick={() => {
@@ -113,12 +114,12 @@ export function AddDialog(props: AddProps) {
           submit(() => api.createByDoi(doi.trim()))
         }}>
           <label className="stack">
-            DOI ou link doi.org
+            {tr('DOI or doi.org link', 'DOI ou link doi.org')}
             <input data-focus autoFocus value={doi} placeholder="10.1000/xyz123" onChange={(e) => setDoi(e.target.value)} />
           </label>
           {problem}
           <footer>
-            <button className="primary" disabled={busy || !doi.trim()}>{busy ? 'Buscando...' : 'Adicionar'}</button>
+            <button className="primary" disabled={busy || !doi.trim()}>{busy ? tr('Searching...', 'Buscando...') : tr('Add', 'Adicionar')}</button>
           </footer>
         </form>
       )}
@@ -127,7 +128,7 @@ export function AddDialog(props: AddProps) {
         <>
           <label className="dropzone">
             <Icon name="pdf" />
-            <span>Arraste PDFs para a janela ou escolha os arquivos</span>
+            <span>{tr('Drag PDFs to the window or choose the files', 'Arraste PDFs para a janela ou escolha os arquivos')}</span>
             <input type="file" accept="application/pdf,.pdf" multiple onChange={(e) => {
               if (e.target.files?.length) props.onUpload([...e.target.files])
               e.target.value = ''
@@ -139,13 +140,13 @@ export function AddDialog(props: AddProps) {
                 <span className={`status ${u.status}`}>{UPLOAD_STATUS[u.status]}</span>
                 <span>
                   <b>{u.filename}</b><br />{u.message}{' '}
-                  {u.articleId !== null && <button className="link" onClick={() => props.onShow(u.articleId!)}>Ver artigo</button>}
+                  {u.articleId !== null && <button className="link" onClick={() => props.onShow(u.articleId!)}>{tr('View article', 'Ver artigo')}</button>}
                 </span>
               </li>
             ))}
           </ul>
-          {props.uploading > 0 && <p role="status">Enviando {props.uploading} arquivo(s)...</p>}
-          <footer><button onClick={props.onClose}>Fechar</button></footer>
+          {props.uploading > 0 && <p role="status">{tr(`Uploading ${props.uploading} file(s)...`, `Enviando ${props.uploading} arquivo(s)...`)}</p>}
+          <footer><button onClick={props.onClose}>{tr('Close', 'Fechar')}</button></footer>
         </>
       )}
 
@@ -160,7 +161,7 @@ export function AddDialog(props: AddProps) {
         }}>
           <div className="fields">
             <label>
-              <span>Tipo</span>
+              <span>{tr('Type', 'Tipo')}</span>
               <select value={manual.type} onChange={(e) => setManual({ ...manual, type: e.target.value })}>
                 {TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
@@ -182,8 +183,8 @@ export function AddDialog(props: AddProps) {
           </div>
           {problem}
           <footer>
-            <button type="button" onClick={props.onClose}>Cancelar</button>
-            <button className="primary" disabled={busy}>Adicionar</button>
+            <button type="button" onClick={props.onClose}>{tr('Cancel', 'Cancelar')}</button>
+            <button className="primary" disabled={busy}>{tr('Add', 'Adicionar')}</button>
           </footer>
         </form>
       )}
@@ -193,19 +194,22 @@ export function AddDialog(props: AddProps) {
 
 export function ImportDialog({ summary, onClose }: { summary: ImportSummary; onClose: () => void }) {
   return (
-    <Modal title="Importação concluída" onClose={onClose}>
+    <Modal title={tr('Import finished', 'Importação concluída')} onClose={onClose}>
       <p>
-        {summary.added} adicionado(s), {summary.duplicates.length} ignorado(s) por duplicidade, {summary.errors.length} erro(s).
+        {tr(
+          `${summary.added} added, ${summary.duplicates.length} skipped as duplicates, ${summary.errors.length} error(s).`,
+          `${summary.added} adicionado(s), ${summary.duplicates.length} ignorado(s) por duplicidade, ${summary.errors.length} erro(s).`,
+        )}
       </p>
       {summary.duplicates.length > 0 && (
         <>
-          <h3>Duplicados</h3>
+          <h3>{tr('Duplicates', 'Duplicados')}</h3>
           <ul className="list">{summary.duplicates.map((d, i) => <li key={i}>{d.title} <small>{d.doi}</small></li>)}</ul>
         </>
       )}
       {summary.errors.length > 0 && (
         <>
-          <h3>Erros</h3>
+          <h3>{tr('Errors', 'Erros')}</h3>
           <ul className="list">{summary.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
         </>
       )}
@@ -225,20 +229,20 @@ export function ExportDialog({ folderName, selected, onExport, onClose }: {
   const [format, setFormat] = useState<ExportFormat>('bibtex')
   const [range, setRange] = useState<ExportRange>(selected ? 'selection' : folderName ? 'folder' : 'library')
   const ranges: [ExportRange, string, boolean][] = [
-    ['library', 'Biblioteca inteira', true],
-    ['folder', folderName ? `Pasta atual: ${folderName}` : 'Pasta atual', folderName !== null],
-    ['selection', `Seleção (${selected})`, selected > 0],
+    ['library', tr('Entire library', 'Biblioteca inteira'), true],
+    ['folder', folderName ? tr(`Current folder: ${folderName}`, `Pasta atual: ${folderName}`) : tr('Current folder', 'Pasta atual'), folderName !== null],
+    ['selection', tr(`Selection (${selected})`, `Seleção (${selected})`), selected > 0],
   ]
   return (
-    <Modal title="Exportar" onClose={onClose}>
+    <Modal title={tr('Export', 'Exportar')} onClose={onClose}>
       <fieldset>
-        <legend>Formato</legend>
+        <legend>{tr('Format', 'Formato')}</legend>
         {([['bibtex', 'BibTeX (.bib)'], ['ris', 'RIS (.ris)']] as const).map(([value, label]) => (
           <label key={value}><input type="radio" name="format" checked={format === value} onChange={() => setFormat(value)} />{label}</label>
         ))}
       </fieldset>
       <fieldset>
-        <legend>Artigos</legend>
+        <legend>{tr('Articles', 'Artigos')}</legend>
         {ranges.map(([value, label, enabled]) => (
           <label key={value}>
             <input type="radio" name="range" disabled={!enabled} checked={range === value} onChange={() => setRange(value)} />{label}
@@ -246,11 +250,11 @@ export function ExportDialog({ folderName, selected, onExport, onClose }: {
         ))}
       </fieldset>
       <footer>
-        <button onClick={onClose}>Cancelar</button>
+        <button onClick={onClose}>{tr('Cancel', 'Cancelar')}</button>
         <button data-focus className="primary" onClick={() => {
           onClose()
           onExport(format, range)
-        }}>Exportar</button>
+        }}>{tr('Export', 'Exportar')}</button>
       </footer>
     </Modal>
   )
@@ -263,7 +267,7 @@ export function LibraryDialog({ onChanged, onClose }: { onChanged: () => void; o
   const [current, setCurrent] = useState<LibraryInfo | string | null>(null)
   const [dir, setDir] = useState<string | null>(null)
   const [listing, setListing] = useState<Listing | null>(null)
-  const [name, setName] = useState('biblioteca.sqlite')
+  const [name, setName] = useState(tr('library.sqlite', 'biblioteca.sqlite'))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -310,22 +314,22 @@ export function LibraryDialog({ onChanged, onClose }: { onChanged: () => void; o
   const missing = current === null || typeof current === 'string' || current.sizeBytes === 0
 
   return (
-    <Modal title="Arquivo da biblioteca" onClose={onClose} wide>
+    <Modal title={tr('Library file', 'Arquivo da biblioteca')} onClose={onClose} wide>
       <p className="path">
-        {current === null ? 'Carregando...' : typeof current === 'string' ? (
+        {current === null ? tr('Loading...', 'Carregando...') : typeof current === 'string' ? (
           <span className="error">{current}</span>
         ) : (
           <>
-            Atual: <b>{current.path}</b>{' '}
-            {current.sizeBytes ? `(${(current.sizeBytes / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB)` : '(arquivo não encontrado)'}
+            {tr('Current', 'Atual')}: <b>{current.path}</b>{' '}
+            {current.sizeBytes ? `(${(current.sizeBytes / 1024 / 1024).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} MB)` : tr('(file not found)', '(arquivo não encontrado)')}
           </>
         )}
       </p>
       <div className="browser-bar">
-        <button disabled={!listing?.parent} onClick={() => setDir(listing!.parent)}><Icon name="up" />Acima</button>
+        <button disabled={!listing?.parent} onClick={() => setDir(listing!.parent)}><Icon name="up" />{tr('Up', 'Acima')}</button>
         <span title={listing?.dir}>{listing?.dir}</span>
       </div>
-      <ul className="browser" aria-label="Pastas e bibliotecas">
+      <ul className="browser" aria-label={tr('Folders and libraries', 'Pastas e bibliotecas')}>
         {listing?.directories.map((d) => (
           <li key={d}><button onClick={() => setDir(join(listing.dir, d))}><Icon name="folder" />{d}</button></li>
         ))}
@@ -334,18 +338,18 @@ export function LibraryDialog({ onChanged, onClose }: { onChanged: () => void; o
             <button aria-pressed={l === name} onClick={() => setName(l)}><Icon name="database" />{l}</button>
           </li>
         ))}
-        {listing && !listing.directories.length && !listing.libraries.length && <li className="hint">Pasta vazia.</li>}
+        {listing && !listing.directories.length && !listing.libraries.length && <li className="hint">{tr('Empty folder.', 'Pasta vazia.')}</li>}
       </ul>
       <label className="stack">
-        Nome do arquivo
+        {tr('File name', 'Nome do arquivo')}
         <input data-focus value={name} onChange={(e) => setName(e.target.value)} />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
       <footer>
-        <button onClick={onClose}>Cancelar</button>
-        <button disabled={!ready || exists} title="Criar uma biblioteca vazia nesta pasta" onClick={() => apply('create')}>Criar nova</button>
-        <button disabled={!ready || exists || missing} title="Mover a biblioteca atual para cá" onClick={() => apply('move')}>Mover para cá</button>
-        <button className="primary" disabled={!ready || !exists} onClick={() => apply('open')}>Abrir</button>
+        <button onClick={onClose}>{tr('Cancel', 'Cancelar')}</button>
+        <button disabled={!ready || exists} title={tr('Create an empty library in this folder', 'Criar uma biblioteca vazia nesta pasta')} onClick={() => apply('create')}>{tr('Create new', 'Criar nova')}</button>
+        <button disabled={!ready || exists || missing} title={tr('Move the current library here', 'Mover a biblioteca atual para cá')} onClick={() => apply('move')}>{tr('Move here', 'Mover para cá')}</button>
+        <button className="primary" disabled={!ready || !exists} onClick={() => apply('open')}>{tr('Open', 'Abrir')}</button>
       </footer>
     </Modal>
   )

@@ -1,4 +1,5 @@
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { tr } from '../lib/language.ts'
 
 export function isPdf(bytes: Uint8Array): boolean {
   return Buffer.from(bytes.subarray(0, 1024)).includes('%PDF-')
@@ -34,7 +35,7 @@ export function safeName(name: string): string {
     .replace(/^[.\s-]+/, '')
     .trim()
   while (Buffer.byteLength(stem) > 200) stem = stem.slice(0, -1)
-  return `${stem.toWellFormed() || 'artigo'}.pdf`
+  return `${stem.toWellFormed() || tr('article', 'artigo')}.pdf`
 }
 
 /** Windows rejects some characters and device names that are valid elsewhere. */

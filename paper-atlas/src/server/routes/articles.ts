@@ -13,11 +13,12 @@ import { diskName, isPdf, pdfText, safeName } from '../pdf.ts'
 import {
   assertNewDoi, findByDoi, getArticle, getPdf, insertArticle, listArticles, setPdf, updateArticle,
 } from '../store.ts'
+import { tr } from '../../lib/language.ts'
 
 async function pdfFile(file: unknown): Promise<{ name: string; bytes: Uint8Array }> {
-  if (!(file instanceof File)) throw bad('Envie um arquivo PDF.')
+  if (!(file instanceof File)) throw bad(tr('Send a PDF file.', 'Envie um arquivo PDF.'))
   const bytes = new Uint8Array(await file.arrayBuffer())
-  if (!isPdf(bytes)) throw bad('O arquivo não é um PDF.')
+  if (!isPdf(bytes)) throw bad(tr('The file is not a PDF.', 'O arquivo não é um PDF.'))
   return { name: safeName(file.name), bytes }
 }
 
@@ -32,26 +33,26 @@ async function upload({ library, fetch }: Deps, file: File | string): Promise<Pd
       const id = doi ? findByDoi(db, doi) : undefined
       if (id === undefined) return
       if (getArticle(db, id).hasPdf) {
-        return { filename, status: 'duplicate', articleId: id, message: 'Artigo já está na biblioteca.' }
+        return { filename, status: 'duplicate', articleId: id, message: tr('The article is already in the library.', 'Artigo já está na biblioteca.') }
       }
       setPdf(db, id, name, bytes)
-      return { filename, status: 'attached', articleId: id, message: 'PDF anexado ao artigo existente.' }
+      return { filename, status: 'attached', articleId: id, message: tr('PDF attached to the existing article.', 'PDF anexado ao artigo existente.') }
     }
     const existing = attach()
     if (existing) return existing
 
     let data: ArticleData = { ...emptyArticle(name.slice(0, -4)), doi }
     let review = true
-    let message = 'DOI não encontrado no PDF. Revise os dados.'
+    let message = tr('No DOI found in the PDF. Review the data.', 'DOI não encontrado no PDF. Revise os dados.')
     if (doi) {
       try {
         const found = await fetchByDoi(fetch, doi)
         review = !found.title
         data = { ...found, title: found.title || data.title }
-        message = review ? 'Crossref sem título. Revise os dados.' : 'Artigo adicionado.'
+        message = review ? tr('Crossref has no title. Review the data.', 'Crossref sem título. Revise os dados.') : tr('Article added.', 'Artigo adicionado.')
       } catch (error) {
         if (!(error instanceof Fail)) throw error
-        message = `${error.message} Revise os dados.`
+        message = `${error.message} ${tr('Review the data.', 'Revise os dados.')}`
       }
     }
     // Another request may have added the DOI while Crossref answered.
@@ -66,7 +67,7 @@ async function upload({ library, fetch }: Deps, file: File | string): Promise<Pd
     return { filename, status: review ? 'review' : 'added', articleId: id, message }
   } catch (error) {
     if (!(error instanceof Fail)) console.error(error)
-    const message = error instanceof Fail ? error.message : 'Falha ao processar o arquivo.'
+    const message = error instanceof Fail ? error.message : tr('Failed to process the file.', 'Falha ao processar o arquivo.')
     return { filename, status: 'error', articleId: null, message }
   }
 }
@@ -87,7 +88,7 @@ export function articleRoutes(deps: Deps) {
 
   routes.post('/', async (c) => {
     const fields = articleFields(await jsonBody(c))
-    if (!fields.title) throw bad('O título é obrigatório.')
+    if (!fields.title) throw bad(tr('The title is required.', 'O título é obrigatório.'))
     const db = library.db()
     const id = insertArticle(db, { ...emptyArticle(fields.title), ...fields })
     return c.json(getArticle(db, id), 201)
@@ -96,7 +97,7 @@ export function articleRoutes(deps: Deps) {
   routes.post('/doi', async (c) => {
     const { doi: input } = await jsonBody(c)
     const doi = typeof input === 'string' ? parseDoi(input) : null
-    if (!doi) throw bad('DOI inválido.')
+    if (!doi) throw bad(tr('Invalid DOI.', 'DOI inválido.'))
     assertNewDoi(library.db(), doi)
     const found = await fetchByDoi(fetch, doi)
     const db = library.db()
@@ -106,7 +107,7 @@ export function articleRoutes(deps: Deps) {
 
   routes.post('/pdf', async (c) => {
     const files = (await formBody(c)).getAll('files')
-    if (!files.length) throw bad('Nenhum arquivo enviado.')
+    if (!files.length) throw bad(tr('No files sent.', 'Nenhum arquivo enviado.'))
     library.db()
     const results: PdfUploadResult[] = []
     for (const file of files) results.push(await upload(deps, file))
@@ -117,16 +118,16 @@ export function articleRoutes(deps: Deps) {
     const body = await jsonBody(c)
     const ids = toIds(body.ids)
     const action = body.action
-    if (!isObject(action)) throw bad('Ação inválida.')
+    if (!isObject(action)) throw bad(tr('Invalid action.', 'Ação inválida.'))
     const db = library.db()
 
     const folder = (value: unknown) => {
       const id = toId(value)
-      if (!db.prepare('SELECT 1 FROM folders WHERE id = ?').get(id)) throw new Fail('not_found', 'Pasta não encontrada.')
+      if (!db.prepare('SELECT 1 FROM folders WHERE id = ?').get(id)) throw new Fail('not_found', tr('Folder not found.', 'Pasta não encontrada.'))
       return id
     }
     const flag = (column: 'read' | 'favorite') => {
-      if (typeof action.value !== 'boolean') throw bad('Ação inválida.')
+      if (typeof action.value !== 'boolean') throw bad(tr('Invalid action.', 'Ação inválida.'))
       const value = Number(action.value)
       const statement = db.prepare(`UPDATE articles SET ${column} = ?, updated_at = ? WHERE id = ?`)
       return (id: number) => statement.run(value, new Date().toISOString(), id)
@@ -166,7 +167,7 @@ export function articleRoutes(deps: Deps) {
         }
         case 'addTag': {
           const tag = toId(action.tagId)
-          if (!db.prepare('SELECT 1 FROM tags WHERE id = ?').get(tag)) throw new Fail('not_found', 'Etiqueta não encontrada.')
+          if (!db.prepare('SELECT 1 FROM tags WHERE id = ?').get(tag)) throw new Fail('not_found', tr('Tag not found.', 'Etiqueta não encontrada.'))
           apply = insert('article_tags', 'tag_id', tag)
           break
         }
@@ -174,7 +175,7 @@ export function articleRoutes(deps: Deps) {
           apply = remove('article_tags', 'tag_id', toId(action.tagId))
           break
         default:
-          throw bad('Ação inválida.')
+          throw bad(tr('Invalid action.', 'Ação inválida.'))
       }
       const exists = db.prepare('SELECT 1 FROM articles WHERE id = ?')
       const found = ids.filter((id) => exists.get(id))
@@ -200,7 +201,7 @@ export function articleRoutes(deps: Deps) {
   routes.post('/:id/refresh', async (c) => {
     const id = toId(c.req.param('id'))
     const { doi } = getArticle(library.db(), id)
-    if (!doi) throw bad('Este artigo não tem DOI.')
+    if (!doi) throw bad(tr('This article has no DOI.', 'Este artigo não tem DOI.'))
     const found = await fetchByDoi(fetch, doi)
     const filled = Object.fromEntries(
       Object.entries(found).filter(([key, value]) => {
@@ -265,7 +266,7 @@ export function articleRoutes(deps: Deps) {
     if (!existsSync(file)) writeFileSync(file, data, { mode: 0o600 })
     const path = target === 'viewer' ? file : directory
     await opener(path).catch(() => {
-      throw new Fail('internal', 'Não foi possível abrir o arquivo no sistema.')
+      throw new Fail('internal', tr('Could not open the file in the system.', 'Não foi possível abrir o arquivo no sistema.'))
     })
     return c.json({ path })
   })
