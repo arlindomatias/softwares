@@ -48,7 +48,7 @@ The package works on Ubuntu 24.04 and newer. Build it on Ubuntu 24.04, because o
 ```bash
 sudo apt install build-essential curl git python3 desktop-file-utils
 scripts/build-deb.sh
-sudo apt install ./target/deb/landscape-pdf-reader_0.1.0_amd64.deb
+sudo apt install ./target/deb/landscape-pdf-reader_0.1.1_amd64.deb
 ```
 
 It adds the reader to the menu and to **Open With**. Your default PDF program stays the same. Removing the package keeps your notes.

@@ -3343,7 +3343,7 @@ dependencies = [
 
 [[package]]
 name = "reader-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "postcard",
  "serde",
@@ -3351,7 +3351,7 @@ dependencies = [
 
 [[package]]
 name = "reader-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "egui",
@@ -3371,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "reader-pdf"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "pdfium-render",
  "reader-core",
@@ -3380,7 +3380,7 @@ dependencies = [
 
 [[package]]
 name = "reader-services"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "keyring",
  "reader-core",
@@ -3392,7 +3392,7 @@ dependencies = [
 
 [[package]]
 name = "reader-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "reader-core",
  "rusqlite",
