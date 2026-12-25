@@ -1,4 +1,4 @@
-<img src="landscape-suave.svg" alt="" width="96">
+<img src="landscape.svg" alt="" width="96">
 
 # Landscape PDF Reader
 

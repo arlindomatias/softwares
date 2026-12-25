@@ -116,7 +116,7 @@ pub fn run(
     let panel_size = last.as_ref().and_then(|last| window_size(last.panel?));
     let kept = session.clone();
     let state = Arc::clone(&shared);
-    // Made from `landscape-suave.svg`. The viewers inherit it.
+    // Made from `landscape.svg`. The viewers inherit it.
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../icon.png"))
         .expect("the icon is a valid PNG");
     let options = eframe::NativeOptions {
