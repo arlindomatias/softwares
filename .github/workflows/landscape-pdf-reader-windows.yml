@@ -1,4 +1,4 @@
-name: Landscape PDF Reader for Windows
+name: Build Landscape PDF Reader
 
 on:
   workflow_dispatch:
@@ -16,14 +16,13 @@ defaults:
     shell: bash
     working-directory: landscape-pdf-reader
 
-env:
-  # The program then needs no Visual C++ package.
-  RUSTFLAGS: -C target-feature=+crt-static
-
 jobs:
   test:
     runs-on: windows-2025
     timeout-minutes: 45
+    env:
+      # The program then needs no Visual C++ package.
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
@@ -42,6 +41,9 @@ jobs:
   build:
     runs-on: windows-2025
     timeout-minutes: 45
+    env:
+      # The program then needs no Visual C++ package.
+      RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
@@ -58,6 +60,7 @@ jobs:
           cp ../LICENSE "$out/LICENSE.txt"
           cp vendor/pdfium/LICENSE "$out/LICENSE-PDFium.txt"
           cp -r vendor/pdfium/licenses "$out/licenses-PDFium"
+          PYTHONUTF8=1 python packaging/licenses.py x86_64-pc-windows-msvc > "$out/LICENSES-Rust.txt"
       - name: Start the collected program
         shell: pwsh
         run: |
@@ -74,9 +77,35 @@ jobs:
           path: landscape-pdf-reader/dist
           if-no-files-found: error
 
+  deb:
+    # A package from a newer Ubuntu does not start on 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: landscape-pdf-reader
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils libgl1-mesa-dri xvfb
+      - run: scripts/build-deb.sh
+      - name: Install the package and start the program
+        run: |
+          sudo apt-get install -y --no-install-recommends ./target/deb/*.deb
+          python3 bench/make_fixture.py Methods.pdf
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a landscape-pdf-reader "$PWD/Methods.pdf" &
+          sleep 10
+          # Linux cuts process names to 15 characters.
+          pgrep -x reader-pdf-work
+          pkill -x landscape-pdf-r
+      - uses: actions/upload-artifact@v7
+        with:
+          name: landscape-pdf-reader-deb
+          path: landscape-pdf-reader/target/deb/*.deb
+          if-no-files-found: error
+
   release:
     if: inputs.release
-    needs: [test, build]
+    needs: [test, build, deb]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -88,9 +117,13 @@ jobs:
         with:
           name: landscape-pdf-reader-windows-x64
           path: landscape-pdf-reader/dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: landscape-pdf-reader-deb
+          path: landscape-pdf-reader/deb
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           file="landscape-pdf-reader-$version-windows-x64.zip"
           (cd dist && zip -r "../$file" landscape-pdf-reader)
-          gh release create "landscape-pdf-reader-v$version" "$file" \
+          gh release create "landscape-pdf-reader-v$version" "$file" deb/*.deb \
             --target "$GITHUB_SHA" --title "Landscape PDF Reader $version" --generate-notes
