@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ArticleSummary, SortKey } from '../lib/types.ts'
 import { Icon } from './icons.tsx'
 import type { Query } from './url.ts'
+import { LOCALE, tr } from './i18n.ts'
 
 const ROW = 24
 export const DRAG_TYPE = 'application/x-paper-atlas'
@@ -16,13 +17,13 @@ export const NO_SELECTION: Selection = { ids: new Set(), anchor: null, cursor: n
 export const only = (id: number): Selection => ({ ids: new Set([id]), anchor: id, cursor: id })
 
 const COLUMNS: { key: SortKey | null; label: string; name: string }[] = [
-  { key: null, label: '', name: 'Favorito' },
-  { key: 'read', label: '', name: 'Lido' },
-  { key: 'authors', label: 'Autores', name: 'Autores' },
-  { key: 'title', label: 'Título', name: 'Título' },
-  { key: 'year', label: 'Ano', name: 'Ano' },
-  { key: 'journal', label: 'Revista', name: 'Revista' },
-  { key: 'addedAt', label: 'Adicionado', name: 'Adicionado' },
+  { key: null, label: '', name: tr('Favorite', 'Favorito') },
+  { key: 'read', label: '', name: tr('Read', 'Lido') },
+  { key: 'authors', label: tr('Authors', 'Autores'), name: tr('Authors', 'Autores') },
+  { key: 'title', label: tr('Title', 'Título'), name: tr('Title', 'Título') },
+  { key: 'year', label: tr('Year', 'Ano'), name: tr('Year', 'Ano') },
+  { key: 'journal', label: tr('Journal', 'Revista'), name: tr('Journal', 'Revista') },
+  { key: 'addedAt', label: tr('Added', 'Adicionado'), name: tr('Added', 'Adicionado') },
 ]
 
 export function authorsShort(authors: ArticleSummary['authors']): string {
@@ -124,7 +125,7 @@ export function Table(props: Props) {
     <div
       className="table"
       role="grid"
-      aria-label="Artigos"
+      aria-label={tr('Articles', 'Artigos')}
       aria-multiselectable="true"
       aria-rowcount={rows.length + 1}
       aria-activedescendant={visible.some((r) => r.id === selection.cursor) ? `row-${selection.cursor}` : undefined}
@@ -143,7 +144,7 @@ export function Table(props: Props) {
         {COLUMNS.map((c) => (
           <div key={c.name} role="columnheader" aria-sort={query.sort === c.key ? (query.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
             {c.key ? (
-              <button onClick={() => props.onSort(c.key!)} aria-label={`Ordenar por ${c.name}`} title={`Ordenar por ${c.name}`}>
+              <button onClick={() => props.onSort(c.key!)} aria-label={tr(`Sort by ${c.name}`, `Ordenar por ${c.name}`)} title={tr(`Sort by ${c.name}`, `Ordenar por ${c.name}`)}>
                 {c.key === 'read' ? <Icon name="unread" filled /> : <span>{c.label}</span>}
                 {query.sort === c.key && <Icon name={query.dir === 'asc' ? 'up' : 'down'} />}
               </button>
@@ -181,8 +182,8 @@ export function Table(props: Props) {
           >
             {(['favorite', 'read'] as const).map((flag) => {
               const label = flag === 'favorite'
-                ? (row.favorite ? 'Remover dos favoritos' : 'Marcar como favorito')
-                : (row.read ? 'Marcar como não lido' : 'Marcar como lido')
+                ? (row.favorite ? tr('Remove from favorites', 'Remover dos favoritos') : tr('Mark as favorite', 'Marcar como favorito'))
+                : (row.read ? tr('Mark as unread', 'Marcar como não lido') : tr('Mark as read', 'Marcar como lido'))
               return (
                 <div key={flag} role="gridcell" className="center">
                   <button
@@ -203,13 +204,13 @@ export function Table(props: Props) {
             })}
             <div role="gridcell" title={authorsShort(row.authors)}>{authorsShort(row.authors)}</div>
             <div role="gridcell" title={row.title}>
-              {row.needsReview && <span className="warn" title="Revisar dados"><Icon name="review" /></span>}
-              {row.hasPdf && <span className="clip" title="Com PDF"><Icon name="pdf" /></span>}
+              {row.needsReview && <span className="warn" title={tr('Needs review', 'Revisar dados')}><Icon name="review" /></span>}
+              {row.hasPdf && <span className="clip" title={tr('Has PDF', 'Com PDF')}><Icon name="pdf" /></span>}
               {row.title}
             </div>
             <div role="gridcell">{row.year}</div>
             <div role="gridcell" title={row.journal}>{row.journal}</div>
-            <div role="gridcell">{new Date(row.addedAt).toLocaleDateString('pt-BR')}</div>
+            <div role="gridcell">{new Date(row.addedAt).toLocaleDateString(LOCALE)}</div>
           </div>
         ))}
       </div>

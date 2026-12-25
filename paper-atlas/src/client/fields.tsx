@@ -1,26 +1,27 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ArticleData, ArticleType, Author } from '../lib/types.ts'
+import { tr } from './i18n.ts'
 
 export const TYPES: [ArticleType, string][] = [
-  ['article', 'Artigo'], ['book', 'Livro'], ['chapter', 'Capítulo'], ['conference', 'Trabalho em evento'],
-  ['thesis', 'Tese ou dissertação'], ['preprint', 'Preprint'], ['other', 'Outro'],
+  ['article', tr('Article', 'Artigo')], ['book', tr('Book', 'Livro')], ['chapter', tr('Chapter', 'Capítulo')], ['conference', tr('Conference paper', 'Trabalho em evento')],
+  ['thesis', tr('Thesis or dissertation', 'Tese ou dissertação')], ['preprint', 'Preprint'], ['other', tr('Other', 'Outro')],
 ]
 
 type TextKey = Exclude<keyof ArticleData, 'type'>
 
 export const FORM_FIELDS: { key: TextKey; label: string; lines?: boolean; hint?: string; half?: boolean }[] = [
-  { key: 'title', label: 'Título', lines: true },
-  { key: 'authors', label: 'Autores', lines: true, hint: 'Um por linha: Sobrenome, Nome' },
-  { key: 'journal', label: 'Revista' },
-  { key: 'year', label: 'Ano', half: true },
+  { key: 'title', label: tr('Title', 'Título'), lines: true },
+  { key: 'authors', label: tr('Authors', 'Autores'), lines: true, hint: tr('One per line: Last name, First name', 'Um por linha: Sobrenome, Nome') },
+  { key: 'journal', label: tr('Journal', 'Revista') },
+  { key: 'year', label: tr('Year', 'Ano'), half: true },
   { key: 'volume', label: 'Volume', half: true },
-  { key: 'issue', label: 'Número', half: true },
-  { key: 'pages', label: 'Páginas', half: true },
-  { key: 'publisher', label: 'Editora' },
+  { key: 'issue', label: tr('Issue', 'Número'), half: true },
+  { key: 'pages', label: tr('Pages', 'Páginas'), half: true },
+  { key: 'publisher', label: tr('Publisher', 'Editora') },
   { key: 'doi', label: 'DOI' },
   { key: 'url', label: 'Link' },
-  { key: 'abstract', label: 'Resumo', lines: true },
-  { key: 'keywords', label: 'Palavras-chave', lines: true, hint: 'Separadas por ponto e vírgula' },
+  { key: 'abstract', label: tr('Abstract', 'Resumo'), lines: true },
+  { key: 'keywords', label: tr('Keywords', 'Palavras-chave'), lines: true, hint: tr('Separated by semicolons', 'Separadas por ponto e vírgula') },
 ]
 
 export function toText(data: ArticleData, key: TextKey): string {
@@ -41,11 +42,11 @@ export function fromText(key: TextKey, text: string): Partial<ArticleData> {
   if (key === 'authors') return { authors: value.split('\n').map(parseAuthor).filter((a) => a.last || a.first) }
   if (key === 'keywords') return { keywords: value.split(/[;\n]/).map((k) => k.trim()).filter(Boolean) }
   if (key === 'year') {
-    if (value && !/^\d{1,4}$/.test(value)) throw new Error('Ano inválido.')
+    if (value && !/^\d{1,4}$/.test(value)) throw new Error(tr('Invalid year.', 'Ano inválido.'))
     return { year: value ? Number(value) : null }
   }
   if (key === 'doi') return { doi: value || null }
-  if (key === 'title' && !value) throw new Error('O título é obrigatório.')
+  if (key === 'title' && !value) throw new Error(tr('The title is required.', 'O título é obrigatório.'))
   return { [key]: value }
 }
 

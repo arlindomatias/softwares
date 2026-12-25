@@ -3,6 +3,7 @@ import type {
   ImportSummary, LibraryInfo, PdfUploadResult, Scope, Tag,
 } from '../lib/types.ts'
 import type { Query } from './url.ts'
+import { language, tr } from './i18n.ts'
 
 export class ApiFailure extends Error {
   code: ApiError['error']
@@ -21,16 +22,16 @@ async function send(method: string, path: string, body?: unknown, signal?: Abort
     res = await fetch(`/api${path}`, {
       method,
       signal,
-      headers: json ? { 'content-type': 'application/json' } : undefined,
+      headers: { 'accept-language': language, ...(json && { 'content-type': 'application/json' }) },
       body: json ? JSON.stringify(body) : (body as FormData | undefined),
     })
   } catch (e) {
     if (signal?.aborted) throw e
-    throw new ApiFailure({ error: 'network', message: 'Não foi possível falar com o servidor.' })
+    throw new ApiFailure({ error: 'network', message: tr('Could not reach the server.', 'Não foi possível falar com o servidor.') })
   }
   if (res.ok) return res
   const error = (await res.json().catch(() => null)) as ApiError | null
-  throw new ApiFailure(error?.message ? error : { error: 'internal', message: `Erro no servidor (${res.status}).` })
+  throw new ApiFailure(error?.message ? error : { error: 'internal', message: tr(`Server error (${res.status}).`, `Erro no servidor (${res.status}).`) })
 }
 
 async function call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -87,7 +88,7 @@ export const api = {
   exportFile: async (format: ExportFormat, what: { ids: number[] } | { scope: Scope }) => {
     const res = await send('POST', '/export', { format, ...what })
     const name = /filename="?([^";]+)"?/.exec(res.headers.get('content-disposition') ?? '')?.[1]
-    return { blob: await res.blob(), name: name ?? `biblioteca.${format === 'bibtex' ? 'bib' : 'ris'}` }
+    return { blob: await res.blob(), name: name ?? `${tr('library', 'biblioteca')}.${format === 'bibtex' ? 'bib' : 'ris'}` }
   },
   app: () => call<{ canQuit: boolean }>('GET', '/app'),
   quit: () => call<void>('POST', '/quit'),

@@ -3,6 +3,7 @@ import type { Article, CitationStyle, Tag } from '../lib/types.ts'
 import type { ArticlePatch } from './api.ts'
 import { AutoTextarea, FORM_FIELDS, TYPES, fromText, toText } from './fields.tsx'
 import { Icon } from './icons.tsx'
+import { LOCALE, tr } from './i18n.ts'
 
 export const STYLES: [CitationStyle, string][] = [['abnt', 'ABNT'], ['apa', 'APA'], ['vancouver', 'Vancouver'], ['bibtex', 'BibTeX']]
 
@@ -35,7 +36,7 @@ function Editable({ label, value, lines, placeholder, onSave }: {
         cancelled.current = true
         setDraft(null)
         e.currentTarget.blur()
-      } else if (e.key === 'Enter' && (!lines || label === 'Título')) {
+      } else if (e.key === 'Enter' && (!lines || label === tr('Title', 'Título'))) {
         e.preventDefault()
         e.currentTarget.blur()
       }
@@ -81,38 +82,38 @@ export function Details(props: Props) {
       {article.needsReview && (
         <div className="banner">
           <Icon name="review" />
-          <span>Revise os dados deste artigo.</span>
-          <button onClick={() => props.onSave({ needsReview: false }).catch(() => {})}>Marcar como revisado</button>
+          <span>{tr('Review the data of this article.', 'Revise os dados deste artigo.')}</span>
+          <button onClick={() => props.onSave({ needsReview: false }).catch(() => {})}>{tr('Mark as reviewed', 'Marcar como revisado')}</button>
         </div>
       )}
       <div className="buttons">
-        <button className="primary" disabled={!article.hasPdf} onClick={props.onView}><Icon name="pdf" />Ver PDF</button>
-        <button disabled={!article.hasPdf} onClick={() => props.onOpen('viewer')}>Abrir no sistema</button>
-        <button disabled={!article.hasPdf} onClick={() => props.onOpen('directory')}>Abrir pasta</button>
+        <button className="primary" disabled={!article.hasPdf} onClick={props.onView}><Icon name="pdf" />{tr('View PDF', 'Ver PDF')}</button>
+        <button disabled={!article.hasPdf} onClick={() => props.onOpen('viewer')}>{tr('Open in system', 'Abrir no sistema')}</button>
+        <button disabled={!article.hasPdf} onClick={() => props.onOpen('directory')}>{tr('Open folder', 'Abrir pasta')}</button>
         {article.hasPdf ? (
-          <button onClick={props.onRemovePdf}>Remover PDF</button>
+          <button onClick={props.onRemovePdf}>{tr('Remove PDF', 'Remover PDF')}</button>
         ) : (
-          <button onClick={() => file.current!.click()}>Anexar PDF</button>
+          <button onClick={() => file.current!.click()}>{tr('Attach PDF', 'Anexar PDF')}</button>
         )}
         <input ref={file} type="file" accept="application/pdf,.pdf" hidden onChange={(e) => {
           const chosen = e.target.files?.[0]
           if (chosen) props.onAttach(chosen)
           e.target.value = ''
         }} />
-        <button disabled={!article.doi || props.busy} title={article.doi ? '' : 'Informe o DOI primeiro'} onClick={props.onRefresh}>
-          Atualizar via DOI
+        <button disabled={!article.doi || props.busy} title={article.doi ? '' : tr('Enter the DOI first', 'Informe o DOI primeiro')} onClick={props.onRefresh}>
+          {tr('Update via DOI', 'Atualizar via DOI')}
         </button>
       </div>
       <div className="buttons">
-        <select aria-label="Estilo de citação" value={style} onChange={(e) => setStyle(e.target.value as CitationStyle)}>
+        <select aria-label={tr('Citation style', 'Estilo de citação')} value={style} onChange={(e) => setStyle(e.target.value as CitationStyle)}>
           {STYLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
-        <button onClick={() => props.onCite(style)}>Copiar citação</button>
+        <button onClick={() => props.onCite(style)}>{tr('Copy citation', 'Copiar citação')}</button>
       </div>
 
       <div className="fields">
         <label>
-          <span>Tipo</span>
+          <span>{tr('Type', 'Tipo')}</span>
           <select value={article.type} onChange={(e) => props.onSave({ type: e.target.value as Article['type'] }).catch(() => {})}>
             {TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
@@ -124,17 +125,17 @@ export function Details(props: Props) {
           </div>
         ))}
         <div className="field">
-          <span>Etiquetas</span>
+          <span>{tr('Tags', 'Etiquetas')}</span>
           <div className="chips">
             {tags.filter((t) => article.tagIds.includes(t.id)).map((t) => (
               <span key={t.id} className="chip">
                 {t.name}
-                <button aria-label={`Remover etiqueta ${t.name}`} title="Remover" onClick={() => props.onRemoveTag(t.id)}><Icon name="close" /></button>
+                <button aria-label={tr(`Remove tag ${t.name}`, `Remover etiqueta ${t.name}`)} title={tr('Remove', 'Remover')} onClick={() => props.onRemoveTag(t.id)}><Icon name="close" /></button>
               </span>
             ))}
             <input
-              aria-label="Adicionar etiqueta"
-              placeholder="Adicionar etiqueta"
+              aria-label={tr('Add tag', 'Adicionar etiqueta')}
+              placeholder={tr('Add tag', 'Adicionar etiqueta')}
               list="tag-names"
               onKeyDown={(e) => {
                 if (e.key === 'Escape') e.currentTarget.value = ''
@@ -152,10 +153,10 @@ export function Details(props: Props) {
       </div>
 
       <p className="meta">
-        {article.doi && <><a href={`https://doi.org/${article.doi}`} target="_blank" rel="noreferrer">Abrir no doi.org</a><br /></>}
-        {/^https?:\/\//i.test(article.url) && <><a href={article.url} target="_blank" rel="noreferrer">Abrir link</a><br /></>}
-        {article.pdfName && <>Arquivo: {article.pdfName}<br /></>}
-        Adicionado em {new Date(article.addedAt).toLocaleString('pt-BR')}
+        {article.doi && <><a href={`https://doi.org/${article.doi}`} target="_blank" rel="noreferrer">{tr('Open on doi.org', 'Abrir no doi.org')}</a><br /></>}
+        {/^https?:\/\//i.test(article.url) && <><a href={article.url} target="_blank" rel="noreferrer">{tr('Open link', 'Abrir link')}</a><br /></>}
+        {article.pdfName && <>{tr('File', 'Arquivo')}: {article.pdfName}<br /></>}
+        {tr('Added on', 'Adicionado em')} {new Date(article.addedAt).toLocaleString(LOCALE)}
       </p>
     </div>
   )

@@ -12,3 +12,13 @@ it('quits only when the program allows it', async () => {
   expect((await portable.send('POST', '/quit')).status).toBe(204)
   await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce())
 })
+
+it('answers in English unless the client asks for Portuguese', async () => {
+  const { app } = setup()
+  const message = async (language?: string) => {
+    const response = await app.request('/api/articles/9', { headers: language ? { 'Accept-Language': language } : {} })
+    return (await response.json()).message
+  }
+  expect(await message()).toBe('Article not found.')
+  expect(await Promise.all([message('pt'), message('en')])).toEqual(['Artigo não encontrado.', 'Article not found.'])
+})

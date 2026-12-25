@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Scope, SearchField, SortKey } from '../lib/types.ts'
+import { tr } from './i18n.ts'
 
 export interface Query {
   scope: Scope
@@ -10,8 +11,8 @@ export interface Query {
 }
 
 export const FIELDS: [SearchField, string][] = [
-  ['all', 'Todos os campos'], ['title', 'Título'], ['authors', 'Autores'], ['abstract', 'Resumo'],
-  ['keywords', 'Palavras-chave'], ['journal', 'Revista'], ['year', 'Ano'], ['tags', 'Etiquetas'], ['doi', 'DOI'],
+  ['all', tr('All fields', 'Todos os campos')], ['title', tr('Title', 'Título')], ['authors', tr('Authors', 'Autores')], ['abstract', tr('Abstract', 'Resumo')],
+  ['keywords', tr('Keywords', 'Palavras-chave')], ['journal', tr('Journal', 'Revista')], ['year', tr('Year', 'Ano')], ['tags', tr('Tags', 'Etiquetas')], ['doi', 'DOI'],
 ]
 
 const SORTS: SortKey[] = ['read', 'authors', 'title', 'year', 'journal', 'addedAt']

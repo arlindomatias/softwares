@@ -9,6 +9,7 @@ import { bad } from '../errors.ts'
 import { formBody, jsonBody, toIds } from '../input.ts'
 import { transaction } from '../library.ts'
 import { findByDoi, getArticle, insertArticle, listArticles } from '../store.ts'
+import { tr } from '../../lib/language.ts'
 
 const STYLES: CitationStyle[] = ['abnt', 'apa', 'vancouver', 'bibtex']
 
@@ -23,7 +24,7 @@ export function transferRoutes({ library }: Deps) {
   routes.post('/citations', async (c) => {
     const body = await jsonBody(c)
     const style = body.style as CitationStyle
-    if (!STYLES.includes(style)) throw bad('Estilo de citação inválido.')
+    if (!STYLES.includes(style)) throw bad(tr('Invalid citation style.', 'Estilo de citação inválido.'))
     const ids = toIds(body.ids)
     const db = library.db()
     return c.json({ text: formatCitations(ids.map((id) => getArticle(db, id)), style) })
@@ -31,9 +32,9 @@ export function transferRoutes({ library }: Deps) {
 
   routes.post('/import', async (c) => {
     const file = (await formBody(c)).get('file')
-    if (!(file instanceof File)) throw bad('Envie um arquivo .bib ou .ris.')
+    if (!(file instanceof File)) throw bad(tr('Send a .bib or .ris file.', 'Envie um arquivo .bib ou .ris.'))
     const extension = /\.(bib|ris)$/i.exec(file.name)?.[1].toLowerCase()
-    if (!extension) throw bad('Envie um arquivo .bib ou .ris.')
+    if (!extension) throw bad(tr('Send a .bib or .ris file.', 'Envie um arquivo .bib ou .ris.'))
     const parse = extension === 'bib' ? parseBibtex : parseRis
     const { articles, errors } = parse(await file.text())
 
@@ -45,7 +46,7 @@ export function transferRoutes({ library }: Deps) {
         if (doi && findByDoi(db, doi) !== undefined) {
           summary.duplicates.push({ title: article.title, doi })
         } else if (!article.title.trim()) {
-          summary.errors.push(`Registro sem título ignorado${doi ? ` (${doi})` : ''}.`)
+          summary.errors.push(`${tr('Record without a title skipped', 'Registro sem título ignorado')}${doi ? ` (${doi})` : ''}.`)
         } else {
           insertArticle(db, { ...article, doi })
           summary.added++
@@ -57,9 +58,9 @@ export function transferRoutes({ library }: Deps) {
 
   routes.post('/export', async (c) => {
     const body = await jsonBody(c)
-    if (body.format !== 'bibtex' && body.format !== 'ris') throw bad('Formato inválido.')
+    if (body.format !== 'bibtex' && body.format !== 'ris') throw bad(tr('Invalid format.', 'Formato inválido.'))
     const format = FORMATS[body.format]
-    if (body.ids === undefined && typeof body.scope !== 'string') throw bad('Informe os artigos a exportar.')
+    if (body.ids === undefined && typeof body.scope !== 'string') throw bad(tr('Choose the articles to export.', 'Informe os artigos a exportar.'))
     const ids = body.ids === undefined ? undefined : toIds(body.ids)
     const db = library.db()
     const selected = ids ?? listArticles(db, { scope: body.scope as string, sort: 'addedAt' }).map((a) => a.id)

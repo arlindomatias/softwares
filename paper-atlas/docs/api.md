@@ -2,7 +2,7 @@
 
 Base `/api`, JSON unless stated. Types are in `src/lib/types.ts`.
 Errors return `ApiError` with status 400, 404, 409 (duplicate, conflict), 502 (network) or 500.
-`message` is Portuguese and can be shown to the user.
+`message` can be shown to the user. It is English, or Portuguese with `Accept-Language: pt`.
 
 | Method and path | Body or query | Returns |
 |---|---|---|

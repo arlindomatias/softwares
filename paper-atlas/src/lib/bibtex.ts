@@ -2,6 +2,7 @@ import { parseDoi } from './doi.ts'
 import { splitSuffix } from './names.ts'
 import { normalize } from './normalize.ts'
 import type { ArticleData, ArticleType, Author } from './types.ts'
+import { tr } from './language.ts'
 
 const ACCENTS: Record<string, string> = {
   '`': '\u0300', "'": '\u0301', '^': '\u0302', '~': '\u0303', '=': '\u0304', u: '\u0306', '.': '\u0307',
@@ -127,7 +128,7 @@ class Reader {
       else if (char === '{') depth++
       else if (char === '}') depth--
     }
-    throw new Error('chaves ou aspas não fechadas')
+    throw new Error(tr('unclosed braces or quotes', 'chaves ou aspas não fechadas'))
   }
 
   value(macros: Map<string, string>): string {
@@ -137,7 +138,7 @@ class Reader {
       else if (this.take('"')) value += this.until('"')
       else {
         const name = this.word(/[^\s,#{}()="]+/y)
-        if (!name) throw new Error('valor ausente')
+        if (!name) throw new Error(tr('missing value', 'valor ausente'))
         value += macros.get(name.toLowerCase()) ?? name
       }
     } while (this.take('#'))
@@ -148,10 +149,10 @@ class Reader {
     const fields = new Map<string, string>()
     while (!this.take(close)) {
       const name = this.word(/[^\s,={}()"#]+/y).toLowerCase()
-      if (!name || !this.take('=')) throw new Error('campo mal formado')
+      if (!name || !this.take('=')) throw new Error(tr('malformed field', 'campo mal formado'))
       fields.set(name, this.value(macros))
       if (!this.take(',')) {
-        if (!this.take(close)) throw new Error('falta vírgula ou fechamento')
+        if (!this.take(close)) throw new Error(tr('missing comma or closing delimiter', 'falta vírgula ou fechamento'))
         break
       }
     }
@@ -219,17 +220,17 @@ export function parseBibtex(text: string): { articles: ArticleData[]; errors: st
         for (const [name, value] of reader.fields(close, macros)) macros.set(name, value)
       } else {
         key = reader.word(/[^\s,{}()=]*/y)
-        if (!reader.take(',')) throw new Error('falta a chave de citação')
+        if (!reader.take(',')) throw new Error(tr('missing citation key', 'falta a chave de citação'))
         const article = toArticle(type, reader.fields(close, macros))
         if (article.title) articles.push(article)
-        else errors.push(`Entrada "${key}": sem título.`)
+        else errors.push(tr(`Entry "${key}": no title.`, `Entrada "${key}": sem título.`))
       }
       entry.lastIndex = reader.pos
     } catch (error) {
-      if (type !== 'comment') errors.push(`Entrada "${key || type}": ${(error as Error).message}.`)
+      if (type !== 'comment') errors.push(`${tr('Entry', 'Entrada')} "${key || type}": ${(error as Error).message}.`)
     }
   }
-  if (!articles.length && !errors.length && source.trim()) errors.push('Nenhuma entrada BibTeX encontrada.')
+  if (!articles.length && !errors.length && source.trim()) errors.push(tr('No BibTeX entries found.', 'Nenhuma entrada BibTeX encontrada.'))
   return { articles, errors }
 }
 

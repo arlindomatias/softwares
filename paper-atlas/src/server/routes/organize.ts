@@ -6,6 +6,7 @@ import type { Deps } from '../app.ts'
 import { Fail } from '../errors.ts'
 import { jsonBody, toId, toName } from '../input.ts'
 import { RECENT_MS, SUBTREE } from '../store.ts'
+import { tr } from '../../lib/language.ts'
 
 function counts(db: DatabaseSync): Counts {
   const since = new Date(Date.now() - RECENT_MS).toISOString()
@@ -21,7 +22,7 @@ function counts(db: DatabaseSync): Counts {
 
 function folder(db: DatabaseSync, id: number): Folder {
   const row = db.prepare('SELECT id, name, parent_id FROM folders WHERE id = ?').get(id)
-  if (!row) throw new Fail('not_found', 'Pasta não encontrada.')
+  if (!row) throw new Fail('not_found', tr('Folder not found.', 'Pasta não encontrada.'))
   const count = db.prepare(`${SUBTREE} SELECT COUNT(DISTINCT article_id) AS n FROM article_folders
     WHERE folder_id IN (SELECT id FROM sub)`).get(id)!.n as number
   return { id, name: row.name as string, parentId: row.parent_id as number | null, count }
@@ -32,7 +33,7 @@ const TAGS = `SELECT t.id, t.name, COUNT(a.article_id) AS count
 
 function tag(db: DatabaseSync, id: number): Tag {
   const row = db.prepare(`${TAGS} WHERE t.id = ? GROUP BY t.id`).get(id)
-  if (!row) throw new Fail('not_found', 'Etiqueta não encontrada.')
+  if (!row) throw new Fail('not_found', tr('Tag not found.', 'Etiqueta não encontrada.'))
   return { ...row } as unknown as Tag
 }
 
@@ -66,7 +67,7 @@ export function organizeRoutes({ library }: Deps) {
     if (body.parentId !== undefined) {
       parentId = body.parentId === null ? null : folder(db, toId(body.parentId)).id
       if (parentId !== null && db.prepare(`${SUBTREE} SELECT 1 FROM sub WHERE id = ?`).get(id, parentId)) {
-        throw new Fail('conflict', 'Uma pasta não pode ficar dentro dela mesma.')
+        throw new Fail('conflict', tr('A folder cannot be inside itself.', 'Uma pasta não pode ficar dentro dela mesma.'))
       }
     }
     db.prepare('UPDATE folders SET name = ?, parent_id = ? WHERE id = ?').run(name, parentId, id)
@@ -100,7 +101,7 @@ export function organizeRoutes({ library }: Deps) {
     const db = library.db()
     tag(db, id)
     if (db.prepare('SELECT 1 FROM tags WHERE name_norm = ? AND id <> ?').get(normalize(name), id)) {
-      throw new Fail('conflict', 'Já existe uma etiqueta com este nome.')
+      throw new Fail('conflict', tr('A tag with this name already exists.', 'Já existe uma etiqueta com este nome.'))
     }
     db.prepare('UPDATE tags SET name = ?, name_norm = ? WHERE id = ?').run(name, normalize(name), id)
     return c.json(tag(db, id))

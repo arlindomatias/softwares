@@ -4,7 +4,7 @@
 
 | Topic | Choice |
 |---|---|
-| Form | Local web app, UI in Brazilian Portuguese |
+| Form | Local web app, UI in English by default, Brazilian Portuguese optional |
 | Server | Node 24 runs the TypeScript directly. Hono, bound to 127.0.0.1:4317 |
 | Database | `node:sqlite`, one file, rollback journal so no `-wal` file reaches the cloud folder |
 | PDFs | Stored as BLOBs in the database, in their own table |

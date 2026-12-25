@@ -1,4 +1,5 @@
 import type { ApiError } from '../lib/types.ts'
+import { tr } from '../lib/language.ts'
 
 const STATUS = {
   bad_request: 400,
@@ -29,4 +30,4 @@ export class Fail extends Error {
   }
 }
 
-export const bad = (message = 'Requisição inválida.') => new Fail('bad_request', message)
+export const bad = (message = tr('Invalid request.', 'Requisição inválida.')) => new Fail('bad_request', message)
