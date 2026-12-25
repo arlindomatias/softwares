@@ -161,6 +161,7 @@ impl Queue {
             ToWorker::Outline { document, revision } => {
                 (document, revision, Task::Outline(Vec::new(), false))
             }
+            ToWorker::Properties { document, revision } => (document, revision, Task::Properties),
             ToWorker::Links {
                 document,
                 revision,

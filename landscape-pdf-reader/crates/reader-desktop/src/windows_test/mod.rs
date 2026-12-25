@@ -49,6 +49,9 @@ struct Desk {
     copied: Option<String>,
     /// The texts that the panel drew last.
     labels: Vec<String>,
+    /// The keys that `hold` changed, and the cursor of the last frame.
+    held: Modifiers,
+    cursor: eframe::egui::CursorIcon,
     faults: Arc<Faults>,
     sent: Arc<Sent>,
     store: Option<JoinHandle<()>>,
@@ -94,6 +97,8 @@ impl Desk {
             windows: BTreeSet::new(),
             copied: None,
             labels: Vec::new(),
+            held: NONE,
+            cursor: Default::default(),
             faults,
             sent,
             store: Some(store.thread),
@@ -194,6 +199,7 @@ impl Desk {
             None => app.ui(ui, &mut eframe::Frame::_new_kittest()),
         });
         output.textures_delta.clear();
+        self.cursor = output.platform_output.cursor_icon;
         for command in &output.platform_output.commands {
             if let eframe::egui::OutputCommand::CopyText(text) = command {
                 self.copied = Some(text.clone());
@@ -255,12 +261,17 @@ impl Desk {
         control.rect.center()
     }
 
+    fn hold(&mut self, window: ViewportId, modifiers: Modifiers) {
+        self.held = modifiers;
+        self.frame(window, vec![Event::ModifiersChanged(modifiers)]);
+    }
+
     fn button(&mut self, window: ViewportId, pos: Pos2, button: PointerButton, pressed: bool) {
         let event = Event::PointerButton {
             pos,
             button,
             pressed,
-            modifiers: NONE,
+            modifiers: self.held,
         };
         self.frame(window, vec![Event::PointerMoved(pos), event]);
     }

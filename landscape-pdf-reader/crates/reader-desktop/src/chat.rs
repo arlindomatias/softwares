@@ -5,8 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::mpsc::{Sender, channel};
-use std::thread;
+use std::sync::mpsc::Sender;
 
 use reader_core::chat::{
     CUSTOM, LOCAL_LIMIT, Message, PROVIDERS, PageText, Pages, Provider, REMOTE_LIMIT, Role,
@@ -22,6 +21,7 @@ use reader_core::{DocumentId, Revision, SubtabId, ViewerId};
 use reader_services::UnboundedSender;
 use serde::{Deserialize, Serialize};
 
+use crate::settings::writer;
 use crate::state::{Field, State, page_label};
 
 /// Pages asked for at a time, so that a selection does not wait for a book.
@@ -231,18 +231,7 @@ impl Chat {
         if let Ok(text) = fs::read_to_string(&path) {
             self.settings = serde_json::from_str(&text).unwrap_or_default();
         }
-        let (writer, changes) = channel::<String>();
-        self.writer = Some(writer);
-        thread::spawn(move || {
-            for text in changes {
-                let new = path.with_extension("new");
-                let folder = path.parent().map_or(Ok(()), fs::create_dir_all);
-                let written = folder.and_then(|()| fs::write(&new, text));
-                if let Err(error) = written.and_then(|()| fs::rename(&new, &path)) {
-                    eprintln!("The settings were not saved: {error}");
-                }
-            }
-        });
+        self.writer = Some(writer(path));
     }
 
     fn save(&self) {

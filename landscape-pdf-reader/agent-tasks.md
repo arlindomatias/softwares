@@ -125,6 +125,28 @@ One session does these tasks in order. Milestone 5 is on hold.
 | M6.4 | Build the `.deb` package. | Done on 2026-12-24. See `milestone-6.md` |
 | M6.5 | Run the release checks of the plan. | Done on 2026-12-24. Results are in `milestone-6.md` |
 
+## Backlog
+
+Requested by the user. B1 to B15 were done on 2026-12-25.
+
+| ID | Role | Task | Done when |
+|---|---|---|---|
+| B1 | Desktop | `Shift` with the up or down arrow scrolls about 5 times faster than the arrow alone. | A test covers both speeds, and the shortcut table in `README.md` lists it |
+| B2 | Desktop | Add **Settings** to the panel **Menu**. It holds the options of B5, B6 and B7. | Settings opens from the menu, and its values survive a restart |
+| B3 | Desktop | Move the day and night choice from the main panel to **View**. Keep **Night, original pages** there. Needs B9. | The main panel no longer shows the choice, and View changes it |
+| B4 | Desktop | `Ctrl+I` switches between day and night. | A test covers both directions, and the shortcut table in `README.md` lists it |
+| B5 | Desktop | Add a setting for how many times faster `Shift` with an arrow scrolls. The default is 5. Needs B1 and B2. | A test covers the default and a changed value |
+| B6 | Desktop | Add a setting to show or hide the scroll bar of the reading window. It is hidden by default, as now. Needs B2. | A test covers both states |
+| B7 | Desktop | Add a setting for the scroll speed of the mouse wheel. The default is the current speed. Needs B2. | A test covers the default and a changed value |
+| B8 | Desktop | Replace **Hand** and **Select Text** with one button that switches the mode. Its icon shows the current mode: a hand, or a text cursor. | A test covers both modes, and the accessible name states the current mode |
+| B9 | Desktop | Add a **View** button to the right of **Menu**. Move the page mode, **Fit page**, **Fit width** and **Rotate** into it. | The main panel no longer shows them, and View changes each one |
+| B10 | Desktop | While `Ctrl` is held, the hand or text cursor becomes an arrow, and a click follows the link below it. No drag pans or selects then. A plain click on an internal link works as now. | A test covers both modes and the release of `Ctrl`, and `README.md` mentions it |
+| B11 | PDF, Desktop | Report web links too. Today the worker drops them, so no click works. `Ctrl` with a click opens them in the browser. Only `http` and `https` count, and the address shows on hover. Needs B10. | A test opens a web link, and another refuses other schemes |
+| B12 | Desktop | Move every subtab and viewer entry of **Menu** into one submenu, **Navigation**: new, close, next, previous, rename, open or move to a new viewer, and **Go to Viewer**. | A test reaches each entry through the submenu, and **Menu** no longer shows them directly |
+| B13 | Desktop | Add **Shortcuts** to **Menu**. It lists every shortcut of the reader, also the page keys, `Space` and the mouse. The list comes from the table in `input.rs`, so it cannot get old. | A test finds every entry of that table in the list |
+| B14 | PDF, Desktop | Add **Document Properties** to **Menu**. It shows the file: name, folder, size, dates. It shows the content: title, author, subject, keywords, creator, producer, dates, PDF version, pages, page size. Empty fields are left out. It is disabled without a document. | A test reads the metadata of a sample PDF, and another shows it in the panel |
+| B15 | Desktop | `Ctrl+H` hides the Control Panel and shows it again, from both windows. It does nothing while a text field has the focus, or when no viewer is open. It replaces `Ctrl+Shift+P`, which is removed. **Hide Control Panel** in the menu and **Show Control Panel** in the viewer show the new keys. | A test covers both directions, both windows, a text field and no viewer. `Ctrl+Shift+P` does nothing, and the shortcut table in `README.md` lists only `Ctrl+H` |
+
 ## Later milestones
 
 Split these into tasks when the previous exit test passes. The Lead updates the contracts first in every milestone.

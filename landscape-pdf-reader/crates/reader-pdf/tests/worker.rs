@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use reader_core::protocol::{
-    FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, Password, TileKey,
-    ToWorker, read_message, write_message,
+    FromWorker, Glyph, Link, LinkTarget, MAX_MATCHES, Match, OpenError, OutlineItem, Password,
+    TileKey, ToWorker, read_message, write_message,
 };
 use reader_core::selection;
 use reader_core::{
@@ -533,7 +533,9 @@ fn book(name: &str) -> PathBuf {
          /Kids [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 99 0 R] >>"
             .into(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
-        page("/Contents 20 0 R /Annots [30 0 R 31 0 R 32 0 R 33 0 R 34 0 R 35 0 R 36 0 R 98 0 R]"),
+        page(
+            "/Contents 20 0 R /Annots [30 0 R 31 0 R 32 0 R 33 0 R 34 0 R 35 0 R 36 0 R 37 0 R 98 0 R]",
+        ),
         page("/Contents 21 0 R /Rotate 90"),
         page("/Contents 22 0 R /CropBox [50 20 150 80]"),
         page("/Contents 23 0 R"),
@@ -596,6 +598,7 @@ fn book(name: &str) -> PathBuf {
             "60 54 80 66",
             "/A << /S /JavaScript /JS (app.alert\\(1\\)) >>",
         ),
+        link("60 54 80 66", "/A << /S /URI /URI (file:///etc/passwd) >>"),
         link("60 54 80 66", "/A << /S /Launch /F (/bin/true) >>"),
         link("10 100 -20 90", "/A << /S /GoTo /D [8 0 R /Fit] >>"),
         link("60 54 80 66", "/Dest [97 0 R /Fit]"),
@@ -754,7 +757,7 @@ fn a_huge_outline_is_cut() {
 }
 
 #[test]
-fn only_internal_links_are_reported() {
+fn only_links_to_pages_and_to_the_web_are_reported() {
     let mut worker = Worker::start();
     worker.open(&book("links.pdf")).unwrap();
     worker.send(&links(0));
@@ -770,16 +773,21 @@ fn only_internal_links_are_reported() {
     let expected = [
         Link {
             rect: rect(9.0, 34.0, 50.0, 46.0),
-            destination: Destination {
+            target: LinkTarget::Page(Destination {
                 page: 2,
                 top: Some(10.0),
-            },
+            }),
             text: "Figure 4".into(),
+        },
+        Link {
+            rect: rect(60.0, 34.0, 80.0, 46.0),
+            target: LinkTarget::Web("https://example.com".into()),
+            text: "the".into(),
         },
         // Only the part of the rectangle on the page.
         Link {
             rect: rect(0.0, 0.0, 10.0, 10.0),
-            destination: Destination { page: 4, top: None },
+            target: LinkTarget::Page(Destination { page: 4, top: None }),
             text: String::new(),
         },
     ];
@@ -1177,4 +1185,39 @@ fn a_password_opens_a_protected_file() {
     let text: String = glyphs.iter().map(|glyph| glyph.char).collect();
     assert!(text.contains("A protected page"), "{text}");
     assert_eq!(fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn the_properties_name_the_content_and_the_file() {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Count 1 /MediaBox [0 0 200 100] /Kids [3 0 R] >>".into(),
+        "<< /Type /Page /Parent 2 0 R >>".into(),
+        "<< /Title (River\\nwater) /Author <FEFF004A006F00E3006F> /Producer (Test) \
+         /CreationDate (D:20240115103000-03'00') >>"
+            .into(),
+    ];
+    let path = write_pdf("properties.pdf", &objects, "/Info 4 0 R");
+    let mut worker = Worker::start();
+    worker.open(&path).unwrap();
+    let ask = |revision| ToWorker::Properties {
+        document: DOCUMENT,
+        revision,
+    };
+    worker.send(&ask(REVISION));
+    let FromWorker::Properties { properties, .. } = worker.receive() else {
+        panic!("no properties");
+    };
+    assert_eq!(properties.title, "River water");
+    assert_eq!(properties.author, "Jo\u{e3}o");
+    assert_eq!((&*properties.subject, &*properties.producer), ("", "Test"));
+    assert_eq!(properties.created, "D:20240115103000-03'00'");
+    assert!(properties.version.starts_with("1."));
+    assert_eq!(properties.file_size, fs::metadata(&path).unwrap().len());
+    assert!(properties.file_modified.is_some());
+    worker.send(&ask(Revision(9)));
+    let FromWorker::Properties { properties, .. } = worker.receive() else {
+        panic!("no properties");
+    };
+    assert_eq!(properties, Default::default());
 }

@@ -28,6 +28,25 @@ pub struct View<'a> {
     pixels_per_point: f32,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ScrollBar {
+    /// From 0 at the start of the document to 1 at its end.
+    pub position: f64,
+    /// The visible part of the document.
+    pub part: f64,
+    /// The largest scroll offset in points.
+    end: f64,
+    /// The offset of the anchor in points.
+    offset: f64,
+}
+
+impl ScrollBar {
+    /// The `ScrollBy` distance to a position from 0 to 1.
+    pub fn distance(&self, position: f64) -> f64 {
+        position.clamp(0.0, 1.0) * self.end - self.offset
+    }
+}
+
 /// The start of a window of this size inside `span`.
 fn place(wanted: f64, span: &Range<f64>, window: f64, center: bool) -> f64 {
     let free = span.end - span.start - window;
@@ -252,6 +271,27 @@ impl<'a> View<'a> {
             left - self.anchor.x
         };
         Some((dx, top - self.layout.offset(self.anchor)))
+    }
+
+    /// Where the viewer is in the whole document, for a scroll bar. `None` when
+    /// there is nothing to scroll.
+    pub fn scroll_bar(&self) -> Option<ScrollBar> {
+        let window = self.height / self.scale;
+        let last = self.layout.pages().len() as u32 - 1;
+        // The last row can start later than one window before the end.
+        let first_of_last = if self.layout.mode().is_continuous() {
+            0.0
+        } else {
+            self.layout.page_top(last)
+        };
+        let end = (self.layout.height() - window).max(first_of_last);
+        let top = self.top.max(self.layout.band(self.anchor.page).start);
+        (end > ROUNDING).then(|| ScrollBar {
+            position: (top / end).clamp(0.0, 1.0),
+            part: window / (end + window),
+            end,
+            offset: self.layout.offset(self.anchor),
+        })
     }
 
     /// The `ScrollBy` distance to the end of the scroll range.

@@ -66,6 +66,11 @@ pub enum ToWorker {
         document: DocumentId,
         revision: Revision,
     },
+    /// Answered with `Properties`.
+    Properties {
+        document: DocumentId,
+        revision: Revision,
+    },
     /// Answered with `Links`.
     Links {
         document: DocumentId,
@@ -155,6 +160,12 @@ pub enum FromWorker {
         /// One printed label per page, or empty if the PDF defines none.
         labels: Vec<String>,
     },
+    /// Empty for a stale revision.
+    Properties {
+        document: DocumentId,
+        revision: Revision,
+        properties: Properties,
+    },
     Links {
         document: DocumentId,
         revision: Revision,
@@ -194,11 +205,55 @@ pub struct OutlineItem {
     pub destination: Option<Destination>,
 }
 
-/// A link to a place in the same document. Other links are not reported.
+/// What a PDF says about itself, and the file it was opened from. A text is empty
+/// when the PDF does not have it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Properties {
+    pub title: String,
+    pub author: String,
+    pub subject: String,
+    pub keywords: String,
+    pub creator: String,
+    pub producer: String,
+    /// The dates as the PDF writes them.
+    pub created: String,
+    pub modified: String,
+    pub version: String,
+    /// In bytes.
+    pub file_size: u64,
+    /// Seconds since 1970. Not every file system knows both.
+    pub file_created: Option<i64>,
+    pub file_modified: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LinkTarget {
+    /// A place in the same document.
+    Page(Destination),
+    /// An address that `web_address` accepted.
+    Web(String),
+}
+
+const MAX_ADDRESS: usize = 2000;
+
+/// The address if a browser may open it. The PDF can hold anything here, so other
+/// schemes and characters that a program could misread are refused.
+pub fn web_address(text: &str) -> Option<&str> {
+    let text = text.trim();
+    let (scheme, rest) = text.split_once("://")?;
+    let web = ["http", "https"]
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s));
+    let bad = |c: char| c.is_control() || c.is_whitespace() || "\"'<>`\\".contains(c);
+    let good = web && !rest.is_empty() && text.len() <= MAX_ADDRESS && !text.contains(bad);
+    good.then_some(text)
+}
+
+/// A link to a page or to the web. Other links are not reported.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Link {
     pub rect: PageRect,
-    pub destination: Destination,
+    pub target: LinkTarget,
     /// The text under the link on one line. It can be empty.
     pub text: String,
 }
@@ -333,5 +388,27 @@ mod tests {
         assert!(read_message::<ToWorker>(&mut pipe.as_slice()).is_err());
         assert!(read_message::<ToWorker>(&mut [1u8, 0].as_slice()).is_err());
         assert!(read_message::<ToWorker>(&mut [255u8; 8].as_slice()).is_err());
+    }
+
+    #[test]
+    fn only_addresses_of_the_web_are_accepted() {
+        for good in ["https://example.com/a?b=1&c=%20#d", "HTTP://example.com"] {
+            assert_eq!(web_address(&format!(" {good}\n")), Some(good));
+        }
+        for bad in [
+            "",
+            "https://",
+            "example.com",
+            "file:///etc/passwd",
+            "javascript://%0aalert(1)",
+            "mailto:a@example.com",
+            "-https://example.com",
+            "https://example.com/a b",
+            "https://example.com/\"&calc",
+            "https://example.com/\u{7}",
+        ] {
+            assert_eq!(web_address(bad), None, "{bad}");
+        }
+        assert_eq!(web_address(&format!("https://{}", "a".repeat(3000))), None);
     }
 }

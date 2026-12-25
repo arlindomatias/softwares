@@ -74,7 +74,8 @@ fn main() -> ExitCode {
         };
         files = Some(Files {
             notes: data.join("notes.sqlite"),
-            settings: folder(FOLDERS[1]).join("chat.json"),
+            settings: folder(FOLDERS[1]).join("settings.json"),
+            chat_settings: folder(FOLDERS[1]).join("chat.json"),
             first,
         });
     }

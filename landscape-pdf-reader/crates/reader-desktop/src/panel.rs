@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
+use eframe::egui::containers::menu::{MenuConfig, SubMenu, SubMenuButton};
 use eframe::egui::{
     self, Align2, Button, ComboBox, Context, Id, Key, Label, Modal, Rect, Response, RichText, Role,
-    ScrollArea, Sense, TextEdit, TextStyle, TextWrapMode, UiBuilder, WidgetInfo, WidgetText, pos2,
-    vec2,
+    ScrollArea, Sense, Slider, Stroke, TextEdit, TextStyle, TextWrapMode, UiBuilder, WidgetInfo,
+    WidgetText, pos2, vec2,
 };
 use reader_core::layout::PageMode;
 use reader_core::protocol::{OpenError, Password};
@@ -13,11 +14,12 @@ use reader_core::workspace::{Command, DocumentState, Effect, NightMode, Tool, Zo
 use reader_core::{Destination, DocumentId, SubtabId, ViewerId};
 
 use crate::chat_pane;
-use crate::input::{Action, ZOOM_STEP, act, key_actions, keys};
+use crate::input::{Action, ZOOM_STEP, act, all_shortcuts, key_actions, keys};
 use crate::list::context_menu;
 use crate::notes::PATIENCE;
 use crate::search::Search;
 use crate::sections::Sections;
+use crate::settings::{ARROW_BOOST, WHEEL_SPEED};
 use crate::state::{self, Shared, Side, State, file_name, page_label};
 use crate::study::{self, Study};
 
@@ -27,6 +29,14 @@ type Job = Box<dyn FnOnce(&Arc<Shared>, &Context)>;
 const TAB_WIDTH: f32 = 170.0;
 /// Rows of tabs shown before they scroll.
 const TAB_ROWS: f32 = 3.0;
+
+/// A window over the panel.
+#[derive(Clone, Copy)]
+enum Dialog {
+    Settings,
+    Shortcuts,
+    Properties(DocumentId),
+}
 
 #[derive(Default)]
 pub struct Panel {
@@ -39,6 +49,7 @@ pub struct Panel {
     renaming: Option<(SubtabId, String)>,
     /// A document that waits for a confirmation to close.
     closing: Option<DocumentId>,
+    dialog: Option<Dialog>,
     /// The subtab last scrolled into view in the tab row.
     shown: Option<SubtabId>,
     sections: Sections,
@@ -149,7 +160,7 @@ impl Panel {
             target,
             jobs: &mut jobs,
         };
-        if self.closing.is_none() && cx.state.leaving.is_none() {
+        if self.closing.is_none() && self.dialog.is_none() && cx.state.leaving.is_none() {
             for action in key_actions(&ctx, Side::Panel) {
                 cx.act(action);
             }
@@ -170,7 +181,6 @@ impl Panel {
         self.subtabs(ui, &mut cx);
         ui.separator();
         self.navigation(ui, &mut cx);
-        layout_row(ui, &mut cx);
         self.tools(ui, &mut cx);
         status(ui, &mut cx);
         self.unlock(ui, &mut cx);
@@ -183,6 +193,7 @@ impl Panel {
         });
         self.study.show(ui, &mut cx);
         self.confirm_close(&ctx, &mut cx);
+        self.show_dialog(&ctx, &mut cx);
         confirm_quit(&ctx, &mut cx);
         drop(state);
         for job in jobs {
@@ -247,6 +258,7 @@ impl Panel {
                 cx.act(Action::Open);
             }
             ui.menu_button("Menu", |ui| self.menu(ui, cx));
+            ui.menu_button("View", |ui| view_menu(ui, cx));
             ui.separator();
             ui.label("Target");
             for (viewer, badge) in &cx.state.badges {
@@ -296,40 +308,82 @@ impl Panel {
             }
         }
         ui.separator();
-        let actions = [
-            ("New Subtab", Action::NewSubtab),
-            ("Close Subtab", Action::CloseSubtab),
-            ("Next Subtab", Action::SwitchSubtab { forward: true }),
-            ("Previous Subtab", Action::SwitchSubtab { forward: false }),
-        ];
-        for (text, action) in actions {
-            if item(ui, any, text, action) {
-                cx.act(action);
+        submenu(ui, "Navigation", |ui| {
+            let actions = [
+                ("New Subtab", Action::NewSubtab),
+                ("Close Subtab", Action::CloseSubtab),
+                ("Next Subtab", Action::SwitchSubtab { forward: true }),
+                ("Previous Subtab", Action::SwitchSubtab { forward: false }),
+            ];
+            for (text, action) in actions {
+                if item(ui, any, text, action) {
+                    cx.act(action);
+                }
             }
+            if let Some((subtab, _)) = shown {
+                if ui.button("Rename Subtab").clicked() {
+                    self.rename(ui.ctx(), cx, subtab);
+                }
+                if ui.button("Open Subtab in New Viewer").clicked() {
+                    cx.run(in_new_viewer(subtab));
+                }
+                if ui.button("Move Subtab to New Viewer").clicked() {
+                    cx.run(Command::MoveToNewViewer(subtab));
+                }
+            }
+            ui.separator();
+            if item(ui, any, "Go to Viewer", Action::SwitchWindow) {
+                cx.act(Action::SwitchWindow);
+            }
+        });
+        ui.separator();
+        let ready = shown.map(|(_, id)| id).filter(|id| {
+            let document = cx.state.workspace.documents.get(id);
+            document.is_some_and(|d| d.state == DocumentState::Ready && !d.pages.is_empty())
+        });
+        let button = Button::new("Document Properties");
+        if ui.add_enabled(ready.is_some(), button).clicked() {
+            self.dialog = ready.map(Dialog::Properties);
         }
-        if let Some((subtab, document)) = shown {
-            if ui.button("Rename Subtab").clicked() {
-                self.rename(ui.ctx(), cx, subtab);
-            }
-            if ui.button("Open Subtab in New Viewer").clicked() {
-                cx.run(in_new_viewer(subtab));
-            }
-            if ui.button("Move Subtab to New Viewer").clicked() {
-                cx.run(Command::MoveToNewViewer(subtab));
-            }
-            if ui.button("Close Document").clicked() {
-                self.close_document(cx, document);
-            }
+        if let Some((_, document)) = shown
+            && ui.button("Close Document").clicked()
+        {
+            self.close_document(cx, document);
         }
         ui.separator();
-        if item(ui, any, "Go to Viewer", Action::SwitchWindow) {
-            cx.act(Action::SwitchWindow);
+        if ui.button("Settings").clicked() {
+            self.dialog = Some(Dialog::Settings);
         }
-        if ui.button("Hide Control Panel").clicked() {
+        if ui.button("Shortcuts").clicked() {
+            self.dialog = Some(Dialog::Shortcuts);
+        }
+        if item(ui, true, "Hide Control Panel", Action::TogglePanel) {
             cx.run(Command::ClosePanel);
         }
         if item(ui, true, "Quit", Action::Quit) {
             cx.act(Action::Quit);
+        }
+    }
+
+    fn show_dialog(&mut self, ctx: &Context, cx: &mut Cx) {
+        let Some(dialog) = self.dialog else {
+            return;
+        };
+        let modal = Modal::new(Id::unique("dialog")).show(ctx, |ui| {
+            // The panel can be narrow.
+            ui.set_width((ctx.content_rect().width() - 50.0).min(390.0));
+            match dialog {
+                Dialog::Settings => settings(ui, cx),
+                Dialog::Shortcuts => shortcuts(ui),
+                Dialog::Properties(document) => properties(ui, cx, document),
+            }
+            ui.add_space(6.0);
+            ui.button("Close").clicked()
+        });
+        let gone = matches!(dialog, Dialog::Properties(id)
+            if !cx.state.workspace.documents.contains_key(&id));
+        if modal.inner || modal.should_close() || gone {
+            self.dialog = None;
         }
     }
 
@@ -604,6 +658,9 @@ impl Panel {
                 cx.run(Command::NextPage(viewer));
             }
             let field = ("page", "Page", "");
+            if !ui.memory(|memory| memory.has_focus(Id::unique("page"))) {
+                self.page.text.clone_from(&label);
+            }
             let (response, entered) = self.page.show(ui, field, 38.0, ready, viewer);
             if entered {
                 self.enter_page(cx);
@@ -669,16 +726,14 @@ impl Panel {
             self.find.text = search.map_or_else(String::new, |(_, s)| s.query.clone());
         }
         ui.horizontal(|ui| {
-            for (value, text) in [(Tool::Hand, "Hand"), (Tool::SelectText, "Select Text")] {
-                let button = toggle(tool == Some(value), text);
-                if ui.add_enabled(tool.is_some(), button).clicked()
-                    && let Some(viewer) = viewer
-                {
-                    cx.run(Command::SetTool {
-                        viewer,
-                        tool: value,
-                    });
-                }
+            if tool_button(ui, tool).clicked()
+                && let (Some(viewer), Some(tool)) = (viewer, tool)
+            {
+                let tool = match tool {
+                    Tool::Hand => Tool::SelectText,
+                    Tool::SelectText => Tool::Hand,
+                };
+                cx.run(Command::SetTool { viewer, tool });
             }
             ui.separator();
             let width = ui.available_width() - 8.0;
@@ -717,49 +772,199 @@ impl Panel {
     }
 }
 
-fn layout_row(ui: &mut egui::Ui, cx: &mut Cx) {
+fn settings(ui: &mut egui::Ui, cx: &mut Cx) {
+    let old = cx.state.settings;
+    let mut new = old;
+    ui.heading("Settings");
+    ui.add_space(6.0);
+    ui.label("Scrolling with Shift and an arrow");
+    let slider = Slider::new(&mut new.arrow_boost, ARROW_BOOST).suffix("x");
+    set_name(&ui.add(slider), "Scrolling with Shift and an arrow");
+    ui.add_space(6.0);
+    ui.label("Speed of the mouse wheel");
+    let slider = Slider::new(&mut new.wheel_speed, WHEEL_SPEED)
+        .step_by(0.25)
+        .suffix("x");
+    set_name(&ui.add(slider), "Speed of the mouse wheel");
+    ui.add_space(6.0);
+    ui.checkbox(&mut new.scroll_bar, "Show the scroll bar of the page");
+    if new != old {
+        cx.update(move |state| state.set_settings(new));
+    }
+}
+
+fn shortcuts(ui: &mut egui::Ui) {
+    ui.heading("Shortcuts");
+    ui.add_space(6.0);
+    let rows = all_shortcuts(ui.ctx());
+    dialog_area(ui, |ui| table(ui, "shortcuts", &rows));
+}
+
+fn properties(ui: &mut egui::Ui, cx: &mut Cx, id: DocumentId) {
+    ui.heading("Document Properties");
+    ui.add_space(6.0);
+    let page = cx.target.and_then(|viewer| cx.state.workspace.view(viewer));
+    let page = page.filter(|(subtab, _)| subtab.document == id);
+    let page = page.map_or(0, |(subtab, _)| subtab.anchor.page);
+    let Some(properties) = cx.state.properties(id).cloned() else {
+        ui.label("Reading...");
+        return;
+    };
+    let Some(document) = cx.state.workspace.documents.get(&id) else {
+        return;
+    };
+    let Some(size) = document.pages.get(page as usize) else {
+        return;
+    };
+    let (file, content) = crate::properties::rows(document, *size, &properties);
+    dialog_area(ui, |ui| {
+        ui.strong("File");
+        table(ui, "file", &file);
+        ui.add_space(6.0);
+        ui.strong("Content");
+        table(ui, "content", &content);
+    });
+}
+
+/// The part of a dialog that scrolls when the panel is low.
+fn dialog_area(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) {
+    let height = (ui.ctx().content_rect().height() - 140.0).max(80.0);
+    // Without the least height, the area keeps the size of what was there before.
+    ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([false, true])
+        .show(ui, content);
+}
+
+/// Names on the left and wrapped texts on the right.
+fn table(ui: &mut egui::Ui, salt: &str, rows: &[(&str, String)]) {
+    const GAP: f32 = 10.0;
+    let left = (ui.available_width() * 0.45).min(if salt == "shortcuts" { 180.0 } else { 90.0 });
+    let right = ui.available_width() - left - GAP;
+    egui::Grid::new(salt)
+        .num_columns(2)
+        .spacing(vec2(GAP, 5.0))
+        .striped(true)
+        .show(ui, |ui| {
+            for (name, text) in rows {
+                for (text, width) in [(RichText::new(*name).weak(), left), (text.into(), right)] {
+                    ui.vertical(|ui| {
+                        ui.set_width(width);
+                        ui.add(Label::new(text).wrap());
+                    });
+                }
+                ui.end_row();
+            }
+        });
+}
+
+/// A submenu that always opens to the right. egui would open it below in a narrow
+/// panel, over the rest of the menu. This one covers only the end of the menu.
+fn submenu(ui: &mut egui::Ui, text: &str, content: impl FnOnce(&mut egui::Ui)) {
+    let arrow = SubMenuButton::arrow_atom(None);
+    let mut button = ui.add(Button::new(text).right_text(arrow));
+    let id = SubMenu::id_from_widget_id(button.id);
+    // The size of the last frame. egui measures a new popup before it shows it.
+    if let Some(popup) = ui.memory(|memory| memory.area_rect(id)) {
+        let margin = egui::Frame::menu(ui.style()).total_margin().sum().x / 2.0;
+        let gap = margin + MenuConfig::find(ui).submenu_gap + 1.0;
+        let right = ui.ctx().content_rect().right() - popup.width() - gap;
+        let anchor = &mut button.interact_rect;
+        anchor.max.x = anchor.max.x.min(right).max(anchor.min.x);
+    }
+    SubMenu::new().show(ui, &button, content);
+}
+
+/// Shows the mode of the pointer. A click changes to the other one.
+fn tool_button(ui: &mut egui::Ui, tool: Option<Tool>) -> Response {
+    let (symbol, name, other) = match tool {
+        Some(Tool::SelectText) => ("", "Mode: Select Text", "Hand"),
+        _ => ("\u{270B}", "Mode: Hand", "Select Text"),
+    };
+    let button = Button::new(symbol).min_size(vec2(28.0, 0.0));
+    let response = ui.add_enabled(tool.is_some(), button);
+    set_name(&response, name);
+    if symbol.is_empty() {
+        // No font of egui has a text cursor.
+        let stroke = Stroke::new(1.5, ui.style().interact(&response).text_color());
+        let (center, height, width) = (response.rect.center(), 6.0, 3.0);
+        let line = |from, to| {
+            ui.painter()
+                .line_segment([center + from, center + to], stroke)
+        };
+        line(vec2(0.0, -height), vec2(0.0, height));
+        line(vec2(-width, -height), vec2(width, -height));
+        line(vec2(-width, height), vec2(width, height));
+    }
+    response.on_hover_text(format!("{name}. Click for {other}."))
+}
+
+fn view_menu(ui: &mut egui::Ui, cx: &mut Cx) {
     let viewer = cx.target;
     let view = viewer.and_then(|viewer| cx.state.workspace.view(viewer));
-    let ready = view.is_some_and(|(_, document)| document.state == DocumentState::Ready);
-    let view = view.filter(|_| ready);
-    let (mode, zoom) = view.map_or((PageMode::default(), None), |(subtab, _)| {
-        (subtab.layout.mode(), Some(subtab.zoom))
-    });
+    let view = view.filter(|(_, document)| document.state == DocumentState::Ready);
+    let ready = view.is_some();
+    let mode = view.map(|(subtab, _)| subtab.layout.mode());
+    let zoom = view.map(|(subtab, _)| subtab.zoom);
     let night = cx.state.workspace.night;
-    ui.horizontal_wrapped(|ui| {
-        let modes = [
-            (PageMode::Single, "Single page"),
-            (PageMode::Continuous, "Continuous"),
-            (PageMode::Facing, "Facing pages"),
-            (PageMode::ContinuousFacing, "Continuous facing"),
-        ];
-        let chosen = ui
-            .add_enabled_ui(ready, |ui| choice(ui, "Page mode", &modes, mode))
-            .inner;
-        if let (Some(mode), Some(viewer)) = (chosen, viewer) {
-            cx.run(Command::SetPageMode { viewer, mode });
+    let item = |ui: &mut egui::Ui, enabled, chosen, text: &str, keys: String| {
+        let mut button = Button::selectable(chosen, text);
+        if !keys.is_empty() {
+            button = button.shortcut_text(keys);
         }
-        for (fit, text) in [(Zoom::FitPage, "Fit page"), (Zoom::FitWidth, "Fit width")] {
-            let action = Action::Zoom(fit);
-            let button = toggle(zoom == Some(fit), text);
-            let response = ui.add_enabled(ready, button);
-            if response.on_hover_text(keys(ui.ctx(), action)).clicked() {
-                cx.act(action);
-            }
+        ui.add_enabled(enabled, button).clicked()
+    };
+    for (value, text) in [
+        (PageMode::Single, "Single page"),
+        (PageMode::Continuous, "Continuous"),
+        (PageMode::Facing, "Facing pages"),
+        (PageMode::ContinuousFacing, "Continuous facing"),
+    ] {
+        if item(ui, ready, mode == Some(value), text, String::new())
+            && let Some(viewer) = viewer
+        {
+            cx.run(Command::SetPageMode {
+                viewer,
+                mode: value,
+            });
         }
-        let text = keys(ui.ctx(), Action::Rotate);
-        if icon(ui, ready, "\u{27F3}", "Rotate", &text).clicked() {
-            cx.act(Action::Rotate);
+    }
+    ui.separator();
+    for (action, chosen, text) in [
+        (
+            Action::Zoom(Zoom::FitPage),
+            zoom == Some(Zoom::FitPage),
+            "Fit page",
+        ),
+        (
+            Action::Zoom(Zoom::FitWidth),
+            zoom == Some(Zoom::FitWidth),
+            "Fit width",
+        ),
+        (Action::Rotate, false, "Rotate"),
+    ] {
+        let keys = keys(ui.ctx(), action);
+        if item(ui, ready, chosen, text, keys) {
+            cx.act(action);
         }
-        let nights = [
-            (NightMode::Off, "Day"),
-            (NightMode::On, "Night"),
-            (NightMode::OriginalPages, "Night, original pages"),
-        ];
-        if let Some(night) = choice(ui, "Night mode", &nights, night) {
-            cx.run(Command::SetNightMode(night));
+    }
+    ui.separator();
+    for (value, text) in [
+        (NightMode::Off, "Day"),
+        (NightMode::On, "Night"),
+        (NightMode::OriginalPages, "Night, original pages"),
+    ] {
+        // The shortcut stands beside the mode that it would choose.
+        let keys = if value == night.switched() {
+            keys(ui.ctx(), Action::SwitchNight)
+        } else {
+            String::new()
+        };
+        if item(ui, true, value == night, text, keys) {
+            cx.run(Command::SetNightMode(value));
         }
-    });
+    }
 }
 
 /// A menu with one chosen value. Returns a new choice.

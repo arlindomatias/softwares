@@ -77,15 +77,23 @@ Windows can warn about an unknown publisher, because the program is not signed.
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next or previous subtab |
 | `Alt+Left`, `Alt+Right` | Back, forward |
 | `F6` | Switch between the windows |
-| `Ctrl+Shift+P` | Show the Control Panel |
+| `Ctrl+H` | Hide or show the Control Panel |
 | `Left`, `Right` | Previous or next page. A page wider than the window moves sideways first |
+| `Up`, `Down` | Scroll. With `Shift`, 5 times faster |
 | `Ctrl+Plus`, `Ctrl+Minus` | Zoom |
 | `Ctrl+0`, `Ctrl+1`, `Ctrl+2` | Fit page, 100%, fit width |
 | `Ctrl+R` | Rotate |
+| `Ctrl+I` | Switch between day and night |
 | `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
 | `Ctrl+Q` | Quit |
 
 Hold `Space` to drag the page while you select text.
+
+Hold `Ctrl` and click to follow a link. Links to the web open in your browser. The address shows when the pointer rests on the link.
+
+**Menu > Shortcuts** lists every shortcut. **Menu > Document Properties** shows the title, the author and the dates of the PDF.
+
+**Menu > Settings** changes the speed of `Shift` with an arrow and of the mouse wheel. It also shows the scroll bar.
 
 ## Online services
 
@@ -107,6 +115,7 @@ Translation and chat are optional. Each needs your own API key, except a model o
 |---|---|---|
 | Notes | `~/.local/share/landscape-pdf-reader/notes.sqlite` | `%LOCALAPPDATA%\landscape-pdf-reader\notes.sqlite` |
 | Open tabs and positions | `~/.local/share/landscape-pdf-reader/session.json` | `%LOCALAPPDATA%\landscape-pdf-reader\session.json` |
+| Settings | `~/.config/landscape-pdf-reader/settings.json` | `%APPDATA%\landscape-pdf-reader\settings.json` |
 | Chat settings, without keys | `~/.config/landscape-pdf-reader/chat.json` | `%APPDATA%\landscape-pdf-reader\chat.json` |
 
 The password of a PDF is never stored. The reader asks again at each start.

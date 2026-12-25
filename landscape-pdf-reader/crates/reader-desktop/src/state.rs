@@ -13,7 +13,7 @@ use eframe::egui::{
 };
 use reader_core::annotations::{AnnotationId, FromStore, ToStore};
 use reader_core::layout::Anchor;
-use reader_core::protocol::{FromWorker, Glyph, Link, Password, TileKey, ToWorker};
+use reader_core::protocol::{FromWorker, Glyph, Link, Password, Properties, TileKey, ToWorker};
 use reader_core::selection::{self, Caret};
 use reader_core::services::{FromServices, ToServices};
 use reader_core::session::Session;
@@ -30,6 +30,7 @@ use crate::chat::Chat;
 use crate::input::Flick;
 use crate::notes::{Draft, Excerpt, Leaving, Notes, PATIENCE, Saving};
 use crate::search::{self, Search, Status};
+use crate::settings::Settings;
 use crate::tiles::{Place, Tiles};
 use crate::translation::Translator;
 use crate::view::View;
@@ -109,6 +110,8 @@ pub fn window_size(size: [f32; 2]) -> Option<Vec2> {
 
 pub struct State {
     pub workspace: Workspace,
+    pub settings: Settings,
+    pub settings_writer: Option<Sender<String>>,
     pub tiles: Tiles,
     /// Badge numbers. An open viewer keeps its number when another one closes.
     pub badges: BTreeMap<ViewerId, usize>,
@@ -120,6 +123,8 @@ pub struct State {
     pub raise_panel: Option<Box<dyn Fn(String) + Send>>,
     /// `None` until the worker answers.
     pub links: HashMap<(DocumentId, Revision, u32), Option<Vec<Link>>>,
+    /// The document asked about last. `None` until the worker answers.
+    pub properties: Option<(DocumentId, Revision, Option<Properties>)>,
     /// `None` until the worker answers.
     pub texts: HashMap<(DocumentId, Revision, u32), Option<Vec<Glyph>>>,
     pub searches: BTreeMap<DocumentId, Search>,
@@ -140,6 +145,8 @@ pub struct State {
     /// The file dialog is open.
     pub choosing_file: bool,
     pub keyboard: Keyboard,
+    /// Windows whose menu must close, because another window was clicked.
+    pub left_menus: HashSet<ViewportId>,
     pub focus_field: Option<Field>,
     /// The keyboard just moved to the panel. A field that kept its focus then
     /// belongs to the current target.
@@ -170,6 +177,8 @@ impl State {
     ) -> Self {
         let mut state = Self {
             workspace: Workspace::new(),
+            settings: Settings::default(),
+            settings_writer: None,
             tiles: Tiles::default(),
             badges: BTreeMap::new(),
             screens: BTreeMap::new(),
@@ -177,6 +186,7 @@ impl State {
             panel_size: None,
             raise_panel: None,
             links: HashMap::new(),
+            properties: None,
             texts: HashMap::new(),
             searches: BTreeMap::new(),
             notes: BTreeMap::new(),
@@ -198,6 +208,7 @@ impl State {
                 held: HashSet::new(),
                 sorted: HashMap::new(),
             },
+            left_menus: HashSet::new(),
             focus_field: None,
             panel_entered: false,
             probe: None,
@@ -702,6 +713,18 @@ impl State {
                 items,
                 labels,
             }),
+            FromWorker::Properties {
+                document,
+                revision,
+                properties,
+            } => {
+                if let Some((id, asked, answer)) = &mut self.properties
+                    && (*id, *asked) == (document, revision)
+                {
+                    *answer = Some(properties);
+                }
+                vec![Effect::RepaintPanel]
+            }
             FromWorker::Links {
                 document,
                 revision,

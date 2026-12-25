@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    Context, Event, Key, KeyboardShortcut, Modifiers, MouseWheelUnit, Pos2, RawInput, ViewportId,
+    Context, Event, Id, InputOptions, Key, KeyboardShortcut, Modifiers, MouseWheelUnit, Popup,
+    Pos2, RawInput, ViewportId,
 };
 use reader_core::layout::Anchor;
 use reader_core::workspace::{Command, MAX_ZOOM, MIN_ZOOM, Zoom};
@@ -21,6 +22,11 @@ const PAGE_STEP: f64 = 0.9;
 pub enum Action {
     /// Logical pixels, positive to the right and down.
     Scroll(f64, f64),
+    /// Up or down arrow. Shift makes it fast.
+    Line {
+        forward: bool,
+        fast: bool,
+    },
     /// Page Down or Page Up.
     Step {
         forward: bool,
@@ -39,6 +45,8 @@ pub enum Action {
     ZoomBy(f64, Option<Pos2>),
     Zoom(Zoom),
     Rotate,
+    /// Between day and night.
+    SwitchNight,
     Back,
     Forward,
     SwitchSubtab {
@@ -55,7 +63,8 @@ pub enum Action {
     Find,
     Open,
     SwitchWindow,
-    ShowPanel,
+    /// Hides the Control Panel or shows it again.
+    TogglePanel,
     Quit,
 }
 
@@ -64,8 +73,8 @@ const CTRL: Modifiers = Modifiers::CTRL;
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 
 /// Shortcuts of both windows. Menus and tooltips show the first of an action.
-const SHORTCUTS: [(Modifiers, Key, Action); 34] = [
-    (CTRL_SHIFT, Key::P, Action::ShowPanel),
+const SHORTCUTS: [(Modifiers, Key, Action); 35] = [
+    (CTRL, Key::H, Action::TogglePanel),
     (CTRL, Key::O, Action::Open),
     (CTRL, Key::F, Action::Find),
     (NONE, Key::F6, Action::SwitchWindow),
@@ -92,6 +101,7 @@ const SHORTCUTS: [(Modifiers, Key, Action); 34] = [
         Action::StepMatch { forward: false },
     ),
     (CTRL, Key::R, Action::Rotate),
+    (CTRL, Key::I, Action::SwitchNight),
     (CTRL, Key::Num0, Action::Zoom(Zoom::FitPage)),
     (CTRL, Key::Num1, Action::Zoom(Zoom::Factor(1.0))),
     (CTRL, Key::Num2, Action::Zoom(Zoom::FitWidth)),
@@ -128,21 +138,108 @@ fn shortcut(key: Key, modifiers: Modifiers) -> Option<Action> {
 }
 
 /// Keys that move the page. The panel uses them for its own controls.
+const MOVEMENT: [(Modifiers, Key, Action); 10] = [
+    (NONE, Key::ArrowUp, line(false, false)),
+    (NONE, Key::ArrowDown, line(true, false)),
+    (Modifiers::SHIFT, Key::ArrowUp, line(false, true)),
+    (Modifiers::SHIFT, Key::ArrowDown, line(true, true)),
+    (NONE, Key::ArrowLeft, Action::Side { forward: false }),
+    (NONE, Key::ArrowRight, Action::Side { forward: true }),
+    (NONE, Key::PageUp, Action::Step { forward: false }),
+    (NONE, Key::PageDown, Action::Step { forward: true }),
+    (NONE, Key::Home, Action::Start),
+    (NONE, Key::End, Action::End),
+];
+
+const fn line(forward: bool, fast: bool) -> Action {
+    Action::Line { forward, fast }
+}
+
 fn movement(key: Key, modifiers: Modifiers) -> Option<Action> {
-    if modifiers.any() {
-        return None;
+    let matches = |(m, k, _): &&(Modifiers, Key, Action)| *k == key && modifiers.matches_exact(*m);
+    MOVEMENT.iter().find(matches).map(|(_, _, action)| *action)
+}
+
+/// What the pointer and other events do, for the list of shortcuts.
+const OTHER_SHORTCUTS: [(&str, &str); 7] = [
+    ("Copy the selected text", "Ctrl+C"),
+    ("Drag the page while you select text", "Hold Space"),
+    ("Follow a link, also to the web", "Ctrl and click"),
+    ("Zoom at the pointer", "Ctrl and wheel"),
+    ("Scroll", "Wheel"),
+    ("Scroll sideways", "Shift and wheel"),
+    ("Open the menu of a page or a tab", "Right click"),
+];
+
+/// The name of an action and all its keys, in the order of the tables.
+pub fn all_shortcuts(ctx: &Context) -> Vec<(&'static str, String)> {
+    let mut rows: Vec<(&'static str, String)> = Vec::new();
+    for (modifiers, key, action) in SHORTCUTS.iter().chain(&MOVEMENT) {
+        let keys = ctx.format_shortcut(&KeyboardShortcut::new(*modifiers, *key));
+        let name = action.name();
+        match rows.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, all)) => {
+                all.push_str(", ");
+                all.push_str(&keys);
+            }
+            None => rows.push((name, keys)),
+        }
     }
-    Some(match key {
-        Key::ArrowUp => Action::Scroll(0.0, -ARROW_STEP),
-        Key::ArrowDown => Action::Scroll(0.0, ARROW_STEP),
-        Key::ArrowLeft => Action::Side { forward: false },
-        Key::ArrowRight => Action::Side { forward: true },
-        Key::PageUp => Action::Step { forward: false },
-        Key::PageDown => Action::Step { forward: true },
-        Key::Home => Action::Start,
-        Key::End => Action::End,
-        _ => return None,
-    })
+    rows.extend(OTHER_SHORTCUTS.map(|(name, keys)| (name, keys.to_owned())));
+    rows
+}
+
+impl Action {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Scroll(..) => "Scroll",
+            Self::Line {
+                forward: true,
+                fast: false,
+            } => "Scroll down",
+            Self::Line {
+                forward: false,
+                fast: false,
+            } => "Scroll up",
+            Self::Line {
+                forward: true,
+                fast: true,
+            } => "Scroll down fast",
+            Self::Line {
+                forward: false,
+                fast: true,
+            } => "Scroll up fast",
+            Self::Step { forward: true } => "Next screen",
+            Self::Step { forward: false } => "Previous screen",
+            Self::Side { forward: true } | Self::Turn { forward: true } => "Next page",
+            Self::Side { forward: false } | Self::Turn { forward: false } => "Previous page",
+            Self::Start => "Start of the document",
+            Self::End => "End of the document",
+            Self::ZoomBy(factor, _) if factor < 1.0 => "Zoom out",
+            Self::ZoomBy(..) => "Zoom in",
+            Self::Zoom(Zoom::FitPage) => "Fit page",
+            Self::Zoom(Zoom::FitWidth) => "Fit width",
+            Self::Zoom(Zoom::Factor(_)) => "Zoom to 100%",
+            Self::Rotate => "Rotate",
+            Self::SwitchNight => "Switch between day and night",
+            Self::Back => "Back",
+            Self::Forward => "Forward",
+            Self::SwitchSubtab { forward: true } => "Next subtab",
+            Self::SwitchSubtab { forward: false } => "Previous subtab",
+            Self::NewSubtab => "New subtab",
+            Self::CloseSubtab => "Close subtab",
+            Self::StepMatch { forward: true } => "Next match",
+            Self::StepMatch { forward: false } => "Previous match",
+            Self::Copy => "Copy the selected text",
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+            Self::Find => "Find",
+            Self::Open => "Open a PDF",
+            Self::SwitchWindow => "Switch between the windows",
+            Self::TogglePanel => "Hide or show the Control Panel",
+            Self::Quit => "Quit",
+        }
+    }
 }
 
 /// The actions of the keys pressed in this frame. A focused text field keeps
@@ -186,8 +283,25 @@ pub fn act(
     match action {
         Action::Find => return shared.focus_panel(ctx, Some(Field::Find)),
         Action::Open => return shared.choose_file(ctx, viewer),
-        Action::ShowPanel => return shared.run(ctx, Command::ShowPanel),
+        Action::TogglePanel => {
+            return shared.update(ctx, |state| {
+                if !state.workspace.panel_visible {
+                    state.apply(Command::ShowPanel)
+                } else if state.workspace.viewers.is_empty() {
+                    // Hiding the last window would quit.
+                    Vec::new()
+                } else {
+                    state.apply(Command::ClosePanel)
+                }
+            });
+        }
         Action::Quit => return shared.run(ctx, Command::Quit),
+        Action::SwitchNight => {
+            return shared.update(ctx, |state| {
+                let night = state.workspace.night.switched();
+                state.apply(Command::SetNightMode(night))
+            });
+        }
         Action::SwitchWindow if side == Side::Viewer => return shared.focus_panel(ctx, None),
         _ => {}
     }
@@ -316,6 +430,11 @@ fn commands(state: &State, viewer: ViewerId, action: Action) -> Vec<Command> {
     let last = document.pages.len() as u32 - 1;
     let command = match action {
         Action::Scroll(dx, dy) => scroll(view.scroll_by(dx, dy)),
+        Action::Line { forward, fast } => {
+            let boost = if fast { state.settings.arrow_boost } else { 1 };
+            let step = ARROW_STEP * f64::from(boost);
+            scroll(view.scroll_by(0.0, if forward { step } else { -step }))
+        }
         Action::Step { forward } => {
             if view.at_edge(forward) {
                 return commands(state, viewer, Action::Turn { forward });
@@ -481,6 +600,52 @@ pub fn wheel_actions(ctx: &Context, shared: &Shared, viewer: ViewerId) -> Vec<Ac
     actions
 }
 
+/// Closes the menu of this window after a click in another window or program.
+/// egui sees only the clicks inside the window. Runs in the pass of the window.
+pub fn close_left_menu(shared: &Shared, ctx: &Context) {
+    let window = ctx.viewport_id();
+    let (pressed, lost_focus) = ctx.input(|i| {
+        let lost_focus = i.events.contains(&Event::WindowFocused(false));
+        (i.pointer.any_pressed(), lost_focus)
+    });
+    let mut state = shared.lock();
+    if pressed {
+        // A click does not always move the focus.
+        let viewers = state.workspace.viewers.keys().copied().map(viewport_id);
+        let windows = viewers.chain([ViewportId::ROOT]);
+        let others: Vec<_> = windows.filter(|other| *other != window).collect();
+        for other in &others {
+            ctx.request_repaint_of(*other);
+        }
+        state.left_menus.extend(others);
+    }
+    let left = state.left_menus.remove(&window);
+    drop(state);
+    if left || lost_focus {
+        // A window has one open popup, so this closes any. `Popup::close_all`
+        // would also close a menu that just opened in the other window.
+        let none = Id::unique("no menu");
+        Popup::open_id(ctx, none);
+        Popup::close_id(ctx, none);
+        ctx.request_repaint();
+    }
+}
+
+/// Sets how far a wheel step moves in the window of the next pass. A wheel that
+/// zooms, a touchpad and the panel keep the speed of egui.
+pub fn set_wheel_speed(shared: &Shared, ctx: &Context, raw: &RawInput) {
+    let zooms = raw.events.iter().any(|event| {
+        matches!(event, Event::MouseWheel { modifiers, .. } if modifiers.ctrl || modifiers.command)
+    });
+    let speed = if raw.viewport_id == ViewportId::ROOT || zooms {
+        1.0
+    } else {
+        shared.lock().settings.wheel_speed
+    };
+    let normal = InputOptions::default().line_scroll_speed;
+    ctx.options_mut(|options| options.input_options.line_scroll_speed = normal * speed);
+}
+
 /// Sorts the keys of a window before its pass: they stay, or they go to the
 /// window that has the keyboard. See `Keyboard`.
 pub fn route_keys(shared: &Shared, ctx: &Context, raw: &mut RawInput) {
@@ -577,6 +742,7 @@ mod tests {
         assert_eq!(shortcut(Key::Plus, Modifiers::SHIFT), zoom_in);
         assert_eq!(shortcut(Key::Minus, Modifiers::SHIFT), None);
         assert_eq!(movement(Key::A, NONE), None);
+        assert_eq!(movement(Key::PageDown, Modifiers::SHIFT), None);
     }
 
     fn flick(
@@ -623,5 +789,17 @@ mod tests {
             assert!(!matches!(action, Some(Action::Scroll(..))));
         }
         assert_eq!(turns, 4);
+    }
+
+    #[test]
+    fn the_list_has_every_shortcut() {
+        let ctx = Context::default();
+        let rows = all_shortcuts(&ctx);
+        for (modifiers, key, action) in SHORTCUTS.iter().chain(&MOVEMENT) {
+            let keys = ctx.format_shortcut(&KeyboardShortcut::new(*modifiers, *key));
+            let row = rows.iter().find(|(name, _)| *name == action.name());
+            let all = &row.unwrap().1;
+            assert!(all.split(", ").any(|k| k == keys), "{keys} is not in {all}");
+        }
     }
 }

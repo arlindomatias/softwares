@@ -128,6 +128,16 @@ pub enum NightMode {
     OriginalPages,
 }
 
+impl NightMode {
+    /// Day after any night, and night after day.
+    pub fn switched(self) -> Self {
+        match self {
+            Self::Off => Self::On,
+            Self::On | Self::OriginalPages => Self::Off,
+        }
+    }
+}
+
 /// An independent reading position in a document.
 #[derive(Clone, Debug)]
 pub struct Subtab {

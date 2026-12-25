@@ -17,6 +17,8 @@ egui = { version = "=0.38.1", default-features = false, features = ["monochrome_
 pdfium-render = { version = "=0.9.8", default-features = false, features = ["pdfium_8179", "thread_safe"] }
 postcard = { version = "1.2", default-features = false, features = ["use-std"] }
 rfd = "0.18"
+# Local time for the dates of a file.
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 # A second reader gives its file to the first one.
 interprocess = "2.4"
 # Reads the file number, which tells one file from another on Windows.
