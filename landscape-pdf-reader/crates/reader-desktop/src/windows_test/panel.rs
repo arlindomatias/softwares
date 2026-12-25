@@ -3,10 +3,11 @@ use reader_core::annotations::Kind;
 use reader_core::layout::PageMode;
 use reader_core::protocol::OpenError;
 use reader_core::selection::{Caret, Selection};
-use reader_core::workspace::{Document, Tool, Zoom};
+use reader_core::workspace::{Document, NightMode, Tool, Zoom};
 use reader_core::{Colors, Destination};
 
 use crate::search::Status;
+use crate::settings::Settings;
 
 fn found(desk: &mut Desk, viewer: ViewerId) -> usize {
     let document = desk.document(viewer);
@@ -157,13 +158,8 @@ fn every_control_has_a_name_and_tab_reaches_it() {
             "Page",
             "Zoom out",
             "Zoom in",
-            "Page mode: Continuous",
-            "Fit page",
-            "Fit width",
-            "Rotate",
-            "Night mode: Day",
-            "Hand",
-            "Select Text",
+            "View",
+            "Mode: Select Text",
             "Find",
             "Chapters",
             "Pages",
@@ -432,28 +428,94 @@ fn a_search_that_is_replaced_says_so() {
 #[test]
 fn layout_controls_change_only_the_target() {
     let (mut desk, first, second) = Desk::two_viewers();
-    desk.click(PANEL, "Page mode: Continuous");
-    desk.click(PANEL, "Facing pages");
-    desk.click(PANEL, "Fit page");
-    desk.click(PANEL, "Select Text");
-    desk.click(PANEL, "Rotate");
+    for item in ["Continuous", "Fit page", "Rotate", "Day"] {
+        assert!(desk.control(PANEL, item).is_none(), "{item}");
+    }
+    for item in ["Fit width", "Facing pages", "Fit page", "Rotate"] {
+        desk.click(PANEL, "View");
+        desk.click(PANEL, item);
+    }
+    desk.click(PANEL, "Mode: Hand");
     let looks = |viewer| {
         desk.state(|state| {
             let subtab = state.workspace.view(viewer).unwrap().0;
-            (subtab.layout.mode(), subtab.zoom, subtab.tool)
+            let turned = subtab.layout.rotation() != Default::default();
+            (subtab.layout.mode(), subtab.zoom, subtab.tool, turned)
         })
     };
     assert_eq!(
         looks(second),
-        (PageMode::Facing, Zoom::FitPage, Tool::SelectText)
+        (PageMode::Facing, Zoom::FitPage, Tool::SelectText, true)
     );
     assert_eq!(
         looks(first),
-        (PageMode::Continuous, Zoom::Factor(1.0), Tool::Hand)
+        (PageMode::Continuous, Zoom::Factor(1.0), Tool::Hand, false)
     );
-    desk.click(PANEL, "Night mode: Day");
-    desk.click(PANEL, "Night");
-    assert!(desk.control(PANEL, "Night mode: Night").is_some());
+    desk.click(PANEL, "Mode: Select Text");
+    assert!(desk.control(PANEL, "Mode: Hand").is_some());
+    for (item, night) in [
+        ("Night", NightMode::On),
+        ("Night, original pages", NightMode::OriginalPages),
+        ("Day", NightMode::Off),
+    ] {
+        desk.click(PANEL, "View");
+        desk.click(PANEL, item);
+        assert_eq!(desk.state(|state| state.workspace.night), night);
+    }
+}
+
+#[test]
+fn a_shortcut_switches_between_day_and_night() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let night = |desk: &Desk| desk.state(|state| state.workspace.night);
+    for window in [PANEL, viewport_id(viewer)] {
+        desk.command_key(window, Key::I);
+        assert_eq!(night(&desk), NightMode::On);
+        desk.command_key(window, Key::I);
+        assert_eq!(night(&desk), NightMode::Off);
+    }
+    desk.run(Command::SetNightMode(NightMode::OriginalPages));
+    desk.command_key(PANEL, Key::I);
+    assert_eq!(night(&desk), NightMode::Off);
+}
+
+#[test]
+fn settings_change_in_their_window_and_survive_a_restart() {
+    let folder = std::env::temp_dir().join(format!("reader-settings-{}", std::process::id()));
+    let path = folder.join("settings.json");
+    let (mut desk, _) = Desk::open("/a.pdf");
+    desk.shared.lock().keep_settings(path.clone());
+    assert_eq!(desk.state(|state| state.settings), Settings::default());
+    desk.menu_item("Settings");
+    for name in [
+        "Scrolling with Shift and an arrow",
+        "Speed of the mouse wheel",
+    ] {
+        let sliders = desk.controls[&PANEL].iter();
+        let slider = sliders.filter(|c| c.role == Role::Slider && c.name == name);
+        let rect = slider.map(|c| c.rect).next().unwrap();
+        let place = rect.left_center() + vec2(70.0, 0.0);
+        desk.click_at(PANEL, place, PointerButton::Primary);
+    }
+    desk.click(PANEL, "Show the scroll bar of the page");
+    desk.click(PANEL, "Close");
+    assert!(desk.control(PANEL, "Speed of the mouse wheel").is_none());
+    let chosen = desk.state(|state| state.settings);
+    assert!(chosen.arrow_boost > 5 && chosen.wheel_speed > 1.0 && chosen.scroll_bar);
+
+    let start = Instant::now();
+    let restarted = || {
+        let next = Desk::new(false);
+        next.shared.lock().keep_settings(path.clone());
+        next.state(|state| state.settings)
+    };
+    while restarted() != chosen {
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+    std::fs::write(&path, r#"{"arrow_boost": 900, "wheel_speed": -3}"#).unwrap();
+    let limited = restarted();
+    assert_eq!((limited.arrow_boost, limited.wheel_speed), (20, 0.25));
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// Wayland cannot move the focus, so the focused window passes its keys on.
@@ -781,4 +843,147 @@ fn a_password_opens_a_protected_document() {
         assert_eq!(notes.len(), 1);
         assert!(notes[0].text.is_empty());
     });
+}
+
+#[test]
+fn a_click_outside_closes_a_menu() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    let left = || vec![Event::WindowFocused(false)];
+    for (menu, item) in [("Menu", "Settings"), ("View", "Fit page")] {
+        desk.click(PANEL, menu);
+        assert!(desk.control(PANEL, item).is_some());
+        desk.click_at(PANEL, pos2(300.0, 700.0), PointerButton::Primary);
+        assert!(desk.control(PANEL, item).is_none());
+        // Another window or program gets the click.
+        desk.click(PANEL, menu);
+        desk.frame(PANEL, left());
+        desk.settle();
+        assert!(desk.control(PANEL, item).is_none());
+        // Not every system reports the focus.
+        desk.click(PANEL, menu);
+        desk.click_at(window, pos2(5.0, 5.0), PointerButton::Primary);
+        assert!(desk.control(PANEL, item).is_none());
+    }
+    let place = pos2(5.0, 5.0);
+    desk.click_at(window, place, PointerButton::Secondary);
+    // The panel can report late that the viewer took the focus.
+    desk.frame(PANEL, left());
+    desk.settle();
+    assert!(desk.control(window, "Show Control Panel").is_some());
+    desk.frame(window, left());
+    desk.settle();
+    assert!(desk.control(window, "Show Control Panel").is_none());
+    desk.click_at(window, place, PointerButton::Secondary);
+    desk.click_at(PANEL, pos2(300.0, 700.0), PointerButton::Primary);
+    assert!(desk.control(window, "Show Control Panel").is_none());
+}
+
+#[test]
+fn the_navigation_submenu_holds_the_subtab_and_viewer_entries() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let entries = [
+        "New Subtab",
+        "Close Subtab",
+        "Next Subtab",
+        "Previous Subtab",
+        "Rename Subtab",
+        "Open Subtab in New Viewer",
+        "Move Subtab to New Viewer",
+        "Go to Viewer F6",
+    ];
+    let menu_item = |desk: &Desk, name: &str| {
+        let tab_button = desk.position(PANEL, "Zoom in").y;
+        let entry = format!("{name} Ctrl+");
+        let mut controls = desk.controls[&PANEL].iter();
+        controls
+            .any(|c| (c.name == name || c.name.starts_with(&entry)) && c.rect.top() > tab_button)
+    };
+    for width in [320.0, 417.0, 500.0] {
+        desk.sizes.insert(PANEL, vec2(width, 584.0));
+        desk.settle();
+        desk.click(PANEL, "Menu");
+        for entry in entries {
+            assert!(!menu_item(&desk, entry), "{entry}");
+        }
+        let submenu = desk.controls[&PANEL].iter();
+        let submenu = submenu.map(|c| c.name.clone());
+        let submenu = submenu.filter(|name| name.starts_with("Navigation"));
+        let submenu: Vec<_> = submenu.collect();
+        desk.click(PANEL, &submenu[0]);
+        for entry in entries {
+            let entry_control = desk.controls[&PANEL].iter().rev();
+            let mut entry_control =
+                entry_control.filter(|c| c.name.starts_with(entry) && c.rect.right() <= width);
+            assert!(entry_control.next().is_some(), "{entry} at {width}");
+        }
+        // It opens beside the entry, so a straight way down reaches the others.
+        let button = desk.control(PANEL, &submenu[0]).unwrap().rect;
+        let first = desk
+            .control(PANEL, "New Subtab Ctrl+T")
+            .unwrap()
+            .rect
+            .left_center();
+        assert!(
+            (first.y - button.center().y).abs() < 5.0,
+            "{first} {button}"
+        );
+        let x = button.left() + 30.0;
+        assert!(first.x > x + 20.0, "{first} {button}");
+        for y in [button.center().y, desk.position(PANEL, "Shortcuts").y] {
+            desk.frame(PANEL, vec![Event::PointerMoved(pos2(x, y))]);
+            desk.frame(PANEL, vec![]);
+        }
+        let place = pos2(x, desk.position(PANEL, "Shortcuts").y);
+        desk.click_at(PANEL, place, PointerButton::Primary);
+        desk.settle();
+        desk.click(PANEL, "Close");
+    }
+    desk.click(PANEL, "Menu");
+    let name = desk.controls[&PANEL]
+        .iter()
+        .find(|c| c.name.starts_with("Navigation"));
+    let name = name.unwrap().name.clone();
+    desk.click(PANEL, &name);
+    desk.click(PANEL, "Move Subtab to New Viewer");
+    assert_ne!(desk.target(), viewer);
+}
+
+#[test]
+fn the_menu_shows_the_shortcuts_and_the_properties() {
+    let mut desk = Desk::new(false);
+    desk.settle();
+    desk.menu_item("Document Properties");
+    assert!(desk.control(PANEL, "Close").is_none());
+    desk.key(PANEL, Key::Escape, NONE);
+
+    let says = |desk: &Desk, text: &str| desk.labels.iter().any(|label| label == text);
+    desk.load(desk.target(), "/a.pdf");
+    desk.menu_item("Shortcuts");
+    assert!(says(&desk, "Hide or show the Control Panel") && says(&desk, "Ctrl+H"));
+    desk.click(PANEL, "Close");
+    assert!(!says(&desk, "Hide or show the Control Panel"));
+
+    desk.menu_item("Document Properties");
+    desk.wait(|state| matches!(state.properties, Some((_, _, Some(_)))));
+    desk.settle();
+    for text in [
+        "a.pdf",
+        "1.2 MB",
+        "River water",
+        "Ana Lima",
+        "2024-01-15 10:30 (UTC-03:00)",
+        "12",
+        "216 x 279 mm",
+    ] {
+        assert!(says(&desk, text), "{text} is not in {:?}", desk.labels);
+    }
+    assert!(!says(&desk, "Subject"));
+    // The window grows when the answer replaces the shorter text.
+    let close = desk.control(PANEL, "Close").unwrap().rect;
+    assert!(close.top() > 580.0, "{close:?}");
+    let document = desk.document(desk.target());
+    desk.run(Command::CloseDocument(document));
+    desk.settle();
+    assert!(desk.control(PANEL, "Close").is_none());
 }

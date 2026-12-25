@@ -2,8 +2,10 @@
 
 use std::ops::ControlFlow;
 
-use pdfium_render::prelude::PdfRect;
-use reader_core::protocol::{FromWorker, Glyph, Link, MAX_MATCHES, OutlineItem};
+use pdfium_render::prelude::{PdfAction, PdfRect};
+use reader_core::protocol::{
+    FromWorker, Glyph, Link, LinkTarget, MAX_MATCHES, OutlineItem, web_address,
+};
 use reader_core::{DocumentId, PageRect, RequestId, Revision};
 
 use crate::documents::{Chapter, Document, Documents};
@@ -28,6 +30,7 @@ pub struct Job {
 pub enum Task {
     /// The chapters read so far, and whether these are all.
     Outline(Vec<Chapter>, bool),
+    Properties,
     /// The page, its links once they are read, and how many have their text.
     Links(u32, Option<Vec<FoundLink>>, usize),
     /// The page.
@@ -39,7 +42,22 @@ pub struct FoundLink {
     bounds: PdfRect,
     rect: PageRect,
     text: String,
-    target: Target,
+    target: Found,
+}
+
+#[derive(Clone, PartialEq)]
+enum Found {
+    Page(Target),
+    Web(String),
+}
+
+impl Found {
+    fn page(&self) -> Option<Target> {
+        match self {
+            Self::Page(target) => Some(*target),
+            Self::Web(_) => None,
+        }
+    }
 }
 
 pub struct Search {
@@ -151,6 +169,11 @@ impl Job {
                     labels,
                 })
             }
+            Task::Properties => ControlFlow::Break(FromWorker::Properties {
+                document,
+                revision,
+                properties: open.map(|open| open.properties()).unwrap_or_default(),
+            }),
             Task::Links(page, found, named) => {
                 let mut links = Vec::new();
                 if let Some(open) = open {
@@ -159,12 +182,15 @@ impl Job {
                         *named += read_text(open, *page, &mut found[*named..]);
                         return ControlFlow::Continue(None);
                     }
-                    if open.load_target(found.iter().map(|l| l.target)) {
+                    if open.load_target(found.iter().filter_map(|l| l.target.page())) {
                         return ControlFlow::Continue(None);
                     }
                     let link = |link: FoundLink| Link {
                         rect: link.rect,
-                        destination: open.destination(&link.target),
+                        target: match link.target {
+                            Found::Page(target) => LinkTarget::Page(open.destination(&target)),
+                            Found::Web(address) => LinkTarget::Web(address),
+                        },
                         text: link.text,
                     };
                     links = found.drain(..).map(link).collect();
@@ -196,7 +222,13 @@ fn read_links(document: &mut Document, page: u32) -> Vec<FoundLink> {
     let links = document.with_page(page, |page, page_box| {
         let mut links: Vec<FoundLink> = Vec::new();
         for link in page.links().iter().take(MAX_LINKS) {
-            let target = Target::new(link.action(), link.destination(), pages);
+            let target = match link.action() {
+                Some(PdfAction::Uri(action)) => {
+                    let address = action.uri().unwrap_or_default();
+                    web_address(&address).map(|address| Found::Web(address.into()))
+                }
+                action => Target::new(action, link.destination(), pages).map(Found::Page),
+            };
             let Some((target, bounds)) = target.zip(link.rect().ok()) else {
                 continue;
             };
@@ -204,7 +236,7 @@ fn read_links(document: &mut Document, page: u32) -> Vec<FoundLink> {
                 continue;
             };
             // `pdfium-render` repeats a link that follows another annotation.
-            if (links.last()).is_none_or(|l| (l.bounds, l.target) != (bounds, target)) {
+            if (links.last()).is_none_or(|l| l.bounds != bounds || l.target != target) {
                 links.push(FoundLink {
                     bounds,
                     rect,

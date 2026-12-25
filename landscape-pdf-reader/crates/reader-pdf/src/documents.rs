@@ -1,13 +1,14 @@
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::ptr;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use pdfium_render::prelude::*;
-use reader_core::protocol::{FileId, MAX_FRAME, OpenError, Password, TileKey};
+use reader_core::protocol::{FileId, MAX_FRAME, OpenError, Password, Properties, TileKey};
 use reader_core::{Colors, Destination, DocumentId, PageSize, Revision};
 
 use crate::geometry::{PageBox, Target};
@@ -30,6 +31,8 @@ const DEFAULT_SIZE: PageSize = PageSize {
 const MAX_OUTLINE: usize = 10_000;
 const MAX_TITLE: usize = 300;
 const MAX_LABEL: usize = 32;
+/// Characters of one text in the properties.
+const MAX_PROPERTY: usize = 2000;
 /// Bytes of all labels. A document above it shows page numbers.
 const MAX_LABELS: usize = 16 * 1024 * 1024;
 
@@ -76,6 +79,7 @@ pub struct Document<'a> {
     revision: Revision,
     sizes: Vec<PageSize>,
     labels: Vec<String>,
+    metadata: Metadata,
     // Pages that were loaded before. `None` is a damaged page.
     boxes: HashMap<u32, Option<PageBox>>,
     // Loading a page parses its content, so the last one stays loaded.
@@ -112,6 +116,7 @@ impl<'a> Documents<'a> {
         }
         let file = File::open(path).map_err(unreadable)?;
         let opened = file_id(&file).map_err(unreadable)?;
+        let metadata = file.metadata().map_err(unreadable)?;
         // C text ends at a zero, so no password can hold one.
         let password = password.map(|password| password.0.replace('\0', ""));
         let loaded = self.load(&file, path, password.as_deref());
@@ -141,6 +146,7 @@ impl<'a> Documents<'a> {
                 revision,
                 sizes: sizes.clone(),
                 labels,
+                metadata,
                 boxes: HashMap::new(),
                 page: None,
                 pdf,
@@ -290,6 +296,33 @@ impl Document<'_> {
         &self.labels
     }
 
+    pub fn properties(&self) -> Properties {
+        use PdfDocumentMetadataTagType as Tag;
+        let metadata = self.pdf.metadata();
+        let text = |tag| {
+            let found = metadata.iter().find(|t| t.tag_type() == tag);
+            found.map_or_else(String::new, |t| one_line(t.value(), MAX_PROPERTY))
+        };
+        let seconds = |time: io::Result<SystemTime>| {
+            let since = time.ok()?.duration_since(UNIX_EPOCH).ok()?;
+            i64::try_from(since.as_secs()).ok()
+        };
+        Properties {
+            title: text(Tag::Title),
+            author: text(Tag::Author),
+            subject: text(Tag::Subject),
+            keywords: text(Tag::Keywords),
+            creator: text(Tag::Creator),
+            producer: text(Tag::Producer),
+            created: text(Tag::CreationDate),
+            modified: text(Tag::ModificationDate),
+            version: version(self.pdf.version()),
+            file_size: self.metadata.len(),
+            file_created: seconds(self.metadata.created()),
+            file_modified: seconds(self.metadata.modified()),
+        }
+    }
+
     /// Runs `read` on a page. The page for the next render stays loaded.
     /// Returns `None` for a damaged page.
     pub fn with_page<T>(
@@ -349,6 +382,24 @@ impl Document<'_> {
         }
         chapters
     }
+}
+
+fn version(version: PdfDocumentVersion) -> String {
+    use PdfDocumentVersion as Version;
+    match version {
+        Version::Unset => "",
+        Version::Pdf1_0 => "1.0",
+        Version::Pdf1_1 => "1.1",
+        Version::Pdf1_2 => "1.2",
+        Version::Pdf1_3 => "1.3",
+        Version::Pdf1_4 => "1.4",
+        Version::Pdf1_5 => "1.5",
+        Version::Pdf1_6 => "1.6",
+        Version::Pdf1_7 => "1.7",
+        Version::Pdf2_0 => "2.0",
+        Version::Other(version) => return format!("{}.{}", version / 10, version % 10),
+    }
+    .into()
 }
 
 fn label(utf16: &[u8]) -> String {

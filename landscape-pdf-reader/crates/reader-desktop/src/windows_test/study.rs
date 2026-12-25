@@ -393,8 +393,10 @@ fn the_notes_list_goes_to_places_and_deletes() {
     desk.click(PANEL, "Notes");
     let rows = |desk: &Desk| -> Vec<String> {
         let controls = desk.controls[&PANEL].iter();
-        let rows = controls.filter(|c| c.name.contains(", Yellow:"));
-        rows.map(|c| c.name.clone()).collect()
+        let mut rows: Vec<_> = controls.filter(|c| c.name.contains(", Yellow:")).collect();
+        // The window lists its controls in no fixed order.
+        rows.sort_by(|a, b| a.rect.top().total_cmp(&b.rect.top()));
+        rows.iter().map(|c| c.name.clone()).collect()
     };
     let names = rows(&desk);
     assert_eq!(names.len(), 2);

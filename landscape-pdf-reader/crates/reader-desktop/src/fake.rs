@@ -13,8 +13,8 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use reader_core::protocol::{
-    FileId, FromWorker, Glyph, Link, MAX_MATCHES, Match, OpenError, OutlineItem, Password, TileKey,
-    ToWorker,
+    FileId, FromWorker, Glyph, Link, LinkTarget, MAX_MATCHES, Match, OpenError, OutlineItem,
+    Password, Properties, TileKey, ToWorker,
 };
 use reader_core::{Colors, Destination, DocumentId, PageRect, PageSize, RequestId, Revision};
 
@@ -39,6 +39,8 @@ const TEXT: [&str; 6] = [
 ];
 /// Link text in `TEXT` and the page it leads to.
 const LINKS: [(&str, u32); 2] = [("Figure 4", 7), ("Appendix", 9)];
+/// Link text in `TEXT` and its address.
+pub const WEB_LINK: (&str, &str) = ("earlier study", "https://example.org/study?a=1&b=2");
 const LINES: u32 = 24;
 const LEFT: f32 = 72.0;
 const FIRST_LINE: f32 = 200.0;
@@ -112,7 +114,10 @@ impl Worker {
     fn receive(&mut self, message: ToWorker) -> Option<FromWorker> {
         match message {
             ToWorker::Render { .. } => self.renders.push_back(message),
-            ToWorker::Outline { .. } | ToWorker::Links { .. } | ToWorker::Text { .. } => {
+            ToWorker::Outline { .. }
+            | ToWorker::Properties { .. }
+            | ToWorker::Links { .. }
+            | ToWorker::Text { .. } => {
                 self.background.push_back(message);
             }
             ToWorker::Open {
@@ -198,6 +203,11 @@ impl Worker {
                     labels,
                 })
             }
+            Some(ToWorker::Properties { document, revision }) => Some(FromWorker::Properties {
+                document,
+                revision,
+                properties: properties(self.fake(document, revision).plain),
+            }),
             Some(ToWorker::Links {
                 document,
                 revision,
@@ -376,16 +386,33 @@ fn glyphs(page: u32, plain: bool) -> Vec<Glyph> {
     glyphs
 }
 
+fn properties(plain: bool) -> Properties {
+    if plain {
+        return Properties::default();
+    }
+    Properties {
+        title: "River water".into(),
+        author: "Ana Lima".into(),
+        created: "D:20240115103000-03'00'".into(),
+        version: "1.7".into(),
+        file_size: 1_234_567,
+        file_modified: Some(1_700_000_000),
+        ..Properties::default()
+    }
+}
+
 fn links(page: u32, plain: bool) -> Vec<Link> {
     let mut links = Vec::new();
     for (line, text) in lines(page, plain).iter().enumerate() {
-        for (words, target) in LINKS {
+        let pages = LINKS.map(|(words, page)| {
+            let destination = Destination { page, top: None };
+            (words, LinkTarget::Page(destination))
+        });
+        let web = (WEB_LINK.0, LinkTarget::Web(WEB_LINK.1.into()));
+        for (words, target) in pages.into_iter().chain([web]) {
             links.extend(text.find(words).map(|start| Link {
                 rect: letters(line, start, words.len()),
-                destination: Destination {
-                    page: target,
-                    top: None,
-                },
+                target,
                 text: words.into(),
             }));
         }

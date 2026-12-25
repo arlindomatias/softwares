@@ -1,4 +1,5 @@
 use super::*;
+use crate::fake::WEB_LINK;
 use reader_core::layout::PageMode;
 use reader_core::workspace::{MAX_ZOOM, MIN_ZOOM, NightMode, Tool, Zoom};
 use reader_core::{Colors, Destination, Rotation};
@@ -271,11 +272,23 @@ fn the_shortcut_and_the_context_menu_show_the_panel() {
     desk.run(Command::ClosePanel);
     assert!(!visible(&desk));
     desk.key(window, Key::P, modifiers);
+    assert!(!visible(&desk));
+    for (window, shown) in [(window, true), (PANEL, false), (window, true)] {
+        desk.command_key(window, Key::H);
+        assert_eq!(visible(&desk), shown);
+    }
+    desk.click(PANEL, "Find");
+    desk.command_key(PANEL, Key::H);
     assert!(visible(&desk));
-    desk.run(Command::ClosePanel);
+    desk.key(PANEL, Key::Escape, NONE);
+    desk.menu_item("Hide Control Panel");
     desk.click_at(window, pos2(5.0, 5.0), PointerButton::Secondary);
     desk.click(window, "Show Control Panel");
     assert!(visible(&desk));
+    // Without a viewer nothing would be left on the screen.
+    desk.run(Command::CloseViewer(viewer));
+    desk.command_key(PANEL, Key::H);
+    assert!(visible(&desk) && !desk.state(|state| state.quitting));
 }
 
 #[test]
@@ -355,6 +368,7 @@ fn a_link_menu_keeps_its_document_when_the_viewer_changes() {
     let window = viewport_id(viewer);
     let (document, reading) = (desk.document(viewer), desk.subtab(viewer));
     desk.load(viewer, "/b.pdf");
+    let other = desk.subtab(viewer);
     desk.run(Command::ShowSubtab {
         viewer,
         subtab: reading,
@@ -362,7 +376,12 @@ fn a_link_menu_keeps_its_document_when_the_viewer_changes() {
     desk.settle();
     let place = link(&mut desk, viewer);
     desk.click_at(window, place, PointerButton::Secondary);
-    desk.click(PANEL, "b.pdf");
+    // A click in the panel would close the menu.
+    desk.run(Command::ShowSubtab {
+        viewer,
+        subtab: other,
+    });
+    desk.settle();
     assert_ne!(desk.document(viewer), document);
     desk.click(window, "Open Link in New Subtab");
     assert_eq!(desk.document(viewer), document);
@@ -504,4 +523,152 @@ fn plus_and_minus_zoom_without_ctrl_except_while_typing() {
     desk.click(PANEL, "Find");
     desk.key(PANEL, Key::Plus, NONE);
     assert_eq!(desk.zoom(viewer), 1.0);
+}
+
+#[test]
+fn shift_makes_the_arrows_faster() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    desk.key(window, Key::ArrowDown, NONE);
+    assert_eq!(desk.place(viewer), (1, 30.0));
+    desk.key(window, Key::ArrowDown, Modifiers::SHIFT);
+    assert_eq!(desk.place(viewer), (1, 180.0));
+    desk.key(window, Key::ArrowUp, Modifiers::SHIFT);
+    assert_eq!(desk.place(viewer), (1, 30.0));
+    desk.shared.lock().settings.arrow_boost = 2;
+    desk.key(window, Key::ArrowDown, Modifiers::SHIFT);
+    assert_eq!(desk.place(viewer), (1, 90.0));
+}
+
+#[test]
+fn the_wheel_speed_changes_only_the_wheel() {
+    let moved = |speed: f32, unit, modifiers| {
+        let (mut desk, viewer) = Desk::open("/a.pdf");
+        let window = viewport_id(viewer);
+        desk.shared.lock().settings.wheel_speed = speed;
+        desk.frame(window, vec![Event::PointerMoved(MIDDLE)]);
+        let step = if unit == MouseWheelUnit::Line {
+            -2.0
+        } else {
+            -80.0
+        };
+        desk.wheel(window, unit, step, modifiers);
+        desk.coast(window);
+        (desk.anchor(viewer).y, desk.zoom(viewer))
+    };
+    let (line, point) = (MouseWheelUnit::Line, MouseWheelUnit::Point);
+    let normal = moved(1.0, line, NONE).0;
+    assert!((normal - 60.0).abs() < 1.0, "{normal}");
+    assert!((moved(3.0, line, NONE).0 - 3.0 * normal).abs() < 1.0);
+    assert!((moved(0.5, line, NONE).0 - 0.5 * normal).abs() < 1.0);
+    assert_eq!(moved(3.0, point, NONE), moved(1.0, point, NONE));
+    let zoom = Modifiers::CTRL | Modifiers::COMMAND;
+    assert_eq!(moved(3.0, line, zoom), moved(1.0, line, zoom));
+}
+
+#[test]
+fn the_scroll_bar_is_hidden_until_it_is_chosen() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    assert!(desk.control(window, "Scroll bar").is_none());
+    desk.shared.lock().settings.scroll_bar = true;
+    let last = desk.state(|state| state.workspace.view(viewer).unwrap().1.pages.len()) as u32;
+    for mode in [PageMode::Continuous, PageMode::Single] {
+        desk.run(Command::SetPageMode { viewer, mode });
+        desk.settle();
+        let bar = desk.control(window, "Scroll bar").unwrap().rect;
+        // The handle stays under the pointer.
+        let top = bar.center_top() + vec2(0.0, 5.0);
+        desk.drag(window, top, bar.center_bottom());
+        desk.settle();
+        let view_end = desk.state(|state| state.view(viewer).unwrap().at_edge(true));
+        assert!(mode == PageMode::Single || view_end);
+        assert!(desk.place(viewer).0 >= last - 1, "{:?}", desk.place(viewer));
+        desk.drag(window, bar.center_bottom() - vec2(0.0, 5.0), top);
+        desk.settle();
+        assert_eq!(desk.place(viewer), (1, 0.0));
+        // The last movement and the release can share a frame.
+        desk.button(window, top, PointerButton::Primary, true);
+        desk.button(window, bar.center_bottom(), PointerButton::Primary, false);
+        desk.settle();
+        assert!(desk.place(viewer).0 >= last - 1, "{:?}", desk.place(viewer));
+        desk.run(Command::GoTo {
+            viewer,
+            destination: Destination { page: 0, top: None },
+        });
+        desk.time += 1.0;
+        desk.settle();
+        // A click beside the handle goes there. No page is selected or panned.
+        desk.click_at(window, bar.center(), PointerButton::Primary);
+        let page = desk.place(viewer).0;
+        assert!(page > 1 && page < last, "{page} of {last}");
+        desk.run(Command::GoTo {
+            viewer,
+            destination: Destination { page: 0, top: None },
+        });
+        desk.settle();
+    }
+}
+
+/// The middle of a link with this text on the first page.
+fn link_named(desk: &mut Desk, viewer: ViewerId, name: &str) -> Pos2 {
+    link(desk, viewer);
+    desk.state(|state| {
+        let (subtab, document) = state.workspace.view(viewer).unwrap();
+        let links = &state.links[&(subtab.document, document.revision, 0)];
+        let mut links = links.as_ref().unwrap().iter();
+        let rect = links.find(|link| link.text == name).unwrap().rect;
+        state.view(viewer).unwrap().part_rect(0, rect).center()
+    })
+}
+
+#[test]
+fn ctrl_turns_both_tools_into_an_arrow_that_follows_links() {
+    use eframe::egui::CursorIcon;
+    let opened = || {
+        let opened = crate::web::OPENED.lock().unwrap();
+        opened.iter().filter(|url| **url == WEB_LINK.1).count()
+    };
+    let empty = pos2(700.0, 850.0);
+    for (count, tool, cursor) in [
+        (0, Tool::Hand, CursorIcon::Grab),
+        (1, Tool::SelectText, CursorIcon::Text),
+    ] {
+        let (mut desk, viewer) = Desk::open("/a.pdf");
+        let window = viewport_id(viewer);
+        desk.run(Command::SetTool { viewer, tool });
+        let web = link_named(&mut desk, viewer, WEB_LINK.0);
+        let hover = |desk: &mut Desk, place| {
+            desk.frame(window, vec![Event::PointerMoved(place)]);
+            desk.frame(window, vec![]);
+            desk.cursor
+        };
+        // Without Ctrl nothing leads to the web.
+        assert_eq!(hover(&mut desk, web), cursor);
+        desk.click_at(window, web, PointerButton::Primary);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(opened(), count);
+
+        desk.hold(window, Modifiers::CTRL | Modifiers::COMMAND);
+        assert_eq!(hover(&mut desk, empty), CursorIcon::Default);
+        assert_eq!(hover(&mut desk, web), CursorIcon::PointingHand);
+        let before = desk.anchor(viewer);
+        desk.drag(window, MIDDLE, MIDDLE - vec2(0.0, 80.0));
+        let selection = desk.state(|s| s.workspace.view(viewer).unwrap().0.selection);
+        assert_eq!((desk.anchor(viewer), selection), (before, None));
+        desk.click_at(window, web, PointerButton::Primary);
+        let start = Instant::now();
+        while opened() == count {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(desk.anchor(viewer), before);
+        // Links inside the document work with Ctrl too.
+        let figure = link_named(&mut desk, viewer, "Figure 4");
+        desk.click_at(window, figure, PointerButton::Primary);
+        assert_eq!(desk.place(viewer).0, 8);
+
+        desk.hold(window, NONE);
+        assert_eq!(hover(&mut desk, empty), cursor);
+    }
 }

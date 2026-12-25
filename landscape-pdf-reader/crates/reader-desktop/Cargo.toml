@@ -8,6 +8,7 @@ rust-version.workspace = true
 eframe.workspace = true
 egui.workspace = true
 interprocess.workspace = true
+jiff.workspace = true
 reader-core.workspace = true
 reader-services.workspace = true
 reader-store.workspace = true

@@ -14,8 +14,10 @@ mod list;
 mod notes;
 mod overlay;
 mod panel;
+mod properties;
 mod search;
 mod sections;
+mod settings;
 pub mod state;
 mod study;
 mod tiles;
@@ -80,8 +82,8 @@ fn set_options(ctx: &eframe::egui::Context) {
 /// Files that the reader keeps.
 pub struct Files {
     pub notes: PathBuf,
-    /// The settings of the chat.
     pub settings: PathBuf,
+    pub chat_settings: PathBuf,
     /// The open documents. A second reader starts empty and leaves the session of
     /// the first alone.
     pub first: Option<First>,
@@ -106,7 +108,10 @@ pub fn run(
     ));
     let (mut session, mut listener) = (None, None);
     if let Some(files) = files {
-        shared.lock().chat.keep_settings(files.settings);
+        let mut state = shared.lock();
+        state.keep_settings(files.settings);
+        state.chat.keep_settings(files.chat_settings);
+        drop(state);
         if let Some(first) = files.first {
             session = Some(Arc::new(first.session));
             listener = first.listener;

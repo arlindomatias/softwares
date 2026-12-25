@@ -66,6 +66,7 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &Context, raw: &mut RawInput) {
         bench::send_input(&self.shared, ctx, raw);
         input::route_keys(&self.shared, ctx, raw);
+        input::set_wheel_speed(&self.shared, ctx, raw);
     }
 
     /// Also runs while the compositor sends the panel no frames.
@@ -90,6 +91,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         bench::panel_started(&self.shared);
+        input::close_left_menu(&self.shared, &ctx);
         self.show_viewers(&ctx);
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         self.shared
