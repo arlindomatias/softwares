@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2168 2168" width="2168" height="2168" stroke="#031638" stroke-linejoin="round" stroke-width="16">
+<title>Livro aberto</title><rect width="2168" height="2168" rx="447" stroke="none" fill="#497db2"/><g transform="translate(0 709)">
+<path id="capa" fill="#ff684b" d="M32 315Q540 110 1084 480Q1628 110 2136 315C1836 304 1440 412 1160 563V580Q1160 618 1122 618H1046Q1008 618 1008 580V563C728 412 332 304 32 315Z"/>
+<path id="folhas" fill="#b2efdc" d="M32 315Q540 40 1084 480Q1628 40 2136 315C1880 235 1400 308 1084 553C768 308 288 235 32 315Z"/>
+<path id="paginas" fill="white" d="M32 315C354 61 891 55 1084 476C1277 55 1814 61 2136 315C1890 173 1370 179 1084 523C798 179 278 173 32 315Z"/>
+</g></svg>

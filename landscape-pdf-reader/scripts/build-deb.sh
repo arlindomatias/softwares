@@ -24,7 +24,7 @@ install -m644 vendor/pdfium/lib/libpdfium.so "$lib"
 ln -s "../lib/$name/reader-desktop" "$tree/usr/bin/$name"
 install -Dm644 packaging/$name.desktop "$tree/usr/share/applications/$name.desktop"
 desktop-file-validate "$tree/usr/share/applications/$name.desktop"
-install -Dm644 landscape-suave.svg "$tree/usr/share/icons/hicolor/scalable/apps/$name.svg"
+install -Dm644 landscape.svg "$tree/usr/share/icons/hicolor/scalable/apps/$name.svg"
 
 {
   echo "Landscape PDF Reader"

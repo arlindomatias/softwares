@@ -6,7 +6,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 
-install -Dm644 "$root/landscape-suave.svg" \
+install -Dm644 "$root/landscape.svg" \
   "$data/icons/hicolor/scalable/apps/landscape-pdf-reader.svg"
 mkdir -p "$data/applications"
 sed "s|^Exec=.*|Exec=\"$root/target/release/reader-desktop\" %f|" \
