@@ -107,7 +107,10 @@ impl eframe::App for App {
         let chosen = gained_focus && !state.viewer_just_closed();
         drop(state);
         if visible {
-            egui::CentralPanel::default().show(ui, |ui| self.panel.show(ui, &self.shared));
+            // The panel sets its own margins, because the sidebar has none.
+            let frame = egui::Frame::new().fill(ui.visuals().panel_fill);
+            let area = egui::CentralPanel::default().frame(frame);
+            area.show(ui, |ui| self.panel.show(ui, &self.shared));
         } else if chosen {
             // On Wayland the hidden panel can still be chosen in the task switcher.
             self.shared.run(&ctx, Command::ShowPanel);

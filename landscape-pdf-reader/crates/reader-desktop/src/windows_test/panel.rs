@@ -76,7 +76,7 @@ fn names(desk: &mut Desk, width: f32) -> BTreeSet<String> {
         }
     }
     let mut reached = BTreeSet::new();
-    for _ in 0..70 {
+    for _ in 0..90 {
         desk.frame(PANEL, key_event(Key::Tab, NONE));
         desk.frame(PANEL, vec![]);
         let focused = desk.ctx.memory(|memory| memory.focused());
@@ -95,10 +95,18 @@ fn every_control_has_a_name_and_tab_reaches_it() {
     for width in [320.0, 360.0, 440.0] {
         let (mut desk, viewer) = Desk::open("/a.pdf");
         desk.sizes.insert(PANEL, vec2(width, 900.0));
+        // One subtab and one viewer need no choice.
+        desk.command_key(PANEL, Key::T);
+        desk.run(Command::OpenViewer);
+        desk.run(Command::FocusViewer(viewer));
+        desk.settle();
         desk.enter("Find", "figure");
         found(&mut desk, viewer);
-        desk.click(PANEL, "Pages");
-        desk.click(PANEL, "Notes");
+        let mut lists = names(&mut desk, width);
+        for section in ["Chapters", "Pages", "Notes"] {
+            desk.click(PANEL, section);
+            lists.extend(names(&mut desk, width));
+        }
         desk.key(PANEL, Key::Escape, NONE);
         super::study::select_words(&mut desk, viewer);
         desk.click(PANEL, "Highlight");
@@ -118,6 +126,7 @@ fn every_control_has_a_name_and_tab_reaches_it() {
         desk.key(PANEL, Key::Escape, NONE);
         desk.click(PANEL, "Note");
         let mut reached = names(&mut desk, width);
+        reached.extend(lists);
         for name in [
             "Selected text",
             "Copy",
@@ -144,13 +153,12 @@ fn every_control_has_a_name_and_tab_reaches_it() {
         }
         reached.extend(selection);
         for name in [
-            "Open",
             "Menu",
             "Target viewer V1",
-            "New Viewer",
+            "Target viewer V2",
             "a.pdf",
             "Close a.pdf",
-            "Reading, V1",
+            "Reading",
             "Close Reading",
             "New Subtab",
             "Previous page",
@@ -158,13 +166,13 @@ fn every_control_has_a_name_and_tab_reaches_it() {
             "Page",
             "Zoom out",
             "Zoom in",
-            "View",
             "Mode: Select Text",
             "Find",
             "Chapters",
             "Pages",
             "Search results",
             "Notes",
+            "Chat",
             "Page i",
             "Next match",
             "Page i, Highlight, Yellow: The samples",
@@ -212,6 +220,7 @@ fn typing_never_triggers_a_viewer_shortcut() {
 #[test]
 fn tab_menus_work_with_the_keyboard() {
     let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.command_key(PANEL, Key::T);
     let id = eframe::egui::Id::unique(("subtab", desk.subtab(viewer)));
     // The focus belongs to the window drawn last.
     desk.frame(PANEL, vec![]);
@@ -228,14 +237,17 @@ fn tab_menus_work_with_the_keyboard() {
 #[test]
 fn subtabs_have_default_names() {
     let (mut desk, viewer) = Desk::open("/a.pdf");
-    desk.click(PANEL, "New Subtab");
+    desk.command_key(PANEL, Key::T);
     assert!(desk.control(PANEL, "Reading").is_some());
     desk.enter("Page", "4");
     assert!(desk.control(PANEL, "Page 4, V1").is_some());
     let first = desk.state(|s| *s.workspace.subtabs.keys().next().unwrap());
     desk.run(Command::CloseSubtab(first));
     desk.settle();
-    assert!(desk.control(PANEL, "Page 4, V1").is_some());
+    // It is the only one now, so its tab is not shown.
+    assert!(desk.control(PANEL, "Page 4, V1").is_none());
+    let last = desk.subtab(viewer);
+    assert_eq!(desk.state(|state| state.subtab_name(last)), "Page 4");
     assert_eq!(desk.place(viewer).0, 6);
 }
 
@@ -282,7 +294,7 @@ fn without_a_viewer_tabs_and_open_bring_one_back() {
     desk.settle();
     let file = std::env::temp_dir().join(format!("reader-panel-{}.pdf", std::process::id()));
     std::fs::write(&file, "").unwrap();
-    desk.click(PANEL, "Open");
+    desk.menu_item("Open");
     assert_eq!(desk.state(|state| state.choose_file), Some(None));
     let files = [file.clone()].into_iter();
     desk.shared.open_dropped(&desk.ctx, files);
@@ -432,8 +444,7 @@ fn layout_controls_change_only_the_target() {
         assert!(desk.control(PANEL, item).is_none(), "{item}");
     }
     for item in ["Fit width", "Facing pages", "Fit page", "Rotate"] {
-        desk.click(PANEL, "View");
-        desk.click(PANEL, item);
+        desk.view_item(item);
     }
     desk.click(PANEL, "Mode: Hand");
     let looks = |viewer| {
@@ -458,8 +469,7 @@ fn layout_controls_change_only_the_target() {
         ("Night, original pages", NightMode::OriginalPages),
         ("Day", NightMode::Off),
     ] {
-        desk.click(PANEL, "View");
-        desk.click(PANEL, item);
+        desk.view_item(item);
         assert_eq!(desk.state(|state| state.workspace.night), night);
     }
 }
@@ -581,11 +591,123 @@ fn keys_reach_the_other_window(wayland: bool) {
 }
 
 #[test]
-fn the_built_in_fonts_have_every_icon() {
+fn the_fonts_have_every_icon_and_the_letters_of_papers() {
     let (desk, _) = Desk::open("/a.pdf");
     let font = eframe::egui::FontId::default();
-    let icons = "\u{2B05}\u{27A1}\u{23F6}\u{23F7}\u{2212}\u{27F3}\u{D7}";
-    assert!(desk.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, icons)));
+    for code in 0xF0000..=0xF0011 {
+        let icon = char::from_u32(code).unwrap();
+        assert!(
+            desk.ctx.fonts_mut(|fonts| fonts.has_glyph(&font, icon)),
+            "{code:x}"
+        );
+    }
+    let letters = "a\u{e7}\u{e3}o \u{e9}\u{fc}\u{f1} \u{3b1}\u{3b2}\u{3a9} \u{25A0}\u{201C}";
+    assert!(desk.ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, letters)));
+}
+
+/// The list that is shown. Its title is a label.
+fn section(desk: &Desk) -> Vec<&str> {
+    let names = ["Chapters", "Pages", "Notes", "Search results", "Chat"];
+    let shown = |name: &&str| desk.labels.iter().any(|label| label == name);
+    names.into_iter().filter(shown).collect()
+}
+
+#[test]
+fn each_icon_of_the_sidebar_shows_its_section_alone() {
+    let (mut desk, _) = Desk::open("/a.pdf");
+    assert_eq!(section(&desk), ["Chapters"]);
+    for name in ["Pages", "Notes", "Search results", "Chat", "Chapters"] {
+        desk.click(PANEL, name);
+        assert_eq!(section(&desk), [name]);
+        // A second click changes nothing.
+        desk.click(PANEL, name);
+        assert_eq!(section(&desk), [name]);
+        assert_eq!(
+            desk.control(PANEL, "Introduction").is_some(),
+            name == "Chapters"
+        );
+    }
+}
+
+#[test]
+fn the_keyboard_chooses_a_section() {
+    let (mut desk, _) = Desk::open("/a.pdf");
+    for (key, name) in [(Key::Enter, "Pages"), (Key::Space, "Notes")] {
+        let rect = desk.control(PANEL, name).unwrap().rect;
+        for _ in 0..90 {
+            desk.frame(PANEL, key_event(Key::Tab, NONE));
+            desk.frame(PANEL, vec![]);
+            let focused = desk.ctx.memory(|memory| memory.focused());
+            let response = focused.and_then(|id| desk.ctx.read_response(id));
+            if response.is_some_and(|response| response.rect == rect) {
+                break;
+            }
+        }
+        desk.key(PANEL, key, NONE);
+        assert_eq!(section(&desk), [name]);
+    }
+}
+
+#[test]
+fn subtabs_and_viewers_show_only_when_there_is_a_choice() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let has = |desk: &Desk, name| desk.control(PANEL, name).is_some();
+    let choices = |desk: &Desk| (has(desk, "New Subtab"), has(desk, "Target viewer V1"));
+    assert!(has(&desk, "a.pdf"));
+    assert_eq!(choices(&desk), (false, false));
+    desk.command_key(PANEL, Key::T);
+    assert_eq!(choices(&desk), (true, false));
+    desk.run(Command::OpenViewer);
+    let second = desk.target();
+    desk.run(Command::FocusViewer(viewer));
+    desk.settle();
+    assert_eq!(choices(&desk), (true, true));
+    desk.run(Command::CloseViewer(second));
+    desk.run(Command::CloseSubtab(desk.subtab(viewer)));
+    desk.settle();
+    assert_eq!(choices(&desk), (false, false));
+
+    // The only subtab can still get a name from the menu.
+    desk.click(PANEL, "Menu");
+    let entries = desk.controls[&PANEL].iter();
+    let mut entries = entries.filter(|c| c.name.starts_with("Navigation"));
+    let name = entries.next().unwrap().name.clone();
+    desk.click(PANEL, &name);
+    desk.click(PANEL, "Rename Subtab");
+    assert!(has(&desk, "Subtab name"));
+    desk.text(PANEL, "Main text");
+    desk.key(PANEL, Key::Enter, NONE);
+    let subtab = desk.subtab(viewer);
+    assert_eq!(desk.state(|state| state.subtab_name(subtab)), "Main text");
+    assert!(!has(&desk, "Subtab name"));
+}
+
+#[test]
+fn the_footer_shows_the_chapter_and_the_share_read() {
+    let says = |desk: &Desk, text: &str| desk.labels.iter().any(|label| label == text);
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    // The list has the chapters too, but not as labels.
+    assert!(says(&desk, "8% read") && !says(&desk, "Methods"));
+    desk.click(PANEL, "Methods");
+    let share = |page: u32| format!("{}% read", (f64::from(page) / 0.12).round());
+    let page = desk.place(viewer).0;
+    assert!(says(&desk, "Methods") && says(&desk, &share(page)));
+    desk.key(viewport_id(viewer), Key::End, NONE);
+    assert!(says(&desk, "100% read"));
+
+    let (mut desk, viewer) = Desk::open("/plain.pdf");
+    let shares = |desk: &Desk| {
+        let labels = desk.labels.iter();
+        labels.filter(|label| label.ends_with("% read")).count()
+    };
+    assert!(shares(&desk) > 0);
+    assert!(!says(&desk, crate::look::icons::CHAPTER));
+    desk.key(viewport_id(viewer), Key::End, NONE);
+    assert!(says(&desk, "100% read"));
+
+    let mut desk = Desk::new(false);
+    desk.settle();
+    assert_eq!(shares(&desk), 0);
 }
 
 #[test]
@@ -850,21 +972,23 @@ fn a_click_outside_closes_a_menu() {
     let (mut desk, viewer) = Desk::open("/a.pdf");
     let window = viewport_id(viewer);
     let left = || vec![Event::WindowFocused(false)];
-    for (menu, item) in [("Menu", "Settings"), ("View", "Fit page")] {
-        desk.click(PANEL, menu);
-        assert!(desk.control(PANEL, item).is_some());
-        desk.click_at(PANEL, pos2(300.0, 700.0), PointerButton::Primary);
-        assert!(desk.control(PANEL, item).is_none());
-        // Another window or program gets the click.
-        desk.click(PANEL, menu);
-        desk.frame(PANEL, left());
-        desk.settle();
-        assert!(desk.control(PANEL, item).is_none());
-        // Not every system reports the focus.
-        desk.click(PANEL, menu);
-        desk.click_at(window, pos2(5.0, 5.0), PointerButton::Primary);
-        assert!(desk.control(PANEL, item).is_none());
-    }
+    desk.submenu("View");
+    assert!(desk.control(PANEL, "Fit page").is_some());
+    desk.click_at(PANEL, pos2(300.0, 700.0), PointerButton::Primary);
+    assert!(desk.control(PANEL, "Fit page").is_none());
+    desk.click(PANEL, "Menu");
+    assert!(desk.control(PANEL, "Settings").is_some());
+    desk.click_at(PANEL, pos2(300.0, 700.0), PointerButton::Primary);
+    assert!(desk.control(PANEL, "Settings").is_none());
+    // Another window or program gets the click.
+    desk.click(PANEL, "Menu");
+    desk.frame(PANEL, left());
+    desk.settle();
+    assert!(desk.control(PANEL, "Settings").is_none());
+    // Not every system reports the focus.
+    desk.click(PANEL, "Menu");
+    desk.click_at(window, pos2(5.0, 5.0), PointerButton::Primary);
+    assert!(desk.control(PANEL, "Settings").is_none());
     let place = pos2(5.0, 5.0);
     desk.click_at(window, place, PointerButton::Secondary);
     // The panel can report late that the viewer took the focus.
@@ -890,6 +1014,7 @@ fn the_navigation_submenu_holds_the_subtab_and_viewer_entries() {
         "Rename Subtab",
         "Open Subtab in New Viewer",
         "Move Subtab to New Viewer",
+        "New Viewer",
         "Go to Viewer F6",
     ];
     let menu_item = |desk: &Desk, name: &str| {
@@ -899,7 +1024,7 @@ fn the_navigation_submenu_holds_the_subtab_and_viewer_entries() {
         controls
             .any(|c| (c.name == name || c.name.starts_with(&entry)) && c.rect.top() > tab_button)
     };
-    for width in [320.0, 417.0, 500.0] {
+    for width in [368.0, 417.0, 500.0] {
         desk.sizes.insert(PANEL, vec2(width, 584.0));
         desk.settle();
         desk.click(PANEL, "Menu");
@@ -947,6 +1072,215 @@ fn the_navigation_submenu_holds_the_subtab_and_viewer_entries() {
     desk.click(PANEL, &name);
     desk.click(PANEL, "Move Subtab to New Viewer");
     assert_ne!(desk.target(), viewer);
+}
+
+#[test]
+fn view_is_a_submenu_that_fits_a_narrow_panel() {
+    let (mut desk, _) = Desk::open("/a.pdf");
+    desk.sizes.insert(PANEL, vec2(368.0, 584.0));
+    desk.settle();
+    for name in ["Open", "View"] {
+        assert!(desk.control(PANEL, name).is_none(), "{name}");
+    }
+    desk.submenu("View");
+    for item in [
+        "Single page",
+        "Continuous",
+        "Facing pages",
+        "Continuous facing",
+        "Fit page",
+        "Fit width",
+        "Rotate",
+        "Day",
+        "Night",
+        "Night, original pages",
+    ] {
+        let rect = desk.control(PANEL, item).unwrap().rect;
+        assert!(rect.right() <= 368.0 && rect.bottom() <= 584.0, "{item}");
+    }
+}
+
+#[test]
+fn many_tabs_stay_on_one_row_with_the_menu_and_the_viewers() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.sizes.insert(PANEL, vec2(368.0, 900.0));
+    let long = "/a paper with a very long name about river water.pdf";
+    for path in ["/b.pdf", "/c.pdf", "/d.pdf", "/e.pdf", long] {
+        desk.load(viewer, path);
+    }
+    let rect = |desk: &Desk, name: &str| desk.control(PANEL, name).unwrap().rect;
+    let in_view = |desk: &Desk, tab: &str, right: f32| {
+        let (menu, tab) = (rect(desk, "Menu"), rect(desk, tab));
+        assert!((menu.center().y - tab.center().y).abs() < 2.0, "{tab}");
+        assert!(
+            tab.left() >= menu.right() && tab.right() <= right,
+            "{tab} {right}"
+        );
+    };
+    in_view(&desk, &long[1..], 360.0);
+    assert!(rect(&desk, "a.pdf").right() < rect(&desk, "Menu").right());
+
+    // Two viewers take space from the tabs, and stay at the right.
+    desk.run(Command::OpenViewer);
+    let second = desk.target();
+    desk.run(Command::FocusViewer(viewer));
+    desk.settle();
+    let badges = |desk: &Desk| ["V1", "V2"].map(|v| rect(desk, &format!("Target viewer {v}")));
+    let [first, last] = badges(&desk);
+    assert!((last.right() - 360.0).abs() < 2.0, "{last}");
+    in_view(&desk, &long[1..], first.left());
+    let documents = desk.state(|state| {
+        let documents = state.workspace.documents.iter();
+        documents.map(|(id, _)| *id).collect::<Vec<_>>()
+    });
+    desk.run(Command::ShowDocument {
+        viewer,
+        document: documents[0],
+    });
+    desk.settle();
+    in_view(&desk, "a.pdf", first.left());
+
+    // The bar below the tabs moves them. It shows only when they do not fit.
+    let start = rect(&desk, "a.pdf");
+    let handle = pos2(rect(&desk, "Menu").right() + 15.0, start.bottom() + 5.0);
+    desk.drag(PANEL, handle, handle + vec2(200.0, 0.0));
+    desk.settle();
+    in_view(&desk, &long[1..], first.left());
+    desk.drag(PANEL, handle + vec2(130.0, 0.0), handle - vec2(100.0, 0.0));
+    desk.settle();
+    assert_eq!(rect(&desk, "a.pdf"), start);
+
+    // The wheel moves the tabs only. The keyboard brings a hidden one back.
+    let menu = rect(&desk, "Menu");
+    let over = desk.position(PANEL, "a.pdf");
+    desk.frame(PANEL, vec![Event::PointerMoved(over)]);
+    desk.wheel(PANEL, MouseWheelUnit::Point, -120.0, NONE);
+    desk.coast(PANEL);
+    assert!(rect(&desk, "a.pdf").left() < over.x - 60.0);
+    assert_eq!(rect(&desk, "Menu"), menu);
+    assert_eq!(badges(&desk), [first, last]);
+    desk.click(PANEL, "Menu");
+    desk.key(PANEL, Key::Escape, NONE);
+    let reached = (0..20).any(|_| {
+        desk.frame(PANEL, key_event(Key::Tab, NONE));
+        desk.frame(PANEL, vec![]);
+        let focused = desk.ctx.memory(|memory| memory.focused());
+        let focused = focused.and_then(|id| desk.ctx.read_response(id));
+        focused.is_some_and(|focused| focused.rect == rect(&desk, "a.pdf"))
+    });
+    assert!(reached);
+    desk.settle();
+    in_view(&desk, "a.pdf", first.left());
+    desk.run(Command::CloseViewer(second));
+    desk.settle();
+    in_view(&desk, "a.pdf", 360.0);
+}
+
+/// The names of the open documents in the order of the tabs, on screen too.
+fn tab_order(desk: &Desk) -> String {
+    let names = desk.state(|state| {
+        let workspace = &state.workspace;
+        let paths = workspace.tabs().iter();
+        let paths = paths.map(|id| workspace.documents[id].path.display().to_string());
+        paths.map(|path| path[1..].to_owned()).collect::<Vec<_>>()
+    });
+    let places = names
+        .iter()
+        .map(|name| desk.control(PANEL, name).unwrap().rect.left());
+    assert!(places.is_sorted(), "{names:?}");
+    names.iter().map(|name| &name[..1]).collect()
+}
+
+#[test]
+fn tabs_are_dragged_to_another_place() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    for path in ["/b.pdf", "/c.pdf"] {
+        desk.load(viewer, path);
+    }
+    let shown = desk.document(viewer);
+    assert_eq!(tab_order(&desk), "abc");
+    let tab = |desk: &Desk, name| desk.position(PANEL, name);
+    let (a, c) = (tab(&desk, "a.pdf"), tab(&desk, "c.pdf"));
+    desk.drag(PANEL, a, c + vec2(15.0, 0.0));
+    desk.settle();
+    assert_eq!(tab_order(&desk), "bca");
+    let (b, a) = (tab(&desk, "b.pdf"), tab(&desk, "a.pdf"));
+    desk.drag(PANEL, a, b - vec2(15.0, 0.0));
+    desk.settle();
+    assert_eq!(tab_order(&desk), "abc");
+    // A short drag goes back to the same place, and no drag shows another PDF.
+    let b = tab(&desk, "b.pdf");
+    desk.drag(PANEL, b, b + vec2(30.0, 0.0));
+    desk.settle();
+    assert_eq!(tab_order(&desk), "abc");
+    assert_eq!(desk.document(viewer), shown);
+
+    // Escape cancels.
+    let (a, c) = (tab(&desk, "a.pdf"), tab(&desk, "c.pdf"));
+    let end = c + vec2(15.0, 0.0);
+    desk.button(PANEL, a, PointerButton::Primary, true);
+    desk.frame(PANEL, vec![Event::PointerMoved(c)]);
+    desk.frame(PANEL, vec![Event::PointerMoved(end)]);
+    desk.frame(PANEL, key_event(Key::Escape, NONE));
+    desk.frame(PANEL, vec![]);
+    desk.button(PANEL, end, PointerButton::Primary, false);
+    desk.settle();
+    assert_eq!(tab_order(&desk), "abc");
+
+    // The menu does the same.
+    desk.menu(PANEL, "a.pdf", "Move Right");
+    assert_eq!(tab_order(&desk), "bac");
+    desk.menu(PANEL, "a.pdf", "Move Right");
+    assert_eq!(tab_order(&desk), "bca");
+    desk.menu(PANEL, "a.pdf", "Move Right");
+    assert_eq!(tab_order(&desk), "bca");
+    desk.key(PANEL, Key::Escape, NONE);
+    desk.menu(PANEL, "c.pdf", "Move Left");
+    assert_eq!(tab_order(&desk), "cba");
+}
+
+#[test]
+fn a_tab_held_at_the_edge_scrolls_the_row() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    desk.sizes.insert(PANEL, vec2(368.0, 900.0));
+    for path in ["/b.pdf", "/c.pdf", "/d.pdf", "/e.pdf", "/f.pdf", "/g.pdf"] {
+        desk.load(viewer, path);
+    }
+    let first = desk.state(|state| state.workspace.tabs()[0]);
+    desk.run(Command::ShowDocument {
+        viewer,
+        document: first,
+    });
+    desk.settle();
+    let start = desk.position(PANEL, "a.pdf");
+    let edge = pos2(356.0, start.y);
+    desk.button(PANEL, start, PointerButton::Primary, true);
+    desk.frame(PANEL, vec![Event::PointerMoved(edge)]);
+    (0..120).for_each(|_| desk.frame(PANEL, vec![]));
+    assert!(desk.control(PANEL, "g.pdf").unwrap().rect.right() <= 361.0);
+    desk.button(PANEL, edge, PointerButton::Primary, false);
+    desk.settle();
+    assert_eq!(tab_order(&desk), "bcdefga");
+    // The current tab stays in view.
+    assert!(desk.control(PANEL, "a.pdf").unwrap().rect.right() <= 361.0);
+}
+
+#[test]
+fn an_empty_panel_offers_to_open_a_file() {
+    let mut desk = Desk::new(false);
+    desk.settle();
+    for section in ["Chapters", "Pages", "Notes", "Search results", "Chat"] {
+        desk.click(PANEL, section);
+        assert!(desk.control(PANEL, "Open").is_some(), "{section}");
+    }
+    desk.click(PANEL, "Chapters");
+    let open = desk.position(PANEL, "Open");
+    assert!((open.x - 244.0).abs() < 5.0, "{open}");
+    assert!(open.y > 300.0 && open.y < 700.0, "{open}");
+    desk.click(PANEL, "Open");
+    assert!(desk.state(|state| state.choose_file.is_some()));
+    desk.load(desk.target(), "/a.pdf");
+    assert!(desk.control(PANEL, "Open").is_none());
 }
 
 #[test]

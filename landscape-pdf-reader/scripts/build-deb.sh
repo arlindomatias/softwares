@@ -32,10 +32,11 @@ install -Dm644 landscape.svg "$tree/usr/share/icons/hicolor/scalable/apps/$name.
   echo
   cat ../LICENSE
   echo
-  echo "The licenses of PDFium and of the Rust crates are beside this file."
+  echo "The licenses of PDFium, of the fonts and of the Rust crates are beside this file."
 } > "$doc/copyright"
 install -Dm644 vendor/pdfium/LICENSE "$doc/pdfium/LICENSE"
 install -m644 -t "$doc/pdfium" vendor/pdfium/licenses/*
+install -Dm644 -t "$doc/fonts" crates/reader-desktop/fonts/LICENSE-*.txt
 python3 packaging/licenses.py | gzip -9n > "$doc/THIRD-PARTY.txt.gz"
 printf '%s (%s) stable; urgency=medium\n\n  * See the project page for changes.\n\n -- %s  %s\n' \
   "$name" "$version" "arlindomatias <arlindomatias@users.noreply.github.com>" \

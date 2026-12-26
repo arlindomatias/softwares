@@ -3,10 +3,12 @@
 use std::sync::Arc;
 
 use eframe::egui::containers::menu::{MenuConfig, SubMenu, SubMenuButton};
+use eframe::egui::style::{ScrollAnimation, ScrollStyle};
 use eframe::egui::{
-    self, Align2, Button, ComboBox, Context, Id, Key, Label, Modal, Rect, Response, RichText, Role,
-    ScrollArea, Sense, Slider, Stroke, TextEdit, TextStyle, TextWrapMode, UiBuilder, WidgetInfo,
-    WidgetText, pos2, vec2,
+    self, Align, Align2, Button, ComboBox, Context, CursorIcon, Id, Key, Label, Layout, Modal,
+    PointerButton, Popup, Rect, Response, RichText, Role, ScrollArea, Sense, Slider, Stroke,
+    TextEdit, TextStyle, TextWrapMode, UiBuilder, UiKind, UiStackInfo, WidgetInfo, WidgetText,
+    pos2, vec2,
 };
 use reader_core::layout::PageMode;
 use reader_core::protocol::{OpenError, Password};
@@ -16,6 +18,7 @@ use reader_core::{Destination, DocumentId, SubtabId, ViewerId};
 use crate::chat_pane;
 use crate::input::{Action, ZOOM_STEP, act, all_shortcuts, key_actions, keys};
 use crate::list::context_menu;
+use crate::look::icons;
 use crate::notes::PATIENCE;
 use crate::search::Search;
 use crate::sections::Sections;
@@ -26,8 +29,16 @@ use crate::study::{self, Study};
 /// Work to do after the panel is drawn, when the state is unlocked.
 type Job = Box<dyn FnOnce(&Arc<Shared>, &Context)>;
 
+/// The width of the sidebar and the space around the rest.
+const SIDEBAR: f32 = 48.0;
+const MARGIN: f32 = 8.0;
+/// The width that **Menu** needs beside its submenu.
+const MENU_SPACE: f32 = 340.0;
 const TAB_WIDTH: f32 = 170.0;
-/// Rows of tabs shown before they scroll.
+/// The space in a tab around its title: the left padding and the close button.
+const TAB_PADDING: f32 = 7.0;
+const TAB_CLOSE: f32 = 22.0;
+/// Rows of subtabs shown before they scroll.
 const TAB_ROWS: f32 = 3.0;
 
 /// A window over the panel.
@@ -36,6 +47,17 @@ enum Dialog {
     Settings,
     Shortcuts,
     Properties(DocumentId),
+}
+
+/// The top row scrolls to the current tab and viewer when one of these changes.
+#[derive(Default, PartialEq)]
+struct Top {
+    document: Option<DocumentId>,
+    viewer: Option<ViewerId>,
+    /// The place of the current tab and the number of tabs.
+    place: Option<usize>,
+    documents: usize,
+    width: f32,
 }
 
 #[derive(Default)]
@@ -52,6 +74,8 @@ pub struct Panel {
     dialog: Option<Dialog>,
     /// The subtab last scrolled into view in the tab row.
     shown: Option<SubtabId>,
+    /// What the top row looked like when it last scrolled to the current tab.
+    top: Top,
     sections: Sections,
     study: Study,
     /// A locked document and what was typed for it.
@@ -173,25 +197,22 @@ impl Panel {
         }
         self.take_focus(&ctx, &mut cx);
 
-        self.top_row(ui, &mut cx, current);
-        if cx.state.workspace.documents.is_empty() {
-            ui.weak("Click Open or drop a PDF here.");
-        }
-        self.document_tabs(ui, &mut cx);
-        self.subtabs(ui, &mut cx);
-        ui.separator();
-        self.navigation(ui, &mut cx);
-        self.tools(ui, &mut cx);
-        status(ui, &mut cx);
-        self.unlock(ui, &mut cx);
-        self.notices(ui, &mut cx);
-        ui.add_space(2.0);
-        let mut area = ui.available_rect_before_wrap();
-        area.max.y -= self.study.height(area.height());
-        ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
-            self.sections.show(ui, &mut cx);
+        let whole = ui.max_rect();
+        let (side, main) = whole.split_left_right_at_x(whole.left() + SIDEBAR);
+        let visuals = ui.visuals();
+        let (fill, line) = (
+            visuals.faint_bg_color,
+            visuals.widgets.noninteractive.bg_stroke,
+        );
+        ui.painter().rect_filled(side, 0.0, fill);
+        ui.painter().vline(side.right(), side.y_range(), line);
+        let icons = side.shrink2(vec2(6.0, MARGIN));
+        ui.scope_builder(UiBuilder::new().max_rect(icons), |ui| {
+            self.sections.sidebar(ui);
         });
-        self.study.show(ui, &mut cx);
+        ui.scope_builder(UiBuilder::new().max_rect(main.shrink(MARGIN)), |ui| {
+            self.content(ui, &mut cx, current);
+        });
         self.confirm_close(&ctx, &mut cx);
         self.show_dialog(&ctx, &mut cx);
         confirm_quit(&ctx, &mut cx);
@@ -199,6 +220,34 @@ impl Panel {
         for job in jobs {
             job(shared, &ctx);
         }
+    }
+
+    /// Everything beside the sidebar.
+    fn content(&mut self, ui: &mut egui::Ui, cx: &mut Cx, current: Option<ViewerId>) {
+        self.top_row(ui, cx, current);
+        self.subtabs(ui, cx);
+        ui.separator();
+        self.navigation(ui, cx);
+        self.tools(ui, cx);
+        status(ui, cx);
+        self.unlock(ui, cx);
+        self.notices(ui, cx);
+        ui.add_space(2.0);
+        let mut area = ui.available_rect_before_wrap();
+        if let Some(progress) = progress(cx) {
+            let row = ui.spacing().interact_size.y;
+            let line = area.with_min_y(area.bottom() - row);
+            ui.scope_builder(UiBuilder::new().max_rect(line), |ui| footer(ui, &progress));
+            area.max.y -= row + ui.spacing().item_spacing.y;
+        }
+        let (lists, study) =
+            area.split_top_bottom_at_y(area.bottom() - self.study.height(area.height()));
+        ui.scope_builder(UiBuilder::new().max_rect(lists), |ui| {
+            self.sections.show(ui, cx);
+        });
+        ui.scope_builder(UiBuilder::new().max_rect(study), |ui| {
+            self.study.show(ui, cx);
+        });
     }
 
     /// Focuses the field that a shortcut asked for.
@@ -251,34 +300,69 @@ impl Panel {
         });
     }
 
+    /// **Menu**, the document tabs and the viewers. Only the tabs and viewers scroll.
     fn top_row(&mut self, ui: &mut egui::Ui, cx: &mut Cx, current: Option<ViewerId>) {
-        ui.horizontal_wrapped(|ui| {
-            let open = keys(ui.ctx(), Action::Open);
-            if ui.button("Open").on_hover_text(open).clicked() {
-                cx.act(Action::Open);
+        ui.horizontal_top(|ui| {
+            let mut menu = ui.button(format!("{} Menu", icons::MENU));
+            set_name(&menu, "Menu");
+            // In a narrow panel it opens more to the left, so its submenu fits.
+            let left = (ui.ctx().content_rect().right() - MENU_SPACE).max(MARGIN);
+            menu.interact_rect.min.x = menu.interact_rect.min.x.min(left);
+            let config = MenuConfig::find(ui);
+            let info = UiStackInfo::new(UiKind::Menu);
+            Popup::menu(&menu)
+                .info(info.with_tag_value(MenuConfig::MENU_CONFIG_TAG, config))
+                .show(|ui| self.menu(ui, cx));
+
+            let free = ui.available_width();
+            let badges = cx.state.badges.iter();
+            let mut badges: Vec<_> = badges.map(|(v, badge)| (*v, format!("V{badge}"))).collect();
+            if badges.len() < 2 {
+                badges.clear();
             }
-            ui.menu_button("Menu", |ui| self.menu(ui, cx));
-            ui.menu_button("View", |ui| view_menu(ui, cx));
-            ui.separator();
-            ui.label("Target");
-            for (viewer, badge) in &cx.state.badges {
-                let viewer = *viewer;
-                let text = format!("V{badge}");
-                let button = toggle(current == Some(viewer), RichText::new(&text).strong());
-                let response = ui.add(button);
-                set_name(&response, &format!("Target viewer {text}"));
-                if response.clicked() {
-                    cx.jobs.push(Box::new(move |shared, ctx| {
-                        shared.run(ctx, Command::FocusViewer(viewer));
-                    }));
+            let gap = ui.spacing().item_spacing.x;
+            let padding = 2.0 * ui.spacing().button_padding.x;
+            let widths = badges.iter().map(|(_, text)| {
+                let text = RichText::new(text).strong();
+                let text = WidgetText::from(text);
+                let size = text.into_galley(ui, None, f32::INFINITY, TextStyle::Button);
+                size.size().x + padding + gap
+            });
+            let viewers = widths.sum::<f32>().min(free / 2.0).ceil();
+
+            let view = cx.target.and_then(|viewer| cx.state.workspace.view(viewer));
+            let document = view.map(|(subtab, _)| subtab.document);
+            let mut tabs = cx.state.workspace.tabs().iter();
+            let top = Top {
+                document,
+                place: tabs.position(|id| Some(*id) == document),
+                viewer: current,
+                documents: cx.state.workspace.documents.len(),
+                width: free - viewers,
+            };
+            let moved = top != self.top;
+            self.top = top;
+            strip(ui, "documents", free - viewers, |ui| {
+                self.document_tabs(ui, cx, free - viewers, moved);
+            });
+            if badges.is_empty() {
+                return;
+            }
+            strip(ui, "viewers", viewers - gap, |ui| {
+                for (viewer, text) in badges {
+                    let chosen = current == Some(viewer);
+                    let response = ui.add(toggle(chosen, RichText::new(&text).strong()));
+                    set_name(&response, &format!("Target viewer {text}"));
+                    if (moved && chosen) || response.gained_focus() {
+                        ui.scroll_to_rect_animation(response.rect, None, ScrollAnimation::none());
+                    }
+                    if response.on_hover_text("Target viewer").clicked() {
+                        cx.jobs.push(Box::new(move |shared, ctx| {
+                            shared.run(ctx, Command::FocusViewer(viewer));
+                        }));
+                    }
                 }
-            }
-            if cx.state.badges.is_empty() {
-                ui.weak("none");
-            }
-            if ui.button("New Viewer").clicked() {
-                cx.run(Command::OpenViewer);
-            }
+            });
         });
     }
 
@@ -291,6 +375,10 @@ impl Panel {
             let button = Button::new(text).shortcut_text(keys(ui.ctx(), action));
             ui.add_enabled(enabled, button).clicked()
         };
+        if item(ui, true, "Open", Action::Open) {
+            cx.act(Action::Open);
+        }
+        ui.separator();
         let any = shown.is_some();
         let history = shown.and_then(|(_, document)| {
             cx.state.can_annotate(document).ok()?;
@@ -308,6 +396,7 @@ impl Panel {
             }
         }
         ui.separator();
+        submenu(ui, "View", |ui| view_menu(ui, cx));
         submenu(ui, "Navigation", |ui| {
             let actions = [
                 ("New Subtab", Action::NewSubtab),
@@ -332,6 +421,9 @@ impl Panel {
                 }
             }
             ui.separator();
+            if ui.button("New Viewer").clicked() {
+                cx.run(Command::OpenViewer);
+            }
             if item(ui, any, "Go to Viewer", Action::SwitchWindow) {
                 cx.act(Action::SwitchWindow);
             }
@@ -387,55 +479,89 @@ impl Panel {
         }
     }
 
-    fn document_tabs(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+    fn document_tabs(&mut self, ui: &mut egui::Ui, cx: &mut Cx, width: f32, moved: bool) {
         let view = cx.target.and_then(|viewer| cx.state.workspace.view(viewer));
         let selected = view.map(|(subtab, _)| subtab.document);
-        let documents = cx.state.workspace.documents.iter();
-        let documents: Vec<_> = documents
-            .map(|(id, document)| (*id, document.path.clone()))
-            .collect();
-        if documents.is_empty() {
-            return;
-        }
-        tab_row(ui, "documents", |ui| {
-            for (id, path) in documents {
-                let name = file_name(&path);
-                let salt = Id::unique(("document", id));
-                let tab = tab(ui, salt, &name, None, selected == Some(id));
-                let hover = path.display().to_string();
-                let response = tab.response.on_hover_text(hover);
-                if response.clicked() {
+        let workspace = &cx.state.workspace;
+        let order = workspace.tabs().to_vec();
+        let paths = order.iter().map(|id| workspace.documents[id].path.clone());
+        let paths: Vec<_> = paths.collect();
+        // A whole tab fits between the fades that mark hidden tabs.
+        let fade = ui.spacing().scroll.fade.size;
+        let title = (width - TAB_PADDING - TAB_CLOSE - 2.0 * fade).clamp(20.0, TAB_WIDTH);
+        let mut rects = Vec::new();
+        let mut held = None;
+        for (index, (id, path)) in order.iter().copied().zip(paths).enumerate() {
+            let name = file_name(&path);
+            let salt = Id::unique(("document", id));
+            let tab = tab(
+                ui,
+                salt,
+                &name,
+                title,
+                None,
+                selected == Some(id),
+                Sense::click_and_drag(),
+            );
+            rects.push(tab.response.rect);
+            let button = PointerButton::Primary;
+            if tab.response.dragged_by(button) || tab.response.drag_stopped_by(button) {
+                held = Some((index, tab.response.drag_stopped()));
+            }
+            let hover = path.display().to_string();
+            let response = tab.response.on_hover_text(hover);
+            if (moved && selected == Some(id)) || response.gained_focus() || tab.close_focused {
+                let rect = response.rect.expand2(vec2(fade, 0.0));
+                ui.scroll_to_rect_animation(rect, None, ScrollAnimation::none());
+            }
+            if response.clicked() {
+                cx.run_in(move |viewer| Command::ShowDocument {
+                    viewer,
+                    document: id,
+                });
+            }
+            if tab.closed {
+                self.close_document(cx, id);
+            }
+            context_menu(&response, |ui| {
+                if ui.button("Open in New Viewer").clicked() {
+                    cx.jobs.push(document_in_new_viewer(id, false));
+                }
+                if ui.button("Move to New Viewer").clicked() {
+                    cx.jobs.push(document_in_new_viewer(id, true));
+                }
+                if ui.button("New Subtab").clicked() {
                     cx.run_in(move |viewer| Command::ShowDocument {
                         viewer,
                         document: id,
                     });
+                    cx.jobs.push(Box::new(|shared, ctx| {
+                        let target = shared.lock().workspace.target();
+                        act(shared, ctx, Side::Panel, target, Action::NewSubtab);
+                    }));
                 }
-                if tab.closed {
+                // The same as dragging the tab, for the keyboard.
+                let left = index.checked_sub(1).map(|left| Some(order[left]));
+                let right = (index + 1 < order.len()).then(|| order.get(index + 2).copied());
+                for (text, before) in [("Move Left", left), ("Move Right", right)] {
+                    let clicked = ui
+                        .add_enabled(before.is_some(), Button::new(text))
+                        .clicked();
+                    if let Some(before) = before.filter(|_| clicked) {
+                        cx.run(Command::MoveDocument {
+                            document: id,
+                            before,
+                        });
+                    }
+                }
+                if ui.button("Close").clicked() {
                     self.close_document(cx, id);
                 }
-                context_menu(&response, |ui| {
-                    if ui.button("Open in New Viewer").clicked() {
-                        cx.jobs.push(document_in_new_viewer(id, false));
-                    }
-                    if ui.button("Move to New Viewer").clicked() {
-                        cx.jobs.push(document_in_new_viewer(id, true));
-                    }
-                    if ui.button("New Subtab").clicked() {
-                        cx.run_in(move |viewer| Command::ShowDocument {
-                            viewer,
-                            document: id,
-                        });
-                        cx.jobs.push(Box::new(|shared, ctx| {
-                            let target = shared.lock().workspace.target();
-                            act(shared, ctx, Side::Panel, target, Action::NewSubtab);
-                        }));
-                    }
-                    if ui.button("Close").clicked() {
-                        self.close_document(cx, id);
-                    }
-                });
-            }
-        });
+            });
+        }
+        if let Some((index, dropped)) = held {
+            drag_tab(ui, cx, &order, &rects, index, dropped);
+        }
     }
 
     fn subtabs(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -449,6 +575,10 @@ impl Panel {
         };
         let subtabs: Vec<_> = workspace.subtabs_of(document).map(|(id, _)| id).collect();
         let moved = self.shown.replace(selected) != Some(selected);
+        let renaming = self.renaming.as_ref().map(|(subtab, _)| *subtab);
+        if subtabs.len() < 2 && !renaming.is_some_and(|id| subtabs.contains(&id)) {
+            return;
+        }
         tab_row(ui, "subtabs", |ui| {
             for id in subtabs {
                 if self
@@ -464,7 +594,15 @@ impl Panel {
                 let badge = badge.map(|badge| format!("V{badge}"));
                 let name = cx.state.subtab_name(id);
                 let salt = Id::unique(("subtab", id));
-                let tab = tab(ui, salt, &name, badge.as_deref(), id == selected);
+                let tab = tab(
+                    ui,
+                    salt,
+                    &name,
+                    TAB_WIDTH,
+                    badge.as_deref(),
+                    id == selected,
+                    Sense::click(),
+                );
                 if moved && id == selected {
                     tab.response.scroll_to_me(None);
                 }
@@ -497,10 +635,13 @@ impl Panel {
                     }
                 });
             }
-            let add = ui.button("+ Subtab");
+            let add = ui.button(icons::PLUS);
             set_name(&add, "New Subtab");
             if add
-                .on_hover_text(keys(ui.ctx(), Action::NewSubtab))
+                .on_hover_text(format!(
+                    "New Subtab ({})",
+                    keys(ui.ctx(), Action::NewSubtab)
+                ))
                 .clicked()
             {
                 cx.act(Action::NewSubtab);
@@ -531,6 +672,9 @@ impl Panel {
                 cx.run(Command::RenameSubtab { subtab, name });
             }
             self.renaming = None;
+        } else if !response.has_focus() {
+            // The menu that asked for it takes the focus when it closes.
+            response.request_focus();
         }
     }
 
@@ -639,20 +783,20 @@ impl Panel {
         ui.horizontal_wrapped(|ui| {
             let shortcut = |ui: &egui::Ui, action| keys(ui.ctx(), action);
             let text = shortcut(ui, Action::Back);
-            if icon(ui, back, "\u{2B05}", "Back", &text).clicked() {
+            if icon(ui, back, icons::BACK, "Back", &text).clicked() {
                 cx.act(Action::Back);
             }
             let text = shortcut(ui, Action::Forward);
-            if icon(ui, forward, "\u{27A1}", "Forward", &text).clicked() {
+            if icon(ui, forward, icons::FORWARD, "Forward", &text).clicked() {
                 cx.act(Action::Forward);
             }
             ui.separator();
-            if icon(ui, ready, "\u{23F6}", "Previous page", "").clicked()
+            if icon(ui, ready, icons::UP, "Previous page", "").clicked()
                 && let Some(viewer) = viewer
             {
                 cx.run(Command::PreviousPage(viewer));
             }
-            if icon(ui, ready, "\u{23F7}", "Next page", "").clicked()
+            if icon(ui, ready, icons::DOWN, "Next page", "").clicked()
                 && let Some(viewer) = viewer
             {
                 cx.run(Command::NextPage(viewer));
@@ -679,13 +823,13 @@ impl Panel {
             ui.separator();
             let zoom_out = Action::ZoomBy(1.0 / ZOOM_STEP, None);
             let text = shortcut(ui, zoom_out);
-            if icon(ui, ready, "\u{2212}", "Zoom out", &text).clicked() {
+            if icon(ui, ready, icons::MINUS, "Zoom out", &text).clicked() {
                 cx.act(zoom_out);
             }
             ui.label(format!("{:.0}%", zoom.unwrap_or(1.0) * 100.0));
             let zoom_in = Action::ZoomBy(ZOOM_STEP, None);
             let text = shortcut(ui, zoom_in);
-            if icon(ui, ready, "+", "Zoom in", &text).clicked() {
+            if icon(ui, ready, icons::PLUS, "Zoom in", &text).clicked() {
                 cx.act(zoom_in);
             }
         });
@@ -879,24 +1023,12 @@ fn submenu(ui: &mut egui::Ui, text: &str, content: impl FnOnce(&mut egui::Ui)) {
 /// Shows the mode of the pointer. A click changes to the other one.
 fn tool_button(ui: &mut egui::Ui, tool: Option<Tool>) -> Response {
     let (symbol, name, other) = match tool {
-        Some(Tool::SelectText) => ("", "Mode: Select Text", "Hand"),
-        _ => ("\u{270B}", "Mode: Hand", "Select Text"),
+        Some(Tool::SelectText) => (icons::TEXT, "Mode: Select Text", "Hand"),
+        _ => (icons::HAND, "Mode: Hand", "Select Text"),
     };
     let button = Button::new(symbol).min_size(vec2(28.0, 0.0));
     let response = ui.add_enabled(tool.is_some(), button);
     set_name(&response, name);
-    if symbol.is_empty() {
-        // No font of egui has a text cursor.
-        let stroke = Stroke::new(1.5, ui.style().interact(&response).text_color());
-        let (center, height, width) = (response.rect.center(), 6.0, 3.0);
-        let line = |from, to| {
-            ui.painter()
-                .line_segment([center + from, center + to], stroke)
-        };
-        line(vec2(0.0, -height), vec2(0.0, height));
-        line(vec2(-width, -height), vec2(width, -height));
-        line(vec2(-width, height), vec2(width, height));
-    }
     response.on_hover_text(format!("{name}. Click for {other}."))
 }
 
@@ -1009,20 +1141,11 @@ fn status(ui: &mut egui::Ui, cx: &mut Cx) {
     }
     if let Some(error) = cx.state.error.clone() {
         ui.horizontal_top(|ui| {
-            if icon(ui, true, "\u{D7}", "Dismiss", "").clicked() {
+            if icon(ui, true, icons::CLOSE, "Dismiss", "").clicked() {
                 cx.state.error = None;
             }
-            ui.add(Label::new(RichText::new(error).color(alarm(ui))).wrap());
+            ui.add(Label::new(RichText::new(error).color(ui.visuals().error_fg_color)).wrap());
         });
-    }
-}
-
-/// The default red is too dark to read at night.
-fn alarm(ui: &egui::Ui) -> egui::Color32 {
-    if ui.visuals().dark_mode {
-        egui::Color32::LIGHT_RED
-    } else {
-        egui::Color32::DARK_RED
     }
 }
 
@@ -1031,10 +1154,47 @@ fn notice(ui: &mut egui::Ui, text: &str, (button, name): (&str, &str), enabled: 
     ui.horizontal_top(|ui| {
         let response = ui.add_enabled(enabled, Button::new(button));
         set_name(&response, name);
-        ui.add(Label::new(RichText::new(text).color(alarm(ui))).wrap());
+        ui.add(Label::new(RichText::new(text).color(ui.visuals().error_fg_color)).wrap());
         response.clicked()
     })
     .inner
+}
+
+/// The current chapter, if there is one, and the share read in percent.
+fn progress(cx: &Cx) -> Option<(Option<String>, usize)> {
+    let (subtab, document) = cx.state.workspace.view(cx.target?)?;
+    let count = document.pages.len();
+    if document.state != DocumentState::Ready || count == 0 {
+        return None;
+    }
+    let chapter = document.current_chapter(subtab.anchor);
+    let title = chapter.and_then(|index| Some(document.outline.as_ref()?[index].title.trim()));
+    let title = title.filter(|title| !title.is_empty()).map(str::to_owned);
+    Some((title, share_read(subtab.anchor.page as usize + 1, count)))
+}
+
+/// Only the last page makes it whole.
+fn share_read(page: usize, count: usize) -> usize {
+    match (page * 200 + count) / (count * 2) {
+        _ if page >= count => 100,
+        share => share.min(99),
+    }
+}
+
+fn footer(ui: &mut egui::Ui, (chapter, share): &(Option<String>, usize)) {
+    let line = ui.visuals().widgets.noninteractive.bg_stroke;
+    let area = ui.max_rect();
+    ui.painter().hline(area.x_range(), area.top(), line);
+    let weak = |text: String| Label::new(RichText::new(text).weak());
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.add(weak(format!("{share}% read")));
+        if let Some(chapter) = chapter {
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(weak(icons::CHAPTER.into()));
+                ui.add(weak(chapter.clone()).truncate());
+            });
+        }
+    });
 }
 
 pub fn plural(count: usize, thing: &str) -> String {
@@ -1140,7 +1300,9 @@ fn select_all(ctx: &Context, field: Id, text: &str) {
 
 /// A button with a symbol. Its name is shown on hover and read aloud.
 pub fn icon(ui: &mut egui::Ui, enabled: bool, symbol: &str, name: &str, keys: &str) -> Response {
-    let button = Button::new(symbol).min_size(vec2(24.0, 0.0));
+    let button = Button::new(symbol)
+        .min_size(vec2(24.0, 0.0))
+        .frame_when_inactive(false);
     let response = ui.add_enabled(enabled, button);
     set_name(&response, name);
     let hover = match keys {
@@ -1148,6 +1310,93 @@ pub fn icon(ui: &mut egui::Ui, enabled: bool, symbol: &str, name: &str, keys: &s
         keys => format!("{name} ({keys})"),
     };
     response.on_hover_text(hover)
+}
+
+/// Shows where a dragged tab would go, and moves it there when it is dropped.
+fn drag_tab(
+    ui: &mut egui::Ui,
+    cx: &mut Cx,
+    order: &[DocumentId],
+    rects: &[Rect],
+    index: usize,
+    dropped: bool,
+) {
+    /// The width at both ends of the row where a dragged tab scrolls it.
+    const EDGE: f32 = 16.0;
+    /// Points per second.
+    const SPEED: f32 = 400.0;
+    let Some(pointer) = ui.input(|i| i.pointer.interact_pos()) else {
+        return;
+    };
+    let gap = rects
+        .iter()
+        .filter(|rect| rect.center().x < pointer.x)
+        .count();
+    let moves = gap != index && gap != index + 1;
+    if dropped {
+        // Escape ends the drag while the button is still down.
+        if moves && ui.input(|i| i.pointer.any_released()) {
+            cx.run(Command::MoveDocument {
+                document: order[index],
+                before: order.get(gap).copied(),
+            });
+        }
+        return;
+    }
+    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+    let row = ui.clip_rect();
+    if moves {
+        let space = ui.spacing().item_spacing.x / 2.0;
+        let x = match rects.get(gap) {
+            Some(next) => next.left() - space,
+            None => rects[gap - 1].right() + space,
+        };
+        // The line stays in view at both ends.
+        let x = x.clamp(row.left() + 1.0, row.right() - 1.0);
+        let stroke = Stroke::new(2.0, ui.visuals().selection.stroke.color);
+        ui.painter().vline(x, rects[index].y_range(), stroke);
+    }
+    let direction = if pointer.x < row.left() + EDGE {
+        1.0
+    } else if pointer.x > row.right() - EDGE {
+        -1.0
+    } else {
+        return;
+    };
+    let step = direction * SPEED * ui.input(|i| i.stable_dt).min(0.1);
+    ui.scroll_with_delta_animation(vec2(step, 0.0), ScrollAnimation::none());
+    ui.ctx().request_repaint();
+}
+
+/// One row with a fixed width. What does not fit scrolls sideways, with the wheel or
+/// with a bar below the row.
+fn strip(ui: &mut egui::Ui, salt: &str, width: f32, content: impl FnOnce(&mut egui::Ui)) {
+    let scroll = ScrollStyle {
+        bar_inner_margin: 2.0,
+        handle_min_length: 24.0,
+        ..ScrollStyle::solid()
+    };
+    let height = ui.spacing().interact_size.y + scroll.allocated_width();
+    ui.allocate_ui(vec2(width, height), |ui| {
+        ui.style_mut().always_scroll_the_only_direction = true;
+        ui.spacing_mut().scroll = scroll;
+        // The usual color of the handle is hard to see.
+        let handle = ui.visuals().weak_text_color();
+        ui.visuals_mut().widgets.inactive.bg_fill = handle;
+        ScrollArea::horizontal()
+            .id_salt(salt)
+            .auto_shrink([false, true])
+            .show(ui, |ui| ui.horizontal(content));
+    });
+}
+
+/// The way to start when no document is open.
+pub fn open_button(ui: &mut egui::Ui, cx: &mut Cx) {
+    let open = ui.button(format!("{} Open", icons::OPEN));
+    set_name(&open, "Open");
+    if open.on_hover_text(keys(ui.ctx(), Action::Open)).clicked() {
+        cx.act(Action::Open);
+    }
 }
 
 /// A wrapped row of tabs. Many tabs scroll, so the rest of the panel stays visible.
@@ -1163,27 +1412,34 @@ fn tab_row(ui: &mut egui::Ui, salt: &str, tabs: impl FnOnce(&mut egui::Ui)) {
 struct Tab {
     response: Response,
     closed: bool,
+    close_focused: bool,
 }
 
-fn tab(ui: &mut egui::Ui, id: Id, text: &str, badge: Option<&str>, selected: bool) -> Tab {
-    const CLOSE: f32 = 20.0;
-    const PADDING: f32 = 7.0;
+fn tab(
+    ui: &mut egui::Ui,
+    id: Id,
+    text: &str,
+    max_title: f32,
+    badge: Option<&str>,
+    selected: bool,
+    sense: Sense,
+) -> Tab {
     let layout = |text: WidgetText, style| {
-        text.into_galley(ui, Some(TextWrapMode::Truncate), TAB_WIDTH, style)
+        text.into_galley(ui, Some(TextWrapMode::Truncate), max_title, style)
     };
     let title = layout(text.into(), TextStyle::Button);
     let mark = badge.map(|badge| layout(RichText::new(badge).strong().into(), TextStyle::Small));
     let mark_width = mark.as_ref().map_or(0.0, |mark| mark.size().x + 6.0);
-    let width = PADDING + title.size().x + mark_width + CLOSE;
+    let width = TAB_PADDING + title.size().x + mark_width + TAB_CLOSE;
     let (_, rect) = ui.allocate_space(vec2(width, ui.spacing().interact_size.y));
 
-    let response = ui.interact(rect, id, Sense::click());
+    let response = ui.interact(rect, id, sense);
     let name = match badge {
         Some(badge) => format!("{text}, {badge}"),
         None => text.into(),
     };
     response.widget_info(|| WidgetInfo::selected(Role::Tab, true, selected, &name));
-    let corner = pos2(rect.right() - CLOSE, rect.top());
+    let corner = pos2(rect.right() - TAB_CLOSE, rect.top());
     let close_rect = Rect::from_min_max(corner, rect.max);
     let close = ui.interact(close_rect, id.with("close"), Sense::click());
     close.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Close {text}")));
@@ -1194,7 +1450,7 @@ fn tab(ui: &mut egui::Ui, id: Id, text: &str, badge: Option<&str>, selected: boo
         .rect(rect, 4.0, fill, stroke, egui::StrokeKind::Inside);
     let color = visuals.text_color();
     let middle = |galley: &egui::Galley| rect.center().y - galley.size().y / 2.0;
-    let mut x = rect.left() + PADDING;
+    let mut x = rect.left() + TAB_PADDING;
     let (title_width, title_top) = (title.size().x, middle(&title));
     ui.painter().galley(pos2(x, title_top), title, color);
     x += title_width + 6.0;
@@ -1213,17 +1469,32 @@ fn tab(ui: &mut egui::Ui, id: Id, text: &str, badge: Option<&str>, selected: boo
             egui::StrokeKind::Inside,
         );
     }
-    let font = TextStyle::Button.resolve(ui.style());
+    let mut font = TextStyle::Button.resolve(ui.style());
+    font.size *= 0.8;
     let center = close_rect.center();
     ui.painter().text(
         center,
         Align2::CENTER_CENTER,
-        "\u{D7}",
+        icons::CLOSE,
         font,
         cross.text_color(),
     );
     Tab {
         closed: close.clicked(),
+        close_focused: close.gained_focus(),
         response,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_page_completes_the_share_read() {
+        assert_eq!(share_read(367, 511), 72);
+        assert_eq!(share_read(999, 1000), 99);
+        assert_eq!(share_read(1000, 1000), 100);
+        assert_eq!((share_read(1, 1), share_read(1, 1000)), (100, 0));
     }
 }

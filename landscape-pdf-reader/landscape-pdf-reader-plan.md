@@ -29,8 +29,8 @@ The sketch shows the two default windows after selecting a sentence on page 12. 
 ```text
 Viewer 1                              Control Panel
 +--------------------------------+    +-------------------------------------------+
-|                                |    | [Open] [Menu] [Settings]    [Target v] V1 |
-|   Methods                      |    | [Methods.pdf ×] [ + Open PDF ]            |
+|                                |    | [Menu] [Methods.pdf ×]          [V1] [V2] |
+|   Methods                      |    | (Open and View are in Menu)               |
 |                                |    | [Reading · V1] [+ Subtab] [New Viewer]    |
 |   The samples were collected   |    | [Back] [Next] [12 / 84] [-] [125%] [+]    |
 |   at three sites during the    |    | [Continuous v] [Fit width] [Night]        |
@@ -52,7 +52,7 @@ Viewer 1                              Control Panel
 +--------------------------------+    +-------------------------------------------+
 ```
 
-On a single screen, request side-by-side windows with most of the width reserved for the page. On Wayland, the compositor controls placement. Choose initial sizes that fit side by side and let the reader tile the windows using the desktop controls. Allow either window to move, resize, maximize, or occupy a separate monitor. Make panel sections resizable and collapsible. Keep the target viewer and tab rows visible when space is tight. Restore window sizes and, where supported, positions within the available displays after a monitor disconnects.
+On a single screen, request side-by-side windows with most of the width reserved for the page. On Wayland, the compositor controls placement. Choose initial sizes that fit side by side and let the reader tile the windows using the desktop controls. Allow either window to move, resize, maximize, or occupy a separate monitor. A sidebar in the panel shows one section at a time. Keep the document tabs visible when space is tight. Restore window sizes and, where supported, positions within the available displays after a monitor disconnects.
 
 ## 2. Documents, subtabs, and viewer windows
 
@@ -70,7 +70,7 @@ A **document tab** identifies one open PDF. A **subtab** is an independent readi
 | Close a subtab | Restore the previous available subtab. Closing the last one closes its document tab. |
 | Close a document tab | Close all its subtabs across viewers. Save local annotations and explain the scope before closing multiple visible views. |
 
-**Targeting rule.** Clicking or using the keyboard in a viewer makes it the panel's target. Opening a new viewer targets it immediately. Clicking the panel itself keeps that target. A visible viewer selector and badges such as **V1** and **V2** identify where commands will apply. Hovering never redirects a command. A subtab can be visible in at most one viewer.
+**Targeting rule.** Clicking or using the keyboard in a viewer makes it the panel's target. Opening a new viewer targets it immediately. Clicking the panel itself keeps that target. With more than one viewer, a viewer selector and badges such as **V1** and **V2** identify where commands will apply. Hovering never redirects a command. A subtab can be visible in at most one viewer.
 
 **State ownership.** Share the PDF data, chapter tree, search index, and annotations across subtabs. Keep page, scroll anchor, zoom, rotation, layout, cursor tool, selection, and navigation history independent. Save a page-relative anchor so that resizing a window preserves the line being read.
 

@@ -8,7 +8,7 @@ sleep 1
 
 # Select Text
 origin "Control Panel"
-click 100 154
+click 72 79
 focus V1
 origin V1
 sleep 0.5
@@ -35,14 +35,9 @@ key ctrl+c
 sleep 0.3
 copied
 
-# A second subtab with its own tool and selection
+# A second subtab with the same tool and its own selection
 key ctrl+t
 sleep 1
-origin "Control Panel"
-click 100 154
-focus V1
-origin V1
-sleep 0.5
 key End
 sleep 1
 drag 150 300 600 500

@@ -127,7 +127,7 @@ One session does these tasks in order. Milestone 5 is on hold.
 
 ## Backlog
 
-Requested by the user. B1 to B15 were done on 2026-12-25.
+Requested by the user. B1 to B15 were done on 2026-12-25, B17 to B22 on 2026-12-26. B16 is in the code. It still needs the test on the Intel UHD 620 computer and the release.
 
 | ID | Role | Task | Done when |
 |---|---|---|---|
@@ -146,6 +146,48 @@ Requested by the user. B1 to B15 were done on 2026-12-25.
 | B13 | Desktop | Add **Shortcuts** to **Menu**. It lists every shortcut of the reader, also the page keys, `Space` and the mouse. The list comes from the table in `input.rs`, so it cannot get old. | A test finds every entry of that table in the list |
 | B14 | PDF, Desktop | Add **Document Properties** to **Menu**. It shows the file: name, folder, size, dates. It shows the content: title, author, subject, keywords, creator, producer, dates, PDF version, pages, page size. Empty fields are left out. It is disabled without a document. | A test reads the metadata of a sample PDF, and another shows it in the panel |
 | B15 | Desktop | `Ctrl+H` hides the Control Panel and shows it again, from both windows. It does nothing while a text field has the focus, or when no viewer is open. It replaces `Ctrl+Shift+P`, which is removed. **Hide Control Panel** in the menu and **Show Control Panel** in the viewer show the new keys. | A test covers both directions, both windows, a text field and no viewer. `Ctrl+Shift+P` does nothing, and the shortcut table in `README.md` lists only `Ctrl+H` |
+| B16 | Desktop, Lead | Avoid Vulkan on Windows. Some Intel drivers crash in it and close the reader. Use DirectX 12 and OpenGL there. `WGPU_BACKEND` still chooses any backend. Linux does not change. Release it as 0.1.3. Steps are in `WindowsError.md`. | All checks pass. The new `.exe`, opened directly, stays open on the Intel UHD 620 computer. It opens, scrolls and zooms a PDF there. Only then is 0.1.3 published |
+| B17 | Desktop | Give the panel the blue colors of proposal 1. See **New look of the panel** below. | A test checks the colors of both modes. Text keeps a contrast of at least 4.5 to 1. The page and the marks do not change |
+| B18 | Desktop, Lead | Embed the Inter font and the Lucide icons. Use the icons in the buttons for pages, zoom and menus too. Needs B17. | Both work offline. Each icon keeps its accessible name and its hover text. Accented and Greek letters still show. Both licenses go in every package |
+| B19 | Desktop | Replace the stacked sections with the sidebar of proposal 2. Make the tabs at the top compact. Show the lower area only when it has something to show. Needs B18. | Tests cover each icon, the keyboard, the compact tabs and the lower area. Search, **Ask AI** and note review still open their section |
+| B20 | Desktop | Add a footer with the current chapter and the share read. Needs B19. | A test covers a PDF with chapters, one without, and the last page |
+| B21 | Desktop | Move **Open** and **View** into **Menu**. Put the document tabs beside **Menu**, on the same row. See **One row at the top** below. Needs B19. | Tests reach **Open** and every **View** entry through **Menu**. They cover many tabs in a panel of 368 points, two viewers, and no document. `README.md` names the new places |
+| B22 | Desktop | Drag a document tab to change the order of the tabs. **Move Left** and **Move Right** in its menu do the same from the keyboard. Needs B21. | Tests cover a drag, `Escape`, the edge of a row that scrolls, and the menu. The order survives a restart |
+
+### New look of the panel
+
+Chosen by the user on 2026-12-26 from `leitor.html`. It covers B17 to B20. It joins the sidebar of proposal 2 with the colors of proposal 1.
+
+| Color | Day | Night |
+|---|---|---|
+| Accent | `#205fd0` | `#8cbaff` |
+| Background | `#ffffff` | `#171d28` |
+| Sidebar and fields | `#f3f6fa` | `#222b39` |
+| Lines | `#e1e6ee` | `#333f50` |
+| Text | `#1d293c` | `#edf2fc` |
+| Weak text | `#606c7f` | `#abb9cf` |
+
+- The sidebar is on the left. Its icons are Chapters, Pages, Notes, Search results and Chat.
+- One section shows at a time and takes the free height. The dividers between sections go away.
+- The lower area shows the selected text or the chosen annotation. It is hidden when there is neither.
+- Document tabs stay at the top. Subtabs show only when the document has more than one. The viewer choice shows only with more than one viewer.
+- **New Viewer** and the subtab commands stay reachable from **Menu > Navigation**.
+- The panel is at least 368 points wide, because of the sidebar.
+- The share read is the current page over the page count, as in the proposal.
+- The interface stays in English. The proposal is in Portuguese only as a sketch.
+- The day and night button of the proposal was not chosen. **View** and `Ctrl+I` stay as they are.
+
+### One row at the top
+
+Chosen by the user on 2026-12-26. It covers B21. It replaces what B9 and B19 say about the top of the panel.
+
+- The row has **Menu** on the left, then the document tabs. **Menu** is the only menu button.
+- **Open** is an entry of **Menu** and shows `Ctrl+O`.
+- **View** is a submenu of **Menu**, like **Navigation**. Its entries and shortcuts do not change. It must fit a panel of 368 points.
+- Tabs that do not fit scroll sideways, with the wheel or with a visible bar below them. **Menu** stays fixed, and the current tab stays in view.
+- With more than one viewer, V1 and V2 stay fixed at the right end of the row.
+- With no document open, the empty panel shows an **Open** button in the center.
+- Subtabs keep their own row below. It still shows only with more than one subtab.
 
 ## Later milestones
 

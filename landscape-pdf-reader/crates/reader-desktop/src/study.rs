@@ -1,5 +1,5 @@
 //! The lowest part of the panel: the selected text or the chosen annotation, and
-//! what can be done with it.
+//! what can be done with it. Without them it is not shown.
 
 use std::time::Instant;
 
@@ -66,6 +66,16 @@ impl Study {
         if !self.query.as_ref().is_some_and(same) {
             self.query = None;
         }
+        if cx.state.chosen_in(cx.target).is_none() && cx.state.excerpt.is_none() {
+            if cx.state.draft.is_some() {
+                cx.update(|state| state.finish_note());
+            }
+            if self.wanted != 0.0 {
+                self.wanted = 0.0;
+                ui.ctx().request_repaint();
+            }
+            return;
+        }
         let area = ScrollArea::vertical()
             .id_salt("study")
             .auto_shrink([false, true])
@@ -90,11 +100,7 @@ impl Study {
         if cx.state.chosen_in(cx.target).is_some() {
             return annotation(ui, cx);
         }
-        if cx.state.excerpt.is_some() {
-            self.selection(ui, cx);
-        } else {
-            ui.weak("Select text to copy, mark, translate, search or ask about it.");
-        }
+        self.selection(ui, cx);
         false
     }
 

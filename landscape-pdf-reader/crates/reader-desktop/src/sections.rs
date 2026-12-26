@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Key, Label, Rect, RichText, Role, ScrollArea, Sense,
-    StrokeKind, TextStyle, TextureId, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    self, Align2, Button, Color32, Label, Rect, RichText, Role, ScrollArea, Sense, StrokeKind,
+    TextStyle, TextureId, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use reader_core::annotations::{Annotation, AnnotationId, Kind};
 use reader_core::protocol::{OutlineItem, TileKey};
@@ -15,8 +15,9 @@ use reader_core::{Colors, Destination, DocumentId, PageSize, Rotation, SubtabId,
 use crate::chat_pane::{self, ChatPane};
 use crate::input::{Action, keys};
 use crate::list::{self, Event, Row};
+use crate::look::icons;
 use crate::overlay;
-use crate::panel::{Cx, icon};
+use crate::panel::{Cx, icon, open_button, set_name};
 use crate::search::{Line, Status};
 use crate::state::page_label;
 
@@ -27,9 +28,14 @@ const PAGES: usize = 1;
 const NOTES: usize = 2;
 const SEARCH: usize = 3;
 const CHAT: usize = 4;
-const HEADER: f32 = 26.0;
-const DIVIDER: f32 = 6.0;
-/// The smallest heights of open sections.
+const ICONS: [&str; COUNT] = [
+    icons::CHAPTERS,
+    icons::PAGES,
+    icons::NOTES,
+    icons::SEARCH,
+    icons::CHAT,
+];
+/// The smallest heights of the sections. In a lower panel they scroll.
 const MIN_BODY: [f32; COUNT] = [90.0, 90.0, 90.0, 90.0, 220.0];
 /// Outlines with more lines start with only the top level open.
 const LONG_OUTLINE: usize = 50;
@@ -39,9 +45,11 @@ const THUMBNAIL_HEIGHT: f32 = 148.0;
 const CONTEXT: usize = 24;
 
 pub struct Sections {
-    open: [bool; COUNT],
-    /// Shares of the free height.
-    weights: [f32; COUNT],
+    /// The one that is shown.
+    open: usize,
+    /// The height in the last frame, and whether it is smaller now.
+    height: f32,
+    shrunk: bool,
     chapters: HashMap<DocumentId, Chapters>,
     /// The page last scrolled into view in Pages.
     page: Option<(SubtabId, u32)>,
@@ -53,8 +61,9 @@ pub struct Sections {
 impl Default for Sections {
     fn default() -> Self {
         Self {
-            open: [true, false, false, false, false],
-            weights: [1.0, 1.0, 1.0, 1.0, 3.0],
+            open: CHAPTERS,
+            height: 0.0,
+            shrunk: false,
             chapters: HashMap::new(),
             page: None,
             reviewed: None,
@@ -68,42 +77,6 @@ struct Chapters {
     closed: HashSet<usize>,
     /// The subtab and chapter last scrolled into view.
     current: Option<(SubtabId, Option<usize>)>,
-}
-
-/// Shares the free height between the open sections.
-fn body_heights(free: f32, open: [bool; COUNT], weights: [f32; COUNT]) -> [f32; COUNT] {
-    let mut heights = [0.0; COUNT];
-    let mut free = free;
-    let mut rest: Vec<usize> = (0..COUNT).filter(|i| open[*i]).collect();
-    // Sections whose share is too small take the minimum first.
-    loop {
-        let total: f32 = rest.iter().map(|i| weights[*i]).sum();
-        let share = |i: usize| free * weights[i] / total;
-        let Some(place) = rest.iter().position(|i| share(*i) < MIN_BODY[*i]) else {
-            for i in rest {
-                heights[i] = share(i).floor();
-            }
-            return heights;
-        };
-        let small = rest.remove(place);
-        heights[small] = MIN_BODY[small];
-        free = (free - MIN_BODY[small]).max(0.0);
-        if rest.is_empty() {
-            return heights;
-        }
-    }
-}
-
-/// Moves the divider below section `above` by `dy`.
-fn drag_divider(heights: [f32; COUNT], above: usize, below: usize, dy: f32) -> [f32; COUNT] {
-    let mut weights = heights;
-    let dy = dy.clamp(
-        (MIN_BODY[above] - heights[above]).min(0.0),
-        (heights[below] - MIN_BODY[below]).max(0.0),
-    );
-    weights[above] += dy;
-    weights[below] -= dy;
-    weights
 }
 
 /// The outline lines to show, given the closed ones.
@@ -144,159 +117,75 @@ fn ancestors(items: &[OutlineItem], index: usize) -> Vec<usize> {
 
 impl Sections {
     pub fn open_review(&mut self, document: DocumentId) {
-        self.open[NOTES] = true;
+        self.open = NOTES;
         self.reviewed = Some(document);
     }
 
     pub fn open_search(&mut self) {
-        self.open[SEARCH] = true;
+        self.open = SEARCH;
+    }
+
+    /// The icons that choose the section, from the top of the sidebar.
+    pub fn sidebar(&mut self, ui: &mut egui::Ui) {
+        for (section, symbol) in ICONS.into_iter().enumerate() {
+            let text = RichText::new(symbol).size(16.0);
+            let button = Button::selectable(self.open == section, text);
+            let response = ui.add(button.min_size(Vec2::splat(36.0)));
+            set_name(&response, NAMES[section]);
+            if response.on_hover_text(NAMES[section]).clicked() {
+                self.open = section;
+                ui.ctx().request_repaint();
+            }
+        }
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let documents = &cx.state.workspace.documents;
         self.chapters.retain(|id, _| documents.contains_key(id));
 
-        let reveal = std::mem::take(&mut cx.state.chat.reveal);
-        self.open[CHAT] |= reveal;
-        let free = ui.available_height() - COUNT as f32 * HEADER;
-        let heights = body_heights(free, self.open, self.weights);
-        let total = heights.iter().sum::<f32>() + COUNT as f32 * HEADER;
+        if std::mem::take(&mut cx.state.chat.reveal) {
+            self.open = CHAT;
+        }
+        let section = self.open;
+        let height = ui.available_height();
+        self.shrunk = height < std::mem::replace(&mut self.height, height);
+        let note = match section {
+            SEARCH => cx.search().map(|(_, search)| search.summary()),
+            NOTES => count_notes(cx),
+            _ => None,
+        };
+        // An answer goes on while another section is shown.
+        let note = note.or_else(|| chat_pane::summary(cx));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(NAMES[section]).size(16.0).strong());
+            if let Some(note) = note {
+                ui.add(Label::new(RichText::new(note).weak()).truncate());
+            }
+        });
         let mut thumbnails = Vec::new();
         ScrollArea::vertical()
             .id_salt("sections")
             .auto_shrink(false)
             .show(ui, |ui| {
-                let (_, area) = ui.allocate_space(vec2(ui.available_width(), total));
-                let mut top = area.top();
-                let part = |top: f32, height| {
-                    Rect::from_min_size(pos2(area.left(), top), vec2(area.width(), height))
-                };
-                for section in 0..COUNT {
-                    let note = match section {
-                        SEARCH => cx.search().map(|(_, search)| search.summary()),
-                        NOTES => count_notes(cx),
-                        CHAT => chat_pane::summary(cx),
-                        _ => None,
-                    };
-                    self.header(ui, part(top, HEADER), section, note);
-                    top += HEADER;
-                    if heights[section] == 0.0 {
-                        continue;
+                let height = ui.available_height().max(MIN_BODY[section]);
+                let (_, body) = ui.allocate_space(vec2(ui.available_width(), height));
+                let builder = UiBuilder::new().max_rect(body).id_salt(NAMES[section]);
+                ui.scope_builder(builder, |ui| {
+                    ui.set_clip_rect(ui.clip_rect().intersect(body));
+                    let empty = cx.state.workspace.documents.is_empty();
+                    match section {
+                        // The settings of the chat work without a document.
+                        CHAT => self.chat.show(ui, cx),
+                        _ if empty => nothing_open(ui, cx),
+                        CHAPTERS => self.chapters(ui, cx),
+                        PAGES => thumbnails = self.pages(ui, cx),
+                        NOTES => self.notes(ui, cx),
+                        _ => results(ui, cx),
                     }
-                    let body = part(top, heights[section]);
-                    top += heights[section];
-                    if reveal && section == CHAT {
-                        ui.scroll_to_rect(body, None);
-                    }
-                    let inner = body.shrink2(vec2(2.0, 3.0));
-                    let builder = UiBuilder::new().max_rect(inner).id_salt(NAMES[section]);
-                    ui.scope_builder(builder, |ui| {
-                        ui.set_clip_rect(ui.clip_rect().intersect(body));
-                        match section {
-                            CHAPTERS => self.chapters(ui, cx),
-                            PAGES => thumbnails = self.pages(ui, cx),
-                            NOTES => self.notes(ui, cx),
-                            SEARCH => results(ui, cx),
-                            _ => self.chat.show(ui, cx),
-                        }
-                    });
-                    let below = (section + 1..COUNT).find(|i| heights[*i] > 0.0);
-                    if let Some(below) = below {
-                        self.divider(ui, body, heights, section, below);
-                    }
-                }
+                });
             });
         let messages = cx.state.tiles.show_thumbnails(thumbnails);
         cx.state.send(messages);
-    }
-
-    fn header(&mut self, ui: &egui::Ui, rect: Rect, section: usize, note: Option<String>) {
-        let open = self.open[section];
-        let id = ui.scope_id().with(("header", section));
-        let response = ui.interact(rect, id, Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::selected(Role::DisclosureTriangle, true, open, NAMES[section])
-        });
-        if response.clicked() {
-            self.open[section] = !open;
-            ui.ctx().request_repaint();
-        }
-        let visuals = ui.style().interact(&response);
-        let fill = if response.hovered() || response.has_focus() {
-            visuals.weak_bg_fill
-        } else {
-            ui.visuals().faint_bg_color
-        };
-        let stroke = visuals.bg_stroke;
-        ui.painter().rect(
-            rect.shrink(1.0),
-            3.0,
-            fill,
-            stroke,
-            egui::StrokeKind::Inside,
-        );
-        let arrow = Rect::from_min_size(rect.min + vec2(4.0, 0.0), vec2(16.0, rect.height()));
-        list::triangle(ui, arrow, open, visuals.text_color());
-        let text = |x, align, text, color| {
-            let font = TextStyle::Button.resolve(ui.style());
-            ui.painter()
-                .text(pos2(x, rect.center().y), align, text, font, color)
-        };
-        let title = text(
-            rect.left() + 24.0,
-            egui::Align2::LEFT_CENTER,
-            NAMES[section].to_owned(),
-            visuals.text_color(),
-        );
-        if let Some(note) = note {
-            let color = ui.visuals().weak_text_color();
-            text(title.right() + 10.0, egui::Align2::LEFT_CENTER, note, color);
-        }
-    }
-
-    /// The lower edge of a section. It moves with the pointer and the arrow keys.
-    fn divider(
-        &mut self,
-        ui: &egui::Ui,
-        body: Rect,
-        heights: [f32; COUNT],
-        above: usize,
-        below: usize,
-    ) {
-        let rect = Rect::from_center_size(body.center_bottom(), vec2(body.width(), DIVIDER));
-        let id = ui.scope_id().with(("divider", above));
-        let response = ui
-            .interact(rect, id, Sense::drag())
-            .on_hover_and_drag_cursor(CursorIcon::ResizeVertical);
-        let name = format!("Resize {} and {}", NAMES[above], NAMES[below]);
-        response.widget_info(|| WidgetInfo::labeled(Role::Splitter, true, &name));
-        let mut dy = response.drag_delta().y;
-        if response.has_focus() {
-            ui.memory_mut(|memory| {
-                let filter = egui::EventFilter {
-                    vertical_arrows: true,
-                    ..Default::default()
-                };
-                memory.set_focus_lock_filter(id, filter);
-            });
-            let pressed = |key| ui.input(|i| i.key_pressed(key));
-            dy +=
-                20.0 * f32::from(pressed(Key::ArrowDown)) - 20.0 * f32::from(pressed(Key::ArrowUp));
-        }
-        if dy != 0.0 {
-            // Closed sections keep a usual share for the next time they open.
-            let average =
-                heights.iter().sum::<f32>() / self.open.iter().filter(|o| **o).count() as f32;
-            self.weights = drag_divider(heights, above, below, dy);
-            for i in (0..COUNT).filter(|i| !self.open[*i]) {
-                self.weights[i] = average;
-            }
-            ui.ctx().request_repaint();
-        }
-        if response.hovered() || response.dragged() || response.has_focus() {
-            let stroke = ui.visuals().widgets.active.fg_stroke;
-            ui.painter().hline(rect.x_range(), rect.center().y, stroke);
-        }
     }
 
     fn chapters(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
@@ -311,7 +200,7 @@ impl Sections {
             ui.horizontal_wrapped(|ui| {
                 ui.label("This PDF has no chapters.");
                 if ui.button("Show Pages").clicked() {
-                    self.open[PAGES] = true;
+                    self.open = PAGES;
                 }
             });
             return;
@@ -465,8 +354,9 @@ impl Sections {
             let last: &mut Option<AnnotationId> = data.get_temp_mut_or_default(seen);
             std::mem::replace(last, chosen) != chosen
         });
+        // The area below opens after the click, and would cover the chosen note.
         let reveal = chosen
-            .filter(|_| moved)
+            .filter(|_| moved || self.shrunk)
             .and_then(|chosen| notes.order.iter().position(|(_, id)| *id == chosen));
         let row = |ui: &egui::Ui, index: usize| {
             let id = notes.order[index].1;
@@ -730,6 +620,15 @@ fn paint_thumbnail(
     );
 }
 
+fn nothing_open(ui: &mut egui::Ui, cx: &mut Cx) {
+    ui.vertical_centered(|ui| {
+        let row = ui.spacing().interact_size.y;
+        ui.add_space((ui.available_height() / 2.0 - row).max(0.0));
+        open_button(ui, cx);
+        ui.weak("or drop a PDF here");
+    });
+}
+
 fn results(ui: &mut egui::Ui, cx: &mut Cx) {
     let Some((document_id, search)) = cx.search() else {
         ui.weak("Type in Find and press Enter.");
@@ -749,8 +648,8 @@ fn results(ui: &mut egui::Ui, cx: &mut Cx) {
                 step = Some(action);
             }
         };
-        button(ui, "\u{23F6}", "Previous match", previous);
-        button(ui, "\u{23F7}", "Next match", next);
+        button(ui, icons::UP, "Previous match", previous);
+        button(ui, icons::DOWN, "Next match", next);
         if running {
             stop = ui.button("Stop").clicked();
         }
@@ -847,47 +746,6 @@ fn format(ui: &egui::Ui, color: Color32) -> TextFormat {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn open_sections_share_the_height_and_keep_a_minimum() {
-        let heights = body_heights(
-            600.0,
-            [true, false, false, true, false],
-            [1.0, 1.0, 1.0, 2.0, 1.0],
-        );
-        assert_eq!(heights, [200.0, 0.0, 0.0, 400.0, 0.0]);
-        let heights = body_heights(
-            300.0,
-            [true, true, false, true, false],
-            [10.0, 1.0, 1.0, 1.0, 1.0],
-        );
-        assert_eq!(heights, [120.0, 90.0, 0.0, 90.0, 0.0]);
-        let heights = body_heights(100.0, [true, true, false, false, false], [1.0; COUNT]);
-        assert_eq!(heights, [90.0, 90.0, 0.0, 0.0, 0.0]);
-        let heights = body_heights(400.0, [true, false, false, false, true], [1.0; COUNT]);
-        assert_eq!(heights, [180.0, 0.0, 0.0, 0.0, 220.0]);
-        assert_eq!(
-            body_heights(100.0, [false; COUNT], [1.0; COUNT]),
-            [0.0; COUNT]
-        );
-    }
-
-    #[test]
-    fn a_divider_stops_at_the_smallest_section() {
-        let heights = [200.0, 0.0, 0.0, 300.0, 0.0];
-        assert_eq!(
-            drag_divider(heights, 0, 3, 50.0),
-            [250.0, 0.0, 0.0, 250.0, 0.0]
-        );
-        assert_eq!(
-            drag_divider(heights, 0, 3, 900.0),
-            [410.0, 0.0, 0.0, 90.0, 0.0]
-        );
-        assert_eq!(
-            drag_divider(heights, 0, 3, -900.0),
-            [90.0, 0.0, 0.0, 410.0, 0.0]
-        );
-    }
 
     #[test]
     fn closed_chapters_hide_everything_inside_them() {

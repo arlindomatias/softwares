@@ -301,6 +301,26 @@ impl Desk {
         self.click(PANEL, item);
     }
 
+    /// The name of a submenu ends with its arrow.
+    fn submenu(&mut self, name: &str) -> String {
+        self.click(PANEL, "Menu");
+        let controls = self.controls[&PANEL].iter();
+        let mut names = controls.map(|c| c.name.clone());
+        let found = names.find(|full| {
+            let arrow = full.strip_prefix(name);
+            arrow.is_some_and(|arrow| !arrow.starts_with(char::is_alphabetic))
+        });
+        let full = found.unwrap_or_else(|| panic!("{name} is not in the menu"));
+        self.click(PANEL, &full);
+        full
+    }
+
+    /// Chooses an entry of **View** in the menu of the panel.
+    fn view_item(&mut self, item: &str) {
+        self.submenu("View");
+        self.click(PANEL, item);
+    }
+
     fn drag(&mut self, window: ViewportId, from: Pos2, to: Pos2) {
         self.button(window, from, PointerButton::Primary, true);
         self.frame(window, vec![Event::PointerMoved(from + (to - from) / 2.0)]);

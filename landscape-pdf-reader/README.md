@@ -2,7 +2,7 @@
 
 # Landscape PDF Reader
 
-A fast PDF reader for Linux and Windows with two windows. One window shows only the page. The other, the Control Panel, holds the tabs, tools, notes and chat.
+A fast PDF reader for Linux and Windows with two windows. One window shows only the page. The other, the Control Panel, holds the tabs, tools, notes and chat. Its sidebar switches between chapters, pages, notes, search results and chat.
 
 The reader never changes your PDFs. Reading, search and notes work offline.
 
@@ -48,7 +48,7 @@ The package works on Ubuntu 24.04 and newer. Build it on Ubuntu 24.04, because o
 ```bash
 sudo apt install build-essential curl git python3 desktop-file-utils
 scripts/build-deb.sh
-sudo apt install ./target/deb/landscape-pdf-reader_0.1.2_amd64.deb
+sudo apt install ./target/deb/landscape-pdf-reader_0.1.3_amd64.deb
 ```
 
 It adds the reader to the menu and to **Open With**. Your default PDF program stays the same. Removing the package keeps your notes.
@@ -90,6 +90,10 @@ Windows can warn about an unknown publisher, because the program is not signed.
 Hold `Space` to drag the page while you select text.
 
 Hold `Ctrl` and click to follow a link. Links to the web open in your browser. The address shows when the pointer rests on the link.
+
+**Menu > Open** opens a PDF. **Menu > View** has the page modes, the fits, **Rotate**, and day and night. The tabs of the open PDFs are beside **Menu**. When they do not fit, drag the bar below them or turn the mouse wheel over them. Drag a tab to change the order. **Move Left** and **Move Right** in the menu of a tab do the same. The reader keeps the order for the next start.
+
+**Menu > Navigation** has **New Viewer** and the subtab commands. The panel shows the subtabs and the viewers only when there is more than one.
 
 **Menu > Shortcuts** lists every shortcut. **Menu > Document Properties** shows the title, the author and the dates of the PDF.
 
