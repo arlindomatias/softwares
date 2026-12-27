@@ -499,7 +499,7 @@ fn settings_change_in_their_window_and_survive_a_restart() {
     desk.menu_item("Settings");
     for name in [
         "Scrolling with Shift and an arrow",
-        "Speed of the mouse wheel",
+        "Scrolling with Shift and the wheel",
     ] {
         let sliders = desk.controls[&PANEL].iter();
         let slider = sliders.filter(|c| c.role == Role::Slider && c.name == name);
@@ -509,9 +509,12 @@ fn settings_change_in_their_window_and_survive_a_restart() {
     }
     desk.click(PANEL, "Show the scroll bar of the page");
     desk.click(PANEL, "Close");
-    assert!(desk.control(PANEL, "Speed of the mouse wheel").is_none());
+    assert!(
+        desk.control(PANEL, "Show the scroll bar of the page")
+            .is_none()
+    );
     let chosen = desk.state(|state| state.settings);
-    assert!(chosen.arrow_boost > 5 && chosen.wheel_speed > 1.0 && chosen.scroll_bar);
+    assert!(chosen.arrow_boost > 5 && chosen.wheel_boost > 2 && chosen.scroll_bar);
 
     let start = Instant::now();
     let restarted = || {
@@ -522,9 +525,13 @@ fn settings_change_in_their_window_and_survive_a_restart() {
     while restarted() != chosen {
         assert!(start.elapsed() < Duration::from_secs(10));
     }
-    std::fs::write(&path, r#"{"arrow_boost": 900, "wheel_speed": -3}"#).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"arrow_boost": 900, "wheel_boost": 0, "wheel_speed": 3.0}"#,
+    )
+    .unwrap();
     let limited = restarted();
-    assert_eq!((limited.arrow_boost, limited.wheel_speed), (20, 0.25));
+    assert_eq!((limited.arrow_boost, limited.wheel_boost), (20, 1));
     std::fs::remove_dir_all(folder).unwrap();
 }
 

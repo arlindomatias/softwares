@@ -80,6 +80,7 @@ Windows can warn about an unknown publisher, because the program is not signed.
 | `Ctrl+H` | Hide or show the Control Panel |
 | `Left`, `Right` | Previous or next page. A page wider than the window moves sideways first |
 | `Up`, `Down` | Scroll. With `Shift`, 5 times faster |
+| Mouse wheel | Scroll. With `Shift`, 2 times faster. With `Alt`, sideways |
 | `Ctrl+Plus`, `Ctrl+Minus` | Zoom |
 | `Ctrl+0`, `Ctrl+1`, `Ctrl+2` | Fit page, 100%, fit width |
 | `Ctrl+R` | Rotate |
@@ -97,7 +98,7 @@ Hold `Ctrl` and click to follow a link. Links to the web open in your browser. T
 
 **Menu > Shortcuts** lists every shortcut. **Menu > Document Properties** shows the title, the author and the dates of the PDF.
 
-**Menu > Settings** changes the speed of `Shift` with an arrow and of the mouse wheel. It also shows the scroll bar.
+**Menu > Settings** changes the speed of `Shift` with an arrow and of `Shift` with the mouse wheel. It also shows the scroll bar.
 
 ## Online services
 

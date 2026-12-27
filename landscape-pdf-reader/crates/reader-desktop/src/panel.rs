@@ -22,7 +22,7 @@ use crate::look::icons;
 use crate::notes::PATIENCE;
 use crate::search::Search;
 use crate::sections::Sections;
-use crate::settings::{ARROW_BOOST, WHEEL_SPEED};
+use crate::settings::{ARROW_BOOST, WHEEL_BOOST};
 use crate::state::{self, Shared, Side, State, file_name, page_label};
 use crate::study::{self, Study};
 
@@ -925,11 +925,9 @@ fn settings(ui: &mut egui::Ui, cx: &mut Cx) {
     let slider = Slider::new(&mut new.arrow_boost, ARROW_BOOST).suffix("x");
     set_name(&ui.add(slider), "Scrolling with Shift and an arrow");
     ui.add_space(6.0);
-    ui.label("Speed of the mouse wheel");
-    let slider = Slider::new(&mut new.wheel_speed, WHEEL_SPEED)
-        .step_by(0.25)
-        .suffix("x");
-    set_name(&ui.add(slider), "Speed of the mouse wheel");
+    ui.label("Scrolling with Shift and the wheel");
+    let slider = Slider::new(&mut new.wheel_boost, WHEEL_BOOST).suffix("x");
+    set_name(&ui.add(slider), "Scrolling with Shift and the wheel");
     ui.add_space(6.0);
     ui.checkbox(&mut new.scroll_bar, "Show the scroll bar of the page");
     if new != old {

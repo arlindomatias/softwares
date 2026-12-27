@@ -161,13 +161,14 @@ fn movement(key: Key, modifiers: Modifiers) -> Option<Action> {
 }
 
 /// What the pointer and other events do, for the list of shortcuts.
-const OTHER_SHORTCUTS: [(&str, &str); 7] = [
+const OTHER_SHORTCUTS: [(&str, &str); 8] = [
     ("Copy the selected text", "Ctrl+C"),
     ("Drag the page while you select text", "Hold Space"),
     ("Follow a link, also to the web", "Ctrl and click"),
     ("Zoom at the pointer", "Ctrl and wheel"),
     ("Scroll", "Wheel"),
-    ("Scroll sideways", "Shift and wheel"),
+    ("Scroll faster", "Shift and wheel"),
+    ("Scroll sideways", "Alt and wheel"),
     ("Open the menu of a page or a tab", "Right click"),
 ];
 
@@ -558,7 +559,13 @@ pub fn wheel_actions(ctx: &Context, shared: &Shared, viewer: ViewerId) -> Vec<Ac
                 delta,
                 modifiers,
                 ..
-            } if delta.y.abs() >= 1.0 && !modifiers.any() => Some(-f64::from(delta.y)),
+            } if delta.y.abs() >= 1.0
+                && !modifiers.alt
+                && !modifiers.ctrl
+                && !modifiers.command =>
+            {
+                Some(-f64::from(delta.y))
+            }
             _ => None,
         });
         (
@@ -631,19 +638,28 @@ pub fn close_left_menu(shared: &Shared, ctx: &Context) {
     }
 }
 
-/// Sets how far a wheel step moves in the window of the next pass. A wheel that
-/// zooms, a touchpad and the panel keep the speed of egui.
+/// Makes a wheel step with Shift longer in the window of the next pass. A wheel
+/// without Shift or that zooms, a touchpad and the panel keep the speed of egui.
+/// Alt takes the place of Shift for scrolling sideways.
 pub fn set_wheel_speed(shared: &Shared, ctx: &Context, raw: &RawInput) {
     let zooms = raw.events.iter().any(|event| {
         matches!(event, Event::MouseWheel { modifiers, .. } if modifiers.ctrl || modifiers.command)
     });
-    let speed = if raw.viewport_id == ViewportId::ROOT || zooms {
-        1.0
+    let shift = raw
+        .events
+        .iter()
+        .any(|event| matches!(event, Event::MouseWheel { modifiers, .. } if modifiers.shift));
+    let speed = if raw.viewport_id != ViewportId::ROOT && shift && !zooms {
+        shared.lock().settings.wheel_boost as f32
     } else {
-        shared.lock().settings.wheel_speed
+        1.0
     };
     let normal = InputOptions::default().line_scroll_speed;
-    ctx.options_mut(|options| options.input_options.line_scroll_speed = normal * speed);
+    ctx.options_mut(|options| {
+        options.input_options.line_scroll_speed = normal * speed;
+        options.input_options.horizontal_scroll_modifier = Modifiers::ALT;
+        options.input_options.vertical_scroll_modifier = Modifiers::NONE;
+    });
 }
 
 /// Sorts the keys of a window before its pass: they stay, or they go to the
