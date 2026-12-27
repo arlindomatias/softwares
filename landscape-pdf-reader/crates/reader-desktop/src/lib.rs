@@ -11,6 +11,7 @@ pub mod fake_store;
 pub mod handover;
 mod input;
 mod list;
+mod look;
 mod notes;
 mod overlay;
 mod panel;
@@ -34,6 +35,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use eframe::egui::{self, Context, ViewportBuilder};
+use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
+use eframe::wgpu::Backends;
 use reader_services::Services;
 use reader_store::Store;
 
@@ -77,6 +80,20 @@ fn set_options(ctx: &eframe::egui::Context) {
         // egui would close the panel with Ctrl+Q, which only hides it.
         options.quit_shortcuts.clear();
     });
+    look::apply(ctx);
+}
+
+/// Some Intel drivers for Windows crash in Vulkan, which ends the reader without a
+/// message. `WGPU_BACKEND` still chooses any backend.
+fn wgpu_options() -> WgpuConfiguration {
+    let mut options = WgpuConfiguration::default();
+    if cfg!(windows)
+        && Backends::from_env().is_none()
+        && let WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup
+    {
+        setup.instance_descriptor.backends = Backends::DX12 | Backends::GL;
+    }
+    options
 }
 
 /// Files that the reader keeps.
@@ -130,8 +147,9 @@ pub fn run(
             .with_title("Control Panel")
             .with_icon(icon)
             .with_inner_size(panel_size.unwrap_or(egui::vec2(440.0, 900.0)))
-            .with_min_inner_size([320.0, 320.0])
+            .with_min_inner_size([368.0, 320.0])
             .with_transparent(wayland),
+        wgpu_options: wgpu_options(),
         ..Default::default()
     };
     let result = eframe::run_native(

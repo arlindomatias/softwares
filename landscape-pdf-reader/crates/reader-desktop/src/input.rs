@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use eframe::egui::{
     Context, Event, Id, InputOptions, Key, KeyboardShortcut, Modifiers, MouseWheelUnit, Popup,
-    Pos2, RawInput, ViewportId,
+    Pos2, RawInput, ViewportCommand, ViewportId,
 };
 use reader_core::layout::Anchor;
 use reader_core::workspace::{Command, MAX_ZOOM, MIN_ZOOM, Zoom};
@@ -65,6 +65,8 @@ pub enum Action {
     SwitchWindow,
     /// Hides the Control Panel or shows it again.
     TogglePanel,
+    /// Shows the viewer in full screen or leaves it.
+    FullScreen,
     Quit,
 }
 
@@ -73,7 +75,8 @@ const CTRL: Modifiers = Modifiers::CTRL;
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 
 /// Shortcuts of both windows. Menus and tooltips show the first of an action.
-const SHORTCUTS: [(Modifiers, Key, Action); 35] = [
+const SHORTCUTS: [(Modifiers, Key, Action); 36] = [
+    (NONE, Key::F11, Action::FullScreen),
     (CTRL, Key::H, Action::TogglePanel),
     (CTRL, Key::O, Action::Open),
     (CTRL, Key::F, Action::Find),
@@ -161,13 +164,15 @@ fn movement(key: Key, modifiers: Modifiers) -> Option<Action> {
 }
 
 /// What the pointer and other events do, for the list of shortcuts.
-const OTHER_SHORTCUTS: [(&str, &str); 7] = [
+const OTHER_SHORTCUTS: [(&str, &str); 9] = [
     ("Copy the selected text", "Ctrl+C"),
     ("Drag the page while you select text", "Hold Space"),
     ("Follow a link, also to the web", "Ctrl and click"),
     ("Zoom at the pointer", "Ctrl and wheel"),
     ("Scroll", "Wheel"),
-    ("Scroll sideways", "Shift and wheel"),
+    ("Scroll faster", "Shift and wheel"),
+    ("Scroll sideways", "Alt and wheel"),
+    ("Leave full screen", "Escape"),
     ("Open the menu of a page or a tab", "Right click"),
 ];
 
@@ -237,19 +242,24 @@ impl Action {
             Self::Open => "Open a PDF",
             Self::SwitchWindow => "Switch between the windows",
             Self::TogglePanel => "Hide or show the Control Panel",
+            Self::FullScreen => "Full screen of the page",
             Self::Quit => "Quit",
         }
     }
 }
 
 /// The actions of the keys pressed in this frame. A focused text field keeps
-/// every key except those of the search, of the windows and to quit.
+/// every key except those of the search, of the windows, of full screen and to quit.
 pub fn key_actions(ctx: &Context, side: Side) -> Vec<Action> {
     let typing = ctx.text_edit_focused();
     let allowed = |action: &Action| {
         let kept = matches!(
             action,
-            Action::Find | Action::SwitchWindow | Action::StepMatch { .. } | Action::Quit
+            Action::Find
+                | Action::SwitchWindow
+                | Action::StepMatch { .. }
+                | Action::FullScreen
+                | Action::Quit
         );
         !typing || kept
     };
@@ -270,6 +280,11 @@ pub fn key_actions(ctx: &Context, side: Side) -> Vec<Action> {
         let actions = input.events.iter().filter_map(action);
         actions.filter(allowed).collect()
     })
+}
+
+/// The window manager can change this too, so the window itself tells it.
+pub fn is_full_screen(ctx: &Context, window: ViewportId) -> bool {
+    ctx.input(|i| i.raw.viewports.get(&window)?.fullscreen) == Some(true)
 }
 
 /// Performs an action for a viewer. `side` is the window that asked for it.
@@ -310,6 +325,11 @@ pub fn act(
     };
     match action {
         Action::SwitchWindow => return shared.focus_viewer(ctx, viewer),
+        Action::FullScreen => {
+            let window = viewport_id(viewer);
+            let full = !is_full_screen(ctx, window);
+            return ctx.send_viewport_cmd_to(window, ViewportCommand::Fullscreen(full));
+        }
         Action::Copy => {
             let text = shared.lock().selected_text(viewer);
             if !text.is_empty() {
@@ -558,7 +578,13 @@ pub fn wheel_actions(ctx: &Context, shared: &Shared, viewer: ViewerId) -> Vec<Ac
                 delta,
                 modifiers,
                 ..
-            } if delta.y.abs() >= 1.0 && !modifiers.any() => Some(-f64::from(delta.y)),
+            } if delta.y.abs() >= 1.0
+                && !modifiers.alt
+                && !modifiers.ctrl
+                && !modifiers.command =>
+            {
+                Some(-f64::from(delta.y))
+            }
             _ => None,
         });
         (
@@ -631,19 +657,28 @@ pub fn close_left_menu(shared: &Shared, ctx: &Context) {
     }
 }
 
-/// Sets how far a wheel step moves in the window of the next pass. A wheel that
-/// zooms, a touchpad and the panel keep the speed of egui.
+/// Makes a wheel step with Shift longer in the window of the next pass. A wheel
+/// without Shift or that zooms, a touchpad and the panel keep the speed of egui.
+/// Alt takes the place of Shift for scrolling sideways.
 pub fn set_wheel_speed(shared: &Shared, ctx: &Context, raw: &RawInput) {
     let zooms = raw.events.iter().any(|event| {
         matches!(event, Event::MouseWheel { modifiers, .. } if modifiers.ctrl || modifiers.command)
     });
-    let speed = if raw.viewport_id == ViewportId::ROOT || zooms {
-        1.0
+    let shift = raw
+        .events
+        .iter()
+        .any(|event| matches!(event, Event::MouseWheel { modifiers, .. } if modifiers.shift));
+    let speed = if raw.viewport_id != ViewportId::ROOT && shift && !zooms {
+        shared.lock().settings.wheel_boost as f32
     } else {
-        shared.lock().settings.wheel_speed
+        1.0
     };
     let normal = InputOptions::default().line_scroll_speed;
-    ctx.options_mut(|options| options.input_options.line_scroll_speed = normal * speed);
+    ctx.options_mut(|options| {
+        options.input_options.line_scroll_speed = normal * speed;
+        options.input_options.horizontal_scroll_modifier = Modifiers::ALT;
+        options.input_options.vertical_scroll_modifier = Modifiers::NONE;
+    });
 }
 
 /// Sorts the keys of a window before its pass: they stay, or they go to the

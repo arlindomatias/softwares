@@ -12,15 +12,16 @@ use serde::{Deserialize, Serialize};
 use crate::state::State;
 
 pub const ARROW_BOOST: RangeInclusive<u32> = 1..=20;
-pub const WHEEL_SPEED: RangeInclusive<f32> = 0.25..=5.0;
+pub const WHEEL_BOOST: RangeInclusive<u32> = 1..=20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// How many times farther an arrow scrolls with Shift.
     pub arrow_boost: u32,
-    /// Multiplies the distance of a mouse wheel. A touchpad keeps its own.
-    pub wheel_speed: f32,
+    /// How many times farther the mouse wheel scrolls with Shift. A touchpad
+    /// keeps its own speed.
+    pub wheel_boost: u32,
     pub scroll_bar: bool,
 }
 
@@ -28,7 +29,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             arrow_boost: 5,
-            wheel_speed: 1.0,
+            wheel_boost: 2,
             scroll_bar: false,
         }
     }
@@ -39,7 +40,7 @@ impl Settings {
     fn limited(self) -> Self {
         Self {
             arrow_boost: (self.arrow_boost).clamp(*ARROW_BOOST.start(), *ARROW_BOOST.end()),
-            wheel_speed: (self.wheel_speed).clamp(*WHEEL_SPEED.start(), *WHEEL_SPEED.end()),
+            wheel_boost: (self.wheel_boost).clamp(*WHEEL_BOOST.start(), *WHEEL_BOOST.end()),
             ..self
         }
     }

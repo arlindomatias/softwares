@@ -15,6 +15,8 @@ Recorded on 2026-12-23.
 | `serde_json` | 1.0.157 | `Cargo.lock` |
 | `tokio` | 1.55.0 | `Cargo.lock` |
 | `jiff` | 1.1.1 | `Cargo.lock` |
+| Inter | 4.1, `Inter-Regular.ttf` | `crates/reader-desktop/fonts/` |
+| Lucide | `lucide-static` 1.96.0, 18 icons | `packaging/icons.py` |
 
 PDFium archive SHA-256 for Linux: `b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b`
 

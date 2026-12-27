@@ -141,6 +141,9 @@ fn one_page_modes_turn_at_the_edges() {
     desk.wheel(window, MouseWheelUnit::Line, 1.0, NONE);
     desk.coast(window);
     assert_eq!(desk.place(viewer), (5, 0.0));
+    desk.wheel(window, MouseWheelUnit::Line, 1.0, Modifiers::SHIFT);
+    desk.coast(window);
+    assert_eq!(desk.place(viewer), (3, 0.0), "Shift still turns one row");
 }
 
 #[test]
@@ -541,11 +544,11 @@ fn shift_makes_the_arrows_faster() {
 }
 
 #[test]
-fn the_wheel_speed_changes_only_the_wheel() {
-    let moved = |speed: f32, unit, modifiers| {
+fn the_shift_wheel_setting_changes_only_that_wheel() {
+    let moved = |boost: u32, unit, modifiers| {
         let (mut desk, viewer) = Desk::open("/a.pdf");
         let window = viewport_id(viewer);
-        desk.shared.lock().settings.wheel_speed = speed;
+        desk.shared.lock().settings.wheel_boost = boost;
         desk.frame(window, vec![Event::PointerMoved(MIDDLE)]);
         let step = if unit == MouseWheelUnit::Line {
             -2.0
@@ -557,13 +560,46 @@ fn the_wheel_speed_changes_only_the_wheel() {
         (desk.anchor(viewer).y, desk.zoom(viewer))
     };
     let (line, point) = (MouseWheelUnit::Line, MouseWheelUnit::Point);
-    let normal = moved(1.0, line, NONE).0;
+    let normal = moved(1, line, NONE).0;
     assert!((normal - 60.0).abs() < 1.0, "{normal}");
-    assert!((moved(3.0, line, NONE).0 - 3.0 * normal).abs() < 1.0);
-    assert!((moved(0.5, line, NONE).0 - 0.5 * normal).abs() < 1.0);
-    assert_eq!(moved(3.0, point, NONE), moved(1.0, point, NONE));
+    assert_eq!(moved(3, line, NONE), moved(1, line, NONE));
+    assert!((moved(3, line, Modifiers::SHIFT).0 - 3.0 * normal).abs() < 1.0);
+    assert_eq!(moved(3, point, NONE), moved(1, point, NONE));
     let zoom = Modifiers::CTRL | Modifiers::COMMAND;
-    assert_eq!(moved(3.0, line, zoom), moved(1.0, line, zoom));
+    for zoom in [zoom, zoom | Modifiers::SHIFT] {
+        assert_eq!(moved(3, line, zoom), moved(1, line, zoom));
+    }
+}
+
+#[test]
+fn shift_makes_the_wheel_faster_and_alt_moves_it_sideways() {
+    assert_eq!(crate::settings::Settings::default().wheel_boost, 2);
+    let moved = |boost: u32, unit, step, modifiers| {
+        let (mut desk, viewer) = Desk::open("/a.pdf");
+        let window = viewport_id(viewer);
+        desk.shared.lock().settings.wheel_boost = boost;
+        set_mode(&mut desk, viewer, PageMode::Continuous, Zoom::Factor(3.0));
+        desk.frame(window, vec![Event::PointerMoved(MIDDLE)]);
+        let before = desk.anchor(viewer);
+        desk.wheel(window, unit, step, modifiers);
+        desk.coast(window);
+        let after = desk.anchor(viewer);
+        (after.x - before.x, after.y - before.y)
+    };
+    let (line, point) = (MouseWheelUnit::Line, MouseWheelUnit::Point);
+    let (x, normal) = moved(5, line, -1.0, NONE);
+    assert!(x == 0.0 && normal > 1.0, "{x} {normal}");
+    for boost in [5, 2] {
+        let (x, y) = moved(boost, line, -1.0, Modifiers::SHIFT);
+        assert!(
+            x == 0.0 && (y - normal * f64::from(boost)).abs() < 1.0,
+            "{y}"
+        );
+    }
+    let touchpad = moved(5, point, -40.0, NONE);
+    assert_eq!(moved(5, point, -40.0, Modifiers::SHIFT), touchpad);
+    let (x, y) = moved(5, line, -1.0, Modifiers::ALT);
+    assert!(x > 1.0 && y == 0.0, "{x} {y}");
 }
 
 #[test]
@@ -671,4 +707,42 @@ fn ctrl_turns_both_tools_into_an_arrow_that_follows_links() {
         desk.hold(window, NONE);
         assert_eq!(hover(&mut desk, empty), cursor);
     }
+}
+
+#[test]
+fn f11_and_escape_change_the_full_screen_of_the_viewer() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    let full = |desk: &Desk| desk.full_screen.iter().copied().collect::<Vec<_>>();
+    desk.key(window, Key::Escape, NONE);
+    assert!(full(&desk).is_empty());
+    // Also from the panel, and never the panel itself.
+    for from in [window, PANEL] {
+        desk.key(from, Key::F11, NONE);
+        assert_eq!(full(&desk), [window]);
+        desk.key(from, Key::F11, NONE);
+        assert!(full(&desk).is_empty());
+    }
+
+    let kept = desk.state(|state| state.screens[&viewer].window_size);
+    desk.key(window, Key::F11, NONE);
+    desk.sizes.insert(window, vec2(1920.0, 1080.0));
+    desk.settle();
+    let screen = desk.state(|state| state.screens[&viewer]);
+    assert_eq!(screen.size, vec2(1920.0, 1080.0));
+    assert_eq!(screen.window_size, kept, "the next start uses this size");
+
+    // An open menu and a drag come first.
+    desk.click_at(window, MIDDLE, PointerButton::Secondary);
+    assert!(desk.control(window, "Show Control Panel").is_some());
+    desk.key(window, Key::Escape, NONE);
+    assert!(desk.control(window, "Show Control Panel").is_none());
+    assert_eq!(full(&desk), [window]);
+    desk.button(window, MIDDLE, PointerButton::Primary, true);
+    desk.frame(window, vec![Event::PointerMoved(MIDDLE + vec2(0.0, 40.0))]);
+    desk.key(window, Key::Escape, NONE);
+    assert_eq!(full(&desk), [window]);
+    desk.button(window, MIDDLE, PointerButton::Primary, false);
+    desk.key(window, Key::Escape, NONE);
+    assert!(full(&desk).is_empty());
 }

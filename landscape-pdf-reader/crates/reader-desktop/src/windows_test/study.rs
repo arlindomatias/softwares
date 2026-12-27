@@ -70,7 +70,7 @@ fn saved(state: &State) -> bool {
 fn the_pane_shows_a_selection_when_the_drag_ends() {
     let (mut desk, viewer, _) = open("/a.pdf");
     let window = viewport_id(viewer);
-    assert!(says(&desk, "Select text to copy"));
+    assert!(!has(&desk, "Selected text") && !has(&desk, "Copy"));
     select_words(&mut desk, viewer);
     assert_eq!(excerpt(&desk).as_deref(), Some("The samples"));
     assert!(says(&desk, "p. i \u{B7} V1") && says(&desk, "a.pdf"));
@@ -115,7 +115,7 @@ fn the_pane_follows_the_subtab_and_the_target() {
     let (mut desk, viewer, _) = open("/a.pdf");
     select_words(&mut desk, viewer);
     let first = desk.subtab(viewer);
-    desk.click(PANEL, "New Subtab");
+    desk.command_key(PANEL, Key::T);
     assert_eq!(excerpt(&desk), None);
     assert!(!has(&desk, "Copy"));
     let subtab = first;
@@ -453,7 +453,7 @@ fn thousands_of_notes_build_only_the_rows_on_screen() {
 #[test]
 fn every_viewer_of_the_document_is_repainted() {
     let (mut desk, first, document) = open("/a.pdf");
-    desk.click(PANEL, "New Subtab");
+    desk.command_key(PANEL, Key::T);
     desk.menu(PANEL, "Page i, V1", "Move to New Viewer");
     let second = desk.target();
     select_words(&mut desk, second);
@@ -910,7 +910,7 @@ fn each_viewer_shows_its_own_selection_or_annotation() {
     let (mut desk, first, _) = open("/a.pdf");
     select_words(&mut desk, first);
     desk.click(PANEL, "Highlight");
-    desk.click(PANEL, "New Subtab");
+    desk.command_key(PANEL, Key::T);
     desk.menu(PANEL, "Page i, V1", "Move to New Viewer");
     let second = desk.target();
     select(&mut desk, second, (1, 0), (1, 9));

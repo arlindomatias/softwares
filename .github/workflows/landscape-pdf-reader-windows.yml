@@ -60,6 +60,7 @@ jobs:
           cp ../LICENSE "$out/LICENSE.txt"
           cp vendor/pdfium/LICENSE "$out/LICENSE-PDFium.txt"
           cp -r vendor/pdfium/licenses "$out/licenses-PDFium"
+          cp crates/reader-desktop/fonts/LICENSE-*.txt "$out"
           PYTHONUTF8=1 python packaging/licenses.py x86_64-pc-windows-msvc > "$out/LICENSES-Rust.txt"
       - name: Start the collected program
         shell: pwsh

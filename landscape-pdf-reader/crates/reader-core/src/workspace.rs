@@ -318,6 +318,11 @@ pub enum Command {
     /// Closing the last subtab closes the document.
     CloseSubtab(SubtabId),
     CloseDocument(DocumentId),
+    /// Puts the tab of a document before another one, or at the end.
+    MoveDocument {
+        document: DocumentId,
+        before: Option<DocumentId>,
+    },
 
     /// Follows a link, an outline line or a search result. Back returns.
     GoTo {
@@ -406,6 +411,8 @@ pub enum Effect {
 #[derive(Debug)]
 pub struct Workspace {
     pub documents: BTreeMap<DocumentId, Document>,
+    /// Every open document, in the order of the tabs.
+    tabs: Vec<DocumentId>,
     /// In the order they were created, which is also the tab order.
     pub subtabs: BTreeMap<SubtabId, Subtab>,
     pub viewers: BTreeMap<ViewerId, Viewer>,
@@ -428,6 +435,7 @@ impl Workspace {
     pub fn new() -> Self {
         let mut workspace = Self {
             documents: BTreeMap::new(),
+            tabs: Vec::new(),
             subtabs: BTreeMap::new(),
             viewers: BTreeMap::new(),
             panel_visible: true,
@@ -455,6 +463,11 @@ impl Workspace {
             .iter()
             .find(|(_, viewer)| viewer.subtab == Some(subtab))
             .map(|(id, _)| *id)
+    }
+
+    /// The open documents in the order of the tabs.
+    pub fn tabs(&self) -> &[DocumentId] {
+        &self.tabs
     }
 
     pub fn subtabs_of(&self, document: DocumentId) -> impl Iterator<Item = (SubtabId, &Subtab)> {
@@ -574,6 +587,16 @@ impl Workspace {
             Command::CloseDocument(document) => {
                 let subtabs: Vec<_> = self.subtabs_of(document).map(|(id, _)| id).collect();
                 self.close_subtabs(&subtabs)
+            }
+            Command::MoveDocument { document, before } => {
+                let known = |id: &DocumentId| self.documents.contains_key(id);
+                if !known(&document) || before == Some(document) || !before.iter().all(known) {
+                    return Vec::new();
+                }
+                self.tabs.retain(|id| *id != document);
+                let place = self.tabs.iter().position(|id| Some(*id) == before);
+                self.tabs.insert(place.unwrap_or(self.tabs.len()), document);
+                vec![Effect::RepaintPanel]
             }
             Command::GoTo {
                 viewer,
@@ -741,6 +764,7 @@ impl Workspace {
         let subtab = SubtabId(self.new_id());
         let revision = Revision(1);
         self.documents.insert(document, Document::new(path.clone()));
+        self.tabs.push(document);
         self.subtabs.insert(
             subtab,
             Subtab {
@@ -770,7 +794,8 @@ impl Workspace {
     pub fn session(&self, size: impl Fn(ViewerId) -> Option<[f32; 2]>) -> Session {
         let mut places = BTreeMap::new();
         let mut documents = Vec::new();
-        for (id, document) in &self.documents {
+        for id in &self.tabs {
+            let document = &self.documents[id];
             // JSON holds only Unicode.
             if document.path.to_str().is_none() {
                 continue;
@@ -825,6 +850,7 @@ impl Workspace {
             }
             let document = DocumentId(self.new_id());
             self.documents.insert(document, Document::new(saved.path));
+            self.tabs.push(document);
             for (number, saved) in saved.subtabs.into_iter().enumerate() {
                 let subtab = SubtabId(self.new_id());
                 places.insert((index, number), subtab);
@@ -866,7 +892,7 @@ impl Workspace {
     fn load_all(&self) -> Vec<Effect> {
         let shown = |id| self.view(id).map(|(subtab, _)| subtab.document);
         let mut order: Vec<_> = self.recent.iter().rev().filter_map(|v| shown(*v)).collect();
-        order.extend(self.documents.keys());
+        order.extend(&self.tabs);
         let mut effects = Vec::new();
         for (index, id) in order.iter().enumerate() {
             let document = &self.documents[id];
@@ -1054,6 +1080,8 @@ impl Workspace {
             effects.push(Effect::RepaintViewer(viewer));
         }
         let subtabs = &self.subtabs;
+        self.tabs
+            .retain(|id| subtabs.values().any(|s| s.document == *id));
         let closed = self
             .documents
             .extract_if(.., |id, _| !subtabs.values().any(|s| s.document == *id));
@@ -1727,6 +1755,41 @@ mod tests {
             });
         }
         (next, effects)
+    }
+
+    #[test]
+    fn a_moved_tab_keeps_its_place_in_the_session() {
+        let (mut workspace, viewer, a) = one_viewer();
+        let b = open(&mut workspace, viewer, "/b.pdf");
+        let c = open(&mut workspace, viewer, "/c.pdf");
+        assert_eq!(workspace.tabs(), [a, b, c]);
+        let mut place = |document, before| {
+            workspace.apply(Command::MoveDocument { document, before });
+            workspace.tabs().to_vec()
+        };
+        assert_eq!(place(c, Some(a)), [c, a, b]);
+        assert_eq!(place(c, Some(b)), [a, c, b]);
+        assert_eq!(place(a, None), [c, b, a]);
+        // Nothing changes for the tab itself or for closed documents.
+        assert_eq!(place(b, Some(b)), [c, b, a]);
+        assert_eq!(place(b, Some(DocumentId(99))), [c, b, a]);
+        assert_eq!(place(DocumentId(99), None), [c, b, a]);
+
+        let (next, _) = reopen(&workspace);
+        let paths = next.tabs().iter().map(|id| next.documents[id].path.clone());
+        assert_eq!(
+            paths.collect::<Vec<_>>(),
+            ["/c.pdf", "/b.pdf", "/a.pdf"].map(PathBuf::from)
+        );
+        assert_eq!(
+            next.view(next.target().unwrap()).unwrap().1.path,
+            PathBuf::from("/c.pdf")
+        );
+
+        workspace.apply(Command::CloseDocument(b));
+        assert_eq!(workspace.tabs(), [c, a]);
+        let d = open(&mut workspace, viewer, "/d.pdf");
+        assert_eq!(workspace.tabs(), [c, a, d]);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use reader_core::{Destination, DocumentId, SubtabId};
 use crate::chat::{Check, Exchange, Outgoing, Progress, SUMMARY, Scope};
 use crate::list::context_menu;
 use crate::notes::pages_label;
-use crate::panel::{Cx, choice, set_name};
+use crate::panel::{Cx, choice, open_button, set_name};
 use crate::study::read_only;
 
 const QUOTE: f32 = 60.0;
@@ -58,6 +58,9 @@ impl ChatPane {
                     Some((_, document)) => composer(ui, cx, document),
                     None => {
                         ui.weak("Open a PDF to ask about it.");
+                        if cx.state.workspace.documents.is_empty() {
+                            open_button(ui, cx);
+                        }
                     }
                 }
             });
