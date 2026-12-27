@@ -55,6 +55,8 @@ const MAX_TEXTS: usize = 200;
 pub struct Screen {
     /// Logical pixels.
     pub size: Vec2,
+    /// The size outside full screen, for the next start.
+    pub window_size: Vec2,
     pub pixels_per_point: f32,
     pub flick: Flick,
 }
@@ -63,6 +65,7 @@ impl Default for Screen {
     fn default() -> Self {
         Self {
             size: vec2(900.0, 900.0),
+            window_size: vec2(900.0, 900.0),
             pixels_per_point: 1.0,
             flick: Flick::default(),
         }
@@ -596,7 +599,7 @@ impl State {
 
     pub fn session(&self) -> Session {
         let size = |viewer| {
-            let screen = self.screens.get(&viewer).map(|screen| screen.size);
+            let screen = self.screens.get(&viewer).map(|screen| screen.window_size);
             let size = screen.or(self.first_sizes.get(&viewer).copied());
             size.map(<[f32; 2]>::from)
         };

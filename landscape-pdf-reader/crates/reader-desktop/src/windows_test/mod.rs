@@ -15,7 +15,7 @@ use eframe::App as _;
 use eframe::egui::accesskit::Role;
 use eframe::egui::{
     Context, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2,
-    ViewportId, ViewportInfo, pos2, vec2,
+    ViewportCommand, ViewportId, ViewportInfo, pos2, vec2,
 };
 use reader_core::layout::Anchor;
 use reader_core::workspace::{Command, DocumentState};
@@ -45,6 +45,7 @@ struct Desk {
     /// The named controls each window drew last.
     controls: BTreeMap<ViewportId, Vec<Control>>,
     windows: BTreeSet<ViewportId>,
+    full_screen: BTreeSet<ViewportId>,
     /// The text copied last.
     copied: Option<String>,
     /// The texts that the panel drew last.
@@ -95,6 +96,7 @@ impl Desk {
             sizes: BTreeMap::new(),
             controls: BTreeMap::new(),
             windows: BTreeSet::new(),
+            full_screen: BTreeSet::new(),
             copied: None,
             labels: Vec::new(),
             held: NONE,
@@ -190,7 +192,11 @@ impl Desk {
         };
         self.windows.insert(window);
         for id in &self.windows {
-            raw.viewports.insert(*id, ViewportInfo::default());
+            let info = ViewportInfo {
+                fullscreen: Some(self.full_screen.contains(id)),
+                ..Default::default()
+            };
+            raw.viewports.insert(*id, info);
         }
         self.app.raw_input_hook(&self.ctx, &mut raw);
         let (app, shared) = (&mut self.app, &self.shared);
@@ -199,6 +205,15 @@ impl Desk {
             None => app.ui(ui, &mut eframe::Frame::_new_kittest()),
         });
         output.textures_delta.clear();
+        for (id, window) in &output.viewport_output {
+            for command in &window.commands {
+                match command {
+                    ViewportCommand::Fullscreen(true) => self.full_screen.insert(*id),
+                    ViewportCommand::Fullscreen(false) => self.full_screen.remove(id),
+                    _ => false,
+                };
+            }
+        }
         self.cursor = output.platform_output.cursor_icon;
         for command in &output.platform_output.commands {
             if let eframe::egui::OutputCommand::CopyText(text) = command {

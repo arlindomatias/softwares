@@ -13,7 +13,9 @@ use reader_core::workspace::{Command, DocumentState, NightMode, Tool};
 use reader_core::{Colors, Destination, DocumentId, SubtabId, ViewerId};
 
 use crate::bench;
-use crate::input::{Action, act, close_left_menu, key_actions, keys, wheel_actions};
+use crate::input::{
+    Action, act, close_left_menu, is_full_screen, key_actions, keys, wheel_actions,
+};
 use crate::overlay;
 use crate::state::{Shared, Side, State, WORKER_LOST};
 use crate::tiles::CACHE_BYTES;
@@ -41,6 +43,11 @@ pub fn show(ui: &mut egui::Ui, shared: &Arc<Shared>, viewer: ViewerId) {
         return;
     }
     let resized = set_size(&mut state, viewer, area.size(), ctx.pixels_per_point());
+    if !is_full_screen(&ctx, ctx.viewport_id())
+        && let Some(screen) = state.screens.get_mut(&viewer)
+    {
+        screen.window_size = area.size();
+    }
     drop(state);
     if resized {
         // The panel shows the zoom of a fit.
@@ -149,6 +156,11 @@ fn input(ui: &egui::Ui, shared: &Arc<Shared>, viewer: ViewerId, area: Rect) -> V
     if !menu_open {
         actions = key_actions(ctx, Side::Viewer);
         actions.extend(wheel_actions(ctx, shared, viewer));
+        // During a drag, Escape only cancels the drag.
+        let leaves = ctx.input(|i| i.key_pressed(Key::Escape) && !i.pointer.any_down());
+        if leaves && is_full_screen(ctx, ctx.viewport_id()) {
+            actions.push(Action::FullScreen);
+        }
     }
 
     // Without keyboard focus, Space and Enter never count as clicks.

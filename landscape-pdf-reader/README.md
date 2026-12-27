@@ -78,6 +78,7 @@ Windows can warn about an unknown publisher, because the program is not signed.
 | `Alt+Left`, `Alt+Right` | Back, forward |
 | `F6` | Switch between the windows |
 | `Ctrl+H` | Hide or show the Control Panel |
+| `F11` | Full screen of the page, on and off. `Esc` leaves it too |
 | `Left`, `Right` | Previous or next page. A page wider than the window moves sideways first |
 | `Up`, `Down` | Scroll. With `Shift`, 5 times faster |
 | Mouse wheel | Scroll. With `Shift`, 2 times faster. With `Alt`, sideways |

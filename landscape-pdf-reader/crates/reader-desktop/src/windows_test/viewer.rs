@@ -708,3 +708,41 @@ fn ctrl_turns_both_tools_into_an_arrow_that_follows_links() {
         assert_eq!(hover(&mut desk, empty), cursor);
     }
 }
+
+#[test]
+fn f11_and_escape_change_the_full_screen_of_the_viewer() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let window = viewport_id(viewer);
+    let full = |desk: &Desk| desk.full_screen.iter().copied().collect::<Vec<_>>();
+    desk.key(window, Key::Escape, NONE);
+    assert!(full(&desk).is_empty());
+    // Also from the panel, and never the panel itself.
+    for from in [window, PANEL] {
+        desk.key(from, Key::F11, NONE);
+        assert_eq!(full(&desk), [window]);
+        desk.key(from, Key::F11, NONE);
+        assert!(full(&desk).is_empty());
+    }
+
+    let kept = desk.state(|state| state.screens[&viewer].window_size);
+    desk.key(window, Key::F11, NONE);
+    desk.sizes.insert(window, vec2(1920.0, 1080.0));
+    desk.settle();
+    let screen = desk.state(|state| state.screens[&viewer]);
+    assert_eq!(screen.size, vec2(1920.0, 1080.0));
+    assert_eq!(screen.window_size, kept, "the next start uses this size");
+
+    // An open menu and a drag come first.
+    desk.click_at(window, MIDDLE, PointerButton::Secondary);
+    assert!(desk.control(window, "Show Control Panel").is_some());
+    desk.key(window, Key::Escape, NONE);
+    assert!(desk.control(window, "Show Control Panel").is_none());
+    assert_eq!(full(&desk), [window]);
+    desk.button(window, MIDDLE, PointerButton::Primary, true);
+    desk.frame(window, vec![Event::PointerMoved(MIDDLE + vec2(0.0, 40.0))]);
+    desk.key(window, Key::Escape, NONE);
+    assert_eq!(full(&desk), [window]);
+    desk.button(window, MIDDLE, PointerButton::Primary, false);
+    desk.key(window, Key::Escape, NONE);
+    assert!(full(&desk).is_empty());
+}
