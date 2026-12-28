@@ -1,0 +1,13 @@
+[package]
+name = "nativefy-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Bundled SQLite needs a C compiler. See docs/DEPENDENCIES.md.
+rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+tempfile = "=3.27.0"
+toml = "=1.2.3"

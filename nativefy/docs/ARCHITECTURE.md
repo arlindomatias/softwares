@@ -41,3 +41,10 @@ Default to lazy loading. Drop inactive analyzers, indexes and disposable renderi
 | Process memory | Quick buffers, undo, transient source handles, analysis cache |
 
 Use atomic settings replacement and transactional, versioned database migrations. On incompatible schema, retain prior data and open in safe read-only mode with recovery instructions. Never reset user dictionaries automatically.
+
+`crates/nativefy-settings` implements preferences and personal terms. The files are `settings.toml` and `user.db`. Both are readable by the user only.
+
+- Personal terms compare byte for byte. `pH`, `PH` and `ph` are three terms. There is no case folding or Unicode normalization. Surrounding spaces are trimmed. Matching at sentence start is left to NAT-008.
+- A damaged, newer or unreadable store is never rewritten. It refuses changes and returns recovery steps. Preferences then show the defaults. Terms are listed on a best effort basis.
+- A failed migration rolls back in one transaction. Released migrations are never edited.
+- The last saved path is stored only after opt-in. Opting out erases it. A missing file is reported once.

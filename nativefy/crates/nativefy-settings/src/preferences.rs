@@ -1,0 +1,203 @@
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Error, Store, create_private_dir};
+
+const FILE_NAME: &str = "settings.toml";
+const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Dialect {
+    #[default]
+    #[serde(rename = "en-US")]
+    EnUs,
+    #[serde(rename = "en-GB")]
+    EnGb,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preferences {
+    pub dialect: Dialect,
+    pub theme: Theme,
+    pub analysis_delay_ms: u32,
+    pub reopen_last_file: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            dialect: Dialect::default(),
+            theme: Theme::default(),
+            analysis_delay_ms: 400,
+            reopen_last_file: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileFormat {
+    schema_version: u32,
+    #[serde(default)]
+    dialect: Dialect,
+    #[serde(default)]
+    theme: Theme,
+    #[serde(default = "default_delay")]
+    analysis_delay_ms: u32,
+    #[serde(default)]
+    reopen_last_file: bool,
+    last_file: Option<String>,
+}
+
+fn default_delay() -> u32 {
+    Preferences::default().analysis_delay_ms
+}
+
+pub struct PreferencesStore {
+    path: PathBuf,
+    preferences: Preferences,
+    last_file: Option<String>,
+    problem: Option<Error>,
+}
+
+impl PreferencesStore {
+    /// Never fails and never writes. A missing file gives the defaults.
+    pub fn open(config_dir: &Path) -> Self {
+        let mut store = Self {
+            path: config_dir.join(FILE_NAME),
+            preferences: Preferences::default(),
+            last_file: None,
+            problem: None,
+        };
+        match read(&store.path) {
+            Ok(Some(file)) => {
+                store.preferences = Preferences {
+                    dialect: file.dialect,
+                    theme: file.theme,
+                    analysis_delay_ms: file.analysis_delay_ms,
+                    reopen_last_file: file.reopen_last_file,
+                };
+                store.last_file = file.last_file.filter(|_| file.reopen_last_file);
+            }
+            Ok(None) => {}
+            Err(problem) => store.problem = Some(problem),
+        }
+        store
+    }
+
+    pub fn preferences(&self) -> &Preferences {
+        &self.preferences
+    }
+
+    /// Why saving is disabled, if it is.
+    pub fn problem(&self) -> Option<Error> {
+        self.problem
+    }
+
+    /// Opting out of reopening also erases the stored path.
+    pub fn save(&mut self, preferences: Preferences) -> Result<(), Error> {
+        let last_file = self
+            .last_file
+            .clone()
+            .filter(|_| preferences.reopen_last_file);
+        self.write(preferences, last_file)
+    }
+
+    /// Call after a document save. Does nothing unless the user opted in.
+    pub fn record_saved_path(&mut self, path: &Path) -> Result<(), Error> {
+        if !self.preferences.reopen_last_file {
+            return Ok(());
+        }
+        let text = path.to_str().filter(|_| path.is_absolute());
+        // A path that cannot be stored must not leave an older one behind.
+        self.write(self.preferences.clone(), text.map(str::to_owned))?;
+        text.map(drop).ok_or(Error::PathNotStorable)
+    }
+
+    /// Call once at startup. A missing file is reported once, then forgotten.
+    pub fn file_to_reopen(&mut self) -> Result<Option<PathBuf>, Error> {
+        let Some(path) = self.last_file.as_ref().map(PathBuf::from) else {
+            return Ok(None);
+        };
+        if path.is_file() {
+            return Ok(Some(path));
+        }
+        // If this write fails, the next start reports the file again.
+        let _ = self.write(self.preferences.clone(), None);
+        self.last_file = None;
+        Err(Error::LastFileMissing)
+    }
+
+    fn write(&mut self, preferences: Preferences, last_file: Option<String>) -> Result<(), Error> {
+        if let Some(problem) = self.problem {
+            return Err(problem);
+        }
+        let file = FileFormat {
+            schema_version: SCHEMA_VERSION,
+            dialect: preferences.dialect,
+            theme: preferences.theme,
+            analysis_delay_ms: preferences.analysis_delay_ms,
+            reopen_last_file: preferences.reopen_last_file,
+            last_file: last_file.clone(),
+        };
+        let text = toml::to_string(&file).expect("preferences always serialize");
+        replace(&self.path, text.as_bytes())
+            .map_err(|error| Error::Io(Store::Preferences, error.kind()))?;
+        self.preferences = preferences;
+        self.last_file = last_file;
+        Ok(())
+    }
+}
+
+fn read(path: &Path) -> Result<Option<FileFormat>, Error> {
+    let corrupt = Error::Corrupt(Store::Preferences);
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) => {
+            return match error.kind() {
+                io::ErrorKind::NotFound => Ok(None),
+                io::ErrorKind::InvalidData => Err(corrupt),
+                kind => Err(Error::Io(Store::Preferences, kind)),
+            };
+        }
+    };
+    // Parser errors quote the file, so they are dropped here.
+    let table: toml::Table = text.parse().map_err(|_| corrupt)?;
+    match table
+        .get("schema_version")
+        .and_then(toml::Value::as_integer)
+    {
+        Some(version) if version > i64::from(SCHEMA_VERSION) => {
+            Err(Error::NewerSchema(Store::Preferences))
+        }
+        Some(version) if version == i64::from(SCHEMA_VERSION) => {
+            table.try_into().map(Some).map_err(|_| corrupt)
+        }
+        _ => Err(corrupt),
+    }
+}
+
+/// Atomic replacement through a sibling temporary file, readable by the user only.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = path.parent().expect("the file name was joined to a folder");
+    create_private_dir(dir)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    temporary.write_all(bytes)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path)?;
+    // The rename is done. A failed folder sync must not report a failed save.
+    let _ = File::open(dir).and_then(|dir| dir.sync_all());
+    Ok(())
+}

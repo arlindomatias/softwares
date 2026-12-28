@@ -42,5 +42,6 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 |---|---|
 | `crates/nativefy-core` | Shared types. No GUI, file format or network code. |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
+| `crates/nativefy-settings` | Preferences and personal terms. Not used by the window yet. |
 
 Original code is MIT licensed. See the repository [LICENSE](../LICENSE). Third-party notices are still required before distributing a binary.
