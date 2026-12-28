@@ -1,46 +1,33 @@
-use iced::widget::{container, text_editor};
-use iced::{Element, Fill, window};
+mod editor;
+
+use iced::window;
 use nativefy_core::IDENTITY;
+use nativefy_settings::Dirs;
+
+use editor::Editor;
 
 fn main() -> iced::Result {
     // No theme is set, so Iced follows the system light or dark preference.
-    iced::application(Editor::default, Editor::update, Editor::view)
-        .title(IDENTITY.name)
-        .window(window_settings())
-        .run()
+    iced::application(
+        || Editor::boot(Dirs::from_env()),
+        Editor::update,
+        Editor::view,
+    )
+    .title(Editor::title)
+    .subscription(Editor::subscription)
+    .window(window_settings())
+    .run()
 }
 
 fn window_settings() -> window::Settings {
-    let mut settings = window::Settings::default();
+    let mut settings = window::Settings {
+        // Unsaved work is checked first.
+        exit_on_close_request: false,
+        ..window::Settings::default()
+    };
     #[cfg(target_os = "linux")]
     {
         settings.platform_specific.application_id = IDENTITY.id.to_owned();
     }
     settings
-}
-
-#[derive(Default)]
-struct Editor {
-    content: text_editor::Content,
-}
-
-#[derive(Debug, Clone)]
-enum Message {
-    Edit(text_editor::Action),
-}
-
-impl Editor {
-    fn update(&mut self, message: Message) {
-        match message {
-            Message::Edit(action) => self.content.perform(action),
-        }
-    }
-
-    fn view(&self) -> Element<'_, Message> {
-        let editor = text_editor(&self.content)
-            .on_action(Message::Edit)
-            .height(Fill);
-
-        container(editor).padding(12).into()
-    }
 }

@@ -125,6 +125,30 @@ Risks:
 
 Native requirements: none added at build or run time. No HTTP or TLS client crate is in the Linux tree. Notices and advisories are not reviewed. Size and speed were not measured, because nothing ships.
 
+## Documents and file dialogs
+
+Adopted on 2026-12-28 for NAT-009. Each was the latest stable release on crates.io that day.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `pulldown-cmark` | 0.13.6 | MIT | Markdown events with source offsets. Default features off. |
+| `rfd` | 0.18.0 | MIT | Open and Save As dialogs. Features `xdg-portal` and `wayland`. |
+| `rustix` | 1.1.7 | Apache-2.0 with LLVM exception, Apache-2.0 or MIT | Access check, group and attributes, without unsafe code. Already locked. |
+| `tempfile` | 3.27.0 | MIT or Apache-2.0 | Temporary file and no-overwrite rename. Already locked. |
+
+`rfd` adds `pollster` 1.0.3 and `percent-encoding`. It loads `libdbus-1.so.3` at run time and asks the desktop portal. Without it, it runs `zenity`. Neither needs a `-dev` package. It has no network code. A failed dialog looks like a cancel, so Nativefy says both.
+
+Alternatives considered:
+
+- `ashpd` 0.14.3. It reports errors. It needs `zbus` 6 beside the `zbus` 5 already locked.
+- `rfd` with GTK. It needs GTK development packages and links GTK.
+- `comrak`. A tree with line and column positions. Byte offsets suit the contracts better.
+- A hash of the loaded file. The bytes are at most 1 MiB, so they are kept.
+
+pulldown-cmark misreads a lone CR. See [ARCHITECTURE.md](ARCHITECTURE.md#documents-and-source-projection).
+
+Notices and advisories are not reviewed. The release binary grew from 14,556,720 to 15,549,184 bytes with NAT-009. That includes bundled SQLite from the settings crate.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.

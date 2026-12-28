@@ -43,3 +43,31 @@ For TeX, resolve literal local `\input` and `\include` within a chosen root. Det
 3. Before overwriting, make a verified backup of the previous file, including for Save As over an existing target. Use a visible collision-safe backup path with equivalent access controls. Stop if backup fails.
 4. Recheck the destination, use platform-supported atomic replacement where available and flush directory metadata as appropriate. On unsupported storage offer a separate copy. Keep the buffer dirty after any failure. Explain backup location and recovery.
 5. Confirm success only after reopening and checking the committed result. Surface recovery options if verification fails. No-op saves should avoid unnecessary rewrites.
+
+## TXT and Markdown as implemented
+
+`crates/nativefy-documents` implements NAT-009. Linux only.
+
+**Opening.** UTF-8 only, with or without a byte order mark. UTF-16, UTF-32, NUL bytes and invalid UTF-8 are refused. Nothing is substituted. The limit is 1 MiB, about 170,000 words. Only regular files open.
+
+The separators U+001C to U+001E, U+0085 and U+2029 are also refused. The editor crashes on a line that mixes one with right-to-left text. Paste refuses them too.
+
+**Text.** The buffer holds the file without its mark. Saving puts the mark back. Line endings are kept as they are. Enter and paste use the most frequent ending. A tie goes to the first one. New documents use LF.
+
+**Fingerprint.** Device, inode and the full bytes. A changed modification time alone is not a conflict.
+
+**Links.** A symbolic link is followed when opening and in Save As. The link itself is never replaced. A link to nothing is refused. A link that appears at a bound location is a conflict. A file with several hard links opens but is never overwritten.
+
+**Refused targets.** Read-only files, files of another user, folders, devices and existing files over 1 MiB.
+
+**Access.** A replaced file keeps its permission bits, group, POSIX ACL and `user.` attributes. The save fails if they cannot be copied. New files are readable by the user only.
+
+**Temporary file.** `.NAME.nativefy-tmp-XXXXXX` beside the target, mode 600. NAME is cut at 40 characters. It is removed after any failure. A crash can leave it behind. It may then hold the unsaved text. Nativefy never reads or deletes it.
+
+**Backups.** `paper.md` is copied to `paper.backup-1.md`, then `-2` and so on. Every save that changes an existing file makes one. All are kept. Nativefy never deletes or overwrites them, so they accumulate. A save with no change writes nothing. If the backup name is too long, the save stops.
+
+**Conflicts.** A plain Save offers reload, Save As or cancel. Save As onto the changed file is still refused. A removed file can be saved again in its old place.
+
+**Failures.** The buffer stays marked unsaved. The message names the backup, if one exists.
+
+**Limits.** Another program can still write between the last check and the rename. The window is very short. The backup then holds the older content. Programs that keep the file open write to the replaced file. Network and FUSE file systems were not tried. A power cut was not simulated.

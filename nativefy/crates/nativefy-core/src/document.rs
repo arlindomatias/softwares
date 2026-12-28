@@ -207,6 +207,8 @@ pub struct Document {
     text: Arc<String>,
     undo: Vec<Vec<Change>>,
     redo: Vec<Vec<Change>>,
+    /// The last undo step is typing that may still grow.
+    typing: bool,
 }
 
 impl Document {
@@ -220,6 +222,7 @@ impl Document {
             text: Arc::new(text.into()),
             undo: Vec::new(),
             redo: Vec::new(),
+            typing: false,
         }
     }
 
@@ -288,6 +291,36 @@ impl Document {
         self.record(vec![change])
     }
 
+    /// Like `replace_text` for typed characters. Adjacent insertions join
+    /// one undo step. Typed whitespace ends the step.
+    pub fn type_text(&mut self, new: &str) -> Transaction {
+        let open = self.typing;
+        let transaction = self.replace_text(new);
+        let [change] = transaction.changes() else {
+            return transaction;
+        };
+        if open && change.removed.is_empty() {
+            let len = self.undo.len();
+            if let [.., previous, _] = &mut self.undo[..]
+                && let [group] = &mut previous[..]
+                && group.range.start + group.inserted.len() == change.range.start
+                && (!group.inserted.ends_with(char::is_whitespace)
+                    || change.inserted.chars().all(char::is_whitespace))
+            {
+                group.inserted.push_str(&change.inserted);
+                self.undo.truncate(len - 1);
+            }
+        }
+        self.typing = true;
+        transaction
+    }
+
+    /// The next typed text starts a new undo step. Call after a pause or a
+    /// caret move.
+    pub fn break_undo_group(&mut self) {
+        self.typing = false;
+    }
+
     pub fn apply(
         &mut self,
         proposal: &Proposal,
@@ -347,8 +380,9 @@ impl Document {
         Ok(())
     }
 
-    /// One call is one undo step. Typing is not merged.
+    /// Undoes one call, or one group of typing.
     pub fn undo(&mut self) -> Option<Transaction> {
+        self.typing = false;
         let step = self.undo.pop()?;
         let transaction = self.commit(invert(&step));
         self.redo.push(step);
@@ -356,6 +390,7 @@ impl Document {
     }
 
     pub fn redo(&mut self) -> Option<Transaction> {
+        self.typing = false;
         let step = self.redo.pop()?;
         let transaction = self.commit(step.clone());
         self.undo.push(step);
@@ -365,6 +400,7 @@ impl Document {
     fn record(&mut self, mut changes: Vec<Change>) -> Transaction {
         changes.retain(|change| change.removed != change.inserted);
         if !changes.is_empty() {
+            self.typing = false;
             self.redo.clear();
             self.undo.push(changes.clone());
         }

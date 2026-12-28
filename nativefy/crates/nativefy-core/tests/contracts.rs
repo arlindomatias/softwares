@@ -286,3 +286,74 @@ fn messages_hold_no_text() {
     assert!(!error.to_string().contains("secret"));
     assert!(!format!("{error:?}").contains("secret"));
 }
+
+fn typed(document: &mut Document, text: &str) {
+    for c in text.chars() {
+        let new = format!("{}{c}", document.text());
+        document.type_text(&new);
+    }
+}
+
+fn history(document: &mut Document) -> Vec<String> {
+    let mut texts = Vec::new();
+    while document.undo().is_some() {
+        texts.push(document.text().to_owned());
+    }
+    texts
+}
+
+#[test]
+fn typing_is_undone_by_word() {
+    let mut document = Document::new("");
+    typed(&mut document, "one two  three");
+    assert_eq!(history(&mut document), ["one two  ", "one ", ""]);
+    while document.redo().is_some() {}
+    assert_eq!(document.text(), "one two  three");
+}
+
+#[test]
+fn a_break_ends_the_typing_group() {
+    let mut document = Document::new("");
+    typed(&mut document, "ab");
+    document.break_undo_group();
+    typed(&mut document, "cd");
+    assert_eq!(history(&mut document), ["ab", ""]);
+}
+
+#[test]
+fn other_edits_end_the_typing_group() {
+    let mut document = Document::new("");
+    typed(&mut document, "ab");
+    document.replace_text("ab\n");
+    typed(&mut document, "c");
+    document.replace_text("ab\n");
+    typed(&mut document, "d");
+    assert_eq!(history(&mut document), ["ab\n", "ab\nc", "ab\n", "ab", ""]);
+}
+
+#[test]
+fn undo_and_redo_end_the_typing_group() {
+    let mut document = Document::new("");
+    typed(&mut document, "ab");
+    document.undo();
+    document.redo();
+    typed(&mut document, "c");
+    assert_eq!(history(&mut document), ["ab", ""]);
+}
+
+#[test]
+fn only_adjacent_insertions_join() {
+    let mut document = Document::new("xy");
+    document.type_text("axy");
+    document.type_text("axyb");
+    assert_eq!(history(&mut document), ["axy", "xy"]);
+}
+
+#[test]
+fn typing_over_a_selection_starts_a_group() {
+    let mut document = Document::new("");
+    typed(&mut document, "old");
+    document.type_text("n");
+    typed(&mut document, "ew");
+    assert_eq!(history(&mut document), ["old", ""]);
+}

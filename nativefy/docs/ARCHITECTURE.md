@@ -36,7 +36,8 @@ Implemented in `crates/nativefy-core` for NAT-006.
 - `apply_all` is all or nothing and one undo step. Ranges that overlap or share a start are refused.
 - `Protection` lists byte ranges of one revision. Proposals may not change those bytes. A replacement may share an edge. An insertion at an edge or inside is refused. User edits ignore protection.
 - Each accepted edit, undo and redo makes a new revision. An edit without effect makes none.
-- Typing is not merged. One call is one undo step. A new edit drops the redo history. History is unbounded.
+- One call is one undo step. A new edit drops the redo history. History is unbounded.
+- `type_text` joins adjacent typed insertions into one step. Typed whitespace ends it. So do any other edit, undo, redo and `break_undo_group`.
 - `Transaction::rebase` moves a finding by one revision. A change that overlaps or touches its range invalidates it. Callers still get graphemes and protection rechecked on apply.
 - `Finding` is the shared alert type. NAT-008 fills it.
 
@@ -55,14 +56,36 @@ This is far below the 181 ms layout cost in [EDITOR_LAYOUT.md](EDITOR_LAYOUT.md)
 
 ### Keeping the Iced editor in step
 
-For NAT-009 and NAT-011. `text_editor::Content` holds its own copy of the text. The core `Document` is authoritative for history. Checked against `iced_widget` 0.14.2, `iced_graphics` 0.14.0 and `cosmic-text` 0.15.0.
+Used by NAT-009. NAT-011 builds on it. `text_editor::Content` holds its own copy of the text. The core `Document` is authoritative for history. Checked against `iced_widget` 0.14.2, `iced_graphics` 0.14.0 and `cosmic-text` 0.15.0.
 
 - After an action where `Action::is_edit` is true, call `document.replace_text(&content.text())`. It records the changed span.
 - `Edit::Enter` always inserts LF. In CRLF text, Enter after `ab` gave `ab\n\r\n`. Replace it with `Edit::Paste` of the document's line ending. Paste keeps the endings it is given.
-- Pasted text keeps its own endings. NAT-009 decides whether to convert them first.
+- Pasted text is converted to the most frequent ending of the document.
 - Backspace can remove one scalar of a cluster.
-- After undo, redo or an accepted proposal, rebuild with `Content::with_text` and restore the caret with `move_to`. A column is a byte index within its line. This reshapes the whole text.
-- A BOM is an ordinary invisible character here. NAT-009 must keep the user from deleting it.
+- After undo or redo, the GUI selects the changed range and pastes or deletes it. It checks the result and rebuilds with `Content::with_text` if it differs. Rebuilding reshapes the whole text. A batch of several changes always rebuilds.
+- A column is a byte index within its line. Take line lengths from `Content::lines`. After edits they can differ from a fresh parse of the same text. A wrong column panics cosmic-text.
+- `move_to` keeps a selection when given none. Perform a motion first.
+- The BOM is kept outside the buffer, so it cannot be deleted.
+- Typed characters go to `type_text`. Other edits go to `replace_text`. The GUI breaks the group after a one second pause, a caret move and each save.
+- cosmic-text 0.15 panics on a line with a paragraph separator and right-to-left text. Such separators are refused.
+- With mixed CR and LF, a new ending can join the next one into CRLF. The bytes are what the editor holds, but a reload shows one line less.
+
+## Documents and source projection
+
+`crates/nativefy-documents` owns file access for TXT and Markdown. It has no GUI dependency. See [the save rules](DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
+
+`project` splits a source into prose ranges and protected ranges. Both are UTF-8 bytes and cover the text exactly. `Projection::protection` gives the core `Protection`. Plain text is one prose range.
+
+For Markdown it uses pulldown-cmark offsets. Prose is the text the parser reports unchanged. Everything else is protected:
+
+- Markup, fences, indented code, code spans, math and front matter.
+- Link destinations, titles, definitions, autolinks, and text that is also a label.
+- HTML, and the content of `code`, `pre`, `kbd`, `samp`, `var`, `script` and `style` elements.
+- Entities, escapes, line breaks and words that look like addresses.
+
+pulldown-cmark misreads a lone CR. The projection parses a copy with LF in its place. Offsets are the same.
+
+Protection cannot stop a replacement that itself adds markup. Call `keeps_structure` on the result before applying a Markdown proposal. NAT-011 must do this.
 
 ## Lifetime
 
