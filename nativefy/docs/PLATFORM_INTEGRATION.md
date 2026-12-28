@@ -18,6 +18,8 @@ Request the shortcut through the desktop portal when available. Handle user cons
 
 Test selection, anchoring, tray, focus return and replacement independently. Investigate accessibility APIs only for the requested operation. Test an optional narrowly scoped GNOME Shell extension if needed, including enabled, disabled and version mismatch. Keep the basic path on KDE and GNOME without extensions. Never require broad input interception or elevated rights.
 
+The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma allow. It holds no real-session proof yet.
+
 ## Replacement transaction
 
 1. At invocation only, retain the prior Nativefy state, source app, document/control identity, selection and available format metadata in memory. Do not assume foreground focus is preserved when the menu opens. Skip excluded apps and detected protected fields before reading. Unknown target safety blocks automated capture.

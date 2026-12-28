@@ -55,9 +55,11 @@ Evidence, 2026-12-28, see [EDITOR_LAYOUT.md](EDITOR_LAYOUT.md):
 
 Depends on NAT-001.
 
-- [ ] Record portal binding, menu position, tray and selection capabilities separately on GNOME and Plasma.
-- [ ] Use synthetic selections and denied access in T08.
-- [ ] **Acceptance** — A versioned matrix identifies usable fallbacks and whether a GNOME extension would help.
+- [x] Record portal binding, menu position, tray and selection capabilities separately on GNOME and Plasma.
+- [x] Use synthetic selections and denied access in T08.
+- [x] **Acceptance** — A versioned matrix identifies usable fallbacks and whether a GNOME extension would help.
+
+2026-12-28: see the [capability matrix](DESKTOP_CAPABILITIES.md). Evidence comes from private headless sessions and read-only live queries. Real login sessions and real editors remain open. So does newer-copy clipboard protection.
 
 ### NAT-005 — Probe structured documents
 
