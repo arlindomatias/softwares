@@ -122,6 +122,24 @@ Implemented for NAT-010 in `crates/nativefy-engine/src/schedule.rs`.
 
 **Window state.** Reports for another document, revision or generation are dropped. On each edit the window moves old findings with `Transaction::rebase`. Touched ones are dropped. The status says checking until the current revision is complete.
 
+## Review loop
+
+Implemented for NAT-011 in `crates/nativefy-gui/src/editor`.
+
+- `annotate.rs` holds the widget content and its [mirror](EDITOR_LAYOUT.md#shipped-design-nat-011).
+- `review.rs` holds the panel, popup and actions.
+- `settings.rs` holds the settings panel.
+- Accept needs a report for the current revision.
+- It then checks structure, protection and the source slice.
+- One accepted replacement is one undo step.
+- An ignore keeps the finding's range, rule, word and replacements.
+- It moves with edits. Changing the word drops it.
+- A new document or restart forgets ignores.
+- A dialect or dictionary change sets a new config.
+- It also advances the generation, so old findings vanish.
+- The delay reaches the worker through `Scheduler::set_debounce`.
+- A launch with default settings writes nothing.
+
 ## Lifetime
 
 One logical GUI instance per user. A lightweight resident may launch a separate on-demand editor process if profiling justifies it. Keep a single owner for documents, shortcut and budget writes. Use a user-scoped session bus name or access-controlled local IPC. Validate command kinds, path lengths and caller identity. Forward open requests and activation signals without text in process arguments. Serialize simultaneous requests.

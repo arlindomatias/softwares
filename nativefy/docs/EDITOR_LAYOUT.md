@@ -1,17 +1,36 @@
-# Editor layout prototype
+# Editor layout
 
-[Plan](../PLANNING.md) · [UI](UI_UX.md) · [Tasks](DEVELOPMENT_PLAN.md) · NAT-003, 2026-12-28, Iced 0.14.0.
+[Plan](../PLANNING.md) · [UI](UI_UX.md) · [Tasks](DEVELOPMENT_PLAN.md) · NAT-003 and NAT-011, 2026-12-28, Iced 0.14.0.
 
 The stock `text_editor` can stay. It needs a wrapper widget for underlines. It cannot give screen-reader support.
 
-Run the prototype from the workspace root. F8 and Shift+F8 move between findings. Escape closes the popup.
+## Shipped design (NAT-011)
 
-```sh
-cargo run -p nativefy-gui --example layout_probe
-cargo test -p nativefy-gui --example layout_probe
-```
+The code is `crates/nativefy-gui/src/editor/annotate.rs`. The NAT-003 prototype was removed. Its tests moved to `src/editor/tests/review.rs`.
 
-The code is in `crates/nativefy-gui/examples/layout_probe`. The shipped binary does not include it.
+- A widget wraps the stock editor, which fills the space left.
+- The editor scrolls to the caret by itself.
+- A mirror is a second `iced_graphics` editor.
+- It receives the same actions, size, font and wrapping.
+- So its layout and its hidden scroll offset match.
+- Only changed and visible lines are shaped again.
+- Underlines and clicks come from the mirror's visible lines.
+- The popup is an overlay below or above the finding.
+- Partly visible lines spill out of the stock tiny-skia editor.
+- The widget clips the text and draws the frame itself.
+
+Alternatives considered:
+
+| Option | Why not |
+|---|---|
+| Second paragraph of the whole text | 181 ms per edit at 54,000 words |
+| Fork Iced for range rectangles | The mirror works without a fork |
+| Own editor widget | Rebuilds input, selection and input methods |
+| Wrapping renderer to capture the editor | More code and tied to renderer internals |
+
+The mirror costs a second copy of the text and its layout. It depends on both editors behaving alike. A test compares their layout and scroll. Keep it when upgrading Iced.
+
+The sections below record the NAT-003 prototype.
 
 ## What the stock editor cannot do
 
@@ -25,9 +44,9 @@ Read from the Iced 0.14.0 sources.
 | Popup | None. A `stack` with `pin` and `opaque` is enough. |
 | Finding keys | None. The wrapper handles them. |
 
-## Custom widget work
+## Prototype widget work
 
-`annotated.rs` wraps the stock editor. It is about 360 lines.
+`annotated.rs` wrapped the stock editor. It was about 360 lines.
 
 - It shapes a second paragraph with the same text, font, size, wrapping and width.
 - It reads glyph positions from that paragraph to draw underlines and test clicks.
@@ -141,7 +160,7 @@ Accessibility:
 - **Decision, 2026-12-28.** The maintainer keeps Iced for the MVP. Missing screen-reader support is a declared limitation. NAT-013 must state it in the release notes. Every review action must work by keyboard. Recheck on each Iced upgrade.
 - Buttons cannot take keyboard focus. Only the text editor and text input can. Every popup action needs its own key.
 - Tab does nothing in the editor. Iced moves focus on Tab only if the application asks.
-- The prototype marks findings with one red underline. Category patterns and labels are not built.
+- NAT-011 built category patterns, labels and keys.
 
 ## Open checks
 

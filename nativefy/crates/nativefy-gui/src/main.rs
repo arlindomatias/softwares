@@ -7,7 +7,6 @@ use nativefy_settings::Dirs;
 use editor::Editor;
 
 fn main() -> iced::Result {
-    // No theme is set, so Iced follows the system light or dark preference.
     iced::application(
         || {
             let (mut editor, task) = Editor::boot(Dirs::from_env());
@@ -18,6 +17,8 @@ fn main() -> iced::Result {
         Editor::view,
     )
     .title(Editor::title)
+    // `None` follows the system light or dark preference.
+    .theme(Editor::theme)
     .subscription(Editor::subscription)
     .window(window_settings())
     .run()
