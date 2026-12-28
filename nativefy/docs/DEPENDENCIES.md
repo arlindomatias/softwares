@@ -107,7 +107,9 @@ Alternatives considered:
 - `quickcheck`. `proptest` shrinks text and edit sequences without custom code.
 - Hand written grapheme rules. They would drift from Unicode.
 
-Native requirements: none. Binary size was not measured. Notices are not reviewed.
+Native requirements: none. Notices are not reviewed.
+
+NAT-010 links the engine into the window. The release binary grew from 15,559,912 to 25,153,304 bytes. No external dependency was added. The Harper notices must ship with any distributed binary.
 
 ## Structured documents probe
 

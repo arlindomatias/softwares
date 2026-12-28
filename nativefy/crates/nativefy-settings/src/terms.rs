@@ -19,6 +19,11 @@ pub struct TermStore {
 }
 
 impl TermStore {
+    /// Whether a database was ever created. Asking creates nothing.
+    pub fn exists(data_dir: &Path) -> bool {
+        data_dir.join(FILE_NAME).symlink_metadata().is_ok()
+    }
+
     /// Never fails. Creates the database if it is missing.
     pub fn open(data_dir: &Path) -> Self {
         Self::open_with(data_dir, MIGRATIONS)

@@ -145,9 +145,20 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Save rules](DOCUMENT
 
 Depends on NAT-008, NAT-009.
 
-- [ ] Debounce, prioritize visible blocks, cancel stale work, support pause and full scan.
-- [ ] Run randomized T02 edits across sentence and fence boundaries. Measure T14.
-- [ ] **Acceptance** — Findings converge to full-pass results. Input remains usable while workers run.
+- [x] Debounce, prioritize visible blocks, cancel stale work, support pause and full scan.
+- [x] Run randomized T02 edits across sentence and fence boundaries. Measure T14.
+- [x] **Acceptance** — Findings converge to full-pass results. Input remains usable while workers run.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](ARCHITECTURE.md#incremental-analysis) and [measurements](PERFORMANCE.md#incremental-analysis-nat-010).
+
+- Format, lint, workspace tests and release build passed with `--locked`.
+- Random edit traces in TXT and Markdown equal a full pass. So does the block rule against one call, on LF text without backticks, quotes or units. 3,000 cases each passed in release. The default is 32.
+- Tests cover stale and cancelled passes, debounce, pause, generation change, panic recovery and order. Fourteen deliberate faults each failed a test.
+- "Visible first" means nearest to the caret. Iced hides the scroll position, so scrolling alone changes no priority.
+- Edited paragraph p95 stayed at 9 ms or less up to 50,000 words with blank lines between paragraphs.
+- Open: without blank lines the whole text is one block. That misses the 50 ms target at 10,000 words, with p95 155 ms.
+- Open: T14 power saving, resource eviction, the reference machine and a five minute idle sample. Nothing calls `release` yet.
+- Open: T02 with a real input method. No GNOME or X11 run. No key was pressed by hand in a real session. A hang inside Harper is not detected.
 
 ### NAT-011 — Complete the MVP review loop
 

@@ -16,7 +16,13 @@ use nativefy_core::{Document, DocumentId, IDENTITY, Snapshot, Transaction};
 use nativefy_documents::{
     DocumentFile, LineEnding, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
-use nativefy_settings::{Dirs, PreferencesStore};
+use nativefy_settings::{Dirs, Preferences, PreferencesStore};
+
+mod analysis;
+
+use analysis::Analysis;
+use nativefy_documents::Kind;
+use nativefy_engine::Report;
 
 const EDITOR_ID: &str = "editor";
 
@@ -44,6 +50,7 @@ pub struct Editor {
     notice: Option<String>,
     preferences: Option<PreferencesStore>,
     last_typed: Option<Instant>,
+    analysis: Analysis,
 }
 
 /// An action that would lose unsaved work.
@@ -79,6 +86,11 @@ pub enum Message {
     SavePicked(Option<PathBuf>),
     Loaded(Result<(DocumentFile, String), OpenError>),
     Saved(Result<Saved, SaveError>),
+    /// F7.
+    CheckAll,
+    /// Shift+F7.
+    TogglePause,
+    Analyzed(Report),
 }
 
 impl Editor {
@@ -100,13 +112,17 @@ impl Editor {
             notice: None,
             preferences: None,
             last_typed: None,
+            // As without any settings file.
+            analysis: Analysis::new(&Preferences::default(), Default::default()),
         };
         let mut reopen = None;
         match dirs {
             Ok(dirs) => {
                 let mut store = PreferencesStore::open(&dirs.config);
-                if let Some(problem) = store.problem() {
-                    editor.notice = Some(problem.to_string());
+                let (config, problem) = analysis::config(&dirs, &store);
+                editor.analysis = Analysis::new(store.preferences(), config);
+                if let Some(problem) = store.problem().map(|p| p.to_string()).or(problem) {
+                    editor.notice = Some(problem);
                 }
                 if store.preferences().reopen_last_file {
                     match store.file_to_reopen() {
@@ -120,6 +136,21 @@ impl Editor {
         }
         let load = reopen.map_or_else(Task::none, |path| editor.load(path));
         (editor, Task::batch([operation::focus(EDITOR_ID), load]))
+    }
+
+    /// Starts checking. Without this call nothing is analyzed.
+    pub fn start_analysis(&mut self) -> Task<Message> {
+        let task = self.analysis.start();
+        self.follow();
+        task
+    }
+
+    /// Hands a changed text to the analysis.
+    fn follow(&mut self) {
+        let kind = self.file.as_ref().map_or(Kind::Text, DocumentFile::kind);
+        let content = &self.content;
+        self.analysis
+            .follow(&self.document, kind, || caret(content));
     }
 
     fn dirty(&self) -> bool {
@@ -141,6 +172,12 @@ impl Editor {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.apply(message);
+        self.follow();
+        task
+    }
+
+    fn apply(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Edit(action) => self.edit(action),
             Message::New if self.ready() => return self.guard(Pending::New),
@@ -219,6 +256,9 @@ impl Editor {
                     return self.guard(Pending::Close);
                 }
             }
+            Message::CheckAll => self.analysis.check_all(),
+            Message::TogglePause => self.analysis.toggle_pause(),
+            Message::Analyzed(report) => self.analysis.report(report),
             Message::New
             | Message::Open
             | Message::SaveAs
@@ -447,9 +487,11 @@ impl Editor {
                 self.document.break_undo_group();
             }
             self.last_typed = Some(now);
-            self.document.type_text(&new);
+            let done = self.document.type_text(&new);
+            self.analysis.rebase(&done);
         } else {
-            self.document.replace_text(&new);
+            let done = self.document.replace_text(&new);
+            self.analysis.rebase(&done);
         }
     }
 
@@ -457,6 +499,7 @@ impl Editor {
     /// change. Rebuilding reshapes the whole text, so it is the fallback.
     fn show(&mut self, done: Option<Transaction>) {
         let Some(done) = done else { return };
+        self.analysis.rebase(&done);
         let new = self.document.text();
         let [change] = done.changes() else {
             self.content = text_editor::Content::with_text(new);
@@ -526,6 +569,19 @@ impl Editor {
             None => "Untitled".to_owned(),
         };
 
+        let pause = if self.analysis.paused() {
+            "Resume (Shift+F7)"
+        } else {
+            "Pause (Shift+F7)"
+        };
+        let checking = row![
+            text(self.analysis.status()),
+            button(pause).on_press(Message::TogglePause),
+            button("Check all (F7)").on_press(Message::CheckAll),
+        ]
+        .spacing(6)
+        .align_y(iced::Center);
+
         let mut page = column![toolbar].spacing(8);
         match &self.prompt {
             Some(Prompt::Unsaved(_)) => {
@@ -554,7 +610,10 @@ impl Editor {
         if let Some(notice) = &self.notice {
             page = page.push(text(notice));
         }
-        page = page.push(editor).push(text(location).size(13));
+        page = page
+            .push(editor)
+            .push(checking)
+            .push(text(location).size(13));
 
         container(page).padding(12).into()
     }
@@ -576,6 +635,13 @@ fn no_dialog_notice() -> String {
 fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Message> {
     if *key == Key::Named(keyboard::key::Named::Escape) {
         return Some(Message::Cancel);
+    }
+    if *key == Key::Named(keyboard::key::Named::F7) && !modifiers.command() && !modifiers.alt() {
+        return Some(if modifiers.shift() {
+            Message::TogglePause
+        } else {
+            Message::CheckAll
+        });
     }
     if !modifiers.command() || modifiers.alt() {
         return None;
@@ -626,6 +692,17 @@ fn position(content: &text_editor::Content, offset: usize) -> Position {
         }
     }
     last
+}
+
+/// The byte offset of the caret, near enough to order the analysis.
+fn caret(content: &text_editor::Content) -> usize {
+    let caret = content.cursor().position;
+    let before: usize = content
+        .lines()
+        .take(caret.line)
+        .map(|line| line.text.len() + line.ending.as_str().len().max(1))
+        .sum();
+    before + caret.column
 }
 
 fn pick_open(folder: Option<PathBuf>) -> Task<Message> {

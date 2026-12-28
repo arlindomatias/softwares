@@ -2,6 +2,7 @@
 //! See docs/LINGUISTIC_ENGINE.md and docs/HARPER_AUDIT.md.
 
 mod rules;
+mod schedule;
 mod text;
 
 use std::collections::{BTreeMap, HashSet};
@@ -13,6 +14,9 @@ use harper_core::spell::{Dictionary, FstDictionary};
 use nativefy_core::{Category, Confidence, Finding, OffsetIndex, Snapshot};
 
 use rules::{REGIONAL_EXPLANATION, RULES, Rule, SPELLING};
+pub use schedule::{
+    Config, Incremental, Outcome, Project, Report, Request, Scheduler, blocks, full_pass,
+};
 use text::{Masked, Normalized};
 
 const MAX_REPLACEMENTS: usize = 5;

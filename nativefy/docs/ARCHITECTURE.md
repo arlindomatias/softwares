@@ -94,9 +94,33 @@ Implemented in `crates/nativefy-engine` for NAT-008.
 - `Analyzer` takes a `Snapshot` and sorted prose ranges. One call covers one block or the whole text.
 - Text between the ranges of a call is hidden from Harper. A sentence must not cross calls.
 - It is not `Send`. The worker thread owns it.
-- It loads on the first text. `release` drops what Harper allows to be dropped.
+- It loads on the first text. `release` drops what Harper allows to be dropped. Nothing calls it yet.
 - On a dialect change call `set_dialect` and `Document::advance_generation`.
 - `capabilities` lists what the interface may advertise.
+
+## Incremental analysis
+
+Implemented for NAT-010 in `crates/nativefy-engine/src/schedule.rs`.
+
+**Threads.** The window submits a `Request` after each update that changed the text. It holds a `Snapshot`, a projection function, the caret offset and a `Config`. The `Scheduler` keeps only the newest request. One worker thread owns the `Analyzer`. Projection, analysis and merge run there. The engine does not depend on the documents crate. The window passes the projection function.
+
+**Timing.** A new revision waits for 400 ms without another submission. A new document does not wait. The worker sleeps on a condition variable. It has no timer while idle.
+
+**Blocks.** The text is cut at blank lines, with any line ending. No context crosses a block. A block's prose is the projection clipped to it. Findings depend only on the text from the first to the last prose byte, the ranges within it and the configuration. The cache is keyed by the first two. A change of generation, dialect or terms empties it.
+
+**Why this is correct.** No dirty tracking exists. The projection runs on the whole text each pass. An edit that opens a fence changes the ranges of later blocks. Their keys change, so they are checked again. An untouched block has the same key and the same findings. Only entries of the last complete pass are kept.
+
+**Reference.** `full_pass` checks every block without the cache. Random edit traces compare both. A second test compares the block rule with one call over the whole text. They agree on LF text without backticks or quotes. They differ on purpose elsewhere:
+
+- One call pairs backticks across blank lines.
+- Harper's lexer sees no paragraph break in CRLF or CR text.
+- Heuristics for quotes, sentence starts, units and clinical words would read the previous paragraph.
+
+**Order and cancellation.** Blocks nearest the caret are checked first. A partial report follows the first one and then every 200 ms. A newer request or a pause stops the pass before the next block. A block in progress cannot be stopped.
+
+**Failure.** A panic ends the worker thread. A new one starts with a new analyzer. A `Failed` report names the revision. The same request is not retried until an edit or a full check. A hang inside Harper is not detected.
+
+**Window state.** Reports for another document, revision or generation are dropped. On each edit the window moves old findings with `Transaction::rebase`. Touched ones are dropped. The status says checking until the current revision is complete.
 
 ## Lifetime
 
