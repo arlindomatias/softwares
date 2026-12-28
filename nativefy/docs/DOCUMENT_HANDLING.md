@@ -64,7 +64,7 @@ The separators U+001C to U+001E, U+0085 and U+2029 are also refused. The editor 
 
 **Temporary file.** `.NAME.nativefy-tmp-XXXXXX` beside the target, mode 600. NAME is cut at 40 characters. It is removed after any failure. A crash can leave it behind. It may then hold the unsaved text. Nativefy never reads or deletes it.
 
-**Backups.** `paper.md` is copied to `paper.backup-1.md`, then `-2` and so on. Every save that changes an existing file makes one. All are kept. Nativefy never deletes or overwrites them, so they accumulate. A save with no change writes nothing. If the backup name is too long, the save stops.
+**Backups.** `paper.md` is copied to `paper.backup-1.md`, then `-2` and so on. Every save that changes an existing file makes one. None is ever overwritten. After a confirmed save the ten newest are kept and older ones are deleted. The maintainer chose this limit on 2026-12-28. Each backup carries the attribute `user.nativefy.backup` with its modification time. Only an unedited file with that mark is deleted. Without attribute support no backup is deleted. A save with no change writes nothing. If the backup name is too long, the save stops.
 
 **Conflicts.** A plain Save offers reload, Save As or cancel. Save As onto the changed file is still refused. A removed file can be saved again in its old place.
 

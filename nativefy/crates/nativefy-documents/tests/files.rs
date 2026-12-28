@@ -186,6 +186,41 @@ fn overwriting_keeps_numbered_backups_and_permissions() {
 }
 
 #[test]
+fn only_our_oldest_backups_are_removed() {
+    let (_folder, dir) = folder();
+    let path = file(&dir, "paper.md", b"v0");
+    // Not made by Nativefy: a similar name, another document, a link.
+    file(&dir, "paper.backup-0.md", b"mine");
+    file(&dir, "other.backup-1.md", b"other");
+    symlink(
+        dir.join("paper.backup-1.md"),
+        dir.join("paper.backup-00.md"),
+    )
+    .unwrap();
+    let (mut document, _) = open(&path).unwrap();
+    let mut save = |n: usize| {
+        document = document.save(&format!("v{n}")).unwrap().file;
+    };
+    (1..=10).for_each(&mut save);
+    // Edited since, so it is the user's now.
+    file(&dir, "paper.backup-2.md", b"edited");
+    assert!(dir.join("paper.backup-1.md").exists());
+
+    (11..=14).for_each(&mut save);
+    let mut expected: Vec<String> = [0, 2]
+        .into_iter()
+        .chain(5..=14)
+        .map(|n| format!("paper.backup-{n}.md"))
+        .chain(["paper.backup-00.md", "other.backup-1.md", "paper.md"].map(String::from))
+        .collect();
+    expected.sort();
+    assert_eq!(names(&dir), expected);
+    assert_eq!(fs::read(dir.join("paper.backup-2.md")).unwrap(), b"edited");
+    assert_eq!(fs::read(dir.join("paper.backup-5.md")).unwrap(), b"v4");
+    assert_eq!(fs::read(dir.join("paper.backup-14.md")).unwrap(), b"v13");
+}
+
+#[test]
 fn user_attributes_survive() {
     let (_keep, dir) = folder();
     let path = file(&dir, "paper.txt", b"v1");

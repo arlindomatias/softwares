@@ -8,7 +8,7 @@ The current build is a plain editor for one TXT or Markdown file. It follows the
 
 - UTF-8 only, up to 1 MiB.
 - New Ctrl+N, Open Ctrl+O, Save Ctrl+S, Save As Ctrl+Shift+S, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
-- Each save that changes a file first copies it to `name.backup-N.ext`. Backups are never deleted.
+- Each save that changes a file first copies it to `name.backup-N.ext`. The ten newest are kept for each file.
 - Unsaved text lives in memory only. There is no autosave. Logging out or killing the program loses it.
 
 [Save rules and limits](docs/DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).

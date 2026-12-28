@@ -1,6 +1,7 @@
 //! The save protocol of docs/DOCUMENT_HANDLING.md.
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -12,6 +13,13 @@ use rustix::fs::{Access, Gid, XattrFlags};
 use crate::{BOM, Disk, DocumentFile, MAX_BYTES, disk, open_regular, read_limited};
 
 const TEMPORARY_MARK: &str = ".nativefy-tmp-";
+
+/// Backups kept for each file.
+const KEPT_BACKUPS: usize = 10;
+
+/// Holds the modification time the backup was made with. A file without it,
+/// or edited since, is not ours to delete.
+const BACKUP_MARK: &str = "user.nativefy.backup";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveFailure {
@@ -335,6 +343,9 @@ fn write(
     sync_folder(folder).map_err(unconfirmed)?;
     hook(Step::Flushed).map_err(unconfirmed)?;
     let metadata = verify(path, &bytes).map_err(unconfirmed)?;
+    if backup.is_some() {
+        remove_old_backups(path);
+    }
     Ok(saved(disk(&metadata, bytes), backup, true))
 }
 
@@ -404,19 +415,23 @@ fn copy_attributes(from: &File, to: &File) -> io::Result<()> {
     Ok(())
 }
 
-/// `paper.md` is copied to `paper.backup-1.md`, then `-2` and so on.
-/// Nativefy never deletes or overwrites a backup.
-fn back_up(path: &Path, existing: &Existing) -> io::Result<PathBuf> {
-    let folder = path.parent().expect("a file path has a folder");
+/// The parts of a backup name around its number.
+fn backup_name(path: &Path) -> (OsString, OsString) {
     let stem = path.file_stem().unwrap_or_default();
     let mut prefix = stem.to_owned();
     prefix.push(".backup-");
-    let mut suffix = std::ffi::OsString::new();
+    let mut suffix = OsString::new();
     if let Some(extension) = path.extension() {
         suffix.push(".");
         suffix.push(extension);
     }
-    let highest = fs::read_dir(folder)
+    (prefix, suffix)
+}
+
+fn backups(path: &Path) -> Vec<(u32, PathBuf)> {
+    let folder = path.parent().expect("a file path has a folder");
+    let (prefix, suffix) = backup_name(path);
+    fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
@@ -426,11 +441,45 @@ fn back_up(path: &Path, existing: &Existing) -> io::Result<PathBuf> {
                 .strip_prefix(prefix.as_encoded_bytes())?
                 .strip_suffix(suffix.as_encoded_bytes())
                 .and_then(|number| std::str::from_utf8(number).ok()?.parse::<u32>().ok())
+                .map(|number| (number, entry.path()))
         })
-        .max()
-        .unwrap_or(0);
+        .collect()
+}
 
-    let mut number = highest;
+fn mark_value(file: &File) -> io::Result<String> {
+    let metadata = file.metadata()?;
+    Ok(format!("{}.{}", metadata.mtime(), metadata.mtime_nsec()))
+}
+
+fn mark_backup(file: &File) -> io::Result<()> {
+    let value = mark_value(file)?;
+    rustix::fs::fsetxattr(file, BACKUP_MARK, value.as_bytes(), XattrFlags::empty())?;
+    Ok(())
+}
+
+fn is_our_backup(path: &Path) -> io::Result<bool> {
+    let (file, metadata) = open_regular(path)?;
+    let mut value = [0u8; 64];
+    let length = rustix::fs::fgetxattr(&file, BACKUP_MARK, &mut value[..])?;
+    Ok(metadata.is_file() && value[..length] == *mark_value(&file)?.as_bytes())
+}
+
+/// Runs only after a confirmed save. A failure here loses nothing.
+fn remove_old_backups(path: &Path) {
+    let mut ours = backups(path);
+    ours.retain(|(_, backup)| is_our_backup(backup).unwrap_or(false));
+    ours.sort_by_key(|(number, _)| std::cmp::Reverse(*number));
+    for (_, backup) in ours.iter().skip(KEPT_BACKUPS) {
+        let _ = fs::remove_file(backup);
+    }
+}
+
+/// `paper.md` is copied to `paper.backup-1.md`, then `-2` and so on.
+/// A backup is never overwritten.
+fn back_up(path: &Path, existing: &Existing) -> io::Result<PathBuf> {
+    let folder = path.parent().expect("a file path has a folder");
+    let (prefix, suffix) = backup_name(path);
+    let mut number = backups(path).into_iter().map(|(n, _)| n).max().unwrap_or(0);
     let (mut file, backup) = loop {
         number = number.checked_add(1).ok_or(io::ErrorKind::AlreadyExists)?;
         let mut name = prefix.clone();
@@ -452,7 +501,11 @@ fn back_up(path: &Path, existing: &Existing) -> io::Result<PathBuf> {
     let done = file
         .write_all(bytes)
         .and_then(|()| copy_access(existing, &file))
-        .and_then(|()| file.sync_all())
+        .and_then(|()| {
+            // Without attribute support the backup is simply kept forever.
+            let _ = mark_backup(&file);
+            file.sync_all()
+        })
         .and_then(|()| verify(&backup, bytes))
         .and_then(|_| sync_folder(folder));
     if let Err(error) = done {
