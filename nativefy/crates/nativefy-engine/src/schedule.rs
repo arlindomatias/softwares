@@ -259,13 +259,13 @@ struct State {
     paused: bool,
     full: bool,
     stopped: bool,
+    debounce: Duration,
 }
 
 struct Shared {
     state: Mutex<State>,
     wake: Condvar,
     report: Box<dyn Fn(Report) + Send + Sync>,
-    debounce: Duration,
 }
 
 impl Shared {
@@ -297,10 +297,10 @@ impl Scheduler {
                 paused: false,
                 full: false,
                 stopped: false,
+                debounce,
             }),
             wake: Condvar::new(),
             report: Box::new(report),
-            debounce,
         });
         spawn(Arc::clone(&shared));
         Self { shared }
@@ -314,14 +314,15 @@ impl Scheduler {
             .latest
             .as_ref()
             .is_some_and(|last| last.snapshot.document() == request.snapshot.document());
-        let wait = if same {
-            self.shared.debounce
-        } else {
-            Duration::ZERO
-        };
+        let wait = if same { state.debounce } else { Duration::ZERO };
         state.due = Instant::now() + wait;
         state.latest = Some(request);
         self.want(state);
+    }
+
+    /// Used from the next submission on.
+    pub fn set_debounce(&self, debounce: Duration) {
+        self.shared.lock().debounce = debounce;
     }
 
     /// Stops after the current block. Requests are still recorded.

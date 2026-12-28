@@ -105,7 +105,7 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
 - Preferences and terms written by one process were read by another.
 - A draft marker did not appear in the persisted files.
 - Open: T01 needs the finished app with both dialects, on GNOME and Plasma. Acceptance stays open until then.
-- Update, 2026-12-28. NAT-009 wired the opt-in reopening of the last saved file. The window shows store problems and a missing last file. No setting changes the opt-in until NAT-011.
+- Update, 2026-12-28. NAT-009 wired the opt-in reopening of the last saved file. The window shows store problems and a missing last file. No setting changes the opt-in until NAT-011. NAT-011 added that setting.
 
 ### NAT-008 — Implement the offline adapter
 
@@ -164,9 +164,24 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](ARCHITECTURE
 
 Depends on NAT-010.
 
-- [ ] Deliver English UI, themes, popup, collapsible cards, Accept, Ignore, dictionary actions and basic counts.
+- [x] Deliver English UI, themes, popup, collapsible cards, Accept, Ignore, dictionary actions and basic counts.
 - [ ] Run T01, T02 and T15. Accept a suggestion, undo it, save and reopen.
-- [ ] **Acceptance** — A user can correct a local document entirely offline from the GUI.
+- [x] **Acceptance** — A user can correct a local document entirely offline from the GUI.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](ARCHITECTURE.md#review-loop), [layout](EDITOR_LAYOUT.md#shipped-design-nat-011) and [measurements](PERFORMANCE.md#review-loop-nat-011).
+
+- Format, lint, workspace tests and release build passed with `--locked`.
+- Headless tests correct TXT and Markdown: accept, undo, redo, save and reopen.
+- They cover refused accepts, ignore, dictionary, dialect, keyboard review, clicks and settings.
+- Twelve deliberate faults each failed a test.
+- The release binary ran in isolated KWin 6.6.7 with scratch XDG folders.
+- Accept, undo, redo and save worked there. A backup was made.
+- A click opened the popup. A British setting survived a restart.
+- Light, dark and scales 1, 1.5 and 2 were captured.
+- `strace` showed only `AF_UNIX`.
+- Open: T01 on real GNOME and Plasma installations.
+- Open: T02 with a real input method. No X11 or GNOME run here.
+- Open: T15 fails for screen readers, a declared limitation. Color vision was not tested.
 
 ### NAT-012 — Enforce local-only operation
 

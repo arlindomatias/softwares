@@ -4,17 +4,44 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 **[Read the central plan](PLANNING.md)** · [Release sequence](ROADMAP.md) · [Task checklist](docs/DEVELOPMENT_PLAN.md) · [Agent guide](AGENTS.md)
 
-The current build is a plain editor for one TXT or Markdown file. It follows the system light or dark theme. It checks the text while you type. It shows only a count of possible issues. Underlines and corrections come next.
+The current build is a plain editor for one TXT or Markdown file. It checks the text while you type, offline. Findings are underlined and listed. You accept one replacement at a time.
 
 - UTF-8 only, up to 1 MiB.
 - New Ctrl+N, Open Ctrl+O, Save Ctrl+S, Save As Ctrl+Shift+S, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
 - Each save that changes a file first copies it to `name.backup-N.ext`. The ten newest are kept for each file.
 - Check all F7, pause or resume Shift+F7.
+- Review and settings keys are listed below.
 - Checking is local. It starts 400 ms after you stop typing.
-- Dialect and personal terms are read at start. No setting changes them yet.
+- Theme, English variant, delay and reopening are settings.
+- Every finding is labelled Probable. There is no Fix all.
+- Ignore lasts for the session. Dictionary words persist.
+- No screen-reader support. Iced 0.14 has none.
 - Unsaved text lives in memory only. There is no autosave. Logging out or killing the program loses it.
 
 [Save rules and limits](docs/DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
+
+## Review keys
+
+| Key | Action |
+|---|---|
+| F8, Shift+F8 | Next or previous issue |
+| Ctrl+1 to Ctrl+5 | Accept that replacement |
+| Ctrl+I | Ignore the issue |
+| Ctrl+K | Add the word to your dictionary |
+| Esc | Close the popup, then settings, then the selection |
+| F9 | Show or hide the review panel |
+| Ctrl+, | Show or hide settings |
+
+These work while settings are shown.
+
+| Key | Action |
+|---|---|
+| Ctrl+T | Next theme |
+| Ctrl+E | Other English variant |
+| Ctrl+L | Next delay |
+| Ctrl+Shift+O | Reopen the last saved file, on or off |
+| F2, Shift+F2 | Next or previous dictionary word |
+| Ctrl+Shift+K | Remove the selected word |
 
 ## Prerequisites
 
@@ -55,6 +82,6 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 | `crates/nativefy-documents` | TXT and Markdown reading, safe saving and source projection. |
 | `crates/nativefy-documents-probe` | NAT-005 experiment on DOCX, ODT and TeX. Not shipped. |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
-| `crates/nativefy-settings` | Preferences and personal terms. The window reads them at start. |
+| `crates/nativefy-settings` | Preferences and personal terms. The window reads and changes them. |
 
 Original code is MIT licensed. See the repository [LICENSE](../LICENSE). Third-party notices are still required before distributing a binary.

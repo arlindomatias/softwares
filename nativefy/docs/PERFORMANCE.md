@@ -38,7 +38,7 @@ Do not claim superiority over Grammarly from these budgets. Any future compariso
 
 ## Measured so far
 
-See [incremental analysis](#incremental-analysis-nat-010) for the whole application.
+See [review loop](#review-loop-nat-011) for the whole application.
 
 The offline engine alone holds 122 MB PSS once loaded and 119 MB after release. The empty editor does not load it. Warm 100, 1,000, 10,000 and 50,000 words meet the time targets on a faster machine than the reference. See [adapter cost](HARPER_AUDIT.md#adapter-cost). 
 
@@ -94,3 +94,35 @@ cargo test --release -p nativefy-gui --bin nativefy -- --ignored --nocapture key
 | 50,000 | 245.2 | 252.0 | 350 | 0.01 | 240 | 0 |
 
 The build without analysis gave the same commits and switches for 0 words, 1132 switches. The commits follow the caret blink. The empty window does not load Harper. The same baseline held 15.7 MB PSS with 1,000 words.
+
+### Review loop (NAT-011)
+
+2026-12-28, release builds, same machine. "Before" is `main` with NAT-010.
+
+**UI thread per keystroke with layout.** Update, view, layout and draw calls. No rasterization. 200 keystrokes at 1280×800. Each paragraph holds twelve findings. Times in ms, p50 / p95.
+
+```sh
+cargo test --release -p nativefy-gui --bin nativefy -- --ignored --nocapture --test-threads=1
+```
+
+| Words | Findings | Before | After |
+|---|---:|---:|---:|
+| 1,000 TXT | 120 | 0.27 / 0.82 | 0.83 / 2.24 |
+| 10,000 TXT | 1,248 | 0.30 / 0.37 | 0.99 / 1.27 |
+| 50,000 TXT | 6,240 | 0.48 / 0.56 | 1.62 / 1.71 |
+| 50,000 Markdown | 6,240 | 0.47 / 0.49 | 1.18 / 1.25 |
+
+`Editor::update` alone went from 0.38 / 0.50 to 1.26 / 1.35 at 50,000 words, busy. Counting Markdown parses the whole text. It cost about 4.5 ms per key at 50,000 words. So Markdown counts now wait for the report.
+
+**Memory and idle.** Isolated headless KWin, 1280×900, one run per size. Synthetic Markdown, one error sentence in ten. Settled 35 s, then sampled for 60 s.
+
+| Words | PSS MB before | PSS MB after | Ceiling | Idle CPU s after | Surface commits after |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 15.8 | 16.4 | 80 | 0.07 | 120 |
+| 1,000 | 139.3 | 140.8 | 150 | 0.08 | 120 |
+| 10,000 | 158.5 | 162.0 | 180 | 0.08 | 120 |
+| 50,000 | 243.4 | 255.9 | 350 | 0.09 | 120 |
+
+The editor now keeps the focus when a file opens. The commits follow the caret blink. Before, loaded files made no commits. The empty editor does not load Harper.
+
+A first build shaped every line of the mirror. It used 184.5 MB at 10,000 words and 370 MB at 50,000. Both broke the ceiling. A test now bounds the shaped lines.

@@ -10,7 +10,8 @@ name = "nativefy"
 path = "src/main.rs"
 
 [dependencies]
-iced.workspace = true
+# "advanced" opens the widget traits for the underline layer.
+iced = { workspace = true, features = ["advanced"] }
 nativefy-core.workspace = true
 nativefy-documents = { path = "../nativefy-documents" }
 nativefy-engine = { path = "../nativefy-engine" }
@@ -18,13 +19,7 @@ nativefy-settings = { path = "../nativefy-settings" }
 # File dialogs through the XDG desktop portal. See docs/DEPENDENCIES.md.
 rfd = { version = "=0.18.0", default-features = false, features = ["wayland", "xdg-portal"] }
 
-# NAT-003 editor layout prototype. Not shipped. See docs/EDITOR_LAYOUT.md.
-[[example]]
-name = "layout_probe"
-test = true
-
 [dev-dependencies]
-iced = { workspace = true, features = ["advanced"] }
 iced_test = "=0.14.0"
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 tempfile = "=3.27.0"

@@ -33,6 +33,24 @@ Clicking an underline opens a local popup and selects the matching card. Selecti
 
 Show up to five ranked replacements, a local explanation and rule actions. Keep AI edits inline with inserted/deleted text and explicit source labels. Show progress, cancellation, paused status, offline restrictions, unavailable features, errors and genuine zero findings as distinct states. Avoid reporting a clean document while work remains.
 
+### As implemented (NAT-011)
+
+| Label | Color | Underline | Rules |
+|---|---|---|---|
+| Spelling | Red | Wavy | Spelling |
+| Grammar | Blue | Double | Mechanics, agreement, verbs and phrases |
+| Clarity | Yellow | Dotted | Sentence review |
+| Consistency | Orange | Dashed | Word choice in context, regional spelling |
+
+- The label and the pattern repeat what color says.
+- Settings are a panel inside the window. A second window was not needed.
+- The review panel and settings share the right side.
+- The panel shows 40 cards around the selection.
+- The popup stays left of the panel. It may cover text.
+- Buttons take no keyboard focus. Each one shows its key.
+- Keys are listed in the [README](../README.md#review-keys). They cannot be remapped.
+- Markdown counts update when the check reports, not per keystroke.
+
 ## Editor and preferences
 
 Support Find and Replace (Ctrl+F and Ctrl+H), bounded regular expressions with preview, zoom, font family and size, line spacing, wrapping, optional line numbers, focus and fullscreen modes, keyboard remapping and editor context menu. Support undo and redo for editing and bulk changes. Provide pause, configurable delay and full recheck. Keep inactive future features out of the MVP interface.

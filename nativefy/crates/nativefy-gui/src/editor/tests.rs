@@ -23,17 +23,22 @@ struct App {
     editor: Editor,
     closed: bool,
     folder: TempDir,
+    /// Widget operations waiting for the next frame.
+    operations: Vec<Box<dyn iced::advanced::widget::Operation>>,
 }
 
 impl App {
     fn new() -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let (editor, _) = Editor::boot(Ok(dirs(&folder)));
-        Self {
+        let (editor, task) = Editor::boot(Ok(dirs(&folder)));
+        let mut app = Self {
             editor,
             closed: false,
             folder,
-        }
+            operations: Vec::new(),
+        };
+        app.run(task);
+        app
     }
 
     /// Runs the update and the file work it starts. Dialogs are not run.
@@ -50,6 +55,7 @@ impl App {
             match action {
                 Runtime::Output(message) => self.send(message),
                 Runtime::Exit => self.closed = true,
+                Runtime::Widget(operation) => self.operations.push(operation),
                 // Dropping a window request ends the dialog task.
                 _ => {}
             }
@@ -917,5 +923,44 @@ fn keystroke_cost() {
                 times[99], times[189]
             );
         }
+    }
+}
+
+mod review;
+mod screen;
+
+/// Run in release with `--ignored --nocapture`. One keystroke is the update,
+/// the new view, its layout and the draw calls. Pixels are not rasterized.
+#[test]
+#[ignore = "timing"]
+fn frame_cost() {
+    for (words, name) in [
+        (1_000, "a.txt"),
+        (10_000, "a.txt"),
+        (50_000, "a.txt"),
+        (50_000, "a.md"),
+    ] {
+        let paragraph = "We saw teh results and they was clear. ".repeat(12) + "\n\n";
+        let mut checked = Checked::new();
+        let path = checked.app.file(name, &paragraph.repeat(words / 96));
+        checked.app.open(&path);
+        checked.settle();
+        let found = checked.app.editor.analysis.findings.len();
+        let mut screen = screen::Screen::new(1280.0, 800.0);
+        let mut operations = Vec::new();
+        screen.frame(&checked.app.editor, None, &[], &mut operations);
+        let mut times: Vec<f64> = (0..200)
+            .map(|_| {
+                let start = Instant::now();
+                checked.app.type_in("a");
+                screen.frame(&checked.app.editor, None, &[], &mut operations);
+                start.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{words} words {name}, {found} findings: p50 {:.3} ms, p95 {:.3} ms",
+            times[99], times[189]
+        );
     }
 }

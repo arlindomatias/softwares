@@ -1,0 +1,214 @@
+//! The settings panel and the personal dictionary.
+
+use iced::widget::operation;
+use iced::widget::{Space, button, column, container, row, scrollable, text};
+use iced::{Element, Fill, Task};
+use nativefy_engine::Dialect as Checked;
+use nativefy_settings::{Dialect, Preferences, Theme};
+
+use super::review::{PANEL_WIDTH, plural};
+use super::{EDITOR_ID, Editor, Message, Side};
+
+const DELAYS: [u32; 4] = [200, 400, 800, 1500];
+const THEMES: [(Theme, &str); 3] = [
+    (Theme::System, "System"),
+    (Theme::Light, "Light"),
+    (Theme::Dark, "Dark"),
+];
+/// Terms shown at once, around the selected one.
+const TERMS: usize = 100;
+
+impl Editor {
+    pub(super) fn change_settings(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::TogglePanel => {
+                self.side = match self.side {
+                    Side::Review => Side::Hidden,
+                    Side::Settings | Side::Hidden => Side::Review,
+                };
+                return self.reveal();
+            }
+            Message::ToggleSettings => {
+                self.side = match self.side {
+                    Side::Settings => Side::Review,
+                    Side::Review | Side::Hidden => Side::Settings,
+                };
+                self.popup = false;
+            }
+            Message::Theme(theme) => self.store(Preferences {
+                theme,
+                ..self.settings.clone()
+            }),
+            Message::Dialect(dialect) => self.set_dialect(dialect),
+            Message::Delay(analysis_delay_ms) => self.set_delay(analysis_delay_ms),
+            Message::RemoveTerm(Some(index)) => self.remove_term(index),
+            // The keys below act only where their setting is shown.
+            _ if self.side != Side::Settings => return Task::none(),
+            Message::NextTheme => {
+                let at = THEMES.iter().position(|t| t.0 == self.settings.theme);
+                let theme = THEMES[(at.unwrap_or(0) + 1) % THEMES.len()].0;
+                self.store(Preferences {
+                    theme,
+                    ..self.settings.clone()
+                });
+            }
+            Message::NextDialect => self.set_dialect(match self.settings.dialect {
+                Dialect::EnUs => Dialect::EnGb,
+                Dialect::EnGb => Dialect::EnUs,
+            }),
+            Message::NextDelay => {
+                let next = DELAYS
+                    .iter()
+                    .find(|&&d| d > self.settings.analysis_delay_ms);
+                self.set_delay(*next.unwrap_or(&DELAYS[0]));
+            }
+            Message::ToggleReopen => self.store(Preferences {
+                reopen_last_file: !self.settings.reopen_last_file,
+                ..self.settings.clone()
+            }),
+            Message::StepTerm(forward) => {
+                let count = self.analysis.config().terms.len();
+                if count > 0 {
+                    let step = if forward { 1 } else { count - 1 };
+                    self.term = (self.term.min(count - 1) + step) % count;
+                }
+            }
+            Message::RemoveTerm(None) => self.remove_term(self.term),
+            _ => {}
+        }
+        operation::focus(EDITOR_ID)
+    }
+
+    /// Uses the settings and tries to save them.
+    fn store(&mut self, preferences: Preferences) {
+        self.settings = preferences.clone();
+        if let Some(store) = &mut self.preferences
+            && let Err(error) = store.save(preferences)
+        {
+            self.notice = Some(format!("Not saved for the next start. {error}"));
+        }
+    }
+
+    fn set_dialect(&mut self, dialect: Dialect) {
+        if dialect == self.settings.dialect {
+            return;
+        }
+        self.store(Preferences {
+            dialect,
+            ..self.settings.clone()
+        });
+        let mut config = self.analysis.config().clone();
+        config.dialect = match dialect {
+            Dialect::EnUs => Checked::American,
+            Dialect::EnGb => Checked::British,
+        };
+        self.reconfigure(config);
+    }
+
+    fn set_delay(&mut self, analysis_delay_ms: u32) {
+        self.analysis.set_delay(analysis_delay_ms);
+        self.store(Preferences {
+            analysis_delay_ms,
+            ..self.settings.clone()
+        });
+    }
+
+    fn remove_term(&mut self, index: usize) {
+        let Some(term) = self.analysis.config().terms.get(index).cloned() else {
+            return;
+        };
+        if self.change_terms(|store| store.remove(&term)) {
+            self.notice = Some(format!("Removed “{term}” from your dictionary."));
+            let left = self.analysis.config().terms.len();
+            self.term = self.term.min(left.saturating_sub(1));
+        }
+    }
+
+    pub(super) fn settings_view(&self) -> Element<'_, Message> {
+        let choice = |name: String, chosen: bool, message| {
+            button(text(name).size(14))
+                .style(if chosen {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(message)
+        };
+        let now = &self.settings;
+        let title = row![
+            text("Settings").size(18),
+            Space::new().width(Fill),
+            choice("Close (Esc)".into(), false, Message::ToggleSettings),
+        ]
+        .align_y(iced::Center);
+        let themes = THEMES.map(|(theme, name)| {
+            choice(name.into(), now.theme == theme, Message::Theme(theme)).into()
+        });
+        let dialects =
+            [(Dialect::EnUs, "American"), (Dialect::EnGb, "British")].map(|(dialect, name)| {
+                choice(
+                    name.into(),
+                    now.dialect == dialect,
+                    Message::Dialect(dialect),
+                )
+                .into()
+            });
+        let delays = DELAYS.map(|delay| {
+            choice(
+                delay.to_string(),
+                now.analysis_delay_ms == delay,
+                Message::Delay(delay),
+            )
+            .into()
+        });
+        let reopen = format!(
+            "Reopen the last saved file: {}",
+            if now.reopen_last_file { "on" } else { "off" }
+        );
+
+        let terms = &self.analysis.config().terms;
+        let mut list = column![].spacing(4);
+        let first = self.term / TERMS * TERMS;
+        for (index, term) in terms.iter().enumerate().skip(first).take(TERMS) {
+            let selected = index == self.term;
+            let mark = if selected { "▸ " } else { "" };
+            let name = container(text(format!("{mark}{term}")).size(14)).width(Fill);
+            list = list.push(
+                row![
+                    name,
+                    choice("Remove".into(), false, Message::RemoveTerm(Some(index)))
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+            );
+        }
+        let hint = if terms.is_empty() {
+            "Empty. Add a word from a spelling issue with Ctrl+K."
+        } else {
+            "F2 and Shift+F2 select. Ctrl+Shift+K removes."
+        };
+
+        let body = column![
+            text("Theme (Ctrl+T)"),
+            row(themes).spacing(6),
+            text("English (Ctrl+E)"),
+            row(dialects).spacing(6),
+            text("Check after a pause, ms (Ctrl+L)"),
+            row(delays).spacing(6).wrap(),
+            choice(reopen, now.reopen_last_file, Message::ToggleReopen),
+            text("(Ctrl+Shift+O)").size(13),
+            text(format!(
+                "Personal dictionary: {}",
+                plural(terms.len(), "word")
+            )),
+            text(hint).size(13),
+            list,
+        ]
+        .spacing(8);
+
+        column![title, scrollable(body).height(Fill).spacing(2)]
+            .spacing(8)
+            .width(PANEL_WIDTH)
+            .into()
+    }
+}

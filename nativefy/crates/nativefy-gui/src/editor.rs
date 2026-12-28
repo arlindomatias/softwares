@@ -10,17 +10,21 @@ use iced::widget::text_editor;
 use iced::widget::text_editor::{
     Action, Binding, Cursor, Edit, KeyPress, Motion, Position, Status,
 };
-use iced::widget::{button, column, container, operation, row, text};
+use iced::widget::{Space, button, column, container, operation, row, text};
 use iced::{Element, Fill, Subscription, Task, event, window};
-use nativefy_core::{Document, DocumentId, IDENTITY, Snapshot, Transaction};
+use nativefy_core::{Document, DocumentId, IDENTITY, Revision, Snapshot, Transaction};
 use nativefy_documents::{
     DocumentFile, LineEnding, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
-use nativefy_settings::{Dirs, Preferences, PreferencesStore};
+use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Theme};
 
 mod analysis;
+mod annotate;
+mod review;
+mod settings;
 
 use analysis::Analysis;
+use annotate::{Annotated, Buffer, PADDING};
 use nativefy_documents::Kind;
 use nativefy_engine::Report;
 
@@ -31,7 +35,7 @@ const PAUSE: Duration = Duration::from_secs(1);
 
 pub struct Editor {
     document: Document,
-    content: text_editor::Content,
+    content: Buffer,
     file: Option<DocumentFile>,
     bom: bool,
     /// Used by Enter and paste.
@@ -51,6 +55,32 @@ pub struct Editor {
     preferences: Option<PreferencesStore>,
     last_typed: Option<Instant>,
     analysis: Analysis,
+    dirs: Option<Dirs>,
+    /// What this session uses, saved or not.
+    settings: Preferences,
+    side: Side,
+    /// The popup of the selected finding is open.
+    popup: bool,
+    /// The selected term of the personal dictionary.
+    term: usize,
+    counts: Counts,
+}
+
+/// What the right side shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Side {
+    #[default]
+    Review,
+    Settings,
+    Hidden,
+}
+
+/// Words and characters of the prose.
+#[derive(Default)]
+struct Counts {
+    of: Option<(DocumentId, Revision, Kind)>,
+    words: usize,
+    characters: usize,
 }
 
 /// An action that would lose unsaved work.
@@ -91,6 +121,38 @@ pub enum Message {
     /// Shift+F7.
     TogglePause,
     Analyzed(Report),
+    /// An underline was clicked.
+    Show(usize),
+    /// A card of the panel was clicked.
+    Card(usize),
+    /// F8, or Shift+F8 when false.
+    Step(bool),
+    Dismiss,
+    /// Ctrl+1 to Ctrl+5, as a rank from zero.
+    Accept(usize),
+    /// Ctrl+I.
+    Ignore,
+    /// Ctrl+K.
+    AddWord,
+    /// F9.
+    TogglePanel,
+    /// Ctrl+comma.
+    ToggleSettings,
+    Theme(Theme),
+    /// Ctrl+T.
+    NextTheme,
+    Dialect(Dialect),
+    /// Ctrl+E.
+    NextDialect,
+    Delay(u32),
+    /// Ctrl+L.
+    NextDelay,
+    /// Ctrl+Shift+O.
+    ToggleReopen,
+    /// F2, or Shift+F2 when false.
+    StepTerm(bool),
+    /// Ctrl+Shift+K removes the selected one.
+    RemoveTerm(Option<usize>),
 }
 
 impl Editor {
@@ -99,7 +161,7 @@ impl Editor {
         let mut editor = Self {
             saved: Some(document.snapshot()),
             document,
-            content: text_editor::Content::new(),
+            content: Buffer::with_text(""),
             file: None,
             bom: false,
             line_ending: LineEnding::default(),
@@ -114,6 +176,12 @@ impl Editor {
             last_typed: None,
             // As without any settings file.
             analysis: Analysis::new(&Preferences::default(), Default::default()),
+            dirs: None,
+            settings: Preferences::default(),
+            side: Side::default(),
+            popup: false,
+            term: 0,
+            counts: Counts::default(),
         };
         let mut reopen = None;
         match dirs {
@@ -121,6 +189,7 @@ impl Editor {
                 let mut store = PreferencesStore::open(&dirs.config);
                 let (config, problem) = analysis::config(&dirs, &store);
                 editor.analysis = Analysis::new(store.preferences(), config);
+                editor.settings = store.preferences().clone();
                 if let Some(problem) = store.problem().map(|p| p.to_string()).or(problem) {
                     editor.notice = Some(problem);
                 }
@@ -131,6 +200,7 @@ impl Editor {
                     }
                 }
                 editor.preferences = Some(store);
+                editor.dirs = Some(dirs);
             }
             Err(error) => editor.notice = Some(error.to_string()),
         }
@@ -145,12 +215,31 @@ impl Editor {
         task
     }
 
-    /// Hands a changed text to the analysis.
+    fn kind(&self) -> Kind {
+        self.file.as_ref().map_or(Kind::Text, DocumentFile::kind)
+    }
+
+    /// Hands a changed text to the analysis and counts it.
     fn follow(&mut self) {
-        let kind = self.file.as_ref().map_or(Kind::Text, DocumentFile::kind);
+        let kind = self.kind();
+        let id = self.document.id();
         let content = &self.content;
         self.analysis
             .follow(&self.document, kind, || caret(content));
+        // Markdown is parsed to count it, so typing waits for the report.
+        let of = Some((id, self.document.revision(), kind));
+        let replaced = self
+            .counts
+            .of
+            .is_none_or(|(old, _, was)| (old, was) != (id, kind));
+        if self.counts.of != of && (kind == Kind::Text || replaced || !self.analysis.checking()) {
+            let (words, characters) = review::count(self.document.text(), kind);
+            self.counts = Counts {
+                of,
+                words,
+                characters,
+            };
+        }
     }
 
     fn dirty(&self) -> bool {
@@ -247,8 +336,12 @@ impl Editor {
                 }
             }
             Message::Cancel => {
-                self.prompt = None;
-                self.after_save = None;
+                if self.prompt.is_some() {
+                    self.prompt = None;
+                    self.after_save = None;
+                } else {
+                    self.escape();
+                }
             }
             Message::CloseRequested => {
                 if !matches!(self.prompt, Some(Prompt::Unsaved(_))) {
@@ -259,6 +352,39 @@ impl Editor {
             Message::CheckAll => self.analysis.check_all(),
             Message::TogglePause => self.analysis.toggle_pause(),
             Message::Analyzed(report) => self.analysis.report(report),
+            Message::Show(index) => {
+                self.analysis.select(Some(index));
+                self.popup = true;
+                return self.reveal();
+            }
+            Message::Card(index) => {
+                if self.analysis.active() == Some(index) {
+                    self.analysis.select(None);
+                    self.popup = false;
+                } else {
+                    return self.go_to(index);
+                }
+                return operation::focus(EDITOR_ID);
+            }
+            Message::Step(forward) => return self.step(forward),
+            Message::Dismiss => {
+                self.popup = false;
+                return operation::focus(EDITOR_ID);
+            }
+            Message::Accept(rank) => return self.accept(rank),
+            Message::Ignore => return self.ignore(),
+            Message::AddWord => return self.add_word(),
+            Message::TogglePanel
+            | Message::ToggleSettings
+            | Message::Theme(_)
+            | Message::NextTheme
+            | Message::Dialect(_)
+            | Message::NextDialect
+            | Message::Delay(_)
+            | Message::NextDelay
+            | Message::ToggleReopen
+            | Message::StepTerm(_)
+            | Message::RemoveTerm(_) => return self.change_settings(message),
             Message::New
             | Message::Open
             | Message::SaveAs
@@ -319,7 +445,8 @@ impl Editor {
     fn replace(&mut self, new: &str) {
         self.document = Document::new(new);
         self.saved = Some(self.document.snapshot());
-        self.content = text_editor::Content::with_text(new);
+        self.content = Buffer::with_text(new);
+        self.popup = false;
         self.line_ending = LineEnding::dominant(new);
         self.last_typed = None;
     }
@@ -454,6 +581,7 @@ impl Editor {
             return;
         }
         let typed = matches!(edit, Edit::Insert(_));
+        self.popup = false;
         let unsupported = match &edit {
             Edit::Insert(c) => is_separator(*c),
             Edit::Paste(pasted) => pasted.contains(|c| c == '\0' || is_separator(c)),
@@ -479,7 +607,7 @@ impl Editor {
         if new.len() > MAX_BYTES - 3 && new.len() > self.document.text().len() {
             // The caret returns to the start. Its old position may not exist
             // in the rebuilt lines.
-            self.content = text_editor::Content::with_text(self.document.text());
+            self.content = Buffer::with_text(self.document.text());
             self.notice = Some(too_large_notice());
         } else if typed {
             let now = Instant::now();
@@ -488,10 +616,10 @@ impl Editor {
             }
             self.last_typed = Some(now);
             let done = self.document.type_text(&new);
-            self.analysis.rebase(&done);
+            self.analysis.rebase(&done, self.document.text());
         } else {
             let done = self.document.replace_text(&new);
-            self.analysis.rebase(&done);
+            self.analysis.rebase(&done, self.document.text());
         }
     }
 
@@ -499,10 +627,11 @@ impl Editor {
     /// change. Rebuilding reshapes the whole text, so it is the fallback.
     fn show(&mut self, done: Option<Transaction>) {
         let Some(done) = done else { return };
-        self.analysis.rebase(&done);
         let new = self.document.text();
+        self.analysis.rebase(&done, new);
+        self.popup = false;
         let [change] = done.changes() else {
-            self.content = text_editor::Content::with_text(new);
+            self.content = Buffer::with_text(new);
             return;
         };
         let start = change.range.start;
@@ -522,7 +651,7 @@ impl Editor {
         }
         // Positions inside a two byte line ending cannot be expressed.
         if self.content.text() != new {
-            self.content = text_editor::Content::with_text(new);
+            self.content = Buffer::with_text(new);
             let position = position(&self.content, end);
             self.content.move_to(Cursor {
                 position,
@@ -555,14 +684,28 @@ impl Editor {
             button("Save As").on_press_maybe(self.ready().then_some(Message::SaveAs)),
             button("Undo").on_press_maybe(self.editable().then_some(Message::Undo)),
             button("Redo").on_press_maybe(self.editable().then_some(Message::Redo)),
+            button("Review (F9)").on_press(Message::TogglePanel),
+            button("Settings (Ctrl+,)").on_press(Message::ToggleSettings),
         ]
-        .spacing(6);
+        .spacing(6)
+        .wrap();
 
         let editor = text_editor(&self.content)
             .id(EDITOR_ID)
             .on_action(Message::Edit)
             .key_binding(binding)
+            .padding(PADDING)
             .height(Fill);
+        let popup = (self.popup).then(|| self.popup_view()).flatten();
+        let editor = Annotated::new(
+            editor,
+            &self.content,
+            self.marks(),
+            self.analysis.active(),
+            popup,
+            Message::Show,
+            Message::Dismiss,
+        );
 
         let location = match &self.file {
             Some(file) => file.path().display().to_string(),
@@ -578,44 +721,62 @@ impl Editor {
             text(self.analysis.status()),
             button(pause).on_press(Message::TogglePause),
             button("Check all (F7)").on_press(Message::CheckAll),
+            button("Next issue (F8)").on_press(Message::Step(true)),
         ]
         .spacing(6)
-        .align_y(iced::Center);
+        .align_y(iced::Center)
+        .wrap();
 
-        let mut page = column![toolbar].spacing(8);
-        match &self.prompt {
-            Some(Prompt::Unsaved(_)) => {
-                page = page.push(text(format!("Save changes to {}?", self.name())));
-                page = page.push(
-                    row![
-                        button("Save (Ctrl+S)").on_press(Message::Save),
-                        button("Discard (Ctrl+D)").on_press(Message::Discard),
-                        button("Cancel (Esc)").on_press(Message::Cancel),
-                    ]
-                    .spacing(6),
-                );
-            }
-            Some(Prompt::Conflict) => {
-                page = page.push(
-                    row![
-                        button("Discard my changes and reload (Ctrl+R)").on_press(Message::Reload),
-                        button("Save As (Ctrl+Shift+S)").on_press(Message::SaveAs),
-                        button("Cancel (Esc)").on_press(Message::Cancel),
-                    ]
-                    .spacing(6),
-                );
-            }
-            None => {}
-        }
-        if let Some(notice) = &self.notice {
-            page = page.push(text(notice));
-        }
-        page = page
-            .push(editor)
-            .push(checking)
-            .push(text(location).size(13));
+        // Each row keeps its place, so the editor keeps its focus and caret.
+        let none = || Element::from(Space::new());
+        let prompt = match &self.prompt {
+            Some(Prompt::Unsaved(_)) => column![
+                text(format!("Save changes to {}?", self.name())),
+                row![
+                    button("Save (Ctrl+S)").on_press(Message::Save),
+                    button("Discard (Ctrl+D)").on_press(Message::Discard),
+                    button("Cancel (Esc)").on_press(Message::Cancel),
+                ]
+                .spacing(6),
+            ]
+            .spacing(8)
+            .into(),
+            Some(Prompt::Conflict) => row![
+                button("Discard my changes and reload (Ctrl+R)").on_press(Message::Reload),
+                button("Save As (Ctrl+Shift+S)").on_press(Message::SaveAs),
+                button("Cancel (Esc)").on_press(Message::Cancel),
+            ]
+            .spacing(6)
+            .into(),
+            None => none(),
+        };
+        let notice = self.notice.as_ref().map_or_else(none, |n| text(n).into());
+        let side = match self.side {
+            Side::Review => self.review_view(),
+            Side::Settings => self.settings_view(),
+            Side::Hidden => none(),
+        };
+
+        let page = column![
+            toolbar,
+            prompt,
+            notice,
+            row![Element::from(editor), side].spacing(8).height(Fill),
+            checking,
+            text(self.counts_line()).size(13),
+            text(location).size(13),
+        ]
+        .spacing(8);
 
         container(page).padding(12).into()
+    }
+
+    pub fn theme(&self) -> Option<iced::Theme> {
+        match self.settings.theme {
+            Theme::System => None,
+            Theme::Light => Some(iced::Theme::Light),
+            Theme::Dark => Some(iced::Theme::Dark),
+        }
     }
 }
 
@@ -633,18 +794,39 @@ fn no_dialog_notice() -> String {
 }
 
 fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Message> {
-    if *key == Key::Named(keyboard::key::Named::Escape) {
-        return Some(Message::Cancel);
-    }
-    if *key == Key::Named(keyboard::key::Named::F7) && !modifiers.command() && !modifiers.alt() {
-        return Some(if modifiers.shift() {
-            Message::TogglePause
-        } else {
-            Message::CheckAll
-        });
+    use keyboard::key::{Code, Named};
+    let plain = !modifiers.command() && !modifiers.alt();
+    match key {
+        Key::Named(Named::Escape) => return Some(Message::Cancel),
+        Key::Named(Named::F2) if plain => return Some(Message::StepTerm(!modifiers.shift())),
+        Key::Named(Named::F7) if plain => {
+            return Some(if modifiers.shift() {
+                Message::TogglePause
+            } else {
+                Message::CheckAll
+            });
+        }
+        Key::Named(Named::F8) if plain => return Some(Message::Step(!modifiers.shift())),
+        Key::Named(Named::F9) if plain => return Some(Message::TogglePanel),
+        _ => {}
     }
     if !modifiers.command() || modifiers.alt() {
         return None;
+    }
+    // By position, since some layouts need Shift for digits.
+    if let Physical::Code(code) = physical {
+        let rank = [
+            (Code::Digit1, Code::Numpad1),
+            (Code::Digit2, Code::Numpad2),
+            (Code::Digit3, Code::Numpad3),
+            (Code::Digit4, Code::Numpad4),
+            (Code::Digit5, Code::Numpad5),
+        ]
+        .iter()
+        .position(|&(digit, pad)| code == digit || code == pad);
+        if let Some(rank) = rank {
+            return Some(Message::Accept(rank));
+        }
     }
     let message = match (
         key.to_latin(physical)?.to_ascii_lowercase(),
@@ -652,23 +834,36 @@ fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Messa
     ) {
         ('n', false) => Message::New,
         ('o', false) => Message::Open,
+        ('o', true) => Message::ToggleReopen,
         ('s', false) => Message::Save,
         ('s', true) => Message::SaveAs,
         ('z', false) => Message::Undo,
         ('z', true) | ('y', false) => Message::Redo,
         ('d', false) => Message::Discard,
         ('r', false) => Message::Reload,
+        ('i', false) => Message::Ignore,
+        ('k', false) => Message::AddWord,
+        ('k', true) => Message::RemoveTerm(None),
+        (',', _) => Message::ToggleSettings,
+        ('t', false) => Message::NextTheme,
+        ('e', false) => Message::NextDialect,
+        ('l', false) => Message::NextDelay,
         _ => return None,
     };
     Some(message)
 }
 
 fn binding(press: KeyPress) -> Option<Binding<Message>> {
-    if matches!(press.status, Status::Focused { .. })
-        && press.modifiers.command()
-        && let Some(message) = shortcut(&press.key, press.physical_key, press.modifiers)
-    {
-        return Some(Binding::Custom(message));
+    if matches!(press.status, Status::Focused { .. }) {
+        // The editor would give up the focus.
+        if press.key == Key::Named(keyboard::key::Named::Escape) {
+            return Some(Binding::Custom(Message::Cancel));
+        }
+        if press.modifiers.command()
+            && let Some(message) = shortcut(&press.key, press.physical_key, press.modifiers)
+        {
+            return Some(Binding::Custom(message));
+        }
     }
     Binding::from_key_press(press)
 }
