@@ -345,4 +345,43 @@ proptest! {
             }
         }
     }
+
+    #[test]
+    fn grouped_typing_steps_through_earlier_states(
+        start in text(12),
+        keys in vec((any::<usize>(), select(PIECES), 0..4usize), 0..40),
+    ) {
+        let mut document = Document::new(start.clone());
+        let mut states = vec![start.clone()];
+        let mut caret = 0;
+        for (at, piece, kind) in keys {
+            let before = document.text().to_owned();
+            let boundaries = scalar_boundaries(&before);
+            // Mostly type on at the caret, sometimes move or break.
+            if kind == 0 {
+                caret = boundaries[at % boundaries.len()];
+                document.break_undo_group();
+            }
+            while !before.is_char_boundary(caret.min(before.len())) {
+                caret -= 1;
+            }
+            caret = caret.min(before.len());
+            let mut new = before.clone();
+            new.insert_str(caret, piece);
+            document.type_text(&new);
+            caret += piece.len();
+            prop_assert_eq!(document.text(), &new);
+            states.push(new);
+        }
+        let last = document.text().to_owned();
+        let mut at = states.len();
+        while document.undo().is_some() {
+            let found = states[..at].iter().rposition(|state| state == document.text());
+            prop_assert!(found.is_some(), "undo made a text that never existed");
+            at = found.unwrap_or(0);
+        }
+        prop_assert_eq!(document.text(), &start);
+        while document.redo().is_some() {}
+        prop_assert_eq!(document.text(), &last);
+    }
 }

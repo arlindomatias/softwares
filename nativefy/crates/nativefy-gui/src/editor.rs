@@ -1,0 +1,675 @@
+//! The single document editor. The core `Document` owns the text and its
+//! history. The widget holds a copy that is rebuilt after undo and redo.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iced::keyboard::{self, Key, Modifiers, key::Physical};
+use iced::widget::text_editor;
+use iced::widget::text_editor::{
+    Action, Binding, Cursor, Edit, KeyPress, Motion, Position, Status,
+};
+use iced::widget::{button, column, container, operation, row, text};
+use iced::{Element, Fill, Subscription, Task, event, window};
+use nativefy_core::{Document, DocumentId, IDENTITY, Snapshot, Transaction};
+use nativefy_documents::{
+    DocumentFile, LineEnding, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
+};
+use nativefy_settings::{Dirs, PreferencesStore};
+
+const EDITOR_ID: &str = "editor";
+
+/// Typing after a longer pause starts a new undo step.
+const PAUSE: Duration = Duration::from_secs(1);
+
+pub struct Editor {
+    document: Document,
+    content: text_editor::Content,
+    file: Option<DocumentFile>,
+    bom: bool,
+    /// Used by Enter and paste.
+    line_ending: LineEnding,
+    /// The text last read or written. `None` after a failed save.
+    saved: Option<Snapshot>,
+    prompt: Option<Prompt>,
+    loading: bool,
+    /// The text on its way to disk, and whether the location is new.
+    saving: Option<(Snapshot, bool)>,
+    picking: bool,
+    /// The document a save dialog was opened for.
+    save_target: Option<DocumentId>,
+    /// What to do once the save succeeds.
+    after_save: Option<Pending>,
+    notice: Option<String>,
+    preferences: Option<PreferencesStore>,
+    last_typed: Option<Instant>,
+}
+
+/// An action that would lose unsaved work.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pending {
+    New,
+    Load(PathBuf),
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Prompt {
+    Unsaved(Pending),
+    Conflict,
+}
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    Edit(Action),
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Undo,
+    Redo,
+    /// Ctrl+D in the unsaved work prompt.
+    Discard,
+    /// Ctrl+R in the conflict prompt.
+    Reload,
+    Cancel,
+    CloseRequested,
+    OpenPicked(Option<PathBuf>),
+    SavePicked(Option<PathBuf>),
+    Loaded(Result<(DocumentFile, String), OpenError>),
+    Saved(Result<Saved, SaveError>),
+}
+
+impl Editor {
+    pub fn boot(dirs: Result<Dirs, nativefy_settings::Error>) -> (Self, Task<Message>) {
+        let document = Document::new("");
+        let mut editor = Self {
+            saved: Some(document.snapshot()),
+            document,
+            content: text_editor::Content::new(),
+            file: None,
+            bom: false,
+            line_ending: LineEnding::default(),
+            prompt: None,
+            loading: false,
+            saving: None,
+            picking: false,
+            save_target: None,
+            after_save: None,
+            notice: None,
+            preferences: None,
+            last_typed: None,
+        };
+        let mut reopen = None;
+        match dirs {
+            Ok(dirs) => {
+                let mut store = PreferencesStore::open(&dirs.config);
+                if let Some(problem) = store.problem() {
+                    editor.notice = Some(problem.to_string());
+                }
+                if store.preferences().reopen_last_file {
+                    match store.file_to_reopen() {
+                        Ok(path) => reopen = path,
+                        Err(error) => editor.notice = Some(error.to_string()),
+                    }
+                }
+                editor.preferences = Some(store);
+            }
+            Err(error) => editor.notice = Some(error.to_string()),
+        }
+        let load = reopen.map_or_else(Task::none, |path| editor.load(path));
+        (editor, Task::batch([operation::focus(EDITOR_ID), load]))
+    }
+
+    fn dirty(&self) -> bool {
+        self.saved
+            .as_ref()
+            .is_none_or(|saved| saved.text() != self.document.text())
+    }
+
+    fn name(&self) -> String {
+        self.file
+            .as_ref()
+            .and_then(|file| file.path().file_name())
+            .map_or_else(|| "Untitled".into(), |n| n.to_string_lossy().into_owned())
+    }
+
+    pub fn title(&self) -> String {
+        let mark = if self.dirty() { "• " } else { "" };
+        format!("{mark}{} - {}", self.name(), IDENTITY.name)
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Edit(action) => self.edit(action),
+            Message::New if self.ready() => return self.guard(Pending::New),
+            Message::Open if self.ready() => {
+                self.picking = true;
+                return pick_open(self.folder());
+            }
+            Message::OpenPicked(path) => {
+                self.picking = false;
+                match path {
+                    // A prompt that appeared meanwhile comes first.
+                    Some(path) if self.prompt.is_none() => {
+                        return self.guard(Pending::Load(path));
+                    }
+                    Some(_) => {}
+                    None => self.notice = Some(no_dialog_notice()),
+                }
+            }
+            Message::Save => match &self.prompt {
+                Some(Prompt::Unsaved(pending)) => {
+                    self.after_save = Some(pending.clone());
+                    self.prompt = None;
+                    return self.save();
+                }
+                Some(Prompt::Conflict) => {}
+                None => return self.save(),
+            },
+            Message::SaveAs if !matches!(self.prompt, Some(Prompt::Unsaved(_))) => {
+                self.prompt = None;
+                return self.save_as();
+            }
+            Message::SavePicked(path) => {
+                self.picking = false;
+                // The prompt may have discarded that document meanwhile.
+                let current = self.save_target.take() == Some(self.document.id());
+                match path {
+                    Some(path) if current && self.saving.is_none() && !self.loading => {
+                        return self.write(Some(path));
+                    }
+                    Some(_) => self.notice = Some("Not saved. Try Save As again.".into()),
+                    None => {
+                        self.after_save = None;
+                        self.notice = Some(no_dialog_notice());
+                    }
+                }
+            }
+            Message::Saved(result) => return self.saved(result),
+            Message::Loaded(result) => self.loaded(result),
+            Message::Undo if self.editable() => {
+                let done = self.document.undo();
+                self.show(done);
+            }
+            Message::Redo if self.editable() => {
+                let done = self.document.redo();
+                self.show(done);
+            }
+            Message::Discard => {
+                if let Some(Prompt::Unsaved(pending)) = self.prompt.clone() {
+                    self.prompt = None;
+                    return self.perform(pending);
+                }
+            }
+            Message::Reload if self.prompt == Some(Prompt::Conflict) => {
+                self.prompt = None;
+                if let Some(file) = &self.file {
+                    return self.load(file.path().to_owned());
+                }
+            }
+            Message::Cancel => {
+                self.prompt = None;
+                self.after_save = None;
+            }
+            Message::CloseRequested => {
+                if !matches!(self.prompt, Some(Prompt::Unsaved(_))) {
+                    self.prompt = None;
+                    return self.guard(Pending::Close);
+                }
+            }
+            Message::New
+            | Message::Open
+            | Message::SaveAs
+            | Message::Undo
+            | Message::Redo
+            | Message::Reload => {}
+        }
+        Task::none()
+    }
+
+    /// No prompt, dialog or file operation is in the way.
+    fn ready(&self) -> bool {
+        self.editable() && !self.picking && self.saving.is_none()
+    }
+
+    fn editable(&self) -> bool {
+        self.prompt.is_none() && !self.loading
+    }
+
+    fn folder(&self) -> Option<PathBuf> {
+        self.file
+            .as_ref()
+            .and_then(|file| file.path().parent())
+            .map(Path::to_owned)
+    }
+
+    fn guard(&mut self, pending: Pending) -> Task<Message> {
+        if self.saving.is_some() {
+            if pending == Pending::Close {
+                self.after_save = Some(pending);
+                self.notice = Some("Finishing the save before closing.".into());
+            } else {
+                self.notice = Some("Still saving. Try again.".into());
+            }
+            Task::none()
+        } else if self.dirty() {
+            self.prompt = Some(Prompt::Unsaved(pending));
+            Task::none()
+        } else {
+            self.perform(pending)
+        }
+    }
+
+    fn perform(&mut self, pending: Pending) -> Task<Message> {
+        match pending {
+            Pending::New => {
+                self.replace("");
+                self.file = None;
+                self.bom = false;
+                self.notice = None;
+                Task::none()
+            }
+            Pending::Load(path) => self.load(path),
+            Pending::Close => iced::exit(),
+        }
+    }
+
+    fn replace(&mut self, new: &str) {
+        self.document = Document::new(new);
+        self.saved = Some(self.document.snapshot());
+        self.content = text_editor::Content::with_text(new);
+        self.line_ending = LineEnding::dominant(new);
+        self.last_typed = None;
+    }
+
+    fn load(&mut self, path: PathBuf) -> Task<Message> {
+        self.loading = true;
+        self.notice = Some("Opening…".into());
+        Task::perform(
+            async move { nativefy_documents::open(&path) },
+            Message::Loaded,
+        )
+    }
+
+    fn loaded(&mut self, result: Result<(DocumentFile, String), OpenError>) {
+        self.loading = false;
+        match result {
+            Ok((file, new)) => {
+                self.replace(&new);
+                self.bom = file.has_bom();
+                self.file = Some(file);
+                self.notice = None;
+            }
+            // The current document stays.
+            Err(error) => self.notice = Some(error.to_string()),
+        }
+    }
+
+    fn save(&mut self) -> Task<Message> {
+        if self.file.is_some() {
+            self.write(None)
+        } else {
+            self.save_as()
+        }
+    }
+
+    fn save_as(&mut self) -> Task<Message> {
+        if self.saving.is_some() || self.loading {
+            return Task::none();
+        }
+        if self.picking {
+            self.after_save = None;
+            self.notice = Some("A file dialog is already open.".into());
+            return Task::none();
+        }
+        self.picking = true;
+        self.save_target = Some(self.document.id());
+        let name = if self.file.is_some() {
+            self.name()
+        } else {
+            "Untitled.txt".into()
+        };
+        pick_save(self.folder(), name)
+    }
+
+    /// Saves to the file of the document, or to `target`.
+    fn write(&mut self, target: Option<PathBuf>) -> Task<Message> {
+        if self.saving.is_some() || self.loading {
+            return Task::none();
+        }
+        // A save that starts under a prompt answers it.
+        if let Some(Prompt::Unsaved(pending)) = self.prompt.take() {
+            self.after_save = Some(pending);
+        }
+        // Undo can then return to the saved text.
+        self.document.break_undo_group();
+        let snapshot = self.document.snapshot();
+        self.saving = Some((snapshot.clone(), target.is_some()));
+        self.notice = Some("Saving…".into());
+        let (file, bom) = (self.file.clone(), self.bom);
+        Task::perform(
+            async move {
+                match (target, file) {
+                    (Some(target), file) => {
+                        nativefy_documents::save_as(&target, snapshot.text(), bom, file.as_ref())
+                    }
+                    (None, Some(file)) => file.save(snapshot.text()),
+                    (None, None) => Err(SaveFailure::Missing.into()),
+                }
+            },
+            Message::Saved,
+        )
+    }
+
+    fn saved(&mut self, result: Result<Saved, SaveError>) -> Task<Message> {
+        let Some((snapshot, new_location)) = self.saving.take() else {
+            return Task::none();
+        };
+        match result {
+            Ok(saved) => {
+                let mut notice = if saved.written {
+                    "Saved.".to_owned()
+                } else {
+                    "Already up to date.".to_owned()
+                };
+                if let Some(backup) = &saved.backup {
+                    notice.push_str(&format!(" Previous version: {}", backup.display()));
+                }
+                if let Some(store) = &mut self.preferences
+                    && let Err(error) = store.record_saved_path(saved.file.path())
+                {
+                    notice.push_str(&format!(" {error}"));
+                }
+                self.notice = Some(notice);
+                self.file = Some(saved.file);
+                self.saved = Some(snapshot);
+                if let Some(pending) = self.after_save.take() {
+                    return self.guard(pending);
+                }
+            }
+            Err(error) => {
+                self.saved = None;
+                self.after_save = None;
+                self.notice = Some(error.to_string());
+                if error.is_conflict() && !new_location {
+                    self.prompt = Some(Prompt::Conflict);
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn edit(&mut self, action: Action) {
+        let Action::Edit(edit) = action else {
+            // Moving the caret ends a group of typing. Scrolling does not.
+            if !matches!(action, Action::Scroll { .. }) {
+                self.document.break_undo_group();
+            }
+            self.content.perform(action);
+            return;
+        };
+        if !self.editable() {
+            return;
+        }
+        let typed = matches!(edit, Edit::Insert(_));
+        let unsupported = match &edit {
+            Edit::Insert(c) => is_separator(*c),
+            Edit::Paste(pasted) => pasted.contains(|c| c == '\0' || is_separator(c)),
+            _ => false,
+        };
+        if unsupported {
+            self.notice = Some("Not added. The text contains NUL or a paragraph separator.".into());
+            return;
+        }
+        let edit = match edit {
+            // The widget would always insert LF.
+            Edit::Enter => Edit::Paste(Arc::new(self.line_ending.as_str().to_owned())),
+            Edit::Paste(pasted) if pasted.len() > MAX_BYTES => {
+                self.notice = Some(too_large_notice());
+                return;
+            }
+            Edit::Paste(pasted) => Edit::Paste(Arc::new(self.line_ending.convert(&pasted))),
+            other => other,
+        };
+        self.content.perform(Action::Edit(edit));
+        let new = self.content.text();
+        // Room is left for a byte order mark.
+        if new.len() > MAX_BYTES - 3 && new.len() > self.document.text().len() {
+            // The caret returns to the start. Its old position may not exist
+            // in the rebuilt lines.
+            self.content = text_editor::Content::with_text(self.document.text());
+            self.notice = Some(too_large_notice());
+        } else if typed {
+            let now = Instant::now();
+            if self.last_typed.is_some_and(|last| now - last > PAUSE) {
+                self.document.break_undo_group();
+            }
+            self.last_typed = Some(now);
+            self.document.type_text(&new);
+        } else {
+            self.document.replace_text(&new);
+        }
+    }
+
+    /// Brings the widget in step after undo or redo, with the caret at the
+    /// change. Rebuilding reshapes the whole text, so it is the fallback.
+    fn show(&mut self, done: Option<Transaction>) {
+        let Some(done) = done else { return };
+        let new = self.document.text();
+        let [change] = done.changes() else {
+            self.content = text_editor::Content::with_text(new);
+            return;
+        };
+        let start = change.range.start;
+        let end = start + change.inserted.len();
+        // `move_to` keeps a selection. Any motion drops it.
+        self.content.perform(Action::Move(Motion::Home));
+        let cursor = Cursor {
+            position: position(&self.content, change.range.end),
+            selection: (!change.removed.is_empty()).then(|| position(&self.content, start)),
+        };
+        self.content.move_to(cursor);
+        if !change.inserted.is_empty() {
+            let pasted = Arc::new(change.inserted.clone());
+            self.content.perform(Action::Edit(Edit::Paste(pasted)));
+        } else {
+            self.content.perform(Action::Edit(Edit::Delete));
+        }
+        // Positions inside a two byte line ending cannot be expressed.
+        if self.content.text() != new {
+            self.content = text_editor::Content::with_text(new);
+            let position = position(&self.content, end);
+            self.content.move_to(Cursor {
+                position,
+                selection: None,
+            });
+        }
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            window::close_requests().map(|_| Message::CloseRequested),
+            // Keys the focused editor did not take.
+            event::listen_with(|event, status, _window| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    physical_key,
+                    modifiers,
+                    ..
+                }) if status == event::Status::Ignored => shortcut(&key, physical_key, modifiers),
+                _ => None,
+            }),
+        ])
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let toolbar = row![
+            button("New").on_press_maybe(self.ready().then_some(Message::New)),
+            button("Open").on_press_maybe(self.ready().then_some(Message::Open)),
+            button("Save").on_press_maybe(self.ready().then_some(Message::Save)),
+            button("Save As").on_press_maybe(self.ready().then_some(Message::SaveAs)),
+            button("Undo").on_press_maybe(self.editable().then_some(Message::Undo)),
+            button("Redo").on_press_maybe(self.editable().then_some(Message::Redo)),
+        ]
+        .spacing(6);
+
+        let editor = text_editor(&self.content)
+            .id(EDITOR_ID)
+            .on_action(Message::Edit)
+            .key_binding(binding)
+            .height(Fill);
+
+        let location = match &self.file {
+            Some(file) => file.path().display().to_string(),
+            None => "Untitled".to_owned(),
+        };
+
+        let mut page = column![toolbar].spacing(8);
+        match &self.prompt {
+            Some(Prompt::Unsaved(_)) => {
+                page = page.push(text(format!("Save changes to {}?", self.name())));
+                page = page.push(
+                    row![
+                        button("Save (Ctrl+S)").on_press(Message::Save),
+                        button("Discard (Ctrl+D)").on_press(Message::Discard),
+                        button("Cancel (Esc)").on_press(Message::Cancel),
+                    ]
+                    .spacing(6),
+                );
+            }
+            Some(Prompt::Conflict) => {
+                page = page.push(
+                    row![
+                        button("Discard my changes and reload (Ctrl+R)").on_press(Message::Reload),
+                        button("Save As (Ctrl+Shift+S)").on_press(Message::SaveAs),
+                        button("Cancel (Esc)").on_press(Message::Cancel),
+                    ]
+                    .spacing(6),
+                );
+            }
+            None => {}
+        }
+        if let Some(notice) = &self.notice {
+            page = page.push(text(notice));
+        }
+        page = page.push(editor).push(text(location).size(13));
+
+        container(page).padding(12).into()
+    }
+}
+
+fn too_large_notice() -> String {
+    format!(
+        "Not added. A document can hold {} MiB at most.",
+        MAX_BYTES / (1024 * 1024)
+    )
+}
+
+/// The dialog library reports a missing portal as a cancel.
+fn no_dialog_notice() -> String {
+    "No file chosen. If no dialog appeared, check that a desktop portal or zenity is installed."
+        .into()
+}
+
+fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Message> {
+    if *key == Key::Named(keyboard::key::Named::Escape) {
+        return Some(Message::Cancel);
+    }
+    if !modifiers.command() || modifiers.alt() {
+        return None;
+    }
+    let message = match (
+        key.to_latin(physical)?.to_ascii_lowercase(),
+        modifiers.shift(),
+    ) {
+        ('n', false) => Message::New,
+        ('o', false) => Message::Open,
+        ('s', false) => Message::Save,
+        ('s', true) => Message::SaveAs,
+        ('z', false) => Message::Undo,
+        ('z', true) | ('y', false) => Message::Redo,
+        ('d', false) => Message::Discard,
+        ('r', false) => Message::Reload,
+        _ => return None,
+    };
+    Some(message)
+}
+
+fn binding(press: KeyPress) -> Option<Binding<Message>> {
+    if matches!(press.status, Status::Focused { .. })
+        && press.modifiers.command()
+        && let Some(message) = shortcut(&press.key, press.physical_key, press.modifiers)
+    {
+        return Some(Binding::Custom(message));
+    }
+    Binding::from_key_press(press)
+}
+
+/// The widget position of a byte offset of its text. A column is a byte index
+/// in its line. The lines are the widget's own, which after edits can differ
+/// from a fresh parse of the same text.
+fn position(content: &text_editor::Content, offset: usize) -> Position {
+    let mut start = 0;
+    let mut last = Position { line: 0, column: 0 };
+    for (line, found) in content.lines().enumerate() {
+        let end = start + found.text.len();
+        last = Position {
+            line,
+            column: offset.clamp(start, end) - start,
+        };
+        // An unterminated line is joined with LF.
+        start = end + found.ending.as_str().len().max(1);
+        if offset < start {
+            break;
+        }
+    }
+    last
+}
+
+fn pick_open(folder: Option<PathBuf>) -> Task<Message> {
+    pick(move |window| {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .set_title("Open")
+            .add_filter("Text and Markdown", &["txt", "md", "markdown"])
+            .add_filter("All files", &["*"]);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.pick_file()
+    })
+    .map(Message::OpenPicked)
+}
+
+fn pick_save(folder: Option<PathBuf>, name: String) -> Task<Message> {
+    pick(move |window| {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .set_title("Save As")
+            .set_file_name(name);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.save_file()
+    })
+    .map(Message::SavePicked)
+}
+
+/// Runs a dialog attached to the window, off the event loop.
+fn pick<F>(open: impl FnOnce(&dyn window::Window) -> F + Send + 'static) -> Task<Option<PathBuf>>
+where
+    F: Future<Output = Option<rfd::FileHandle>> + Send + 'static,
+{
+    let mut open = Some(open);
+    window::oldest()
+        .then(move |id| match (id, open.take()) {
+            (Some(id), Some(open)) => window::run(id, open),
+            _ => Task::none(),
+        })
+        .then(|dialog| Task::future(async { dialog.await.map(|file| file.path().to_owned()) }))
+}
+
+#[cfg(test)]
+mod tests;

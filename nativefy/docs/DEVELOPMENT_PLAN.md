@@ -104,7 +104,8 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
 - Simulated: failed and successful migration, newer schema, damaged TOML and database, missing files and read-only folders. Refused files stayed byte-identical.
 - Preferences and terms written by one process were read by another.
 - A draft marker did not appear in the persisted files.
-- Open: T01 needs the finished app with both dialects, on GNOME and Plasma. The window does not use this crate until NAT-009 and NAT-011. Acceptance stays open until then.
+- Open: T01 needs the finished app with both dialects, on GNOME and Plasma. Acceptance stays open until then.
+- Update, 2026-12-28. NAT-009 wired the opt-in reopening of the last saved file. The window shows store problems and a missing last file. No setting changes the opt-in until NAT-011.
 
 ### NAT-008 — Implement the offline adapter
 
@@ -126,9 +127,19 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64. [Report](LANGUAGE_REPORT.md) and [a
 
 Depends on NAT-006, NAT-007.
 
-- [ ] Implement single-document open, new, paste, source projection, Save, Save As and backups.
+- [x] Implement single-document open, new, paste, source projection, Save, Save As and backups.
 - [ ] Run T03 through T05 with mixed endings, code spans and invalid encodings.
-- [ ] **Acceptance** — Untouched source round-trips. Failed writes preserve originals and dirty state.
+- [x] **Acceptance** — Untouched source round-trips. Failed writes preserve originals and dirty state.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Save rules](DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
+
+- Format, lint, workspace tests and release build passed.
+- T03: proposals left code, addresses and markup unchanged, singly and in batches. Undo restored the source.
+- T05: read-only file and folder, changed and removed source, links, hard links and a failed backup passed. So did injected errors and process aborts at each save step. A file size limit stood in for a full disk.
+- Fifteen deliberate faults in the save, projection and prompt code each failed a test.
+- The release binary ran in an isolated KWin session with its own D-Bus. It reopened a file after opt-in. `strace` showed only `AF_UNIX`. A temporary build reached the portal with `OpenFile` and `SaveFile`.
+- Release build, Ryzen 5 3400G, one run. A 286 KB file opened in 0.46 s. A 1 MiB file opened in 1.8 s and first drew in 0.7 s. The interface freezes meanwhile.
+- Open: T04 covers only the unsaved work prompts. Second activation and Quick Review do not exist yet. No real dialog was operated by hand. No input method, GNOME or X11 run. No real full disk or power cut.
 
 ### NAT-010 — Schedule incremental analysis
 

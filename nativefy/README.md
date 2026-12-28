@@ -4,7 +4,14 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 **[Read the central plan](PLANNING.md)** · [Release sequence](ROADMAP.md) · [Task checklist](docs/DEVELOPMENT_PLAN.md) · [Agent guide](AGENTS.md)
 
-The current build opens one window with an empty text editor. It follows the system light or dark theme. It does not check text, open files or save.
+The current build is a plain editor for one TXT or Markdown file. It follows the system light or dark theme. It does not check text yet.
+
+- UTF-8 only, up to 1 MiB.
+- New Ctrl+N, Open Ctrl+O, Save Ctrl+S, Save As Ctrl+Shift+S, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
+- Each save that changes a file first copies it to `name.backup-N.ext`. Backups are never deleted.
+- Unsaved text lives in memory only. There is no autosave. Logging out or killing the program loses it.
+
+[Save rules and limits](docs/DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
 
 ## Prerequisites
 
@@ -14,7 +21,7 @@ Only Ubuntu 26.04 x86_64 with KDE Plasma on Wayland has been tried.
 - A C linker: `sudo apt install build-essential`.
 - Internet access for the first build, to download the toolchain and crates.
 
-The run needs a Wayland or X11 session and system fonts. [Dependency evidence](docs/DEPENDENCIES.md#iced) lists the libraries.
+The run needs a Wayland or X11 session and system fonts. File dialogs need the XDG desktop portal or zenity. [Dependency evidence](docs/DEPENDENCIES.md#iced) lists the libraries.
 
 ## Build and run
 
@@ -42,8 +49,9 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 |---|---|
 | `crates/nativefy-core` | Shared types. No GUI, file format or network code. |
 | `crates/nativefy-engine` | Harper audit surface. Not used by the window yet. [Not cleared to ship](docs/HARPER_AUDIT.md). |
+| `crates/nativefy-documents` | TXT and Markdown reading, safe saving and source projection. |
 | `crates/nativefy-documents-probe` | NAT-005 experiment on DOCX, ODT and TeX. Not shipped. |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
-| `crates/nativefy-settings` | Preferences and personal terms. Not used by the window yet. |
+| `crates/nativefy-settings` | Preferences and personal terms. The window reads them to reopen the last file. |
 
 Original code is MIT licensed. See the repository [LICENSE](../LICENSE). Third-party notices are still required before distributing a binary.
