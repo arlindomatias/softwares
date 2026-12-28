@@ -1993,6 +1993,7 @@ dependencies = [
  "icu_normalizer",
  "libc",
  "nativefy-core",
+ "nativefy-documents",
  "proptest",
  "unicode-segmentation",
 ]
@@ -2005,6 +2006,7 @@ dependencies = [
  "iced_test",
  "nativefy-core",
  "nativefy-documents",
+ "nativefy-engine",
  "nativefy-settings",
  "proptest",
  "rfd",

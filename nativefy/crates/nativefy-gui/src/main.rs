@@ -9,7 +9,11 @@ use editor::Editor;
 fn main() -> iced::Result {
     // No theme is set, so Iced follows the system light or dark preference.
     iced::application(
-        || Editor::boot(Dirs::from_env()),
+        || {
+            let (mut editor, task) = Editor::boot(Dirs::from_env());
+            let reports = editor.start_analysis();
+            (editor, iced::Task::batch([task, reports]))
+        },
         Editor::update,
         Editor::view,
     )

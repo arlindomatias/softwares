@@ -39,4 +39,6 @@ Each alert explains the rule locally. Example for “The results indicates” �
 
 ## Incremental correctness
 
+NAT-010 implements a simpler rule. Blocks end at blank lines and the cache is keyed by block content. See [the design](ARCHITECTURE.md#incremental-analysis). No document wide rule exists yet. The items below apply when one does.
+
 Expand dirty sentences at punctuation changes. Invalidate through matching Markdown fences or TeX boundaries when parser state changes. Recompute affected abbreviation, terminology and regional indexes across the document. If dependency scope is unknown, fall back to a full scan. Compare incremental and full finding sets in randomized edit traces.

@@ -38,6 +38,59 @@ Do not claim superiority over Grammarly from these budgets. Any future compariso
 
 ## Measured so far
 
+See [incremental analysis](#incremental-analysis-nat-010) for the whole application.
+
 The offline engine alone holds 122 MB PSS once loaded and 119 MB after release. The empty editor does not load it. Warm 100, 1,000, 10,000 and 50,000 words meet the time targets on a faster machine than the reference. See [adapter cost](HARPER_AUDIT.md#adapter-cost). 
 
 **Decision, 2026-12-28.** The maintainer raised the 1,000 word ceiling from 120 to 150 MB. Larger texts keep their ceilings. The 25 MB resident ceiling cannot hold once the engine has run in the same process. NAT-016 must assess a separate engine process that returns its memory on exit.
+
+### Incremental analysis (NAT-010)
+
+2026-12-28, release build, default profile. AMD Ryzen 5 3400G, Ubuntu 26.04.1, faster than the reference machine. Load average 1 to 3. Synthetic Markdown with paragraphs of about ten sentences. 40 repetitions per case. No debounce. Times run from `submit` to the report, so they include queueing, projection, analysis and merge. Harper keeps a cache per sentence part, and the synthetic sentences repeat.
+
+```sh
+cargo run --release -p nativefy-engine --example schedule
+```
+
+Times in ms, p50 / p95.
+
+| Words | Warm new text, complete | Warm, first report | Edited paragraph |
+|---:|---:|---:|---:|
+| 100 | 1.9 / 2.8 | 0.9 / 2.7 | 0.4 / 1.1 |
+| 1,000 | 17 / 18 | 1.4 / 2.9 | 0.5 / 0.7 |
+| 10,000 | 171 / 198 | 2.4 / 5.9 | 3.6 / 5.2 |
+| 50,000 | 882 / 954 | 6.2 / 7.7 | 8.4 / 9.0 |
+
+All are inside the targets. Loading with a one word text took 667 ms, one run. The user also waits 400 ms of debounce after the last keystroke.
+
+A block is a run of lines without a blank one. A text without blank lines is one block, and an edit checks all of it.
+
+| Words in one block | Edited paragraph | Target p95 |
+|---:|---:|---:|
+| 100 | 1.9 / 2.1 | 50 |
+| 1,000 | 15 / 15 | 50 |
+| 10,000 | 149 / 155 | 50, missed |
+| 50,000 | 944 / 972 | 50, missed |
+
+**UI thread per keystroke.** `Editor::update` alone, without layout or drawing. 200 keystrokes. "Busy" means a full check was running.
+
+```sh
+cargo test --release -p nativefy-gui --bin nativefy -- --ignored --nocapture keystroke
+```
+
+| Words | Analysis off | On, waiting | On, busy |
+|---:|---:|---:|---:|
+| 1,000 | 0.006 / 0.006 | 0.006 / 0.009 | 0.024 / 0.041 |
+| 10,000 | 0.09 / 0.18 | 0.10 / 0.11 | 0.13 / 0.17 |
+| 50,000 | 0.23 / 0.57 | 0.32 / 0.35 | 0.52 / 0.64 |
+
+**Memory and idle.** Release binary in an isolated headless KWin with scratch XDG folders. One run per size. Settled 30 s, then sampled for 60 s instead of five minutes.
+
+| Words | PSS MB | RSS MB | Ceiling | Idle CPU s | Context switches | Surface commits |
+|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 13.6 | 20.4 | 80 | 0.06 | 1135 | 120 |
+| 1,000 | 136.8 | 143.6 | 150 | 0.00 | 240 | 0 |
+| 10,000 | 156.7 | 163.5 | 180 | 0.00 | 240 | 0 |
+| 50,000 | 245.2 | 252.0 | 350 | 0.01 | 240 | 0 |
+
+The build without analysis gave the same commits and switches for 0 words, 1132 switches. The commits follow the caret blink. The empty window does not load Harper. The same baseline held 15.7 MB PSS with 1,000 words.

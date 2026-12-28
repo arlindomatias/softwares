@@ -767,3 +767,155 @@ fn undo_edits_the_widget_without_rebuilding_a_selection_away() {
     app.type_in("y");
     assert_eq!(app.text(), "xyone\r\ntwo\r\n");
 }
+
+/// The reports of a real worker, fed back until one revision is complete.
+struct Checked {
+    app: App,
+    reports: iced::futures::stream::BoxStream<'static, Runtime<Message>>,
+}
+
+impl Checked {
+    fn new() -> Self {
+        Self::of(App::new())
+    }
+
+    fn of(mut app: App) -> Self {
+        let reports = app.editor.start_analysis();
+        Self {
+            app,
+            reports: task::into_stream(reports).unwrap(),
+        }
+    }
+
+    fn next(&mut self) -> Message {
+        match block_on(self.reports.next()) {
+            Some(Runtime::Output(message)) => message,
+            _ => panic!("the report stream ended"),
+        }
+    }
+
+    fn settle(&mut self) {
+        while self.status() == "Checking…" {
+            let message = self.next();
+            self.app.send(message);
+        }
+    }
+
+    fn status(&self) -> String {
+        self.app.editor.analysis.status()
+    }
+
+    fn found(&self) -> Vec<&str> {
+        let findings = &self.app.editor.analysis.findings;
+        let document = &self.app.editor.document;
+        for finding in findings {
+            assert_eq!(finding.revision, document.revision());
+            assert_eq!(&document.text()[finding.range.clone()], finding.expected);
+        }
+        findings.iter().map(|f| f.expected.as_str()).collect()
+    }
+}
+
+#[test]
+fn edits_are_checked_and_the_status_is_never_clean_early() {
+    let mut checked = Checked::new();
+    checked.settle();
+    assert_eq!(checked.status(), "No issues found.");
+
+    checked.app.paste("We saw teh cell.");
+    assert_eq!(checked.status(), "Checking…");
+    checked.settle();
+    assert_eq!(checked.status(), "1 possible issue found.");
+    assert_eq!(checked.found(), ["teh"]);
+
+    // The finding moves with the text while the new revision is checked.
+    checked.app.act(Action::Move(Motion::DocumentStart));
+    checked.app.paste("Teh end. ");
+    assert_eq!(checked.status(), "Checking…");
+    assert_eq!(checked.found(), ["teh"]);
+    checked.settle();
+    assert_eq!(checked.status(), "2 possible issues found.");
+    assert_eq!(checked.found(), ["Teh", "teh"]);
+
+    checked.app.send(Message::Undo);
+    assert_eq!(checked.found(), ["teh"]);
+    checked.settle();
+    checked.app.send(Message::New);
+    checked.app.send(Message::Discard);
+    assert!(checked.found().is_empty());
+    assert_eq!(checked.status(), "Checking…");
+    checked.settle();
+    assert_eq!(checked.status(), "No issues found.");
+}
+
+#[test]
+fn a_report_for_an_older_revision_is_dropped() {
+    let mut checked = Checked::new();
+    checked.settle();
+    checked.app.paste("teh");
+    let old = loop {
+        match checked.next() {
+            Message::Analyzed(report)
+                if report.revision == checked.app.editor.document.revision() =>
+            {
+                break report;
+            }
+            _ => {}
+        }
+    };
+    checked.app.type_in(" x");
+    checked.app.send(Message::Analyzed(old));
+    assert_eq!(checked.status(), "Checking…");
+    assert!(checked.found().is_empty());
+}
+
+#[test]
+fn pause_and_full_check_keys_reach_the_focused_editor() {
+    let (mut editor, _) = Editor::boot(Err(nativefy_settings::Error::NoHome));
+    let press = |modifiers| shortcut(&Key::Named(Named::F7), Physical::Code(Code::F7), modifiers);
+    assert!(matches!(press(Modifiers::empty()), Some(Message::CheckAll)));
+    assert!(matches!(
+        press(Modifiers::SHIFT),
+        Some(Message::TogglePause)
+    ));
+    assert!(press(Modifiers::CTRL).is_none());
+
+    let _ = editor.update(Message::TogglePause);
+    assert_eq!(editor.analysis.status(), "Checking paused.");
+    let _ = editor.update(Message::CheckAll);
+    assert_eq!(editor.analysis.status(), "Checking…");
+}
+
+/// Run in release with `--ignored --nocapture`. "busy" times each keystroke
+/// while the worker is in a full check.
+#[test]
+#[ignore = "timing"]
+fn keystroke_cost() {
+    for words in [1_000, 10_000, 50_000] {
+        for mode in ["off", "on", "busy"] {
+            let (mut editor, _) = Editor::boot(Err(nativefy_settings::Error::NoHome));
+            let _reports = (mode != "off").then(|| editor.start_analysis());
+            let paragraph = "We saw teh results and they was clear. ".repeat(12) + "\n\n";
+            let text = paragraph.repeat(words / 96);
+            let _ = editor.update(Message::Edit(Action::Edit(Edit::Paste(Arc::new(text)))));
+            // The first check loads the rules.
+            std::thread::sleep(Duration::from_secs(if mode == "busy" { 3 } else { 0 }));
+            let mut times: Vec<f64> = (0..200)
+                .map(|_| {
+                    if mode == "busy" {
+                        let _ = editor.update(Message::CheckAll);
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    let start = Instant::now();
+                    let _ = editor.update(Message::Edit(Action::Edit(Edit::Insert('a'))));
+                    start.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            println!(
+                "{words} words, analysis {mode}: p50 {:.3} ms, p95 {:.3} ms",
+                times[99], times[189]
+            );
+        }
+    }
+}
