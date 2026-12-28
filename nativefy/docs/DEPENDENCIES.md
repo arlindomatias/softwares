@@ -73,6 +73,31 @@ No HTTP or TLS client crate is in the Linux tree. Notices and advisories are not
 
 Cost: a stripped release program calling the whole API was 2,802,976 bytes. An empty program was 337,200 bytes. The difference is about 2.5 MB, mostly SQLite. No speed or memory benchmark was run.
 
+## Structured documents probe
+
+Experiment only, adopted on 2026-12-28 for NAT-005. Pinned in `crates/nativefy-documents-probe/Cargo.toml`. No shipped crate uses them. NAT-009 must decide again. Each was the latest stable release on crates.io that day.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `zip` | 9.10.1, released 2026-12-22 | MIT | Read packages and copy untouched entries without recompression. Only `deflate-flate2-zlib-rs`. |
+| `roxmltree` | 0.21.3, released 2026-12-11 | MIT or Apache-2.0 | Read-only XML tree with source byte ranges. |
+| `tempfile` | 3.27.0 | MIT or Apache-2.0 | Tests only. Already locked. |
+
+Alternatives considered:
+
+- `quick-xml` 0.43.0. A streaming reader and writer. The probe splices source bytes, so a tree with ranges is simpler.
+- Writing the ZIP handling by hand. Too much hostile input surface.
+- A hash crate for originals. Comparing bytes is enough.
+
+Risks:
+
+- `zip` releases often. It requires Rust 1.89. It also pulls `typed-path`, `zeroize` and `constant_time_eq`. `nix` is locked for macOS and BSD only.
+- `zip` collapses duplicate names by default. The probe checks `has_duplicate_names`.
+- `roxmltree` cannot write. Edits are byte splices and must be parsed again.
+- `zlib-rs` 0.6.10 does the decompression in Rust. It uses the Zlib license.
+
+Native requirements: none added at build or run time. No HTTP or TLS client crate is in the Linux tree. Notices and advisories are not reviewed. Size and speed were not measured, because nothing ships.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.

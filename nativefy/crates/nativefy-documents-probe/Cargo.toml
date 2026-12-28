@@ -1,0 +1,14 @@
+[package]
+name = "nativefy-documents-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# NAT-005 experiment only. No shipped crate may depend on this one.
+[dependencies]
+roxmltree = "=0.21.3"
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
