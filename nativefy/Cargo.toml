@@ -5,6 +5,7 @@ members = [
     "crates/nativefy-gui",
     "crates/nativefy-settings",
 ]
+exclude = ["third_party"]
 resolver = "3"
 
 [workspace.package]
@@ -23,3 +24,7 @@ iced = { version = "=0.14.0", default-features = false, features = [
     "x11",
 ] }
 nativefy-core = { path = "crates/nativefy-core" }
+
+# The published harper-brill embeds models trained on non commercial treebanks.
+[patch.crates-io]
+harper-brill = { path = "third_party/harper-brill" }

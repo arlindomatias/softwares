@@ -77,7 +77,7 @@ Cost: a stripped release program calling the whole API was 2,802,976 bytes. An e
 
 Audited on 2026-12-28 for NAT-002. `harper-core =3.2.0` with default features off. Apache-2.0.
 
-Cleared for development with conditions. **Not cleared for binary distribution as published.** `harper-brill` embeds models trained on CC BY-NC-SA treebanks. The dictionary appears to derive from SCOWL and needs its notices.
+Cleared with conditions. The published `harper-brill` embeds models trained on CC BY-NC-SA treebanks. `third_party/harper-brill` replaces it without any model. The dictionary appears to derive from SCOWL and needs its notices.
 
 See the [full audit](HARPER_AUDIT.md) for inventory, coverage, costs and alternatives.
 

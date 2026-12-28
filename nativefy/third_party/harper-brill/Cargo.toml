@@ -1,0 +1,14 @@
+# Replaces the crates.io harper-brill 3.2.0. See docs/HARPER_AUDIT.md.
+[package]
+name = "harper-brill"
+version = "3.2.0"
+edition = "2024"
+description = "Stand-in for harper-brill without its trained models"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+is-macro = "0.3.7"
+serde = { version = "1.0.228", features = ["derive"] }
+strum = "0.28.0"
+strum_macros = "0.28.0"

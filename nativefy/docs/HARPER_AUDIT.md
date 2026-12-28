@@ -6,28 +6,26 @@ Date: 2026-12-28. This is an engineering assessment, not legal advice.
 
 ## Decision
 
-**harper-core 3.2.0 is cleared for development, with conditions. It is not cleared for binary distribution as published.**
+**harper-core 3.2.0 is cleared with conditions, without its trained models.**
 
-The blocker is `harper-brill`. It embeds trained models built from non commercial treebanks. Cargo features cannot remove it.
+The published `harper-brill` embeds models trained on non commercial treebanks. Cargo features cannot remove them. On 2026-12-28 the maintainer chose to replace that crate. `third_party/harper-brill` is a stand-in with no model. The workspace applies it through `[patch.crates-io]`.
 
 | Part | Status |
 |---|---|
 | Harper code | Cleared. Apache-2.0. |
 | Curated dictionary and affix rules | Cleared with notices. Origin is inferred. Later additions are UNKNOWN. |
-| Trained POS tagger and chunkers in `harper-brill` | Blocked. Training data terms are not permissive. |
+| Trained POS tagger and chunkers in the published `harper-brill` | Blocked. Not built or shipped. |
 | Transitive crates | Cleared with notices. |
 
-Conditions before the first binary release:
+Conditions:
 
-1. Remove the trained models, or get a documented maintainer or legal decision to ship them. Upstream clarification would also help.
-2. Ship the [notices](#notices-to-ship) below.
-3. Recheck this file on every Harper upgrade.
-
-NAT-008 may build on this pin if the models are treated as replaceable.
+1. Ship the [notices](#notices-to-ship) below with the first binary.
+2. Keep the patch. `known_misses` in `audit.rs` fails if the models return.
+3. Recheck this file and the stand-in on every Harper upgrade.
 
 ### MIT distribution
 
-Nativefy's original code stays MIT. A binary that contains Harper is not MIT only. Each component keeps its own terms and notices. The CC licensed model question above must be settled first. `docs/DEPENDENCIES.md` says to exclude unclear artifacts.
+Nativefy's original code stays MIT. A binary that contains Harper is not MIT only. Each component keeps its own terms and notices.
 
 ## Pin
 
@@ -36,16 +34,16 @@ Nativefy's original code stays MIT. A binary that contains Harper is not MIT onl
 | Crate | `harper-core = "=3.2.0"`, latest on crates.io that day |
 | Features | `default-features = false` |
 | harper-core checksum | `e297ce4ebe1d64b3dc938cf02e7b6b692634c069dc4c67549941bd5cf7b85754` |
-| harper-brill 3.2.0 checksum | `e1fcd4306560f4cf50c3e73e96a09a0fb503cd59213e158166fcaba62c1d1c85` |
-| harper-pos-utils 3.2.0 checksum | `d8560ee17f2c045dd24149f803454fd9c99ac7658d51f6b2d115cdc6a4a115ec` |
+| harper-brill | Local stand-in `third_party/harper-brill` |
 | Upstream commit | `ea9ab1b8f95be99a5d4040c53be92a6c2ad7f7f3`, tag `v3.2.0` |
 
 - `thesaurus` is off. Its data is not embedded and was not audited.
 - `concurrent` is off. It switches `Rc` to `Arc`. NAT-008 may need it for threads. It adds `boxcar`, not audited here.
 - The repository also has tags `v3.3.0` and `v3.4.0`. crates.io listed 3.2.0 as latest.
-- The `Cargo.lock` change only adds packages. No locked version changed.
 
 ## Resource inventory
+
+This lists the published crates. The three `harper-brill` rows are not in our build.
 
 Paths are inside the published crate unless noted. "Upstream" is <https://github.com/Automattic/harper>.
 
@@ -91,17 +89,16 @@ SCOWL permits use and redistribution with its notices. That makes the inferred o
 
 ## Transitive crates
 
-`cargo tree -p nativefy-engine -e normal,build --target x86_64-unknown-linux-gnu` lists 215 third party crates. 208 are normal dependencies. License fields come from the crate manifests.
+`cargo tree -p nativefy-engine -e normal,build --target x86_64-unknown-linux-gnu` lists 132 third party crates with the stand-in. Before it there were 215. License fields come from the crate manifests.
 
 Most are MIT, Apache-2.0 or a choice including them. The others:
 
 | License | Crates | Note |
 |---|---|---|
-| MPL-2.0 | `colored`, `cssparser`, `dtoa-short` | File level copyleft. Say where the source is. Publish changes to those files. |
+| MPL-2.0 | `cssparser`, `dtoa-short` | File level copyleft. Say where the source is. Publish changes to those files. |
 | Unicode-3.0 | 18 ICU4X and related crates, also part of `unicode-ident` | Permissive. Ship the notice. |
-| Zlib | `foldhash` (two versions), `zlib-rs` | Permissive |
-| Apache-2.0 only | `harper-core`, `harper-brill`, `harper-pos-utils`, `is-macro`, `zopfli` | Ship license text |
-| CC0-1.0 | `tiny-keccak` | Public domain dedication |
+| Zlib | `foldhash`, `zlib-rs` | Permissive |
+| Apache-2.0 only | `harper-core`, the `harper-brill` stand-in, `is-macro`, `zopfli` | Ship license text |
 
 No GPL, LGPL, AGPL or non commercial crate license appears. Advisories were not checked. Bundled third party data inside other crates was not audited file by file.
 
@@ -117,7 +114,6 @@ Network and build behavior:
 2. The Debian or SCOWL copyright text for the dictionary, with Atkinson, Ispell, WordNet and other notices. Mark the list as modified.
 3. License and copyright texts for every linked crate. `cfg_aliases` also has a notices file. Some crates ship no license file.
 4. MPL-2.0 text and source locations. Unicode-3.0 text.
-5. If any model stays, its treebank attribution and terms.
 
 No notice bundle exists yet. This belongs to packaging.
 
@@ -161,6 +157,8 @@ Other observed behavior for NAT-008:
 
 ## Cost
 
+These figures are for the published crate, with models. See the next section for the stand-in.
+
 Method: release build, default profile. A temporary example read `VmRSS` from `/proc/self/status` around each step, in three runs. AMD Ryzen 5 3400G, Ubuntu 26.04.1. Other builds were running, so times are rough.
 
 | Step | Resident memory | Time |
@@ -174,15 +172,26 @@ MB here means 1,000 of the reported kB. The stripped example was 11,619,608 byte
 
 This conflicts with [the budgets](PERFORMANCE.md): 80 MB empty editor, 120 MB at 1,000 words. NAT-008 needs lazy loading and a decision on the budget.
 
-## Alternatives for the blocked models
+## The stand-in for the blocked models
 
-Tested in a scratch copy, not committed: `[patch.crates-io]` replaced `harper-brill` with a stub. The stub has an empty tagger and a chunker that marks nothing.
+`harper-core` uses only the `UPOS` type, two traits and two functions from `harper-brill`. The stand-in holds just those. `upos.rs` is copied from `harper-pos-utils` 3.2.0 and stays Apache-2.0. No word gets a tag and no noun phrase is found. Harper then falls back to its dictionary.
 
-- All tests in `audit.rs` passed.
-- The same 68 probe sentences ran in both dialects. Only `wagged it's tail` changed: it was no longer flagged.
-- Resident memory after the first check was about 159 MB.
+Compared on 2026-12-28 in both dialects. The input was 66 probe sentences and 401 paragraphs of project documents, 17,931 words in total.
 
-This is the preferred path. It keeps spelling and most probed grammar. The effect on real precision and recall is unmeasured. It means maintaining a small patch crate. Another path is retraining on permissively licensed data. EWT alone is share alike, so it needs its own review.
+| Measure | Published | Stand-in |
+|---|---:|---:|
+| Locked packages in the workspace | 737 | 426 |
+| Stripped test program | 11,640,792 bytes | 5,870,288 bytes |
+| Peak memory, one short sentence, 3 runs | 181.0 MB | 164.7 to 165.5 MB |
+| Findings, both dialects | 2,312 | 2,302 |
+
+Changes per dialect, judged by reading each one:
+
+- Lost and correct: `it's` for `its`, twice. The second was a quote of the first.
+- Lost and wrong: five false alarms from `MissingTo` and `MissingPreposition`.
+- New: `Otherwise` at sentence start, twice. A comma there is a style choice.
+
+This is technical prose with few grammar errors. It is not a precision or recall measurement. NAT-008 owns the held-out evaluation.
 
 Other engines, checked only for license and release date on crates.io:
 

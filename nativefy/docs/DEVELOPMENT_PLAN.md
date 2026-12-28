@@ -34,7 +34,8 @@ Evidence, 2026-12-28. Details in the [Harper audit](HARPER_AUDIT.md).
 
 - `harper-core =3.2.0` pinned. Unknown origins are marked in the inventory.
 - 7 tests passed, also with no network under `bwrap --unshare-net`.
-- Open: binary distribution is blocked by the trained models in `harper-brill`. A maintainer decision is needed.
+- The maintainer chose to build without the trained models. `third_party/harper-brill` replaces that crate.
+- Open: ship the notices with the first binary (NAT-013).
 
 ### NAT-003 — Prove the editor layout
 

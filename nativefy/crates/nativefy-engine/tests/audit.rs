@@ -128,6 +128,8 @@ fn known_misses() {
             "Please return back tomorrow.",
             "Because the sample.",
             "The results indicates a trend.",
+            // Found again only if the trained models return.
+            "The dog wagged it's tail.",
             "The report is finished now. it was sent to the team yesterday.",
         ] {
             assert_flagged(text, dialect, &[]);
