@@ -1,0 +1,20 @@
+[workspace]
+members = ["crates/nativefy-core", "crates/nativefy-gui"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# CPU renderer only. See docs/DEPENDENCIES.md before changing features.
+iced = { version = "=0.14.0", default-features = false, features = [
+    "linux-theme-detection",
+    "thread-pool",
+    "tiny-skia",
+    "wayland",
+    "x11",
+] }
+nativefy-core = { path = "crates/nativefy-core" }

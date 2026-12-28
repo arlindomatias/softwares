@@ -1,10 +1,10 @@
 # Nativefy | Product and engineering plan
 
-**Planning only · English desktop application · Ubuntu 26.04 first · MIT for original code**
+**Early development · English desktop application · Ubuntu 26.04 first · MIT for original code**
 
 Nativefy helps researchers revise English manuscripts locally. Its first release should let a user disconnect from the internet, open a Markdown draft, review an explained correction, accept it and save with a backup. No account, API key or first-run download should be necessary.
 
-**Start with [NAT-001 in the development backlog](docs/DEVELOPMENT_PLAN.md).** Read the [agent guide](AGENTS.md) first. The [roadmap](ROADMAP.md) separates the MVP from later capabilities. This package contains specifications only. No application, benchmark result or installer exists in this delivery.
+**Start with [NAT-001 in the development backlog](docs/DEVELOPMENT_PLAN.md).** Read the [agent guide](AGENTS.md) first. The [roadmap](ROADMAP.md) separates the MVP from later capabilities. The code so far is an empty editor window (NAT-001). No benchmark result or installer exists.
 
 ## Product decisions
 

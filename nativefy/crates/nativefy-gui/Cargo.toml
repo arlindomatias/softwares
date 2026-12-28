@@ -1,0 +1,14 @@
+[package]
+name = "nativefy-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "nativefy"
+path = "src/main.rs"
+
+[dependencies]
+iced.workspace = true
+nativefy-core.workspace = true

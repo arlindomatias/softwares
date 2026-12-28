@@ -1,6 +1,6 @@
 # Nativefy implementation guide for agents
 
-This guide applies to future implementation within the Nativefy project. The current package is planning-only.
+This guide applies to implementation within the Nativefy project. The code is at an early stage.
 
 1. Read [PLANNING.md](PLANNING.md), [ROADMAP.md](ROADMAP.md), [REQUIREMENTS.md](docs/REQUIREMENTS.md) and the relevant feature document. Select one unblocked [NAT task](docs/DEVELOPMENT_PLAN.md) in the authorized milestone. Respect explicit scope changes from the maintainer.
 2. State the acceptance test and inspect the existing implementation before editing. Preserve unrelated work. Keep identifiers, comments, UI and documentation in English.

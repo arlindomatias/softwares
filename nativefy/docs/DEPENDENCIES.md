@@ -16,6 +16,37 @@ Nativefy's original work must remain MIT. Keep the actual license and attributio
 
 Upstream branches move. These observations are design inputs. Record tag, commit, checksum, date and feature selection at adoption. No compile, platform support, redistribution clearance or benchmark follows from source inspection alone.
 
+## Iced
+
+Adopted on 2026-12-28 for NAT-001. Version `=0.14.0`, the latest stable release on crates.io that day. License MIT. `Cargo.lock` holds the exact versions of its component crates. Purpose: window, widgets and CPU rendering in pure Rust.
+
+Default features are off.
+
+| Feature | Why |
+|---|---|
+| `tiny-skia` | CPU renderer for modest hardware |
+| `wayland`, `x11` | Both Linux session types |
+| `linux-theme-detection` | Follow the system theme through the desktop portal |
+| `thread-pool` | Runs Iced background streams. Without it Iced uses a null executor |
+
+Alternatives considered:
+
+- Default features, or adding `wgpu`. This adds a GPU renderer with CPU fallback. A trial release build was 22,398,800 bytes. NAT-003 should compare renderers before this is final.
+- Other GUI toolkits were not evaluated. Iced is the planned stack.
+
+Binary size: 14,556,720 bytes for the default release profile. It is 10,088,880 bytes after `strip`. The `wgpu` trial used the same profile, unstripped. No speed or memory benchmark was run.
+
+Native requirements, observed on Ubuntu 26.04.1:
+
+- The binary links only `libc`, `libm` and `libgcc_s`.
+- On Wayland it loaded `libwayland-client0`, `libxkbcommon0`, `libx11-6`, `libx11-xcb1` and their dependencies at run time.
+- The build uses `dlopen` for Wayland, so no `-dev` package should be needed. This machine has them installed. A clean system was not tried.
+- X11 was not run. It may need further libraries.
+- Text uses system fonts. None are bundled.
+- Theme detection needs the XDG desktop portal on the session bus.
+
+The Linux dependency tree has no HTTP or TLS client crate. License expressions of locked Linux crates are permissive or offer a permissive choice. Notices, attribution and advisories are not yet reviewed.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.

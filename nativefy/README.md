@@ -1,7 +1,46 @@
 # Nativefy
 
-Planning documents for a free Rust and Iced English proofreader for researchers and general writers.
+A free Rust and Iced English proofreader for researchers and general writers. It is at an early stage.
 
 **[Read the central plan](PLANNING.md)** · [Release sequence](ROADMAP.md) · [Task checklist](docs/DEVELOPMENT_PLAN.md) · [Agent guide](AGENTS.md)
 
-There is no executable in this package. The proposed license for original application code is MIT. Before publishing code, add the standard MIT license with the actual copyright holder and year, plus required third-party notices. No legal identity is assumed here.
+The current build opens one window with an empty text editor. It follows the system light or dark theme. It does not check text, open files or save.
+
+## Prerequisites
+
+Only Ubuntu 26.04 x86_64 with KDE Plasma on Wayland has been tried.
+
+- `rustup`. It installs Rust 1.100.1 from `rust-toolchain.toml`.
+- A C linker: `sudo apt install build-essential`.
+- Internet access for the first build, to download the toolchain and crates.
+
+The run needs a Wayland or X11 session and system fonts. [Dependency evidence](docs/DEPENDENCIES.md#iced) lists the libraries.
+
+## Build and run
+
+Run these from this folder.
+
+```sh
+cargo build --workspace --release --locked
+./target/release/nativefy
+```
+
+## Check
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --workspace --release
+```
+
+## Supported features
+
+Nativefy defines no Cargo features of its own. The Iced features are fixed in the workspace `Cargo.toml`.
+
+| Crate | Role |
+|---|---|
+| `crates/nativefy-core` | Shared types. No GUI, file format or network code. |
+| `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
+
+Original code is MIT licensed. See the repository [LICENSE](../LICENSE). Third-party notices are still required before distributing a binary.

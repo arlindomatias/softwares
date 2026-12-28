@@ -10,9 +10,17 @@ Every item is planned. Dependencies identify prior evidence or implementation. C
 
 Depends on no prior task.
 
-- [ ] Create a GitHub-ready Cargo workspace with core and a small Iced host. Pin the toolchain and document supported features.
-- [ ] Build a release binary and run formatting, lint and unit checks on Ubuntu.
-- [ ] **Acceptance** — A fresh checkout builds using documented steps. No application network use on launch.
+- [x] Create a GitHub-ready Cargo workspace with core and a small Iced host. Pin the toolchain and document supported features.
+- [x] Build a release binary and run formatting, lint and unit checks on Ubuntu.
+- [x] **Acceptance** — A fresh checkout builds using documented steps. No application network use on launch.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
+
+- `cargo fmt --check`, `cargo clippy` with `-D warnings`, `cargo test` with one test and the release build passed.
+- A source copy without `target/` built with `--locked`. It reused the installed toolchain, system packages and cargo cache.
+- The release binary stayed up on KDE Plasma Wayland. The protocol log showed a window titled Nativefy.
+- `strace -f -e trace=network` at launch showed only `AF_UNIX` sockets. There were no `AF_INET` or `AF_INET6` calls.
+- Open: clean machine build, GNOME, X11, and visual checks of typing, light and dark themes.
 
 ### NAT-002 — Audit Harper and base resources
 
