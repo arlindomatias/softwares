@@ -1,0 +1,291 @@
+# Development backlog
+
+[Plan](../PLANNING.md) · [Milestones](../ROADMAP.md) · [Test matrix](TESTING.md)
+
+Every item is planned. Dependencies identify prior evidence or implementation. Complete checkboxes only with actual results. A feasibility experiment can close with a documented limitation and tested fallback. A production capability cannot be marked supported from a prototype alone. Use [agent instructions](../AGENTS.md) throughout.
+
+## v0.1.0 · Evidence and foundations
+
+### NAT-001 — Bootstrap the workspace
+
+Depends on no prior task.
+
+- [ ] Create a GitHub-ready Cargo workspace with core and a small Iced host. Pin the toolchain and document supported features.
+- [ ] Build a release binary and run formatting, lint and unit checks on Ubuntu.
+- [ ] **Acceptance** — A fresh checkout builds using documented steps. No application network use on launch.
+
+### NAT-002 — Audit Harper and base resources
+
+Depends on NAT-001.
+
+- [ ] Pin Harper and trace embedded resources and transitive terms. Record the MIT distribution decision.
+- [ ] Check en-US and en-GB contrasts, clean cases and one grammar rule per dialect offline.
+- [ ] **Acceptance** — Publish the coverage and license inventory or select a cleared existing alternative before integration.
+
+### NAT-003 — Prove the editor layout
+
+Depends on NAT-001.
+
+- [ ] Prototype Iced highlighting, popup hit testing and keyboard navigation. Compare available renderers.
+- [ ] Run T02 and T15 on both desktops with scaling and wrapped paragraphs.
+- [ ] **Acceptance** — A click and keyboard navigation locate the same range. Document any custom widget work.
+
+### NAT-004 — Probe desktop capabilities
+
+Depends on NAT-001.
+
+- [ ] Record portal binding, menu position, tray and selection capabilities separately on GNOME and Plasma.
+- [ ] Use synthetic selections and denied access in T08.
+- [ ] **Acceptance** — A versioned matrix identifies usable fallbacks and whether a GNOME extension would help.
+
+### NAT-005 — Probe structured documents
+
+Depends on NAT-001.
+
+- [ ] Build a synthetic run-split DOCX, styled ODT and linked TeX sample. Map a single proposed correction.
+- [ ] Compare package and source invariants in T06 and T07.
+- [ ] **Acceptance** — Record safe and blocked ranges. This experiment grants no production write support.
+
+### NAT-006 — Define revision and edit contracts
+
+Depends on NAT-002, NAT-003.
+
+- [ ] Implement snapshot IDs, generation checks, scalar conversion, protected ranges and undo transactions.
+- [ ] Property-test offsets and conflicts in T02 and T03.
+- [ ] **Acceptance** — No stale result or overlapping edit changes text. Undo restores the initial bytes.
+
+### NAT-007 — Persist preferences and user terms
+
+Depends on NAT-001.
+
+- [ ] Implement versioned TOML, SQLite, personal add/remove, dialect and optional last saved path.
+- [ ] Run T01 and simulate failed migrations and missing files.
+- [ ] **Acceptance** — Defaults launch empty. No drafts persist. User entries survive restart.
+
+### NAT-008 — Implement the offline adapter
+
+Depends on NAT-006, NAT-007.
+
+- [ ] Bundle both variants. Connect Harper, rule IDs, local explanations and five-candidate maximum.
+- [ ] Run a first held-out evaluation and T01. Inspect dialect switching.
+- [ ] **Acceptance** — Only supported categories are advertised. Unvalidated rules stay out of high-confidence actions.
+
+### NAT-009 — Build safe TXT and Markdown editing
+
+Depends on NAT-006, NAT-007.
+
+- [ ] Implement single-document open, new, paste, source projection, Save, Save As and backups.
+- [ ] Run T03 through T05 with mixed endings, code spans and invalid encodings.
+- [ ] **Acceptance** — Untouched source round-trips. Failed writes preserve originals and dirty state.
+
+### NAT-010 — Schedule incremental analysis
+
+Depends on NAT-008, NAT-009.
+
+- [ ] Debounce, prioritize visible blocks, cancel stale work, support pause and full scan.
+- [ ] Run randomized T02 edits across sentence and fence boundaries. Measure T14.
+- [ ] **Acceptance** — Findings converge to full-pass results. Input remains usable while workers run.
+
+### NAT-011 — Complete the MVP review loop
+
+Depends on NAT-010.
+
+- [ ] Deliver English UI, themes, popup, collapsible cards, Accept, Ignore, dictionary actions and basic counts.
+- [ ] Run T01, T02 and T15. Accept a suggestion, undo it, save and reopen.
+- [ ] **Acceptance** — A user can correct a local document entirely offline from the GUI.
+
+### NAT-012 — Enforce local-only operation
+
+Depends on NAT-007, NAT-011.
+
+- [ ] Create the central network policy and content-free diagnostics. Implement strict mode before online features.
+- [ ] Exercise T11 and T12 with offline startup, local actions and restart.
+- [ ] **Acceptance** — No background requests, secrets or manuscript markers appear.
+
+### NAT-013 — Package and qualify the MVP
+
+Depends on NAT-004, NAT-005, NAT-012.
+
+- [ ] Assemble the x86_64 .deb, notices, fixtures, compatibility notes and benchmark report.
+- [ ] Install, upgrade and remove on clean Ubuntu GNOME and Plasma. Run T01–T05 and T11–T15 where applicable.
+- [ ] **Acceptance** — Document the offline demo, measured misses, known gaps and tested builds. Deferred integrations are absent from release claims.
+
+## v0.2 · Editing and desktop workflows
+
+### NAT-014 — Expand local review controls
+
+Depends on NAT-013.
+
+- [ ] Add rigor levels, rule toggles, document ignores, custom substitutions, safe Fix all and opt-in autocorrect.
+- [ ] Run T02 and T03 with conflicting edits and revoked personal entries.
+- [ ] **Acceptance** — One undo restores a batch. Disabled rules stay disabled. No protected edits.
+
+### NAT-015 — Finish editor controls
+
+Depends on NAT-013.
+
+- [ ] Add find and replace, regex preview, view controls, focus mode, context menu and keyboard remapping.
+- [ ] Run T15 with conflicting bindings, wrapping and empty matches.
+- [ ] **Acceptance** — All planned controls in UI_UX are reachable and reversible.
+
+### NAT-016 — Implement resident lifecycle
+
+Depends on NAT-013.
+
+- [ ] Add per-user forwarding, tray menu, close preference, lazy unload, power saving and thread limit.
+- [ ] Use T04, T08 and T14 with no tray and simultaneous activation.
+- [ ] **Acceptance** — No double launch, lost work, startup service or idle polling. Record resident memory.
+
+### NAT-017 — Deliver Quick Review
+
+Depends on NAT-016.
+
+- [ ] Bind Ctrl+Alt+A, present the action menu and separate the temporary buffer. Enable supported local actions.
+- [ ] Run T04 and T08 on both desktops with manual clipboard fallback.
+- [ ] **Acceptance** — Review survives alongside unsaved work. Remote actions wait for AI delivery.
+
+### NAT-018 — Qualify targeted replacement
+
+Depends on NAT-017.
+
+- [ ] Implement capability-gated capture, exclusions, rich replacement and return to previous state. Assess optional GNOME extension.
+- [ ] Run T08 across priority editors including changed selections and clipboard ownership.
+- [ ] **Acceptance** — Only verified controls receive a single write. Publish partial and basic modes per editor.
+
+## v0.3 · Language resources and research
+
+### NAT-019 — Deliver resource management
+
+Depends on NAT-013.
+
+- [ ] Implement manual GitHub catalog access, authenticated package staging, rollback and Check for updates.
+- [ ] Run T11 and T12 with interrupted, incompatible and disabled resources.
+- [ ] **Acceptance** — No automatic download. Both bundled variants still work after failed updates.
+
+### NAT-020 — Ship scientific profiles
+
+Depends on NAT-014, NAT-019.
+
+- [ ] Introduce seven profiles, Biomedical Core and discipline pack pipeline. Add reviewed packs incrementally.
+- [ ] Measure terminology false alarms and memory before and after each pack.
+- [ ] **Acceptance** — Only enabled packs load. Every released dataset has provenance and a quality report.
+
+### NAT-021 — Expand grammar and scientific rules
+
+Depends on NAT-020.
+
+- [ ] Track all 19 language categories and 16 scientific checks individually. Add scope-aware indexes.
+- [ ] Compare positive and negative fixtures by profile including T10.
+- [ ] **Acceptance** — Record supported, partial and missing coverage per rule. No unjustified automatic corrections.
+
+### NAT-022 — Evaluate optional offline scorers
+
+Depends on NAT-021.
+
+- [ ] Test configurable n-gram and compact neural classifiers independently.
+- [ ] Compare held-out precision, recall and T14 costs with baseline.
+- [ ] **Acceptance** — Enable only validated packages. Uninstalling restores baseline operation.
+
+## v0.4 · Manuscripts
+
+### NAT-023 — Deliver Quick Import
+
+Depends on NAT-013.
+
+- [ ] Extract plain text from all five planned formats with detached write authority.
+- [ ] Test T03–T07 and T11. Hash each original before and after import.
+- [ ] **Acceptance** — Original remains unchanged even through alias attempts. Unsupported features are reported.
+
+### NAT-024 — Implement DOCX preservation
+
+Depends on NAT-023.
+
+- [ ] Build reversible projections and protected field handling. Patch supported text only.
+- [ ] Run T05 and T06 in Word and LibreOffice including bibliography refresh.
+- [ ] **Acceptance** — All preservation gates pass for supported structures. Unknown structures fail closed.
+
+### NAT-025 — Export Word review decisions
+
+Depends on NAT-024.
+
+- [ ] Add accepted changes, tracked revisions and comment-only export.
+- [ ] Inspect old and new revision IDs, anchors and accept/reject behavior in T06.
+- [ ] **Acceptance** — Each output reopens correctly and retains original review metadata.
+
+### NAT-026 — Qualify ODT and linked TeX
+
+Depends on NAT-023.
+
+- [ ] Implement ODT patching, TeX graph traversal, file preview and recovery.
+- [ ] Exercise T05–T07 including partial project writes.
+- [ ] **Acceptance** — Release each format only after its independent preservation tests pass.
+
+### NAT-027 — Integrate file actions
+
+Depends on NAT-016, NAT-023.
+
+- [ ] Register Nautilus actions for supported files, forwarding to the existing instance.
+- [ ] Test Unicode paths, spaces, dirty work and unavailable format modes.
+- [ ] **Acceptance** — Open, Analyze and Quick Import respect their documented write permissions.
+
+## v0.5 · External AI
+
+### NAT-028 — Build provider boundary and ledger
+
+Depends on NAT-019.
+
+- [ ] Implement credential storage, HTTPS adapter contract, consent, monthly reservations, history and warning-only unknown prices.
+- [ ] Run T09, T11 and T12 against a mock provider with no real credentials.
+- [ ] **Acceptance** — No automatic dispatch, secret leakage or duplicate billing attempts. Budget behavior is visible.
+
+### NAT-029 — Deliver inline AI review
+
+Depends on NAT-021, NAT-028.
+
+- [ ] Implement all action families, revision-bound diffs, protected comparisons and menu integration.
+- [ ] Run T09 and T10 for each action family and stale selection.
+- [ ] **Acceptance** — Every applied change requires a user decision. Offline editing works without credentials.
+
+## v0.6 · Reporting and editorial guidance
+
+### NAT-030 — Deliver statistics and exports
+
+Depends on NAT-021, NAT-029.
+
+- [ ] Implement the full metrics panel, validate score weights and export session reports to PDF and Markdown.
+- [ ] Run T13 against hand-counted samples with AI on and off.
+- [ ] **Acceptance** — Explain every displayed metric. Reports match the current session and work offline.
+
+### NAT-031 — Add editorial conventions
+
+Depends on NAT-021.
+
+- [ ] Version APA, AMA, Vancouver and named journal profiles with documented exceptions.
+- [ ] Run paired fixtures for conflicting guides and missing context.
+- [ ] **Acceptance** — Display source, scope and unimplemented conventions for each guide.
+
+## v0.7 and later · Windows and CLI
+
+### NAT-032 — Port desktop services
+
+Depends on NAT-018, NAT-027, NAT-028.
+
+- [ ] Implement Windows credential storage, IPC, shortcut, tray, Explorer verbs and selection adapters.
+- [ ] Run T04, T08, T11 and T12 on Windows 10 and 11 x86_64.
+- [ ] **Acceptance** — Record editor capability matrix, safe fallbacks and no auto-start.
+
+### NAT-033 — Qualify Windows installer
+
+Depends on NAT-025, NAT-026, NAT-030, NAT-032.
+
+- [ ] Build an .exe installer with notices and upgrade handling.
+- [ ] Clean install, upgrade, uninstall and rerun T01–T15 on Windows as applicable.
+- [ ] **Acceptance** — User documents remain untouched. Publish OS-specific performance and compatibility results.
+
+### NAT-034 — Expose shared engine through CLI
+
+Depends on NAT-019, NAT-023.
+
+- [ ] Offer check, explicit fix to output, profile selection, JSON and manual dictionary installation.
+- [ ] Compare GUI and CLI finding IDs and ranges. Test strict mode and invalid input.
+- [ ] **Acceptance** — Document exit statuses and schema. No implicit overwrite or network use.

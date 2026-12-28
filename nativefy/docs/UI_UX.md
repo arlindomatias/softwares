@@ -1,0 +1,48 @@
+# Review workspace
+
+[Plan](../PLANNING.md) · English-only interface. Minimal layout with System, Light and Dark themes. Follow the system by default.
+
+```text
+Nativefy       File    Edit    View    Tools    Settings
+ manuscript.md  •   |   Quick Review
+───────────────────────────────────┬────────────────────────────
+ The results indicates a change.   │ Review           1 issue
+             ~~~~~~~~~             │ Subject–verb agreement
+                                   │ indicates → indicate
+                                   │ “Results” is plural.
+                                   │ [Accept] [Ignore] [More]
+                                   │ [Fix all] [Analyze with AI]
+───────────────────────────────────┴────────────────────────────
+ 5 words   1 issue   English (US)   Biomedical   Local analysis
+```
+
+Keep one editor slot and one independent reusable Quick Review tab. Show dirty status and clearly mark detached imports. Keep the collapsible review panel on the right, basic metrics below and settings in a separate window. Restore scroll and selection when switching. Empty startup is the default.
+
+## Review interactions
+
+Clicking an underline opens a local popup and selects the matching card. Selecting a card scrolls the editor to its anchored range. Offer keyboard equivalents, visible focus, next/previous finding, Escape to dismiss and screen-reader names. Preserve typing focus on asynchronous updates. Use distinct text labels and underline patterns in addition to color.
+
+| Color | Label |
+|---|---|
+| Red | Spelling |
+| Blue | Grammar |
+| Yellow | Clarity and readability |
+| Purple | Style and AI suggestions |
+| Green | Scientific conventions |
+| Orange | Inconsistency and contextual uncertainty |
+
+Show up to five ranked replacements, a local explanation and rule actions. Keep AI edits inline with inserted/deleted text and explicit source labels. Show progress, cancellation, paused status, offline restrictions, unavailable features, errors and genuine zero findings as distinct states. Avoid reporting a clean document while work remains.
+
+## Editor and preferences
+
+Support Find and Replace (Ctrl+F and Ctrl+H), bounded regular expressions with preview, zoom, font family and size, line spacing, wrapping, optional line numbers, focus and fullscreen modes, keyboard remapping and editor context menu. Support undo and redo for editing and bulk changes. Provide pause, configurable delay and full recheck. Keep inactive future features out of the MVP interface.
+
+Settings group appearance, editor, profile, English variant, rules, resources, personal dictionary, keyboard, desktop exclusions, power, privacy, AI, usage and updates. Disable network actions with an explanation in Strict Offline Mode. Distinguish local analysis from an enforced network block.
+
+## Statistics and reports
+
+Compute words, characters, sentences, paragraphs, estimated reading time, mean sentence length, lexical diversity, token frequencies, Flesch Reading Ease, Flesch–Kincaid Grade Level, Gunning Fog, passive percentage, category totals and a 0–100 writing score. Use analyzed prose only. MVP shows words, characters and issue counts. Update heavy statistics separately.
+
+Define W as words, S as sentences, Y as estimated syllables and C as complex words with at least three syllables under documented exclusions. Reading Ease uses 206.835 − 1.015W/S − 84.6Y/W. Grade uses 0.39W/S + 11.8Y/W − 15.59. Fog uses 0.4(W/S + 100C/W). Report undefined values as unavailable. Document tokenization, syllable heuristics, reading speed and the length sensitivity of unique words divided by W. Show passive count over analyzable sentences. Explain specialist vocabulary bias.
+
+Calibrate and publish score weights against reviewed samples before enabling the composite. Show deductions by category and denominator. Never equate readability with scientific quality. Export PDF and Markdown locally on request with findings, alternatives, explanations, metrics, before/after comparison and accepted/rejected decisions for the current session. Preview sensitive excerpts. Escape markup, embed permitted fonts and avoid external rendering services.

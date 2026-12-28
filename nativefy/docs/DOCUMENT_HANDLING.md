@@ -1,0 +1,43 @@
+# Files, buffers and safe revision
+
+[Plan](../PLANNING.md) · [Fixtures](TESTING.md)
+
+## Three workflows
+
+| Entry | Buffer | Write authority |
+|---|---|---|
+| Open file | One bound Document Editor | Save or Save As after validation |
+| Quick Import | Detached plain text in the editor slot | Save As a new file only. Never overwrite the source, including through an alias. |
+| Analyze | Independent reusable Quick Review | Explicit Replace original, Copy corrected text, Save As or Discard |
+
+Quick Import reads the source to extract prose without launching its associated editor, binding it as a writable document or modifying it. Prompt before replacing dirty work. Save As from Quick Review must not displace the editor. With a second selection, offer Copy, Save As, Discard or Cancel if unsaved edits exist. Only one full document is open. A linked TeX project counts as one document.
+
+Start empty by default. Opt-in restoration reopens the last saved path from disk, with no draft persistence. Handle missing files without repeated prompts. No autosave, durable undo history or recent-file collection. A close-to-tray action may retain unsaved work in memory. Prompt before actual exit or replacement.
+
+## Format release gates
+
+| Format | Read and analyze | Direct save |
+|---|---|---|
+| TXT | Start with UTF-8, detect BOM and line endings. Warn about unsupported encodings. | Preserve untouched bytes, BOM, final newline and line endings. Never silently substitute invalid bytes. |
+| Markdown | Parse prose by source ranges. Exclude code, URLs and markup. | Patch the source. Keep link destinations, fences, front matter and whitespace intact. |
+| DOCX | Read original package parts and text runs. Quick Import can ship first. | Patch only verified ranges. Preserve styles, fonts, bold, italic, underline, subscript, superscript, lists, headings, tables, images, captions, equations, headers, footers, footnotes, endnotes, references, fields, relationships, comments and existing tracked revisions. |
+| ODT | Project paragraphs, spans and tables from package XML. | Preserve styles, manifests, objects, fields, annotations and unchanged parts. Test in LibreOffice. |
+| TeX | Analyze prose including textual heading arguments. Skip commands, labels, citation keys, references, comments, math and verbatim. | Patch source files individually with project-level recovery. Never invoke TeX or shell commands. |
+
+## Preserving a manuscript
+
+A DOCX word can span multiple runs. Build a projection from each visible interval to its XML part, node and intra-node positions. Keep opaque content including Zotero, Mendeley and EndNote field instructions and results outside editable ranges. For a split word, preserve identical styling or require an unambiguous run allocation. Block changes crossing protected fields, incompatible styles, unresolved revisions or unknown structure. Provide a reason and offer detached text review.
+
+Keep the original package for standard editing. Preserve untouched parts byte-for-byte after decompression, including unknown parts. Compare semantic structure and relationships in changed XML. Do not rebuild a document from its extracted text. Digitally signed or encrypted documents require explicit support. Otherwise fail safely and explain. Never strip a signature silently.
+
+Offer three DOCX outputs. Apply accepted edits while preserving earlier revisions, emit new insertions/deletions as Track Changes, or anchor suggestions as comments without changing body text. Allocate unique IDs and correct relationships. Never accept pre-existing changes implicitly. Validate with Word and LibreOffice, including citation refresh on synthetic documents. If a fixture fails, withhold that save path.
+
+For TeX, resolve literal local `\input` and `\include` within a chosen root. Detect cycles, aliases, missing files and expansion limits. Skip dynamic paths. Map findings to file and range. Preview affected files, stage and validate all changes, back up all originals and keep a recovery record for partial failure. Never claim cross-file atomicity.
+
+## Save protocol
+
+1. Check identity and modification fingerprint since load. On conflict offer reload with dirty-work protection, Save As or cancel. Reject source aliases in detached import.
+2. Serialize a sibling temporary file with restricted permissions. Flush, reopen, validate and check preserved content. Avoid following untrusted links.
+3. Before overwriting, make a verified backup of the previous file, including for Save As over an existing target. Use a visible collision-safe backup path with equivalent access controls. Stop if backup fails.
+4. Recheck the destination, use platform-supported atomic replacement where available and flush directory metadata as appropriate. On unsupported storage offer a separate copy. Keep the buffer dirty after any failure. Explain backup location and recovery.
+5. Confirm success only after reopening and checking the committed result. Surface recovery options if verification fails. No-op saves should avoid unnecessary rewrites.
