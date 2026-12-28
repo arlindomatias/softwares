@@ -47,6 +47,14 @@ Native requirements, observed on Ubuntu 26.04.1:
 
 The Linux dependency tree has no HTTP or TLS client crate. License expressions of locked Linux crates are permissive or offer a permissive choice. Notices, attribution and advisories are not yet reviewed.
 
+## Harper
+
+Audited on 2026-12-28 for NAT-002. `harper-core =3.2.0` with default features off. Apache-2.0.
+
+Cleared for development with conditions. **Not cleared for binary distribution as published.** `harper-brill` embeds models trained on CC BY-NC-SA treebanks. The dictionary appears to derive from SCOWL and needs its notices.
+
+See the [full audit](HARPER_AUDIT.md) for inventory, coverage, costs and alternatives.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.

@@ -41,6 +41,7 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 | Crate | Role |
 |---|---|
 | `crates/nativefy-core` | Shared types. No GUI, file format or network code. |
+| `crates/nativefy-engine` | Harper audit surface. Not used by the window yet. [Not cleared to ship](docs/HARPER_AUDIT.md). |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
 
 Original code is MIT licensed. See the repository [LICENSE](../LICENSE). Third-party notices are still required before distributing a binary.

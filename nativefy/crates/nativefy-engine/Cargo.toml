@@ -1,0 +1,10 @@
+[package]
+name = "nativefy-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Exact pin. See docs/HARPER_AUDIT.md before changing it.
+harper-core = { version = "=3.2.0", default-features = false }
