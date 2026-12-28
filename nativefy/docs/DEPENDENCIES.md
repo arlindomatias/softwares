@@ -31,7 +31,7 @@ Default features are off.
 
 Alternatives considered:
 
-- Default features, or adding `wgpu`. This adds a GPU renderer with CPU fallback. A trial release build was 22,398,800 bytes. NAT-003 should compare renderers before this is final.
+- Default features, or adding `wgpu`. This adds a GPU renderer with CPU fallback. A trial release build was 22,398,800 bytes. NAT-003 compared renderers and recommends tiny-skia. See [EDITOR_LAYOUT.md](EDITOR_LAYOUT.md).
 - Other GUI toolkits were not evaluated. Iced is the planned stack.
 
 Binary size: 14,556,720 bytes for the default release profile. It is 10,088,880 bytes after `strip`. The `wgpu` trial used the same profile, unstripped. No speed or memory benchmark was run.
@@ -46,6 +46,8 @@ Native requirements, observed on Ubuntu 26.04.1:
 - Theme detection needs the XDG desktop portal on the session bus.
 
 The Linux dependency tree has no HTTP or TLS client crate. License expressions of locked Linux crates are permissive or offer a permissive choice. Notices, attribution and advisories are not yet reviewed.
+
+Development only, added for the NAT-003 prototype: the `advanced` feature for a custom widget, and `iced_test` `=0.14.0` for headless tests. `iced_test` is MIT. Neither is built into the shipped binary. Licenses of its transitive crates are not yet reviewed.
 
 ## Procurement checklist
 
