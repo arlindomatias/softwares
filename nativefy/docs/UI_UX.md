@@ -20,7 +20,7 @@ Keep one editor slot and one independent reusable Quick Review tab. Show dirty s
 
 ## Review interactions
 
-Clicking an underline opens a local popup and selects the matching card. Selecting a card scrolls the editor to its anchored range. Offer keyboard equivalents, visible focus, next/previous finding, Escape to dismiss and screen-reader names. Preserve typing focus on asynchronous updates. Use distinct text labels and underline patterns in addition to color.
+Clicking an underline opens a local popup and selects the matching card. Selecting a card scrolls the editor to its anchored range. Offer keyboard equivalents, visible focus, next/previous finding, Escape to dismiss and screen-reader names. The MVP ships without screen-reader support, because [Iced 0.14 has none](EDITOR_LAYOUT.md#input-methods-and-accessibility). Preserve typing focus on asynchronous updates. Use distinct text labels and underline patterns in addition to color.
 
 | Color | Label |
 |---|---|

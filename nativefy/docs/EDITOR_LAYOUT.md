@@ -138,6 +138,7 @@ Input methods, from the sources of `iced_widget`, `iced_winit` and winit 0.30.13
 Accessibility:
 
 - **Iced 0.14 has no screen-reader support.** There is no accessibility tree and no AccessKit in `Cargo.lock`. Orca cannot read the text, findings or popup. T15 fails on this point.
+- **Decision, 2026-12-28.** The maintainer keeps Iced for the MVP. Missing screen-reader support is a declared limitation. NAT-013 must state it in the release notes. Every review action must work by keyboard. Recheck on each Iced upgrade.
 - Buttons cannot take keyboard focus. Only the text editor and text input can. Every popup action needs its own key.
 - Tab does nothing in the editor. Iced moves focus on Tab only if the application asks.
 - The prototype marks findings with one red underline. Category patterns and labels are not built.
