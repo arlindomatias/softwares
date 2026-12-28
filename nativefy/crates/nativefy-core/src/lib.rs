@@ -1,3 +1,16 @@
+//! Buffer, revision and edit contracts. See docs/ARCHITECTURE.md.
+
+mod document;
+mod finding;
+mod offsets;
+
+pub use document::{
+    Change, Document, DocumentId, EditError, Generation, Proposal, Protection, Revision, Snapshot,
+    Transaction,
+};
+pub use finding::{Category, Confidence, Finding};
+pub use offsets::OffsetIndex;
+
 /// Names under which the application presents itself to the desktop.
 pub struct AppIdentity {
     pub name: &'static str,

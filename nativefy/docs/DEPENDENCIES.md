@@ -83,6 +83,23 @@ Cleared with conditions. The published `harper-brill` embeds models trained on C
 
 See the [full audit](HARPER_AUDIT.md) for inventory, coverage, costs and alternatives.
 
+## Core contracts
+
+Adopted on 2026-12-28 for NAT-006. Each was the latest release on crates.io that day. Pinned in `crates/nativefy-core/Cargo.toml`.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `unicode-segmentation` | 1.14.0 | MIT or Apache-2.0 | Grapheme boundaries. Already locked through Iced. |
+| `proptest` | 1.12.0 | MIT or Apache-2.0 | Tests only. Default features off, only `std`. |
+
+Alternatives considered:
+
+- A rope such as `ropey`. Measurements in [ARCHITECTURE.md](ARCHITECTURE.md) show no need.
+- `quickcheck`. `proptest` shrinks text and edit sequences without custom code.
+- Hand written grapheme rules. They would drift from Unicode.
+
+Native requirements: none. Binary size was not measured. Notices are not reviewed.
+
 ## Structured documents probe
 
 Experiment only, adopted on 2026-12-28 for NAT-005. Pinned in `crates/nativefy-documents-probe/Cargo.toml`. No shipped crate uses them. NAT-009 must decide again. Each was the latest stable release on crates.io that day.

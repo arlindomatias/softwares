@@ -24,6 +24,46 @@
 
 **Coordinate contract.** Use half-open UTF-8 byte ranges internally, anchored to a block and revision. Index scalar-to-byte offsets per changed block. Convert UTF-16 positions at platform boundaries. Map display graphemes through layout. Never split a grapheme or infer a formatted source offset from visible text length. Exclude synthetic separators from edits.
 
+## Revision and edit contract
+
+Implemented in `crates/nativefy-core` for NAT-006.
+
+- `Document` owns the buffer, its ID, revision, configuration generation and history. The buffer is one `String`.
+- `Snapshot` shares the text of one revision. A clone copies no text.
+- Ranges are half-open UTF-8 bytes. `OffsetIndex` converts scalar positions for one text or block. UTF-16 is left to platform tasks.
+- `Proposal` is a suggested edit. Applying rechecks document, revision, generation, boundaries, expected text and protection.
+- Proposals must fall on grapheme boundaries. CRLF is one cluster. User edits need scalar boundaries only, since Backspace removes single scalars.
+- `apply_all` is all or nothing and one undo step. Ranges that overlap or share a start are refused.
+- `Protection` lists byte ranges of one revision. Proposals may not change those bytes. A replacement may share an edge. An insertion at an edge or inside is refused. User edits ignore protection.
+- Each accepted edit, undo and redo makes a new revision. An edit without effect makes none.
+- Typing is not merged. One call is one undo step. A new edit drops the redo history. History is unbounded.
+- `Transaction::rebase` moves a finding by one revision. A change that overlaps or touches its range invalidates it. Callers still get graphemes and protection rechecked on apply.
+- `Finding` is the shared alert type. NAT-008 fills it.
+
+Buffer cost, release build, Ryzen 5 3400G, 50,040 words and 285,784 bytes, median of 101 runs:
+
+| Operation | Time |
+|---|---:|
+| One keystroke with a live snapshot | 43 µs |
+| `replace_text`, including the copy of its input | 139 µs |
+| Build an offset index | 228 µs |
+| 10,000 offset lookups | 355 µs |
+| Batch of 5,560 edits, one run | 1.6 ms |
+| Undo of that batch, one run | 0.7 ms |
+
+This is far below the 181 ms layout cost in [EDITOR_LAYOUT.md](EDITOR_LAYOUT.md). No rope is needed. Rerun with `cargo test --release -p nativefy-core --test timing -- --ignored --nocapture`.
+
+### Keeping the Iced editor in step
+
+For NAT-009 and NAT-011. `text_editor::Content` holds its own copy of the text. The core `Document` is authoritative for history. Checked against `iced_widget` 0.14.2, `iced_graphics` 0.14.0 and `cosmic-text` 0.15.0.
+
+- After an action where `Action::is_edit` is true, call `document.replace_text(&content.text())`. It records the changed span.
+- `Edit::Enter` always inserts LF. In CRLF text, Enter after `ab` gave `ab\n\r\n`. Replace it with `Edit::Paste` of the document's line ending. Paste keeps the endings it is given.
+- Pasted text keeps its own endings. NAT-009 decides whether to convert them first.
+- Backspace can remove one scalar of a cluster.
+- After undo, redo or an accepted proposal, rebuild with `Content::with_text` and restore the caret with `move_to`. A column is a byte index within its line. This reshapes the whole text.
+- A BOM is an ordinary invisible character here. NAT-009 must keep the user from deleting it.
+
 ## Lifetime
 
 One logical GUI instance per user. A lightweight resident may launch a separate on-demand editor process if profiling justifies it. Keep a single owner for documents, shortcut and budget writes. Use a user-scoped session bus name or access-controlled local IPC. Validate command kinds, path lengths and caller identity. Forward open requests and activation signals without text in process arguments. Serialize simultaneous requests.
