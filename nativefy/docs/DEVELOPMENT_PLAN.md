@@ -66,9 +66,17 @@ Depends on NAT-002, NAT-003.
 
 Depends on NAT-001.
 
-- [ ] Implement versioned TOML, SQLite, personal add/remove, dialect and optional last saved path.
+- [x] Implement versioned TOML, SQLite, personal add/remove, dialect and optional last saved path.
 - [ ] Run T01 and simulate failed migrations and missing files.
 - [ ] **Acceptance** — Defaults launch empty. No drafts persist. User entries survive restart.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
+
+- `crates/nativefy-settings` passed 23 tests in temporary folders.
+- Simulated: failed and successful migration, newer schema, damaged TOML and database, missing files and read-only folders. Refused files stayed byte-identical.
+- Preferences and terms written by one process were read by another.
+- A draft marker did not appear in the persisted files.
+- Open: T01 needs the finished app with both dialects, on GNOME and Plasma. The window does not use this crate until NAT-009 and NAT-011. Acceptance stays open until then.
 
 ### NAT-008 — Implement the offline adapter
 

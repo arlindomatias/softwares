@@ -47,6 +47,32 @@ Native requirements, observed on Ubuntu 26.04.1:
 
 The Linux dependency tree has no HTTP or TLS client crate. License expressions of locked Linux crates are permissive or offer a permissive choice. Notices, attribution and advisories are not yet reviewed.
 
+## Settings storage
+
+Adopted on 2026-12-28 for NAT-007. Each was the latest stable release on crates.io that day. All are pinned in `crates/nativefy-settings/Cargo.toml`.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `rusqlite` | 0.44.0 | MIT | SQLite for personal terms. Only the `bundled` feature. |
+| `libsqlite3-sys` | 0.41.0 | MIT | Pulled by `rusqlite`. Compiles SQLite 3.55.0, which is public domain. |
+| `toml` | 1.2.3 | MIT or Apache-2.0 | Preferences file. |
+| `serde` | 1.0.230 | MIT or Apache-2.0 | Typed preferences. Already locked through Iced. |
+| `tempfile` | 3.27.0 | MIT or Apache-2.0 | Private sibling file for atomic replacement. Already locked through Iced. |
+
+Alternatives considered:
+
+- System SQLite. It needs `libsqlite3-dev` to build and adds a runtime package. Its version would vary.
+- `redb`. Pure Rust, but the plan names SQLite.
+- `rusqlite_migration`. One `user_version` loop is enough.
+- `directories`, `etcetera` or `xdg`. Two XDG variables need a few lines of `std`. Windows paths are left to NAT-032.
+- `toml_edit`. Preserving hand-written comments is not required. Saving drops them.
+
+Native requirements: a C compiler at build time. `build-essential` already provides one. No new runtime library is expected.
+
+No HTTP or TLS client crate is in the Linux tree. Notices and advisories are not yet reviewed.
+
+Cost: a stripped release program calling the whole API was 2,802,976 bytes. An empty program was 337,200 bytes. The difference is about 2.5 MB, mostly SQLite. No speed or memory benchmark was run.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.
