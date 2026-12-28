@@ -64,6 +64,17 @@ For NAT-009 and NAT-011. `text_editor::Content` holds its own copy of the text. 
 - After undo, redo or an accepted proposal, rebuild with `Content::with_text` and restore the caret with `move_to`. A column is a byte index within its line. This reshapes the whole text.
 - A BOM is an ordinary invisible character here. NAT-009 must keep the user from deleting it.
 
+### Offline analyzer
+
+Implemented in `crates/nativefy-engine` for NAT-008.
+
+- `Analyzer` takes a `Snapshot` and sorted prose ranges. One call covers one block or the whole text.
+- Text between the ranges of a call is hidden from Harper. A sentence must not cross calls.
+- It is not `Send`. The worker thread owns it.
+- It loads on the first text. `release` drops what Harper allows to be dropped.
+- On a dialect change call `set_dialect` and `Document::advance_generation`.
+- `capabilities` lists what the interface may advertise.
+
 ## Lifetime
 
 One logical GUI instance per user. A lightweight resident may launch a separate on-demand editor process if profiling justifies it. Keep a single owner for documents, shortcut and budget writes. Use a user-scoped session bus name or access-controlled local IPC. Validate command kinds, path lengths and caller identity. Forward open requests and activation signals without text in process arguments. Serialize simultaneous requests.
@@ -84,7 +95,7 @@ Use atomic settings replacement and transactional, versioned database migrations
 
 `crates/nativefy-settings` implements preferences and personal terms. The files are `settings.toml` and `user.db`. Both are readable by the user only.
 
-- Personal terms compare byte for byte. `pH`, `PH` and `ph` are three terms. There is no case folding or Unicode normalization. Surrounding spaces are trimmed. Matching at sentence start is left to NAT-008.
+- Personal terms compare byte for byte. `pH`, `PH` and `ph` are three terms. There is no case folding or Unicode normalization. Surrounding spaces are trimmed. The engine compares in NFC. A lowercase term also matches its capitalized form at sentence start.
 - A damaged, newer or unreadable store is never rewritten. It refuses changes and returns recovery steps. Preferences then show the defaults. Terms are listed on a best effort basis.
 - A failed migration rolls back in one transaction. Released migrations are never edited.
 - The last saved path is stored only after opt-in. Opting out erases it. A missing file is reported once.

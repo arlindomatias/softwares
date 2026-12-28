@@ -1,6 +1,6 @@
 # Performance budgets and measurement
 
-[Plan](../PLANNING.md) · Targets for engineering validation. No figures below are measured results.
+[Plan](../PLANNING.md) · Targets for engineering validation. No figures in the tables below are measured results.
 
 Use an x86_64 dual-core system with 4 GB RAM and integrated graphics as the minimum reference. Start on Ubuntu 26.04. Record exact CPU, storage, power mode, RAM, compositor, scaling, backend, build flags, package versions and active rules. Repeat on Windows 10 and 11 when available. No dedicated GPU requirement. Record installer, expanded and optional resource sizes without a hard distribution cap.
 
@@ -35,3 +35,7 @@ Proposed measurement convention uses p95 and reports p50 alongside it. Record fi
 4. Compare release-to-release results and investigate misses by component. Check throughput, precision and memory after any optimization. Publish measured exceptions and remediation tasks. Never lower precision silently to meet latency.
 
 Do not claim superiority over Grammarly from these budgets. Any future comparison needs the same hardware, test texts, available feature scope, versions, network conditions and documented methodology.
+
+## Measured so far
+
+The offline engine alone holds 122 MB PSS once loaded and 119 MB after release. This exceeds the 25 MB, 80 MB and 120 MB ceilings once a window is added. Warm 100, 1,000, 10,000 and 50,000 words meet the time targets on a faster machine than the reference. See [adapter cost](HARPER_AUDIT.md#adapter-cost). The maintainer has not yet decided on the budgets.

@@ -1,0 +1,65 @@
+# id	dialect	domain	profile	text	note
+T001	both	general	General	I [[recieve=>receive@mech]] many emails.	audit probe
+T002	both	general	General	The [[acheivement=>achievement@mech]] was noted.	spelling
+T003	both	academic	Academic	A [[sucessful=>successful@mech]] trial was run.	spelling
+T004	both	general	General	The [[childs=>children@mech,agr]] are asleep.	plural
+T005	both	general	General	[[i=>I@mech]] agree with the reviewer.	capitalization
+T006	both	general	General	We flew to [[london=>London@mech]] last week.	proper noun
+T007	both	general	General	[[this=>This@mech]] is the first sentence.	sentence capitalization
+T008	both	general	General	It works. [[it=>It@mech]] was tested twice.	sentence capitalization
+T009	both	general	General	We met on [[friday=>Friday@mech]].	weekday
+T010	both	general	General	He studies [[french=>French@mech]] and history.	language name
+T011	both	general	General	Wait[[ ,=>,@mech]] then continue.	space before comma
+T012	both	general	General	Red[[,green=>, green@mech]] and blue were used.	comma spacing
+T013	both	general	General	The value[[  => @mech]]is low.	double space
+T014	both	general	General	We saw [[a a=>a@mech]] bird.	repetition
+T015	both	general	General	It is [[in in=>in@mech]] the box.	repetition
+T016	both	general	General	You [[dont=>don't@mech]] need it.	apostrophe
+T017	both	general	General	We [[wont=>won't@mech]] be late.	apostrophe
+T018	both	general	General	[[Ive=>I've@mech]] read the report.	apostrophe
+T019	both	general	General	The cat licked [[it's=>its@mech,lex]] paw.	its
+T020	both	general	General	She [[go=>goes@agr]] to the office.	agreement
+T021	both	general	General	He [[have=>has@agr]] a dog.	agreement
+T022	both	general	General	She [[don't=>doesn't@agr]] know the answer.	agreement
+T023	both	general	General	The results [[indicates=>indicate@agr]] a trend.	agreement
+T024	both	general	General	There [[is=>are@agr]] several options.	agreement
+T025	both	general	General	He bought [[a=>an@agr]] umbrella.	article
+T026	both	general	General	I saw [[an=>a@agr]] dog.	article
+T027	both	general	General	[[Me=>I@agr]] went to the office.	pronoun
+T028	both	general	General	I [[have went=>have gone@verb]] there before.	participle
+T029	both	general	General	She had [[went=>gone@verb]] home.	participle
+T030	both	general	General	He has [[took=>taken@verb]] the exam.	participle
+T031	both	general	General	We did not [[saw=>see@verb]] it.	did past
+T032	both	general	General	I want to [[working=>work@verb]] here.	infinitive
+T033	both	general	General	She will [[goes=>go@verb]] tomorrow.	modal
+T034	both	general	General	I [[would of=>would have@verb,lex]] helped.	modal of
+T035	both	general	General	This is [[more better=>better@verb]] than before.	comparative
+T036	both	general	General	It depends [[of=>on@verb]] the price.	preposition
+T037	both	general	General	We [[discussed about=>discussed@verb]] the plan.	preposition
+T038	both	general	General	She is married [[with=>to@verb]] him.	preposition
+T039	both	general	General	[[Their=>They're@lex]] going home.	homophone
+T040	both	general	General	This costs [[to=>too@lex]] much.	homophone
+T041	both	general	General	He is older [[then=>than@lex]] me.	then than
+T042	both	general	General	The policy had an [[affect=>effect@lex]] on prices.	confused
+T043	both	general	General	I want to [[loose=>lose@lex]] weight.	confused
+T044	both	general	General	I [[don't know nothing=>don't know anything@sent]].	double negative
+T045	both	general	General	Please [[return back=>return@sent]] tomorrow.	redundancy
+T046	both	general	General	[[Because the sample.=>Because of the sample.@sent]]	fragment
+T047	us	general	General	The [[neighbour=>neighbor@mech,reg]] waved.	regional
+T048	gb	general	General	The [[neighbor=>neighbour@mech,reg]] waved.	regional
+T049	us	general	General	The [[centre=>center@mech,reg]] opened.	regional
+T050	gb	general	General	The [[color=>colour@mech,reg]] faded.	regional
+T051	both	general	General	She goes to work by bus.	clean
+T052	both	general	General	She had had enough.	clean had had
+T053	both	general	General	I saw that that was true.	clean that that
+T054	both	biomedical	Biomedical	The patient had a flat affect.	clean clinical
+T055	both	general	General	The file "recieve_data" is open.	clean snake case
+T056	both	general	General	Run `recieve()` now.	clean code
+T057	both	general	General	See https://example.org/recieve and mail a.b@example.org today.	clean url and email
+T058	both	general	General	The naïve method works.	clean NFD
+T059	gb	general	General	He said "Color Purple" is a title.	clean quoted title
+T060	both	biomedical	Biomedical	BRCA1 expression was measured in 12 samples.	clean gene
+T061	both	general	General	Our iPhone app uses a myVariable field.	clean camel case
+T062	both	general	General	The NATO summit ended.	clean acronym
+T063	both	general	General	He visited a university for an hour.	clean articles
+T064	both	general	General	The dog wagged its tail.	clean its

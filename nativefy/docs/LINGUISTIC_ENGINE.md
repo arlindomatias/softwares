@@ -12,6 +12,8 @@ Ship both en-US and en-GB dictionaries inside the base installation. One selecte
 4. Rank up to five distinct replacements by contextual fit when available, dialect, morphology, edit distance and frequency. Retain original capitalization where appropriate. Prefer abstention when candidates are weak.
 5. Return document and revision, rule ID and version, source range and expected text, category, confidence band, explanation in English, ranked edits and safety flags. Deduplicate identical edits. Display conflicting alternatives together. Do not chain overlapping fixes.
 
+The first adapter covers only part of this flow. See [HARPER_AUDIT.md](HARPER_AUDIT.md#adapter-nat-008) for what it skips and misses. It has no scorer and no sentence review.
+
 ## Coverage inventory
 
 | Group | Required behavior | Positive fixture | Control or caveat |

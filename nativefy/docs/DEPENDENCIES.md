@@ -83,6 +83,15 @@ Cleared with conditions. The published `harper-brill` embeds models trained on C
 
 See the [full audit](HARPER_AUDIT.md) for inventory, coverage, costs and alternatives.
 
+NAT-008 added these to `crates/nativefy-engine`. All were already locked, so no new crate is built.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `icu_normalizer` | 2.4.0 | Unicode-3.0 | NFC before Harper. |
+| `unicode-segmentation` | 1.14.0 | MIT or Apache-2.0 | Map NFC offsets back to graphemes. |
+| `libc` | 0.2.192 | MIT or Apache-2.0 | `malloc_trim`. Linux with glibc only. One `unsafe` call. |
+| `proptest` | 1.12.0 | MIT or Apache-2.0 | Tests only. |
+
 ## Core contracts
 
 Adopted on 2026-12-28 for NAT-006. Each was the latest release on crates.io that day. Pinned in `crates/nativefy-core/Cargo.toml`.
