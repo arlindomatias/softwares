@@ -26,6 +26,8 @@ Start empty by default. Opt-in restoration reopens the last saved path from disk
 
 ## Preserving a manuscript
 
+The [NAT-005 probe](STRUCTURED_DOCUMENTS_PROBE.md) records safe and blocked ranges on synthetic fixtures. It grants no production write support.
+
 A DOCX word can span multiple runs. Build a projection from each visible interval to its XML part, node and intra-node positions. Keep opaque content including Zotero, Mendeley and EndNote field instructions and results outside editable ranges. For a split word, preserve identical styling or require an unambiguous run allocation. Block changes crossing protected fields, incompatible styles, unresolved revisions or unknown structure. Provide a reason and offer detached text review.
 
 Keep the original package for standard editing. Preserve untouched parts byte-for-byte after decompression, including unknown parts. Compare semantic structure and relationships in changed XML. Do not rebuild a document from its extracted text. Digitally signed or encrypted documents require explicit support. Otherwise fail safely and explain. Never strip a signature silently.

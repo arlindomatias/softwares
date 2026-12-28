@@ -57,9 +57,16 @@ Depends on NAT-001.
 
 Depends on NAT-001.
 
-- [ ] Build a synthetic run-split DOCX, styled ODT and linked TeX sample. Map a single proposed correction.
-- [ ] Compare package and source invariants in T06 and T07.
-- [ ] **Acceptance** — Record safe and blocked ranges. This experiment grants no production write support.
+- [x] Build a synthetic run-split DOCX, styled ODT and linked TeX sample. Map a single proposed correction.
+- [x] Compare package and source invariants in T06 and T07.
+- [x] **Acceptance** — Record safe and blocked ranges. This experiment grants no production write support.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
+
+- `crates/nativefy-documents-probe` passed 11 tests. [Ranges and limits](STRUCTURED_DOCUMENTS_PROBE.md).
+- LibreOffice text export of edited DOCX and ODT differed only in the corrected word.
+- The second item covers package and source invariants. Word, native revision handling and TeX partial-failure recovery stay open for NAT-023 to NAT-026.
+- No production write support is granted.
 
 ### NAT-006 — Define revision and edit contracts
 

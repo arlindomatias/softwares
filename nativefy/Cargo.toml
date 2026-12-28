@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/nativefy-core",
+    "crates/nativefy-documents-probe",
     "crates/nativefy-engine",
     "crates/nativefy-gui",
     "crates/nativefy-settings",

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.3">
+  <office:automatic-styles>
+    <style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>
+  </office:automatic-styles>
+  <office:body>
+    <office:text>
+      <text:p>We <text:span text:style-name="T1">rec</text:span><text:span text:style-name="T1">ieved</text:span> the samples.</text:p>
+      <text:p>Keep them <text:span text:style-name="T1">sep</text:span>erate today.</text:p>
+      <table:table table:name="Table1"><table:table-column/><table:table-row><table:table-cell><text:p>A tabel cell.</text:p></table:table-cell></table:table-row></table:table>
+      <text:p>This <office:annotation office:name="c1"><dc:creator>Fixture</dc:creator><text:p>Synthetic comment.</text:p></office:annotation>claim<office:annotation-end office:name="c1"/> needs work.</text:p>
+      <text:p>Today is <text:date text:fixed="true">2026-01-01</text:date> here.</text:p>
+    </office:text>
+  </office:body>
+</office:document-content>

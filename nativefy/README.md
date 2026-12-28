@@ -42,6 +42,7 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 |---|---|
 | `crates/nativefy-core` | Shared types. No GUI, file format or network code. |
 | `crates/nativefy-engine` | Harper audit surface. Not used by the window yet. [Not cleared to ship](docs/HARPER_AUDIT.md). |
+| `crates/nativefy-documents-probe` | NAT-005 experiment on DOCX, ODT and TeX. Not shipped. |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
 | `crates/nativefy-settings` | Preferences and personal terms. Not used by the window yet. |
 
