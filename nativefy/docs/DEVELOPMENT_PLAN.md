@@ -26,9 +26,15 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
 
 Depends on NAT-001.
 
-- [ ] Pin Harper and trace embedded resources and transitive terms. Record the MIT distribution decision.
-- [ ] Check en-US and en-GB contrasts, clean cases and one grammar rule per dialect offline.
-- [ ] **Acceptance** — Publish the coverage and license inventory or select a cleared existing alternative before integration.
+- [x] Pin Harper and trace embedded resources and transitive terms. Record the MIT distribution decision.
+- [x] Check en-US and en-GB contrasts, clean cases and one grammar rule per dialect offline.
+- [x] **Acceptance** — Publish the coverage and license inventory or select a cleared existing alternative before integration.
+
+Evidence, 2026-12-28. Details in the [Harper audit](HARPER_AUDIT.md).
+
+- `harper-core =3.2.0` pinned. Unknown origins are marked in the inventory.
+- 7 tests passed, also with no network under `bwrap --unshare-net`.
+- Open: binary distribution is blocked by the trained models in `harper-brill`. A maintainer decision is needed.
 
 ### NAT-003 — Prove the editor layout
 

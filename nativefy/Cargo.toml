@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/nativefy-core", "crates/nativefy-gui", "crates/nativefy-settings"]
+members = [
+    "crates/nativefy-core",
+    "crates/nativefy-engine",
+    "crates/nativefy-gui",
+    "crates/nativefy-settings",
+]
 resolver = "3"
 
 [workspace.package]

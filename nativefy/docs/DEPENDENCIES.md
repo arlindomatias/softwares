@@ -73,6 +73,14 @@ No HTTP or TLS client crate is in the Linux tree. Notices and advisories are not
 
 Cost: a stripped release program calling the whole API was 2,802,976 bytes. An empty program was 337,200 bytes. The difference is about 2.5 MB, mostly SQLite. No speed or memory benchmark was run.
 
+## Harper
+
+Audited on 2026-12-28 for NAT-002. `harper-core =3.2.0` with default features off. Apache-2.0.
+
+Cleared for development with conditions. **Not cleared for binary distribution as published.** `harper-brill` embeds models trained on CC BY-NC-SA treebanks. The dictionary appears to derive from SCOWL and needs its notices.
+
+See the [full audit](HARPER_AUDIT.md) for inventory, coverage, costs and alternatives.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.
