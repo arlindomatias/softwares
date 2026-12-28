@@ -78,9 +78,15 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
 
 Depends on NAT-002, NAT-003.
 
-- [ ] Implement snapshot IDs, generation checks, scalar conversion, protected ranges and undo transactions.
-- [ ] Property-test offsets and conflicts in T02 and T03.
-- [ ] **Acceptance** — No stale result or overlapping edit changes text. Undo restores the initial bytes.
+- [x] Implement snapshot IDs, generation checks, scalar conversion, protected ranges and undo transactions.
+- [x] Property-test offsets and conflicts in T02 and T03.
+- [x] **Acceptance** — No stale result or overlapping edit changes text. Undo restores the initial bytes.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Contract](ARCHITECTURE.md#revision-and-edit-contract).
+
+- `crates/nativefy-core` passed 12 contract tests and 6 property tests of 1,000 cases each.
+- Deliberately broken checks made these tests fail.
+- Open: T02 input method, wrapping and incremental scans. T03 Markdown parsing and saving belong to NAT-009 and NAT-010. The window does not use these contracts yet.
 
 ### NAT-007 — Persist preferences and user terms
 
