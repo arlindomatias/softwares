@@ -1,0 +1,146 @@
+# id	dialect	domain	profile	text	note
+H001	both	general	General	The meeting was [[adress=>address@mech]] by the director.	spelling
+H002	both	general	General	We [[beleive=>believe@mech]] the plan is sound.	spelling
+H003	both	general	General	Please send the file [[tomorow=>tomorrow@mech]].	spelling
+H004	both	general	General	The results were [[definately=>definitely@mech]] surprising.	spelling
+H005	both	general	General	She has a lot of [[knowlege=>knowledge@mech]] about birds.	spelling
+H006	both	general	General	This is a [[seperate=>separate@mech]] issue.	spelling
+H007	both	general	General	The error [[occured=>occurred@mech]] twice last week.	spelling
+H008	both	academic	Academic	The [[enviroment=>environment@mech]] affects the outcome.	spelling
+H009	both	academic	Academic	Our [[hypotesis=>hypothesis@mech]] was not confirmed.	spelling
+H010	both	academic	Academic	The [[analisys=>analysis@mech]] included all participants.	spelling, transfer
+H011	both	ptbr	General	He is a [[responsable=>responsible@mech]] student.	transfer spelling
+H012	both	ptbr	General	The house has a big [[garten=>garden@mech]].	spelling
+H013	both	ptbr	Academic	We need more [[informations=>information@agr,mech]] about the cohort.	transfer uncountable
+H014	both	ptbr	General	They gave me two good [[advices=>pieces of advice@agr,mech]].	transfer uncountable
+H015	both	ptbr	Academic	The [[equipments=>equipment@agr,mech]] arrived on Friday.	transfer uncountable
+H016	both	general	General	The [[womans=>women@agr,mech]] arrived early.	plural
+H017	both	general	General	[[i=>I@mech]] will call you after lunch.	capitalization
+H018	both	general	General	My brother and [[i=>I@mech]] went home.	capitalization
+H019	both	general	General	We moved to [[paris=>Paris@mech]] in May.	capitalization
+H020	both	general	General	[[the=>The@mech]] train was late again.	sentence capitalization
+H021	both	general	General	The lab is closed. [[we=>We@mech]] will return on Monday.	sentence capitalization
+H022	both	general	General	I visited the museum on [[tuesday=>Tuesday@mech]].	capitalization
+H023	both	general	General	The course starts in [[january=>January@mech]].	capitalization
+H024	both	general	General	She speaks [[english=>English@mech]] very well.	capitalization
+H025	both	general	General	We bought apples[[ ,=>,@mech]] pears and plums.	space before comma
+H026	both	general	General	The sample was frozen[[ .=>.@mech]]	space before period
+H027	both	general	General	However[[,the=>, the@mech]] data were incomplete.	missing space after comma
+H028	both	general	General	The test[[  => @mech]]was repeated.	double space
+H029	both	general	General	He opened [[the the=>the@mech]] window.	repetition
+H030	both	general	General	We will meet [[at at=>at@mech]] noon.	repetition
+H031	both	general	General	This method is [[is=>@mech]] widely used.	repetition
+H032	both	general	General	I [[cant=>can't@mech]] find my keys.	apostrophe
+H033	both	general	General	She [[doesnt=>doesn't@mech]] like coffee.	apostrophe
+H034	both	general	General	[[Its=>It's@mech,lex]] raining again.	apostrophe
+H035	both	general	General	The company changed [[it's=>its@mech,lex]] policy.	apostrophe
+H036	both	general	General	[[Im=>I'm@mech]] ready to start.	apostrophe
+H037	both	general	General	He [[don't=>doesn't@agr]] have a car.	agreement
+H038	both	general	General	She [[walk=>walks@agr]] to school every day.	agreement
+H039	both	general	General	They [[was=>were@agr]] very tired.	agreement
+H040	both	general	General	The list of items [[are=>is@agr]] on the desk.	agreement
+H041	both	general	General	The children [[plays=>play@agr]] in the garden.	agreement
+H042	both	general	General	There [[is=>are@agr]] many reasons for this.	agreement
+H043	both	general	General	Each of the students [[have=>has@agr]] a laptop.	agreement
+H044	both	general	General	I [[has=>have@agr]] a question about the schedule.	agreement
+H045	both	general	General	He ate [[a=>an@agr]] orange.	article
+H046	both	general	General	This is [[an=>a@agr]] useful tool.	article
+H047	both	general	General	We waited for [[a=>an@agr]] honest answer.	article
+H048	both	academic	Academic	[[An=>A@agr]] one-way test was used.	article
+H049	both	general	General	[[Me and him=>He and I@agr]] finished the report.	pronoun case
+H050	both	general	General	I have [[saw=>seen@verb]] that movie.	participle
+H051	both	general	General	He has [[wrote=>written@verb]] three letters.	participle
+H052	both	general	General	They had already [[ate=>eaten@verb]] dinner.	participle
+H053	both	general	General	She did not [[went=>go@verb]] to class.	tense after did
+H054	both	general	General	We want to [[goes=>go@verb]] now.	infinitive
+H055	both	general	General	He will [[comes=>come@verb]] later.	modal plus verb
+H056	both	general	General	You should [[of=>have@verb,lex]] told me.	modal of
+H057	both	general	General	This box is [[more heavier=>heavier@verb]] than that one.	double comparative
+H058	both	general	General	It was the [[most biggest=>biggest@verb]] project so far.	double superlative
+H059	both	ptbr	General	It depends [[of=>on@verb]] the weather.	transfer preposition
+H060	both	ptbr	General	I am married [[with=>to@verb]] a nurse.	transfer preposition
+H061	both	ptbr	General	She is interested [[on=>in@verb]] history.	transfer preposition
+H062	both	ptbr	General	We arrived [[to=>at/in@verb]] the station at six.	transfer preposition
+H063	both	ptbr	General	He is good [[in=>at@verb]] mathematics.	transfer preposition
+H064	both	ptbr	General	I [[have 30 years=>am 30 years old@verb,lex]] and live in Recife.	transfer age
+H065	both	ptbr	General	Can you [[explain me=>explain to me@verb]] the rule?	transfer
+H066	both	ptbr	General	I want to [[make a question=>ask a question@verb,lex]] about the exam.	transfer collocation
+H067	both	ptbr	Academic	[[Is=>It is@sent,verb]] important to wash your hands.	transfer null subject
+H068	both	ptbr	General	She works here [[since=>for@verb]] two years.	transfer since
+H069	both	ptbr	Academic	[[In the last years=>In recent years@verb,lex]], costs have risen.	transfer
+H070	both	ptbr	General	Today I will [[assist=>watch@lex]] a movie at home.	false friend
+H071	both	ptbr	General	The [[pretend=>plan@lex]] is to travel next year.	false friend
+H072	both	general	General	[[Their=>They're@lex]] coming to dinner tonight.	homophone
+H073	both	general	General	I think [[your=>you're@lex]] right about that.	homophone
+H074	both	general	General	The soup is [[to=>too@lex]] hot to eat.	homophone
+H075	both	general	General	She is taller [[then=>than@lex]] her sister.	then than
+H076	both	general	General	Please [[loose=>lose@lex]] no time.	confused words
+H077	both	academic	Academic	The drug had a strong [[affect=>effect@lex]] on sleep.	confused words
+H078	both	academic	Academic	The change may [[effect=>affect@lex]] the final score.	confused words
+H079	both	general	General	We need to [[advice=>advise@lex]] the client today.	noun verb
+H080	both	general	General	Take a deep [[breathe=>breath@lex]] before you begin.	noun verb
+H081	both	general	General	I do not have [[no=>any@sent]] money.	double negative
+H082	both	general	General	They never told [[nobody=>anybody@sent]] about it.	double negative
+H083	both	general	General	[[Although the weather was bad.=>Although the weather was bad,@sent]]	fragment
+H084	both	general	General	Please [[repeat again=>repeat@sent]] the last step.	redundancy
+H085	both	general	General	The two teams will [[collaborate together=>collaborate@sent]].	redundancy
+H086	both	general	General	We made the [[final end=>end@sent]] of the list.	redundancy
+H087	us	general	General	The [[colour=>color@mech,reg]] of the wall is pale.	regional
+H088	us	general	General	We visited the [[theatre=>theater@mech,reg]] downtown.	regional
+H089	us	academic	Academic	The [[behaviour=>behavior@mech,reg]] changed over time.	regional
+H090	us	biomedical	Biomedical	The [[tumour=>tumor@mech,reg]] was removed.	regional
+H091	gb	general	General	My favorite [[flavor=>flavour@mech,reg]] is mint.	regional
+H092	gb	general	General	The town [[center=>centre@mech,reg]] is busy.	regional
+H093	gb	academic	Academic	The [[labor=>labour@mech,reg]] market is weak.	regional
+H094	gb	biomedical	Biomedical	Blood [[hemoglobin=>haemoglobin@mech,reg]] was measured.	regional
+H095	both	biomedical	Biomedical	The [[patiens=>patients@mech]] gave written consent.	spelling
+H096	both	biomedical	Biomedical	Protein [[expresion=>expression@mech]] was quantified by blotting.	spelling
+H097	both	biomedical	Biomedical	The [[treatement=>treatment@mech]] lasted six weeks.	spelling
+H098	both	biomedical	Biomedical	Cells were [[incubted=>incubated@mech]] overnight.	spelling
+H099	both	biomedical	Biomedical	The mice [[was=>were@agr]] fed a normal diet.	agreement
+H100	both	biomedical	Biomedical	Each sample [[were=>was@agr]] tested in triplicate.	agreement
+H101	both	biomedical	Biomedical	We [[have showed=>have shown@verb]] that the pathway is active.	participle
+H102	both	biomedical	Biomedical	[[A=>An@agr]] RNA extraction kit was used.	article before initialism
+H103	both	biomedical	Biomedical	Survival depends [[of=>on@verb]] early diagnosis.	transfer preposition
+H104	both	general	General	The committee approved the budget after a short debate.	clean
+H105	both	general	General	She had had the same car for ten years.	clean had had
+H106	both	general	General	I know that that answer was wrong.	clean that that
+H107	both	general	General	We visited a university and waited for an hour.	clean articles
+H108	both	general	General	It is a European standard and a one-time fee.	clean articles
+H109	both	general	General	The dog wagged its tail when it saw us.	clean its
+H110	both	general	General	Their house is over there, and they're very proud of it.	clean homophones
+H111	both	general	General	I would rather walk than take the bus.	clean than
+H112	both	general	General	If I were you, I would wait.	clean subjunctive
+H113	both	general	General	The team is meeting, and the staff are divided.	clean collective
+H114	both	general	General	Neither of the options is ideal.	clean agreement
+H115	both	general	General	The number of users has grown, and a number of them have complained.	clean agreement
+H116	both	general	General	He suggested that she go home early.	clean mandative
+H117	both	general	General	Where did you leave the keys?	clean question
+H118	both	general	General	Thanks, Maria, for the quick reply.	clean name
+H119	both	general	General	Dr. Oliveira and Mr. Nakamura will attend.	clean names
+H120	both	general	General	Send it to ana.souza@example.org before Friday.	clean email
+H121	both	general	General	The guide is at https://example.org/getting-startd for now.	clean url
+H122	both	general	General	Open /home/user/projcts/notes.txt and save it.	clean path
+H123	both	general	General	Call the getUserNme function or read max_retrys first.	clean identifiers
+H124	both	general	General	Run `teh --forse` in the terminal.	clean code
+H125	both	general	General	Great work 🎉 and thank you all 👩‍🔬 for coming.	clean emoji
+H126	both	general	General	The café on the corner serves a fine crème brûlée.	clean accents
+H127	both	academic	Academic	The data were analyzed, and the findings are discussed below.	clean data plural
+H128	both	academic	Academic	These criteria were defined before the study began.	clean plural
+H129	both	academic	Academic	Passive voice is common in the methods section.	clean
+H130	both	academic	Academic	Smith et al. reported similar findings in 2019.	clean citation
+H131	both	biomedical	Biomedical	Mutations in BRCA1 and TP53 were detected by PCR.	clean genes
+H132	both	biomedical	Biomedical	Patients received 5mg of the drug twice daily.	clean units
+H133	both	biomedical	Biomedical	We added 10 mmol/L of glucose and 2 µL of buffer.	clean units
+H134	both	biomedical	Biomedical	The patient had a blunted affect on examination.	clean clinical affect
+H135	both	biomedical	Biomedical	The median age was 62 years (IQR 54-71; p < 0.001).	clean statistics
+H136	both	biomedical	Biomedical	Escherichia coli was cultured on agar plates.	clean taxonomy
+H137	both	biomedical	Biomedical	Staining for Ki-67 and HER2 was scored by two pathologists.	clean markers
+H138	both	biomedical	Biomedical	Apoptosis of hepatocytes was assessed by immunohistochemistry.	clean terms
+H139	both	biomedical	Biomedical	Metformin and atorvastatin were continued during follow-up.	clean drugs
+H140	us	general	General	The color of the harbor changed at dawn.	clean american
+H141	us	general	General	We organized the program and analyzed the labor costs.	clean american
+H142	gb	general	General	The colour of the harbour changed at dawn.	clean british
+H143	gb	general	General	We organised the programme and analysed the labour costs.	clean british
+H144	gb	general	General	She recommended the book "The Color Purple" to us.	clean quoted title
+H145	us	general	General	We walked past the "National Theatre" sign.	clean quoted title

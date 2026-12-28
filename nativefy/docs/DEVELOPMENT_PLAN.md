@@ -108,9 +108,17 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
 
 Depends on NAT-006, NAT-007.
 
-- [ ] Bundle both variants. Connect Harper, rule IDs, local explanations and five-candidate maximum.
+- [x] Bundle both variants. Connect Harper, rule IDs, local explanations and five-candidate maximum.
 - [ ] Run a first held-out evaluation and T01. Inspect dialect switching.
-- [ ] **Acceptance** — Only supported categories are advertised. Unvalidated rules stay out of high-confidence actions.
+- [x] **Acceptance** — Only supported categories are advertised. Unvalidated rules stay out of high-confidence actions.
+
+Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64. [Report](LANGUAGE_REPORT.md) and [adapter](HARPER_AUDIT.md#adapter-nat-008).
+
+- `crates/nativefy-engine` passed 16 adapter tests and 7 audit tests, also without a network.
+- 27 rules are on. `capabilities` lists only their groups. No rule is High.
+- The first held-out run and dialect switching are done. An AI agent wrote the set.
+- Open: T01 needs the finished app on GNOME and Plasma. No interface uses the engine yet.
+- Open: the memory budget at 1,000 words needs the maintainer's decision.
 
 ### NAT-009 — Build safe TXT and Markdown editing
 

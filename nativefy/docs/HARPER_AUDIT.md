@@ -38,7 +38,7 @@ Nativefy's original code stays MIT. A binary that contains Harper is not MIT onl
 | Upstream commit | `ea9ab1b8f95be99a5d4040c53be92a6c2ad7f7f3`, tag `v3.2.0` |
 
 - `thesaurus` is off. Its data is not embedded and was not audited.
-- `concurrent` is off. It switches `Rc` to `Arc`. NAT-008 may need it for threads. It adds `boxcar`, not audited here.
+- `concurrent` is off. It switches `Rc` to `Arc` and adds `boxcar`. NAT-008 did not need it, so `boxcar` is not audited.
 - The repository also has tags `v3.3.0` and `v3.4.0`. crates.io listed 3.2.0 as latest.
 
 ## Resource inventory
@@ -153,7 +153,73 @@ Other observed behavior for NAT-008:
 - A decomposed accent splits the word. `naïve` in NFD gives two findings. Precomposed text is clean.
 - British suggestions for `liters` did not include `litres`.
 - `childs` gets two conflicting suggestion lists from two rules.
-- Spans count characters with an exclusive end. `byte_range` converts them. A test covers accents and emoji.
+- Spans count characters with an exclusive end. `OffsetIndex` in core converts them. A test covers accents and emoji.
+
+This table and list describe full curated Harper. The adapter differs, see below.
+
+## Adapter (NAT-008)
+
+`crates/nativefy-engine` runs 27 rules listed in `rules.rs`. All other rules stay off. Each listed rule passed a probe in `eval/tuning.tsv`. Scores are in [LANGUAGE_REPORT.md](LANGUAGE_REPORT.md).
+
+Harper facts that shape it, read in the 3.2.0 source:
+
+- Single rules are private. The adapter builds the whole `LintGroup` and enables its list.
+- The dictionary lives in statics, about two copies of the word map. It cannot be freed. A fork would be needed.
+- Building the group also builds those statics. A custom dictionary would only add a copy.
+- `release` drops the rules and caches. It then calls glibc `malloc_trim`.
+
+`Analyzer` is not `Send`. A worker thread creates and owns it. `Snapshot` goes in and findings come out. This needs no `concurrent` feature. A panic inside Harper would end that thread.
+
+| Observed above | Adapter |
+|---|---|
+| Later `@` defeats URL skipping | Fixed. The adapter drops findings on URLs, email and paths. |
+| Backticks, `snake_case`, `BRCA1` | Fixed. Code is masked. Identifiers and tokens with digits are skipped. |
+| Decomposed accents split words | Fixed. Harper reads NFC. Ranges map back to source graphemes. |
+| Quoted title flagged in British | Fixed for capitalized words the dictionary knows. |
+| `had had`, `that that` | Suppressed. A true double of these is missed. |
+| Clinical `flat affect` | Suppressed after a short list of clinical words. |
+| Conflicting lists for `childs` | Merged. The specific rule leads. |
+| `cant` also read as a verb | Only the apostrophe fix is offered. |
+
+Still wrong or missing:
+
+- Unknown names, accented loanwords and many scientific terms are flagged.
+- Non-English passages are not detected.
+- A personal term matches one word. Phrases, hyphenated terms and possessives are not covered.
+- All capitals text and any inner capital are never checked.
+- A real typo next to code may be missed by grammar rules.
+- British `liters` suggestions and `-ize` consistency are unchanged.
+
+### Adapter cost
+
+Release build, thin default profile. AMD Ryzen 5 3400G, Ubuntu 26.04.1. Other builds were running, load average 2 to 7. 30 fresh processes per size. PSS in decimal MB, median. The process holds the engine alone, no window.
+
+| Words | Before load | Loaded | After text | After release |
+|---:|---:|---:|---:|---:|
+| 100 | 1.2 | 121.9 | 123.6 | 119.3 |
+| 1,000 | 1.2 | 121.9 | 124.2 | 119.3 |
+| 10,000 | 1.2 | 121.9 | 132.8 | 119.4 |
+| 50,000 | 1.2 | 121.9 | 163.9 | 119.8 |
+
+RSS was 2.5 MB above PSS throughout.
+
+| Time in ms, p50 / p95 | 100 words | 1,000 | 10,000 | 50,000 |
+|---|---|---|---|---|
+| Load with a first one word check | 782 / 840 | 793 / 1119 | 794 / 846 | 750 / 836 |
+| First text after load | 30 / 42 | 50 / 80 | 242 / 275 | 1057 / 1323 |
+| Warm, new text | 1.2 / 2.2 | 21 / 38 | 211 / 243 | 1016 / 1216 |
+| Warm, after a dialect switch | 1.4 / 2.2 | 23 / 41 | 221 / 249 | 1026 / 1152 |
+
+A dialect switch reloads only the rules, about 9 ms. The text is synthetic and repetitive. Times cover `analyze` only.
+
+- `malloc_trim` after load saves about 41 MB. Without it PSS stayed near 161 MB.
+- Release frees 4 to 44 MB. About 119 MB of dictionary remains until exit.
+- Building only listed rules would save little. The rules cost about 3 MB.
+- Only ending the process returns the dictionary. A separate engine process could do that.
+
+```sh
+cargo run --release -p nativefy-engine --example memory -- 1000
+```
 
 ## Cost
 
@@ -170,7 +236,7 @@ Method: release build, default profile. A temporary example read `VmRSS` from `/
 
 MB here means 1,000 of the reported kB. The stripped example was 11,619,608 bytes. An empty one was 337,200 bytes.
 
-This conflicts with [the budgets](PERFORMANCE.md): 80 MB empty editor, 120 MB at 1,000 words. NAT-008 needs lazy loading and a decision on the budget.
+This conflicts with [the budgets](PERFORMANCE.md): 80 MB empty editor, 120 MB at 1,000 words. NAT-008 loads lazily. See [adapter cost](#adapter-cost). The budget decision is open.
 
 ## The stand-in for the blocked models
 
@@ -205,4 +271,4 @@ None is a cleared replacement with grammar rules.
 
 ## Offline check
 
-The audit test binary passed under `bwrap --unshare-net`, where only the loopback interface exists. `unshare -rn` was not permitted on this machine.
+The audit and adapter test binaries passed under `bwrap --unshare-net`, where only the loopback interface exists. `unshare -rn` was not permitted on this machine.

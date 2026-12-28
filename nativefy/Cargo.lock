@@ -1977,6 +1977,11 @@ name = "nativefy-engine"
 version = "0.1.0"
 dependencies = [
  "harper-core",
+ "icu_normalizer",
+ "libc",
+ "nativefy-core",
+ "proptest",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -1,9 +1,58 @@
-//! NAT-002 probes. A few synthetic sentences, not a precision measurement.
+//! NAT-002 probes of the full curated Harper, without the adapter.
+//! A few synthetic sentences, not a precision measurement.
 
-use harper_core::Span;
-use nativefy_engine::{Dialect, byte_range, check};
+use std::ops::Range;
+
+use harper_core::linting::{LintGroup, Suggestion};
+use harper_core::parsers::PlainEnglish;
+use harper_core::spell::FstDictionary;
+use harper_core::{Dialect, Document};
+use nativefy_core::OffsetIndex;
 
 const DIALECTS: [Dialect; 2] = [Dialect::American, Dialect::British];
+
+#[derive(Debug)]
+struct Finding {
+    rule: String,
+    range: Range<usize>,
+    replacements: Vec<String>,
+}
+
+fn check(text: &str, dialect: Dialect) -> Vec<Finding> {
+    let dictionary = FstDictionary::curated();
+    let document = Document::new(text, &PlainEnglish, &dictionary);
+    let mut group = LintGroup::new_curated(dictionary, dialect);
+    let offsets = OffsetIndex::new(text);
+    let mut findings = Vec::new();
+    for (rule, lints) in group.organized_lints(&document) {
+        for lint in lints {
+            let flagged: String = lint
+                .span
+                .get_content(document.get_source())
+                .iter()
+                .collect();
+            findings.push(Finding {
+                rule: rule.clone(),
+                range: offsets
+                    .byte_range(lint.span.start..lint.span.end)
+                    .expect("span inside the text"),
+                replacements: lint
+                    .suggestions
+                    .iter()
+                    .map(|s| match s {
+                        Suggestion::ReplaceWith(new) => new.iter().collect(),
+                        Suggestion::InsertAfter(new) => {
+                            flagged.clone() + &new.iter().collect::<String>()
+                        }
+                        Suggestion::Remove => String::new(),
+                    })
+                    .collect(),
+            });
+        }
+    }
+    findings.sort_by_key(|f| f.range.start);
+    findings
+}
 
 fn flagged(text: &str, dialect: Dialect) -> Vec<(String, String)> {
     check(text, dialect)
@@ -101,13 +150,7 @@ fn grammar_rules_work_in_both_dialects() {
 
 #[test]
 fn character_spans_become_byte_ranges() {
-    let text = "é🎉x";
-    assert_eq!(byte_range(text, Span::new(0, 1)), 0..2);
-    assert_eq!(byte_range(text, Span::new(1, 2)), 2..6);
-    assert_eq!(byte_range(text, Span::new(2, 3)), 6..7);
-    assert_eq!(byte_range(text, Span::new(3, 3)), 7..7);
-
-    let text = "Naïve café owners 🎉 recieve the parcel.";
+    let text = "Na\u{ef}ve caf\u{e9} owners \u{1f389} recieve the parcel.";
     for dialect in DIALECTS {
         let findings = check(text, dialect);
         assert_eq!(findings.len(), 1, "{findings:?}");
