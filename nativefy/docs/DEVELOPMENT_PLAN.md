@@ -41,9 +41,15 @@ Evidence, 2026-12-28. Details in the [Harper audit](HARPER_AUDIT.md).
 
 Depends on NAT-001.
 
-- [ ] Prototype Iced highlighting, popup hit testing and keyboard navigation. Compare available renderers.
+- [x] Prototype Iced highlighting, popup hit testing and keyboard navigation. Compare available renderers.
 - [ ] Run T02 and T15 on both desktops with scaling and wrapped paragraphs.
-- [ ] **Acceptance** — A click and keyboard navigation locate the same range. Document any custom widget work.
+- [x] **Acceptance** — A click and keyboard navigation locate the same range. Document any custom widget work.
+
+Evidence, 2026-12-28, see [EDITOR_LAYOUT.md](EDITOR_LAYOUT.md):
+
+- A wrapper widget around the stock editor draws underlines. Headless tests and synthetic input in isolated KWin and GNOME Shell compositors found the same ranges at scales 1 to 2.
+- tiny-skia was compared with a wgpu build. tiny-skia is recommended.
+- Open: T02 with a real input method and rapid edits, T15, and full desktop sessions. Iced 0.14 has no screen-reader support.
 
 ### NAT-004 — Probe desktop capabilities
 

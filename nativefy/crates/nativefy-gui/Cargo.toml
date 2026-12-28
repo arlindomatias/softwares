@@ -12,3 +12,12 @@ path = "src/main.rs"
 [dependencies]
 iced.workspace = true
 nativefy-core.workspace = true
+
+# NAT-003 editor layout prototype. Not shipped. See docs/EDITOR_LAYOUT.md.
+[[example]]
+name = "layout_probe"
+test = true
+
+[dev-dependencies]
+iced = { workspace = true, features = ["advanced"] }
+iced_test = "=0.14.0"
