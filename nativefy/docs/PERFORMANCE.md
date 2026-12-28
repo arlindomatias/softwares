@@ -8,7 +8,7 @@ Use an x86_64 dual-core system with 4 GB RAM and integrated graphics as the mini
 |---|---:|
 | Resident, editor closed and engines released | 25 MB |
 | Empty editor | 80 MB |
-| 1,000 words | 120 MB |
+| 1,000 words | 150 MB |
 | 10,000 words | 180 MB |
 | 50,000 words | 350 MB |
 
@@ -38,4 +38,6 @@ Do not claim superiority over Grammarly from these budgets. Any future compariso
 
 ## Measured so far
 
-The offline engine alone holds 122 MB PSS once loaded and 119 MB after release. This exceeds the 25 MB, 80 MB and 120 MB ceilings once a window is added. Warm 100, 1,000, 10,000 and 50,000 words meet the time targets on a faster machine than the reference. See [adapter cost](HARPER_AUDIT.md#adapter-cost). The maintainer has not yet decided on the budgets.
+The offline engine alone holds 122 MB PSS once loaded and 119 MB after release. The empty editor does not load it. Warm 100, 1,000, 10,000 and 50,000 words meet the time targets on a faster machine than the reference. See [adapter cost](HARPER_AUDIT.md#adapter-cost). 
+
+**Decision, 2026-12-28.** The maintainer raised the 1,000 word ceiling from 120 to 150 MB. Larger texts keep their ceilings. The 25 MB resident ceiling cannot hold once the engine has run in the same process. NAT-016 must assess a separate engine process that returns its memory on exit.

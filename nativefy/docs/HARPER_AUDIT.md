@@ -236,7 +236,7 @@ Method: release build, default profile. A temporary example read `VmRSS` from `/
 
 MB here means 1,000 of the reported kB. The stripped example was 11,619,608 bytes. An empty one was 337,200 bytes.
 
-This conflicts with [the budgets](PERFORMANCE.md): 80 MB empty editor, 120 MB at 1,000 words. NAT-008 loads lazily. See [adapter cost](#adapter-cost). The budget decision is open.
+This conflicts with [the budgets](PERFORMANCE.md): 80 MB empty editor, 120 MB at 1,000 words. NAT-008 loads lazily. See [adapter cost](#adapter-cost). The maintainer then raised the 1,000 word ceiling to 150 MB.
 
 ## The stand-in for the blocked models
 

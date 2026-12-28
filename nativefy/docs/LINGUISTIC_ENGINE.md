@@ -31,6 +31,8 @@ Track each individual capability as supported, partial or missing for each diale
 
 Conservative is the proposed default. It shows validated high-confidence rules. Balanced adds probable alerts with uncertainty labels. Strict adds tentative review items. Rule-level confidence starts from held-out evidence, never a fabricated probability. Lower confidence if domain or context is outside validation.
 
+**Decision, 2026-12-28.** No rule has reached High yet, so Conservative would show nothing. The MVP shows Probable findings, labels them as probable and accepts them one at a time. It offers no Fix all or autocorrect. Rigor levels arrive with NAT-014. See the [language report](LANGUAGE_REPORT.md).
+
 Offer Accept, Ignore once, Ignore all in this document, Disable rule, Add word and dictionary removal. Bind one-time ignores to an occurrence until edited. Reapply document ignores only in that buffer. Provide user-managed literal substitutions and enable/disable per rule. Personal dictionary import/export is excluded.
 
 Each alert explains the rule locally. Example for “The results indicates” — “The plural subject ‘results’ takes ‘indicate’.” Fix all previews current, nonoverlapping high-confidence safe edits, applies them in reverse offset order and supports one-step undo. Keep contextual, scientific, protected and AI proposals manual. Optional autocorrect starts off and acts only on validated safe completed tokens. Undo suppresses immediate reapplication.
