@@ -974,3 +974,20 @@ fn a_long_list_is_paged_and_every_finding_is_reachable() {
     ui.click("Close (Esc)").unwrap();
     assert!(ui.into_messages().any(|m| matches!(m, Message::Dismiss)));
 }
+
+/// Without this the second screen buffer keeps the old theme and flickers.
+#[test]
+fn a_theme_change_repaints_the_whole_window() {
+    let mut window = Window::new(App::new());
+    for (theme, shown) in [
+        (Theme::Light, iced::Theme::Light),
+        (Theme::Dark, iced::Theme::Dark),
+    ] {
+        window.app.send(Message::Theme(theme));
+        let editor = &window.app.editor;
+        window.screen.frame(editor, None, &[], &mut Vec::new());
+        let (area, color) = window.screen.backdrop();
+        assert_eq!(area, iced::Rectangle::with_size(window.screen.size));
+        assert_eq!(color, shown.palette().background.into());
+    }
+}

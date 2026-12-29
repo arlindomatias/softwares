@@ -32,6 +32,12 @@ impl Screen {
         }
     }
 
+    /// The area and color of the first quad of the last frame.
+    pub fn backdrop(&mut self) -> (Rectangle, iced::Background) {
+        let (quad, color) = &self.renderer.layers()[0].quads[0];
+        (quad.bounds, *color)
+    }
+
     /// Where the widget with this id is.
     pub fn bounds(&mut self, editor: &Editor, id: &'static str) -> Rectangle {
         let cache = std::mem::take(&mut self.cache);

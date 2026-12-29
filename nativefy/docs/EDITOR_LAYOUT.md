@@ -162,6 +162,15 @@ Accessibility:
 - Tab does nothing in the editor. Iced moves focus on Tab only if the application asks.
 - NAT-011 built category patterns, labels and keys.
 
+## Theme changes and the two screen buffers
+
+- On Wayland, Iced's CPU renderer alternates two buffers.
+- `iced_tiny_skia` 0.14.1 fully repaints only the first after a theme change.
+- The other kept the old background, so the window flickered.
+- The maintainer saw it on Plasma Wayland on 2026-12-29.
+- The page now paints its own background, which repaints both buffers.
+- Both buffers were read in isolated KWin, before and after the fix.
+
 ## Open checks
 
 - T02 with a real input method, and rapid edits against late analysis results.
