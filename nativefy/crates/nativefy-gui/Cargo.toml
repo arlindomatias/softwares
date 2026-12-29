@@ -11,7 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 # "advanced" opens the widget traits for the underline layer.
-iced = { workspace = true, features = ["advanced"] }
+# "image-without-codecs" shows the logo from raw pixels.
+iced = { workspace = true, features = ["advanced", "image-without-codecs"] }
 nativefy-core.workspace = true
 nativefy-documents = { path = "../nativefy-documents" }
 nativefy-engine = { path = "../nativefy-engine" }

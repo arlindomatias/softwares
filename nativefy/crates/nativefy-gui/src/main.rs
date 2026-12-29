@@ -1,4 +1,5 @@
 mod editor;
+mod logo;
 mod panic;
 
 use std::io::{self, Write};
@@ -65,6 +66,8 @@ fn window_settings() -> window::Settings {
     let mut settings = window::Settings {
         // Unsaved work is checked first.
         exit_on_close_request: false,
+        // X11 uses this. Wayland takes the icon from the desktop file.
+        icon: logo::icon(),
         ..window::Settings::default()
     };
     #[cfg(target_os = "linux")]

@@ -28,6 +28,9 @@ Default features are off.
 | `wayland`, `x11` | Both Linux session types |
 | `linux-theme-detection` | Follow the system theme through the desktop portal |
 | `thread-pool` | Runs Iced background streams. Without it Iced uses a null executor |
+| `image-without-codecs` | Shows the logo from raw pixels. No image decoder is built |
+
+The logo feature builds `image`, `moxcms`, `pxfm`, `byteorder-lite`, `kamadak-exif` and `mutate_once`. Their licenses are permissive. `Cargo.lock` also lists `wgpu`, which is not built.
 
 Alternatives considered:
 

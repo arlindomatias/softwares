@@ -890,6 +890,9 @@ impl Editor {
         .spacing(6)
         .align_y(iced::Center)
         .wrap();
+        let toolbar = row![crate::logo::view(), toolbar]
+            .spacing(8)
+            .align_y(iced::Center);
 
         let editor = text_editor(&self.session.content)
             .id(EDITOR_ID)

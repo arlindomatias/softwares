@@ -4,6 +4,7 @@ Name=Nativefy
 GenericName=English proofreader
 Comment=Proofread English offline
 Exec=nativefy %f
+Icon=nativefy
 Terminal=false
 Categories=Utility;TextTools;
 StartupWMClass=nativefy
