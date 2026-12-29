@@ -32,10 +32,9 @@ impl Screen {
         }
     }
 
-    /// The area and color of the first quad of the last frame.
-    pub fn backdrop(&mut self) -> (Rectangle, iced::Background) {
-        let (quad, color) = &self.renderer.layers()[0].quads[0];
-        (quad.bounds, *color)
+    /// The first quad of the last frame, and its color.
+    pub fn backdrop(&mut self) -> (renderer::Quad, iced::Background) {
+        self.renderer.layers()[0].quads[0]
     }
 
     /// Where the widget with this id is.

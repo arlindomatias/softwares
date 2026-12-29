@@ -10,10 +10,10 @@ export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
 [ -z "${PROBE_PRE:-}" ] || . "$PROBE_DIR/$PROBE_PRE"
 if [ "$desk" = gnome ]; then
   env -u WAYLAND_DISPLAY gnome-shell --headless --unsafe-mode --mode="${PROBE_MODE:-ubuntu}" \
-    --wayland-display wayland-iso --virtual-monitor 1280x800 >"$XDG_RUNTIME_DIR/../compositor.log" 2>&1 &
+    --wayland-display wayland-iso --virtual-monitor "$PROBE_SIZE" >"$XDG_RUNTIME_DIR/../compositor.log" 2>&1 &
 else
-  env -u WAYLAND_DISPLAY KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen \
-    --socket wayland-iso --width 1280 --height 800 --xwayland "$PROBE_DIR/appenv.sh" >"$XDG_RUNTIME_DIR/../compositor.log" 2>&1 &
+  env -u WAYLAND_DISPLAY KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 kwin_wayland --virtual --no-lockscreen \
+    --socket wayland-iso --width "${PROBE_SIZE%x*}" --height "${PROBE_SIZE#*x}" --xwayland "$PROBE_DIR/appenv.sh" >"$XDG_RUNTIME_DIR/../compositor.log" 2>&1 &
 fi
 comp=$!
 cleanup() {
