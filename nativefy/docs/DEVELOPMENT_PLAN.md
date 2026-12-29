@@ -258,6 +258,31 @@ Depends on NAT-016.
 - [ ] Run T04 and T08 on both desktops with manual clipboard fallback.
 - [ ] **Acceptance** — Review survives alongside unsaved work. Remote actions wait for AI delivery.
 
+Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day. No box is ticked. No global shortcut or action menu exists here.
+
+- Built: [Quick Review](ARCHITECTURE.md#quick-review), a second temporary buffer.
+- Entry points: `Message::QuickSelection` and `Message::OpenFile`.
+- Tests: `crates/nativefy-gui/src/editor/tests/quick.rs`.
+- The marker test now covers Quick Review text.
+- Deliberate faults made those tests fail, then were reverted.
+- A dropped resubmission makes the switching test hang.
+- The release binary ran in isolated KWin 6.6.7.
+- It had its own D-Bus and scratch XDG folders.
+- A data-control client owned synthetic selections.
+- Selection check, accept, copy and read back worked.
+- Clipboard check, replace prompt and close prompt worked.
+- The editor stayed empty and untouched.
+- No file in the private home held the text.
+- An edited temporary build fired the entry point itself.
+- It raised a covered and a minimized window.
+- Open: no real session, GNOME or X11 selection run.
+- Open: no key was pressed by hand.
+- Open: a silent selection owner can block the window.
+- Open: the F8 and F9 `xdotool` gap under Xwayland.
+- KWin first asks to allow that input.
+- After approval, F9 opened KWin's window overview.
+- The cause of that is unknown.
+
 ### NAT-018 — Qualify targeted replacement
 
 Depends on NAT-017.

@@ -140,6 +140,46 @@ Implemented for NAT-011 in `crates/nativefy-gui/src/editor`.
 - The delay reaches the worker through `Scheduler::set_debounce`.
 - A launch with default settings writes nothing.
 
+## Quick Review
+
+Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.
+
+- A `Session` holds one document and its view state.
+- The window holds the visible session and the parked one.
+- Switching swaps them. File state belongs to the editor.
+- One `Worker` owns the scheduler, delay and dialect.
+- Both sessions use it, so Harper loads once.
+- Each session keeps its own findings.
+- Each takes only reports for its document.
+- A switch resubmits an unfinished view.
+- A finished view is not checked again.
+- The block cache holds only the last text.
+- So the first edit after a switch rechecks everything.
+
+**Entry points.** A later task will send these messages.
+
+| Message | Effect |
+|---|---|
+| `QuickSelection` | Raise the window, read PRIMARY once, show Quick Review |
+| `OpenFile(path)` | Open a file as if chosen with Open |
+
+**Selection read.** Wayland gives PRIMARY only to the focused window. A focused window reads at once. Otherwise the read waits for the focus event. It then waits 100 ms more. The clipboard library learns of focus on its own thread. After two seconds without focus, a hint appears. Nothing polls.
+
+**Raising the window.** Sources: iced 0.14.0, iced_winit 0.14.1, winit 0.30.13.
+
+- `gain_focus` does nothing on Wayland.
+- Unminimizing does nothing on Wayland.
+- `request_user_attention` asks for an activation token. It has no input serial. It then activates the window. The compositor decides what happens.
+- winit applies an outside token only to new windows.
+- iced exposes no token setting.
+- So a portal token cannot raise this window.
+- Using it needs Wayland calls of our own.
+- That needs a new direct dependency. None was added.
+
+In isolated KWin 6.6.7 the request raised a covered window. It also restored a minimized one. PRIMARY was then read. No token came from outside. Real sessions and GNOME were not tried.
+
+**Limits.** iced reads the clipboard on the event loop. A source program that never answers blocks the window. No public API bounds that read.
+
 ## Local-only enforcement
 
 Implemented for NAT-012. [Controls and limits](SECURITY.md#local-only-enforcement-as-implemented-nat-012).

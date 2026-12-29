@@ -61,6 +61,22 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - It says this version has no online features.
 - It says this is not an operating system sandbox.
 
+### Quick Review as implemented for NAT-017
+
+- The window shows one view at a time.
+- Ctrl+B or a button switches between them.
+- There is no tab bar and no menu bar.
+- Each view keeps text, caret, scroll, undo and findings.
+- Ignores, counts and the popup are also per view.
+- Dialect, dictionary, pause and settings are shared.
+- The Quick Review toolbar names the view and its actions.
+- The bottom line says the text stays here.
+- It names the current selection or the clipboard.
+- It never names the source program.
+- Prompts belong to their view.
+- A prompt offers Copy, Discard or Cancel.
+- Keys are listed in the [README](../README.md#quick-review-keys).
+
 ## Editor and preferences
 
 Support Find and Replace (Ctrl+F and Ctrl+H), bounded regular expressions with preview, zoom, font family and size, line spacing, wrapping, optional line numbers, focus and fullscreen modes, keyboard remapping and editor context menu. Support undo and redo for editing and bulk changes. Provide pause, configurable delay and full recheck. Keep inactive future features out of the MVP interface.

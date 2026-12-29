@@ -34,7 +34,7 @@ impl Editor {
                     Side::Settings => Side::Review,
                     Side::Review | Side::Hidden => Side::Settings,
                 };
-                self.popup = false;
+                self.session.popup = false;
             }
             Message::Theme(theme) => {
                 self.store(Preferences {
@@ -86,7 +86,7 @@ impl Editor {
                     .map(Message::DiagnosticsPicked);
             }
             Message::StepTerm(forward) => {
-                let count = self.analysis.config().terms.len();
+                let count = self.worker.config().terms.len();
                 if count > 0 {
                     let step = if forward { 1 } else { count - 1 };
                     self.term = (self.term.min(count - 1) + step) % count;
@@ -138,7 +138,7 @@ impl Editor {
             dialect,
             ..self.settings.clone()
         });
-        let mut config = self.analysis.config().clone();
+        let mut config = self.worker.config().clone();
         config.dialect = match dialect {
             Dialect::EnUs => Checked::American,
             Dialect::EnGb => Checked::British,
@@ -147,7 +147,7 @@ impl Editor {
     }
 
     fn set_delay(&mut self, analysis_delay_ms: u32) {
-        self.analysis.set_delay(analysis_delay_ms);
+        self.worker.set_delay(analysis_delay_ms);
         self.store(Preferences {
             analysis_delay_ms,
             ..self.settings.clone()
@@ -155,12 +155,12 @@ impl Editor {
     }
 
     fn remove_term(&mut self, index: usize) {
-        let Some(term) = self.analysis.config().terms.get(index).cloned() else {
+        let Some(term) = self.worker.config().terms.get(index).cloned() else {
             return;
         };
         if self.change_terms(|store| store.remove(&term)) {
             self.notice = Some(format!("Removed “{term}” from your dictionary."));
-            let left = self.analysis.config().terms.len();
+            let left = self.worker.config().terms.len();
             self.term = self.term.min(left.saturating_sub(1));
         }
     }
@@ -219,7 +219,7 @@ impl Editor {
             .style(button::secondary)
             .on_press_maybe(now.diagnostics.then_some(Message::SaveDiagnostics));
 
-        let terms = &self.analysis.config().terms;
+        let terms = &self.worker.config().terms;
         let mut list = column![].spacing(4);
         let first = self.term / TERMS * TERMS;
         for (index, term) in terms.iter().enumerate().skip(first).take(TERMS) {

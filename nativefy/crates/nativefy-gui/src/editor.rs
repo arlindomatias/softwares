@@ -13,23 +13,25 @@ use iced::widget::text_editor::{
 use iced::widget::{Space, button, column, container, operation, row, text};
 use iced::{Element, Fill, Subscription, Task, event, window};
 use nativefy_core::{
-    Code, Diagnostics, Document, DocumentId, IDENTITY, NetworkPolicy, Revision, Snapshot,
-    Transaction, Version,
+    Code, Diagnostics, DocumentId, IDENTITY, NetworkPolicy, Revision, Snapshot, Transaction,
+    Version,
 };
 use nativefy_documents::{
-    DocumentFile, LineEnding, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
+    DocumentFile, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
 use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Theme};
 
 mod analysis;
 mod annotate;
+mod quick;
 mod review;
 mod settings;
 
-use analysis::Analysis;
+use analysis::Worker;
 use annotate::{Annotated, Buffer, PADDING};
 use nativefy_documents::Kind;
 use nativefy_engine::{Outcome, Report};
+use quick::{Quick, Session, Source};
 
 const EDITOR_ID: &str = "editor";
 
@@ -37,12 +39,15 @@ const EDITOR_ID: &str = "editor";
 const PAUSE: Duration = Duration::from_secs(1);
 
 pub struct Editor {
-    document: Document,
-    content: Buffer,
+    /// The visible view: the editor or Quick Review.
+    session: Session,
+    /// The hidden one.
+    parked: Session,
+    quick: Quick,
+    focused: bool,
+    worker: Worker,
     file: Option<DocumentFile>,
     bom: bool,
-    /// Used by Enter and paste.
-    line_ending: LineEnding,
     /// The text last read or written. `None` after a failed save.
     saved: Option<Snapshot>,
     prompt: Option<Prompt>,
@@ -56,17 +61,12 @@ pub struct Editor {
     after_save: Option<Pending>,
     notice: Option<String>,
     preferences: Option<PreferencesStore>,
-    last_typed: Option<Instant>,
-    analysis: Analysis,
     dirs: Option<Dirs>,
     /// What this session uses, saved or not.
     settings: Preferences,
     side: Side,
-    /// The popup of the selected finding is open.
-    popup: bool,
     /// The selected term of the personal dictionary.
     term: usize,
-    counts: Counts,
     /// Every online feature must ask it first.
     network: NetworkPolicy,
     diagnostics: Diagnostics,
@@ -168,18 +168,41 @@ pub enum Message {
     /// Ctrl+Shift+R.
     SaveDiagnostics,
     DiagnosticsPicked(Option<PathBuf>),
+    /// Ctrl+B switches between the editor and Quick Review.
+    ToggleQuick,
+    /// Ctrl+Shift+B, and the entry point of a global shortcut.
+    QuickSelection,
+    /// Entry point: a file given from outside, handled as Open.
+    #[allow(dead_code)] // Nothing sends it until the single instance exists.
+    OpenFile(PathBuf),
+    /// Ctrl+Shift+V.
+    AnalyzeClipboard,
+    /// Ctrl+Shift+C.
+    CopyQuick,
+    /// Ctrl+Shift+X.
+    DiscardQuick,
+    WindowFocus(bool),
+    /// The window got no focus in time.
+    FocusTimeout(u64),
+    /// The focus had time to reach the clipboard.
+    ReadSelection(u64),
+    Received(Source, Option<String>),
 }
 
 impl Editor {
     pub fn boot(dirs: Result<Dirs, nativefy_settings::Error>) -> (Self, Task<Message>) {
-        let document = Document::new("");
+        let session = Session::default();
+        let parked = Session::default();
         let mut editor = Self {
-            saved: Some(document.snapshot()),
-            document,
-            content: Buffer::with_text(""),
+            saved: Some(session.document.snapshot()),
+            quick: Quick::new(parked.document.snapshot()),
+            session,
+            parked,
+            focused: false,
+            // As without any settings file.
+            worker: Worker::new(&Preferences::default(), Default::default()),
             file: None,
             bom: false,
-            line_ending: LineEnding::default(),
             prompt: None,
             loading: false,
             saving: None,
@@ -188,15 +211,10 @@ impl Editor {
             after_save: None,
             notice: None,
             preferences: None,
-            last_typed: None,
-            // As without any settings file.
-            analysis: Analysis::new(&Preferences::default(), Default::default()),
             dirs: None,
             settings: Preferences::default(),
             side: Side::default(),
-            popup: false,
             term: 0,
-            counts: Counts::default(),
             network: NetworkPolicy::default(),
             diagnostics: diagnostics(true),
             started: Instant::now(),
@@ -206,7 +224,7 @@ impl Editor {
             Ok(dirs) => {
                 let mut store = PreferencesStore::open(&dirs.config);
                 let (config, problem) = analysis::config(&dirs, &store);
-                editor.analysis = Analysis::new(store.preferences(), config);
+                editor.worker = Worker::new(store.preferences(), config);
                 editor.settings = store.preferences().clone();
                 editor.network.set_strict(editor.settings.strict_offline);
                 editor.diagnostics = diagnostics(editor.settings.diagnostics);
@@ -237,31 +255,39 @@ impl Editor {
 
     /// Starts checking. Without this call nothing is analyzed.
     pub fn start_analysis(&mut self) -> Task<Message> {
-        let task = self.analysis.start();
+        let task = self.worker.start();
+        self.session.analysis.resume_view();
         self.follow();
         task
     }
 
     fn kind(&self) -> Kind {
+        if self.quick.shown {
+            return Kind::Text;
+        }
         self.file.as_ref().map_or(Kind::Text, DocumentFile::kind)
     }
 
     /// Hands a changed text to the analysis and counts it.
     fn follow(&mut self) {
         let kind = self.kind();
-        let id = self.document.id();
-        let content = &self.content;
-        self.analysis
-            .follow(&self.document, kind, || caret(content));
+        let session = &mut self.session;
+        let id = session.document.id();
+        let content = &session.content;
+        session
+            .analysis
+            .follow(&self.worker, &session.document, kind, || caret(content));
         // Markdown is parsed to count it, so typing waits for the report.
-        let of = Some((id, self.document.revision(), kind));
-        let replaced = self
+        let of = Some((id, session.document.revision(), kind));
+        let replaced = session
             .counts
             .of
             .is_none_or(|(old, _, was)| (old, was) != (id, kind));
-        if self.counts.of != of && (kind == Kind::Text || replaced || !self.analysis.checking()) {
-            let (words, characters) = review::count(self.document.text(), kind);
-            self.counts = Counts {
+        if session.counts.of != of
+            && (kind == Kind::Text || replaced || !session.analysis.checking())
+        {
+            let (words, characters) = review::count(session.document.text(), kind);
+            session.counts = Counts {
                 of,
                 words,
                 characters,
@@ -272,7 +298,7 @@ impl Editor {
     fn dirty(&self) -> bool {
         self.saved
             .as_ref()
-            .is_none_or(|saved| saved.text() != self.document.text())
+            .is_none_or(|saved| saved.text() != self.main().document.text())
     }
 
     fn name(&self) -> String {
@@ -284,7 +310,12 @@ impl Editor {
 
     pub fn title(&self) -> String {
         let mark = if self.dirty() { "• " } else { "" };
-        format!("{mark}{} - {}", self.name(), IDENTITY.name)
+        let name = if self.quick.shown {
+            "Quick Review".into()
+        } else {
+            self.name()
+        };
+        format!("{mark}{name} - {}", IDENTITY.name)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -295,6 +326,38 @@ impl Editor {
 
     fn apply(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::New | Message::Open | Message::Save | Message::SaveAs | Message::Reload
+                if self.quick.shown =>
+            {
+                self.notice = Some("Quick Review is never saved. Ctrl+B opens the editor.".into());
+            }
+            Message::Discard if self.quick.shown => return self.discard_asked(),
+            Message::Cancel if self.quick.shown => {
+                if self.quick.ask.take().is_none() {
+                    self.escape();
+                }
+            }
+            Message::ToggleQuick => {
+                self.show_view(!self.quick.shown);
+                self.notice = None;
+                return operation::focus(EDITOR_ID);
+            }
+            Message::QuickSelection => return self.check_selection(),
+            Message::AnalyzeClipboard => return self.analyze_clipboard(),
+            Message::CopyQuick if self.quick.shown => return self.copy_quick(),
+            Message::DiscardQuick if self.quick.shown => return self.discard_quick(),
+            Message::CopyQuick | Message::DiscardQuick => {}
+            Message::WindowFocus(focused) => return self.window_focus(focused),
+            Message::FocusTimeout(request) => self.focus_timeout(request),
+            Message::ReadSelection(request) => return self.read_selection(request),
+            Message::Received(source, text) => return self.received(source, text),
+            Message::OpenFile(path) => {
+                self.show_view(false);
+                if self.prompt.is_none() && self.ready() {
+                    return self.guard(Pending::Load(path));
+                }
+                self.notice = Some("Finish the current step, then open the file again.".into());
+            }
             Message::Edit(action) => self.edit(action),
             Message::New if self.ready() => return self.guard(Pending::New),
             Message::Open if self.ready() => {
@@ -328,7 +391,7 @@ impl Editor {
             Message::SavePicked(path) => {
                 self.picking = false;
                 // The prompt may have discarded that document meanwhile.
-                let current = self.save_target.take() == Some(self.document.id());
+                let current = self.save_target.take() == Some(self.main().document.id());
                 match path {
                     Some(path) if current && self.saving.is_none() && !self.loading => {
                         return self.write(Some(path));
@@ -343,11 +406,11 @@ impl Editor {
             Message::Saved(result) => return self.saved(result),
             Message::Loaded(result) => self.loaded(result),
             Message::Undo if self.editable() => {
-                let done = self.document.undo();
+                let done = self.session.document.undo();
                 self.show(done);
             }
             Message::Redo if self.editable() => {
-                let done = self.document.redo();
+                let done = self.session.document.redo();
                 self.show(done);
             }
             Message::Discard => {
@@ -371,30 +434,45 @@ impl Editor {
                 }
             }
             Message::CloseRequested => {
-                if !matches!(self.prompt, Some(Prompt::Unsaved(_))) {
+                if self.quick_dirty() {
+                    self.ask_to_close();
+                } else if !matches!(self.prompt, Some(Prompt::Unsaved(_))) {
                     self.prompt = None;
                     return self.guard(Pending::Close);
                 }
             }
-            Message::CheckAll => self.analysis.check_all(),
-            Message::TogglePause => self.analysis.toggle_pause(),
+            Message::CheckAll => {
+                self.parked.analysis.set_paused(false);
+                self.session.analysis.check_all();
+                // The visible text must be the last one submitted.
+                self.follow();
+                self.worker.full_scan();
+            }
+            Message::TogglePause => {
+                let paused = !self.session.analysis.paused();
+                self.session.analysis.set_paused(paused);
+                self.parked.analysis.set_paused(paused);
+                self.worker.set_paused(paused);
+            }
             Message::Analyzed(report) => {
                 match report.outcome {
                     Outcome::Partial(_) => {}
                     Outcome::Complete(_) => self.diagnostics.count(Code::AnalysisComplete),
                     Outcome::Failed => self.diagnostics.count(Code::AnalysisFailed),
                 }
-                self.analysis.report(report);
+                // Each view takes only reports of its own document.
+                self.parked.analysis.report(report.clone());
+                self.session.analysis.report(report);
             }
             Message::Show(index) => {
-                self.analysis.select(Some(index));
-                self.popup = true;
+                self.session.analysis.select(Some(index));
+                self.session.popup = true;
                 return self.reveal();
             }
             Message::Card(index) => {
-                if self.analysis.active() == Some(index) {
-                    self.analysis.select(None);
-                    self.popup = false;
+                if self.session.analysis.active() == Some(index) {
+                    self.session.analysis.select(None);
+                    self.session.popup = false;
                 } else {
                     return self.go_to(index);
                 }
@@ -402,7 +480,7 @@ impl Editor {
             }
             Message::Step(forward) => return self.step(forward),
             Message::Dismiss => {
-                self.popup = false;
+                self.session.popup = false;
                 return operation::focus(EDITOR_ID);
             }
             Message::Accept(rank) => return self.accept(rank),
@@ -445,7 +523,11 @@ impl Editor {
     }
 
     fn editable(&self) -> bool {
-        self.prompt.is_none() && !self.loading
+        if self.quick.shown {
+            self.quick.ask.is_none()
+        } else {
+            self.prompt.is_none() && !self.loading
+        }
     }
 
     fn folder(&self) -> Option<PathBuf> {
@@ -456,6 +538,7 @@ impl Editor {
     }
 
     fn guard(&mut self, pending: Pending) -> Task<Message> {
+        self.show_view(false);
         if self.saving.is_some() {
             if pending == Pending::Close {
                 self.after_save = Some(pending);
@@ -482,17 +565,18 @@ impl Editor {
                 Task::none()
             }
             Pending::Load(path) => self.load(path),
+            Pending::Close if self.quick_dirty() => {
+                self.ask_to_close();
+                Task::none()
+            }
             Pending::Close => iced::exit(),
         }
     }
 
     fn replace(&mut self, new: &str) {
-        self.document = Document::new(new);
-        self.saved = Some(self.document.snapshot());
-        self.content = Buffer::with_text(new);
-        self.popup = false;
-        self.line_ending = LineEnding::dominant(new);
-        self.last_typed = None;
+        let main = self.main_mut();
+        main.load(new);
+        self.saved = Some(main.document.snapshot());
     }
 
     fn load(&mut self, path: PathBuf) -> Task<Message> {
@@ -542,7 +626,7 @@ impl Editor {
             return Task::none();
         }
         self.picking = true;
-        self.save_target = Some(self.document.id());
+        self.save_target = Some(self.main().document.id());
         let name = if self.file.is_some() {
             self.name()
         } else {
@@ -561,8 +645,8 @@ impl Editor {
             self.after_save = Some(pending);
         }
         // Undo can then return to the saved text.
-        self.document.break_undo_group();
-        let snapshot = self.document.snapshot();
+        self.main_mut().document.break_undo_group();
+        let snapshot = self.main().document.snapshot();
         self.saving = Some((snapshot.clone(), target.is_some()));
         self.started = Instant::now();
         self.notice = Some("Saving…".into());
@@ -616,6 +700,7 @@ impl Editor {
                 self.after_save = None;
                 self.notice = Some(error.to_string());
                 if error.is_conflict() && !new_location {
+                    self.show_view(false);
                     self.prompt = Some(Prompt::Conflict);
                 }
             }
@@ -648,16 +733,16 @@ impl Editor {
         let Action::Edit(edit) = action else {
             // Moving the caret ends a group of typing. Scrolling does not.
             if !matches!(action, Action::Scroll { .. }) {
-                self.document.break_undo_group();
+                self.session.document.break_undo_group();
             }
-            self.content.perform(action);
+            self.session.content.perform(action);
             return;
         };
         if !self.editable() {
             return;
         }
         let typed = matches!(edit, Edit::Insert(_));
-        self.popup = false;
+        self.session.popup = false;
         let unsupported = match &edit {
             Edit::Insert(c) => is_separator(*c),
             Edit::Paste(pasted) => pasted.contains(|c| c == '\0' || is_separator(c)),
@@ -669,33 +754,41 @@ impl Editor {
         }
         let edit = match edit {
             // The widget would always insert LF.
-            Edit::Enter => Edit::Paste(Arc::new(self.line_ending.as_str().to_owned())),
+            Edit::Enter => Edit::Paste(Arc::new(self.session.line_ending.as_str().to_owned())),
             Edit::Paste(pasted) if pasted.len() > MAX_BYTES => {
                 self.notice = Some(too_large_notice());
                 return;
             }
-            Edit::Paste(pasted) => Edit::Paste(Arc::new(self.line_ending.convert(&pasted))),
+            Edit::Paste(pasted) => Edit::Paste(Arc::new(self.session.line_ending.convert(&pasted))),
             other => other,
         };
-        self.content.perform(Action::Edit(edit));
-        let new = self.content.text();
+        self.session.content.perform(Action::Edit(edit));
+        let new = self.session.content.text();
         // Room is left for a byte order mark.
-        if new.len() > MAX_BYTES - 3 && new.len() > self.document.text().len() {
+        if new.len() > MAX_BYTES - 3 && new.len() > self.session.document.text().len() {
             // The caret returns to the start. Its old position may not exist
             // in the rebuilt lines.
-            self.content = Buffer::with_text(self.document.text());
+            self.session.content = Buffer::with_text(self.session.document.text());
             self.notice = Some(too_large_notice());
         } else if typed {
             let now = Instant::now();
-            if self.last_typed.is_some_and(|last| now - last > PAUSE) {
-                self.document.break_undo_group();
+            if self
+                .session
+                .last_typed
+                .is_some_and(|last| now - last > PAUSE)
+            {
+                self.session.document.break_undo_group();
             }
-            self.last_typed = Some(now);
-            let done = self.document.type_text(&new);
-            self.analysis.rebase(&done, self.document.text());
+            self.session.last_typed = Some(now);
+            let done = self.session.document.type_text(&new);
+            self.session
+                .analysis
+                .rebase(&done, self.session.document.text());
         } else {
-            let done = self.document.replace_text(&new);
-            self.analysis.rebase(&done, self.document.text());
+            let done = self.session.document.replace_text(&new);
+            self.session
+                .analysis
+                .rebase(&done, self.session.document.text());
         }
     }
 
@@ -703,33 +796,35 @@ impl Editor {
     /// change. Rebuilding reshapes the whole text, so it is the fallback.
     fn show(&mut self, done: Option<Transaction>) {
         let Some(done) = done else { return };
-        let new = self.document.text();
-        self.analysis.rebase(&done, new);
-        self.popup = false;
+        let new = self.session.document.text();
+        self.session.analysis.rebase(&done, new);
+        self.session.popup = false;
         let [change] = done.changes() else {
-            self.content = Buffer::with_text(new);
+            self.session.content = Buffer::with_text(new);
             return;
         };
         let start = change.range.start;
         let end = start + change.inserted.len();
         // `move_to` keeps a selection. Any motion drops it.
-        self.content.perform(Action::Move(Motion::Home));
+        self.session.content.perform(Action::Move(Motion::Home));
         let cursor = Cursor {
-            position: position(&self.content, change.range.end),
-            selection: (!change.removed.is_empty()).then(|| position(&self.content, start)),
+            position: position(&self.session.content, change.range.end),
+            selection: (!change.removed.is_empty()).then(|| position(&self.session.content, start)),
         };
-        self.content.move_to(cursor);
+        self.session.content.move_to(cursor);
         if !change.inserted.is_empty() {
             let pasted = Arc::new(change.inserted.clone());
-            self.content.perform(Action::Edit(Edit::Paste(pasted)));
+            self.session
+                .content
+                .perform(Action::Edit(Edit::Paste(pasted)));
         } else {
-            self.content.perform(Action::Edit(Edit::Delete));
+            self.session.content.perform(Action::Edit(Edit::Delete));
         }
         // Positions inside a two byte line ending cannot be expressed.
-        if self.content.text() != new {
-            self.content = Buffer::with_text(new);
-            let position = position(&self.content, end);
-            self.content.move_to(Cursor {
+        if self.session.content.text() != new {
+            self.session.content = Buffer::with_text(new);
+            let position = position(&self.session.content, end);
+            self.session.content.move_to(Cursor {
                 position,
                 selection: None,
             });
@@ -747,54 +842,63 @@ impl Editor {
                     modifiers,
                     ..
                 }) if status == event::Status::Ignored => shortcut(&key, physical_key, modifiers),
+                iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocus(true)),
+                iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(false)),
                 _ => None,
             }),
         ])
     }
 
     pub fn view(&self) -> Element<'_, Message> {
-        let toolbar = row![
-            button("New").on_press_maybe(self.ready().then_some(Message::New)),
-            button("Open").on_press_maybe(self.ready().then_some(Message::Open)),
-            button("Save").on_press_maybe(self.ready().then_some(Message::Save)),
-            button("Save As").on_press_maybe(self.ready().then_some(Message::SaveAs)),
-            button("Undo").on_press_maybe(self.editable().then_some(Message::Undo)),
-            button("Redo").on_press_maybe(self.editable().then_some(Message::Redo)),
-            button("Review (F9)").on_press(Message::TogglePanel),
-            button("Settings (Ctrl+,)").on_press(Message::ToggleSettings),
-        ]
+        let toolbar = if self.quick.shown {
+            self.quick_toolbar()
+        } else {
+            row![
+                button("New").on_press_maybe(self.ready().then_some(Message::New)),
+                button("Open").on_press_maybe(self.ready().then_some(Message::Open)),
+                button("Save").on_press_maybe(self.ready().then_some(Message::Save)),
+                button("Save As").on_press_maybe(self.ready().then_some(Message::SaveAs)),
+                button("Undo").on_press_maybe(self.editable().then_some(Message::Undo)),
+                button("Redo").on_press_maybe(self.editable().then_some(Message::Redo)),
+                button("Review (F9)").on_press(Message::TogglePanel),
+                button("Settings (Ctrl+,)").on_press(Message::ToggleSettings),
+                button("Quick Review (Ctrl+B)").on_press(Message::ToggleQuick),
+            ]
+        }
         .spacing(6)
+        .align_y(iced::Center)
         .wrap();
 
-        let editor = text_editor(&self.content)
+        let editor = text_editor(&self.session.content)
             .id(EDITOR_ID)
             .on_action(Message::Edit)
             .key_binding(binding)
             .padding(PADDING)
             .height(Fill);
-        let popup = (self.popup).then(|| self.popup_view()).flatten();
+        let popup = (self.session.popup).then(|| self.popup_view()).flatten();
         let editor = Annotated::new(
             editor,
-            &self.content,
+            &self.session.content,
             self.marks(),
-            self.analysis.active(),
+            self.session.analysis.active(),
             popup,
             Message::Show,
             Message::Dismiss,
         );
 
         let location = match &self.file {
+            _ if self.quick.shown => self.quick_location(),
             Some(file) => file.path().display().to_string(),
             None => "Untitled".to_owned(),
         };
 
-        let pause = if self.analysis.paused() {
+        let pause = if self.session.analysis.paused() {
             "Resume (Shift+F7)"
         } else {
             "Pause (Shift+F7)"
         };
         let checking = row![
-            text(self.analysis.status()),
+            text(self.session.analysis.status()),
             button(pause).on_press(Message::TogglePause),
             button("Check all (F7)").on_press(Message::CheckAll),
             button("Next issue (F8)").on_press(Message::Step(true)),
@@ -806,6 +910,7 @@ impl Editor {
         // Each row keeps its place, so the editor keeps its focus and caret.
         let none = || Element::from(Space::new());
         let prompt = match &self.prompt {
+            _ if self.quick.shown => self.quick_prompt().unwrap_or_else(none),
             Some(Prompt::Unsaved(_)) => column![
                 text(format!("Save changes to {}?", self.name())),
                 row![
@@ -938,6 +1043,11 @@ fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Messa
         ('t', false) => Message::NextTheme,
         ('e', false) => Message::NextDialect,
         ('l', false) => Message::NextDelay,
+        ('b', false) => Message::ToggleQuick,
+        ('b', true) => Message::QuickSelection,
+        ('v', true) => Message::AnalyzeClipboard,
+        ('c', true) => Message::CopyQuick,
+        ('x', true) => Message::DiscardQuick,
         _ => return None,
     };
     Some(message)

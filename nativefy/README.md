@@ -6,6 +6,8 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 The current build is a plain editor for one TXT or Markdown file. It checks the text while you type, offline. Findings are underlined and listed. You accept one replacement at a time.
 
+Quick Review is a second view for outside text. It is a temporary buffer in memory. It is never saved. The text stays on this computer. There is no global shortcut yet.
+
 - UTF-8 only, up to 1 MiB.
 - New Ctrl+N, Open Ctrl+O, Save Ctrl+S, Save As Ctrl+Shift+S, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
 - Each save that changes a file first copies it to `name.backup-N.ext`. The ten newest are kept for each file.
@@ -33,6 +35,21 @@ The current build is a plain editor for one TXT or Markdown file. It checks the 
 | Esc | Close the popup, then settings, then the selection |
 | F9 | Show or hide the review panel |
 | Ctrl+, | Show or hide settings |
+
+## Quick Review keys
+
+| Key | Action |
+|---|---|
+| Ctrl+B | Switch between the editor and Quick Review |
+| Ctrl+Shift+B | Check the current selection |
+| Ctrl+Shift+V | Analyze clipboard |
+| Ctrl+Shift+C | Copy corrected text |
+| Ctrl+Shift+X | Discard Quick Review |
+| Ctrl+D | Discard, when a prompt asks |
+
+On GNOME the clipboard can empty when Nativefy closes. Paste the copied text before closing.
+
+## Settings keys
 
 These work while settings are shown.
 

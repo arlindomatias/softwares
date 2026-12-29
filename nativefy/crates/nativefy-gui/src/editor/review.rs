@@ -86,7 +86,8 @@ fn change(expected: &str, replacement: &str) -> String {
 
 impl Editor {
     pub(super) fn marks(&self) -> Vec<Mark> {
-        self.analysis
+        self.session
+            .analysis
             .findings
             .iter()
             .map(|finding| Mark {
@@ -97,16 +98,16 @@ impl Editor {
     }
 
     pub(super) fn counts_line(&self) -> String {
-        let found = self.analysis.findings.len();
-        let issues = if self.analysis.done() {
+        let found = self.session.analysis.findings.len();
+        let issues = if self.session.analysis.done() {
             plural(found, "issue")
         } else {
             format!("{} so far", plural(found, "issue"))
         };
         format!(
             "{} · {} · {issues} · {} · Local analysis",
-            plural(self.counts.words, "word"),
-            plural(self.counts.characters, "character"),
+            plural(self.session.counts.words, "word"),
+            plural(self.session.counts.characters, "character"),
             match self.settings.dialect {
                 nativefy_settings::Dialect::EnUs => "English (US)",
                 nativefy_settings::Dialect::EnGb => "English (UK)",
@@ -115,19 +116,19 @@ impl Editor {
     }
 
     pub(super) fn escape(&mut self) {
-        if self.popup && self.analysis.active().is_some() {
-            self.popup = false;
+        if self.session.popup && self.session.analysis.active().is_some() {
+            self.session.popup = false;
         } else if self.side == Side::Settings {
             self.side = Side::Review;
         } else {
-            self.popup = false;
-            self.analysis.select(None);
+            self.session.popup = false;
+            self.session.analysis.select(None);
         }
     }
 
     /// Scrolls the panel to the card of the selected finding.
     pub(super) fn reveal(&self) -> Task<Message> {
-        match self.analysis.active() {
+        match self.session.analysis.active() {
             Some(index) => operation::scroll_to(
                 PANEL_ID,
                 AbsoluteOffset {
@@ -141,40 +142,42 @@ impl Editor {
 
     /// Selects a finding, opens its popup and brings both into view.
     pub(super) fn go_to(&mut self, index: usize) -> Task<Message> {
-        self.analysis.select(Some(index));
-        let Some(finding) = self.analysis.active_finding() else {
+        self.session.analysis.select(Some(index));
+        let Some(finding) = self.session.analysis.active_finding() else {
             return Task::none();
         };
         let start = finding.range.start;
-        self.popup = true;
-        self.document.break_undo_group();
+        self.session.popup = true;
+        self.session.document.break_undo_group();
         // `move_to` keeps a selection. Any motion drops it.
-        self.content.perform(Action::Move(Motion::Home));
-        self.content.move_to(iced::widget::text_editor::Cursor {
-            position: position(&self.content, start),
-            selection: None,
-        });
+        self.session.content.perform(Action::Move(Motion::Home));
+        self.session
+            .content
+            .move_to(iced::widget::text_editor::Cursor {
+                position: position(&self.session.content, start),
+                selection: None,
+            });
         // At a wrap point the caret would sit on the line above, and only
         // that line would be scrolled into view. Left puts it on the word.
-        if start < self.document.text().len() {
-            self.content.perform(Action::Move(Motion::Right));
-            self.content.perform(Action::Move(Motion::Left));
+        if start < self.session.document.text().len() {
+            self.session.content.perform(Action::Move(Motion::Right));
+            self.session.content.perform(Action::Move(Motion::Left));
         }
         Task::batch([operation::focus(EDITOR_ID), self.reveal()])
     }
 
     /// The next or previous finding, from the selected one or the caret.
     pub(super) fn step(&mut self, forward: bool) -> Task<Message> {
-        let findings = &self.analysis.findings;
+        let findings = &self.session.analysis.findings;
         let count = findings.len();
         if count == 0 {
             return Task::none();
         }
-        let index = match self.analysis.active() {
+        let index = match self.session.analysis.active() {
             Some(i) if forward => (i + 1) % count,
             Some(i) => (i + count - 1) % count,
             None => {
-                let at = caret(&self.content);
+                let at = caret(&self.session.content);
                 let next = findings.partition_point(|f| f.range.start < at);
                 if forward {
                     next % count
@@ -191,13 +194,13 @@ impl Editor {
         if !self.editable() {
             return Task::none();
         }
-        let Some(finding) = self.analysis.active_finding() else {
+        let Some(finding) = self.session.analysis.active_finding() else {
             self.notice = Some("Select an issue first. F8 selects the next one.".into());
             return Task::none();
         };
         // An edit elsewhere can change what is right here.
-        if !self.analysis.current() {
-            self.notice = Some(if self.analysis.paused() {
+        if !self.session.analysis.current() {
+            self.notice = Some(if self.session.analysis.paused() {
                 "Not applied. Resume checking first (Shift+F7).".into()
             } else {
                 "Not applied. The text is still being checked.".into()
@@ -208,7 +211,7 @@ impl Editor {
             return Task::none();
         };
         let kind = self.kind();
-        let source = self.document.text();
+        let source = self.session.document.text();
         // The document refuses anything else.
         if source.get(proposal.range.clone()) == Some(proposal.expected.as_str()) {
             let mut after = source.to_owned();
@@ -225,12 +228,12 @@ impl Editor {
             }
         }
         let done = project(source, kind)
-            .protection(&self.document.snapshot())
-            .and_then(|protection| self.document.apply(&proposal, &protection));
+            .protection(&self.session.document.snapshot())
+            .and_then(|protection| self.session.document.apply(&proposal, &protection));
         match done {
             Ok(done) => {
                 self.show(Some(done));
-                self.analysis.select(None);
+                self.session.analysis.select(None);
                 self.notice = None;
             }
             Err(error) => self.notice = Some(format!("Not applied: {error}.")),
@@ -239,11 +242,11 @@ impl Editor {
     }
 
     pub(super) fn ignore(&mut self) -> Task<Message> {
-        if !self.editable() || self.analysis.active().is_none() {
+        if !self.editable() || self.session.analysis.active().is_none() {
             return Task::none();
         }
-        self.analysis.ignore();
-        self.popup = false;
+        self.session.analysis.ignore();
+        self.session.popup = false;
         operation::focus(EDITOR_ID)
     }
 
@@ -252,6 +255,7 @@ impl Editor {
             return Task::none();
         }
         let Some(word) = self
+            .session
             .analysis
             .active_finding()
             .filter(|f| f.rule == SPELLING)
@@ -262,7 +266,7 @@ impl Editor {
         };
         if self.change_terms(|store| store.add(&word)) {
             self.notice = Some(format!("Added “{word}” to your dictionary."));
-            self.popup = false;
+            self.session.popup = false;
         }
         operation::focus(EDITOR_ID)
     }
@@ -279,7 +283,7 @@ impl Editor {
         let mut store = TermStore::open(&dirs.data);
         match change(&mut store).and_then(|_| store.list()) {
             Ok(terms) => {
-                let mut config = self.analysis.config().clone();
+                let mut config = self.worker.config().clone();
                 config.terms = terms.into();
                 self.reconfigure(config);
                 true
@@ -294,14 +298,15 @@ impl Editor {
 
     /// Old findings vanish and the text is checked again.
     pub(super) fn reconfigure(&mut self, config: nativefy_engine::Config) {
-        self.analysis.set_config(config);
-        self.document.advance_generation();
+        self.worker.set_config(config);
+        self.session.document.advance_generation();
+        self.parked.document.advance_generation();
     }
 
     /// What the popup and the card of a finding both show.
     fn details(&self, finding: &Finding) -> iced::widget::Column<'_, Message> {
         let label = label(finding);
-        let dialect = self.analysis.config().dialect;
+        let dialect = self.worker.config().dialect;
         let group = nativefy_engine::capabilities(dialect)
             .into_iter()
             .find(|c| c.rules.iter().any(|rule| *rule == finding.rule))
@@ -322,7 +327,7 @@ impl Editor {
             text(finding.explanation.clone()).size(14),
         ]
         .spacing(6);
-        let ready = self.editable() && self.analysis.current();
+        let ready = self.editable() && self.session.analysis.current();
         for (rank, replacement) in finding.replacements.iter().enumerate() {
             let name = change(&finding.expected, replacement);
             details = details.push(
@@ -347,7 +352,7 @@ impl Editor {
     }
 
     pub(super) fn popup_view(&self) -> Option<Element<'_, Message>> {
-        let finding = self.analysis.active_finding()?;
+        let finding = self.session.analysis.active_finding()?;
         let close = button(text("Close (Esc)").size(14))
             .style(button::secondary)
             .on_press(Message::Dismiss);
@@ -361,8 +366,8 @@ impl Editor {
     }
 
     pub(super) fn review_view(&self) -> Element<'_, Message> {
-        let findings = &self.analysis.findings;
-        let active = self.analysis.active();
+        let findings = &self.session.analysis.findings;
+        let active = self.session.analysis.active();
         let title = row![
             text("Review").size(18),
             Space::new().width(Fill),
@@ -372,7 +377,7 @@ impl Editor {
         ]
         .align_y(iced::Center);
         let summary = if findings.is_empty() {
-            self.analysis.status()
+            self.session.analysis.status()
         } else {
             format!("{}. F8 and Shift+F8 move.", plural(findings.len(), "issue"))
         };

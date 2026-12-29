@@ -5,10 +5,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use iced::advanced::clipboard::Kind as Target;
 use iced::futures::StreamExt;
 use iced::futures::executor::block_on;
 use iced::keyboard::key::{Code, Named};
-use iced_test::runtime::{Action as Runtime, task};
+use iced_test::runtime::{Action as Runtime, clipboard, task};
 use iced_test::simulator;
 use nativefy_settings::Preferences;
 use tempfile::TempDir;
@@ -25,6 +26,11 @@ struct App {
     folder: TempDir,
     /// Widget operations waiting for the next frame.
     operations: Vec<Box<dyn iced::advanced::widget::Operation>>,
+    /// Synthetic stand-ins for the system selections.
+    clipboard: Option<String>,
+    primary: Option<String>,
+    /// Reads of either of them.
+    reads: usize,
 }
 
 impl App {
@@ -36,6 +42,9 @@ impl App {
             closed: false,
             folder,
             operations: Vec::new(),
+            clipboard: None,
+            primary: None,
+            reads: 0,
         };
         app.run(task);
         app
@@ -56,6 +65,17 @@ impl App {
                 Runtime::Output(message) => self.send(message),
                 Runtime::Exit => self.closed = true,
                 Runtime::Widget(operation) => self.operations.push(operation),
+                Runtime::Clipboard(clipboard::Action::Read { target, channel }) => {
+                    self.reads += 1;
+                    let _ = channel.send(match target {
+                        Target::Standard => self.clipboard.clone(),
+                        Target::Primary => self.primary.clone(),
+                    });
+                }
+                Runtime::Clipboard(clipboard::Action::Write { target, contents }) => {
+                    assert_eq!(target, Target::Standard, "PRIMARY is never written");
+                    self.clipboard = Some(contents);
+                }
                 // Dropping a window request ends the dialog task.
                 _ => {}
             }
@@ -92,8 +112,12 @@ impl App {
     }
 
     fn text(&self) -> &str {
-        let text = self.editor.document.text();
-        assert_eq!(self.editor.content.text(), text, "widget and core differ");
+        let text = self.editor.session.document.text();
+        assert_eq!(
+            self.editor.session.content.text(),
+            text,
+            "widget and core differ"
+        );
         text
     }
 }
@@ -369,10 +393,10 @@ fn a_late_save_dialog_never_saves_another_document() {
     let target = app.file("target.txt", "keep");
     app.type_in("draft");
     app.send(Message::Save);
-    let id = app.editor.document.id();
+    let id = app.editor.session.document.id();
     // The document is replaced while the dialog is open.
     let _ = app.editor.perform(Pending::New);
-    assert_ne!(app.editor.document.id(), id);
+    assert_ne!(app.editor.session.document.id(), id);
     app.send(Message::SavePicked(Some(target.clone())));
     assert_eq!(read(&target), "keep");
 }
@@ -427,7 +451,7 @@ fn typing_is_undone_by_word_and_after_pauses() {
     assert_eq!(app.text(), "one two");
 
     // A pause.
-    app.editor.last_typed = Some(Instant::now() - PAUSE * 2);
+    app.editor.session.last_typed = Some(Instant::now() - PAUSE * 2);
     app.type_in("s");
     app.send(Message::Undo);
     assert_eq!(app.text(), "one two");
@@ -580,7 +604,7 @@ fn keys_reach_the_focused_editor() {
     for message in typed {
         let _ = editor.update(message);
     }
-    assert_eq!(editor.document.text(), "so");
+    assert_eq!(editor.session.document.text(), "so");
 }
 
 #[test]
@@ -697,13 +721,13 @@ proptest! {
         let (mut editor, _) = Editor::boot(Err(nativefy_settings::Error::NoHome));
         editor.replace(&source);
         for action in actions {
-            let selected = editor.content.selection().map_or(0, |s| s.len());
-            let before = editor.document.text().to_owned();
+            let selected = editor.session.content.selection().map_or(0, |s| s.len());
+            let before = editor.session.document.text().to_owned();
             let edit = matches!(&action, Message::Edit(a) if a.is_edit());
             let moved = matches!(&action, Message::Edit(a) if !a.is_edit());
             let _ = editor.update(action.clone());
-            let after = editor.document.text().to_owned();
-            prop_assert_eq!(&editor.content.text(), &after);
+            let after = editor.session.document.text().to_owned();
+            prop_assert_eq!(&editor.session.content.text(), &after);
             if !edit {
                 if moved {
                     prop_assert_eq!(&after, &before);
@@ -728,15 +752,15 @@ proptest! {
         }
         for redo in [false, true] {
             loop {
-                let revision = editor.document.revision();
+                let revision = editor.session.document.revision();
                 let _ = editor.update(if redo { Message::Redo } else { Message::Undo });
-                prop_assert_eq!(&editor.content.text(), editor.document.text());
-                if editor.document.revision() == revision {
+                prop_assert_eq!(&editor.session.content.text(), editor.session.document.text());
+                if editor.session.document.revision() == revision {
                     break;
                 }
             }
             if !redo {
-                prop_assert_eq!(editor.document.text(), &source);
+                prop_assert_eq!(editor.session.document.text(), &source);
             }
         }
     }
@@ -753,7 +777,7 @@ proptest! {
         editor.replace(&source);
         let mut ui = simulator(editor.view());
         ui.click(iced_test::selector::id(EDITOR_ID)).unwrap();
-        prop_assert_eq!(editor.content.text(), source);
+        prop_assert_eq!(editor.session.content.text(), source);
     }
 }
 
@@ -766,7 +790,7 @@ fn undo_edits_the_widget_without_rebuilding_a_selection_away() {
     app.act(Action::SelectAll);
     app.send(Message::Undo);
     assert_eq!(app.text(), "one\r\ntwo\r\n");
-    assert_eq!(app.editor.content.selection(), None);
+    assert_eq!(app.editor.session.content.selection(), None);
     app.act(Action::SelectAll);
     app.send(Message::Redo);
     assert_eq!(app.text(), "xone\r\ntwo\r\n");
@@ -808,12 +832,12 @@ impl Checked {
     }
 
     fn status(&self) -> String {
-        self.app.editor.analysis.status()
+        self.app.editor.session.analysis.status()
     }
 
     fn found(&self) -> Vec<&str> {
-        let findings = &self.app.editor.analysis.findings;
-        let document = &self.app.editor.document;
+        let findings = &self.app.editor.session.analysis.findings;
+        let document = &self.app.editor.session.document;
         for finding in findings {
             assert_eq!(finding.revision, document.revision());
             assert_eq!(&document.text()[finding.range.clone()], finding.expected);
@@ -862,7 +886,7 @@ fn a_report_for_an_older_revision_is_dropped() {
     let old = loop {
         match checked.next() {
             Message::Analyzed(report)
-                if report.revision == checked.app.editor.document.revision() =>
+                if report.revision == checked.app.editor.session.document.revision() =>
             {
                 break report;
             }
@@ -887,9 +911,9 @@ fn pause_and_full_check_keys_reach_the_focused_editor() {
     assert!(press(Modifiers::CTRL).is_none());
 
     let _ = editor.update(Message::TogglePause);
-    assert_eq!(editor.analysis.status(), "Checking paused.");
+    assert_eq!(editor.session.analysis.status(), "Checking paused.");
     let _ = editor.update(Message::CheckAll);
-    assert_eq!(editor.analysis.status(), "Checking…");
+    assert_eq!(editor.session.analysis.status(), "Checking…");
 }
 
 /// Run in release with `--ignored --nocapture`. "busy" times each keystroke
@@ -927,6 +951,7 @@ fn keystroke_cost() {
 }
 
 mod offline;
+mod quick;
 mod review;
 mod screen;
 
@@ -946,7 +971,7 @@ fn frame_cost() {
         let path = checked.app.file(name, &paragraph.repeat(words / 96));
         checked.app.open(&path);
         checked.settle();
-        let found = checked.app.editor.analysis.findings.len();
+        let found = checked.app.editor.session.analysis.findings.len();
         let mut screen = screen::Screen::new(1280.0, 800.0);
         let mut operations = Vec::new();
         screen.frame(&checked.app.editor, None, &[], &mut operations);
