@@ -841,7 +841,7 @@ impl Checked {
     }
 
     fn of(mut app: App) -> Self {
-        let reports = app.editor.start_analysis();
+        let reports = app.editor.start_analysis(None);
         Self {
             app,
             reports: task::into_stream(reports).unwrap(),
@@ -955,7 +955,7 @@ fn keystroke_cost() {
     for words in [1_000, 10_000, 50_000] {
         for mode in ["off", "on", "busy"] {
             let (mut editor, _) = Editor::boot(Err(nativefy_settings::Error::NoHome));
-            let _reports = (mode != "off").then(|| editor.start_analysis());
+            let _reports = (mode != "off").then(|| editor.start_analysis(None));
             let paragraph = "We saw teh results and they was clear. ".repeat(12) + "\n\n";
             let text = paragraph.repeat(words / 96);
             let _ = editor.update(Message::Edit(Action::Edit(Edit::Paste(Arc::new(text)))));
@@ -986,6 +986,7 @@ mod desktop;
 mod find;
 mod offline;
 mod quick;
+mod resident;
 mod review;
 mod screen;
 mod view;

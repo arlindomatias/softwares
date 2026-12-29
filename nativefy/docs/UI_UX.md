@@ -114,6 +114,16 @@ Settings group appearance, editor, profile, English variant, rules, resources, p
 - Buttons show the current key after a change.
 - A key that another command has is refused, with its owner.
 
+### Background page as implemented for NAT-016
+
+- Ctrl+W closes the window. Ctrl+Q quits.
+- By default closing leaves Nativefy in the tray.
+- The unsaved work prompt then also offers Keep for later.
+- The page says what closing does on this desktop.
+- Power saving waits at least 1.5 s before a check. Counts wait for it.
+- It shows a long check only when it is complete. The findings are the same.
+- The checker leaves memory at once, after 1 or 5 minutes, or never.
+
 ## Statistics and reports
 
 Compute words, characters, sentences, paragraphs, estimated reading time, mean sentence length, lexical diversity, token frequencies, Flesch Reading Ease, Flesch–Kincaid Grade Level, Gunning Fog, passive percentage, category totals and a 0–100 writing score. Use analyzed prose only. MVP shows words, characters and issue counts. Update heavy statistics separately.

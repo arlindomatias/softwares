@@ -42,7 +42,7 @@ See [review loop](#review-loop-nat-011) for the whole application.
 
 The offline engine alone holds 122 MB PSS once loaded and 119 MB after release. The empty editor does not load it. Warm 100, 1,000, 10,000 and 50,000 words meet the time targets on a faster machine than the reference. See [adapter cost](HARPER_AUDIT.md#adapter-cost). 
 
-**Decision, 2026-12-28.** The maintainer raised the 1,000 word ceiling from 120 to 150 MB. Larger texts keep their ceilings. The 25 MB resident ceiling cannot hold once the engine has run in the same process. NAT-016 must assess a separate engine process that returns its memory on exit.
+**Decision, 2026-12-28.** The maintainer raised the 1,000 word ceiling from 120 to 150 MB. Larger texts keep their ceilings. The 25 MB resident ceiling cannot hold once the engine has run in the same process. NAT-016 therefore moved it to [a process of its own](#without-a-window-nat-016).
 
 ### Incremental analysis (NAT-010)
 
@@ -126,3 +126,47 @@ cargo test --release -p nativefy-gui --bin nativefy -- --ignored --nocapture --t
 The editor now keeps the focus when a file opens. The commits follow the caret blink. Before, loaded files made no commits. The empty editor does not load Harper.
 
 A first build shaped every line of the mirror. It used 184.5 MB at 10,000 words and 370 MB at 50,000. Both broke the ceiling. A test now bounds the shaped lines.
+
+### Without a window (NAT-016)
+
+2026-12-29, release build, same machine. Isolated headless GNOME and KWin, 1280×800. One run per size. PSS over the window and analyzer processes, in decimal MB.
+
+```sh
+base=$(mktemp -d)
+PROBE_ARG=$PWD/target/release/nativefy probes/desktop/iso.sh "$base" kde probes/desktop/scenarios/resident.sh
+```
+
+| Words in the open file | Window, Plasma | Window, GNOME | Tray, Plasma | Tray, GNOME |
+|---:|---:|---:|---:|---:|
+| 0 | 18.7 | 21.0 | 15.0 | 15.1 |
+| 840 | 142.7 | 144.9 | 15.8 | 16.0 |
+| 8,400 | not run | 163.9 | not run | 17.1 |
+| 42,000 | 240.2 | 242.3 | 15.5 | 20.4 |
+
+Each value was read 30 s after the last action. The ceiling in the tray is 25 MB. The documents stay in memory there.
+
+**Idle in the tray.** 60 s on each desktop: no context switch and no CPU time in any thread. Before, two threads of the `blocking` crate woke 240 times. See [dependencies](DEPENDENCIES.md#desktop-platform). This was one minute, not five.
+
+**Opening the window from the tray.** From the menu entry until the compositor lists the window. Ten runs after the first. Times in ms, median / longest.
+
+| Words | Plasma | GNOME | Target |
+|---:|---:|---:|---:|
+| 0 | 28 / 39 | 7 / 12 | 500 |
+| 840 | 51 / 75 | 21 / 27 | 500 |
+| 42,000 | 430 / 442 | 370 / 389 | 500 |
+
+The first drawn frame was not timed. A long text is laid out before the window opens.
+
+**Analyzer in its own process.** `cargo run --release -p nativefy-engine --example schedule`, with `-- thread` for the old way. 40 repetitions, one run each. Times in ms, p50 / p95.
+
+| Case | Own process | Thread |
+|---|---:|---:|
+| Load with one word, one run | 653 | 673 |
+| 1,000 words, new text | 19 / 22 | 19 / 22 |
+| 10,000 words, new text | 191 / 228 | 180 / 188 |
+| 50,000 words, new text | 984 / 1,062 | 905 / 1,016 |
+| 50,000 words, edited paragraph | 11 / 18 | 9 / 10 |
+
+All stay inside the targets. After the analyzer was freed, the next check also waits for the load.
+
+Not measured: power saving, the reference machine and five idle minutes.

@@ -46,6 +46,19 @@ The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma al
 
 No automatic startup at login. Close hides to tray by default once a visible recovery path exists. Users can choose Quit on close. If a desktop lacks tray support, keep a reachable minimized window. Offer Open Nativefy, Analyze clipboard, Open file…, Writing profile, English variant, Pause shortcuts, Settings, About and Quit. Suspend registrations when paused and clean up on exit.
 
+### Tray as implemented
+
+- The menu has Open Nativefy, Analyze clipboard, Open file…, English variant, Pause shortcut, Settings, About and Quit.
+- Writing profile waits for NAT-020.
+- A click opens the window. A middle click analyzes the clipboard.
+- Pause gives the keys back to the desktop until resumed or restarted.
+- The title says when text is unsaved.
+- The icon shows only while Nativefy is set to keep running.
+- Without a tray, closing minimizes the window. A new launch then replaces it with a new window, since Wayland restores none.
+- A tray that vanishes later opens no window. A new launch brings it back.
+- GNOME needs an extension for the tray. Ubuntu ships one.
+- Nothing starts at login.
+
 Integrate Open with Nativefy, Analyze with Nativefy and Quick Import with Nativefy into Nautilus and Windows Explorer for supported files. Analyze opens a review without writing. Escape paths safely, including spaces and Unicode. Use per-user instance forwarding and prompt for dirty work.
 
 ## Compatibility evidence

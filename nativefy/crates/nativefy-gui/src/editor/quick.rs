@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use iced::widget::operation;
+use iced::widget::text_editor::Cursor;
 use iced::widget::{button, column, row, text};
 use iced::{Element, Task, clipboard, window};
 use nativefy_core::{Document, Generation, Revision, Snapshot};
@@ -12,15 +13,12 @@ use nativefy_documents::{LineEnding, MAX_BYTES, is_separator};
 use super::analysis::Analysis;
 use super::annotate::Buffer;
 use super::keys::Command;
-use super::{Counts, EDITOR_ID, Editor, Message, too_large_notice};
+use super::{Counts, EDITOR_ID, Editor, Message, Pending, caret, position, too_large_notice};
 
 /// How long a window brought forward may take to get the focus.
 const FOCUS_WAIT: Duration = Duration::from_secs(2);
 /// The clipboard connection learns of the focus on its own thread.
 const SETTLE: Duration = Duration::from_millis(100);
-
-const NO_SELECTION: &str =
-    "No selection could be read. Copy the text, then press Analyze clipboard.";
 
 /// A text and the settings it was checked with.
 pub type Version = (Revision, Generation);
@@ -38,6 +36,8 @@ pub struct Session {
     pub preview: Option<Version>,
     pub counts: Counts,
     pub analysis: Analysis,
+    /// Where the caret was when the window closed.
+    packed: Option<usize>,
 }
 
 impl Default for Session {
@@ -51,6 +51,7 @@ impl Default for Session {
             preview: None,
             counts: Counts::default(),
             analysis: Analysis::default(),
+            packed: None,
         }
     }
 }
@@ -64,6 +65,29 @@ impl Session {
         self.last_typed = None;
         self.popup = false;
         self.preview = None;
+    }
+
+    pub fn move_caret(&mut self, offset: usize) {
+        let position = position(&self.content, offset);
+        self.content.move_to(Cursor {
+            position,
+            selection: None,
+        });
+    }
+
+    /// Drops the laid out text, which is large. The document stays.
+    pub fn pack(&mut self) {
+        self.packed = Some(caret(&self.content));
+        self.content = Buffer::with_text("");
+        self.popup = false;
+    }
+
+    /// Lays the text out again, with the caret where it was.
+    pub fn unpack(&mut self) {
+        if let Some(at) = self.packed.take() {
+            self.content = Buffer::with_text(self.document.text());
+            self.move_caret(at);
+        }
     }
 
     pub fn version(&self) -> Version {
@@ -83,11 +107,23 @@ pub enum Source {
     Clipboard,
 }
 
+impl Source {
+    fn unreadable(self) -> &'static str {
+        match self {
+            Self::Selection => {
+                "No selection could be read. Copy the text, then press Analyze clipboard."
+            }
+            Self::Clipboard => "The clipboard holds no text that can be read.",
+        }
+    }
+}
+
 /// What would lose the edits of Quick Review.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
     Replace(Source, String),
     Close,
+    Quit,
 }
 
 pub struct Quick {
@@ -97,8 +133,8 @@ pub struct Quick {
     clean: Snapshot,
     pub ask: Option<Ask>,
     source: Option<Source>,
-    /// The selection request that waits for the focus.
-    awaiting: Option<u64>,
+    /// The request that waits for the focus, and what it reads.
+    awaiting: Option<(u64, Source)>,
     requests: u64,
 }
 
@@ -166,7 +202,15 @@ impl Editor {
 
     /// Brings the window forward, as far as the desktop allows. The desktop
     /// may know the current title or `other`.
-    pub(super) fn raise(&self, other: String) -> Task<Message> {
+    pub(super) fn raise(&mut self, other: String) -> Task<Message> {
+        if self.minimized {
+            // Wayland restores no window, but it shows a new one.
+            let old = self.close_window();
+            return Task::batch([old, self.show_window()]);
+        }
+        if self.hidden {
+            return self.show_window();
+        }
         let focused = self.focused;
         if !focused && let Some(platform) = &self.platform {
             platform.raise(vec![self.title(), other]);
@@ -182,13 +226,13 @@ impl Editor {
         })
     }
 
-    /// Brings the window forward and reads PRIMARY once, when it has focus.
-    pub(super) fn check_selection(&mut self) -> Task<Message> {
+    /// Brings the window forward and reads the text once, when it has focus.
+    pub(super) fn check(&mut self, source: Source) -> Task<Message> {
         let before = self.title();
         self.show_view(true);
         let raise = self.raise(before);
         self.quick.requests += 1;
-        self.quick.awaiting = Some(self.quick.requests);
+        self.quick.awaiting = Some((self.quick.requests, source));
         let next = if self.focused {
             self.read_selection(self.quick.requests)
         } else {
@@ -200,26 +244,38 @@ impl Editor {
 
     pub(super) fn window_focus(&mut self, focused: bool) -> Task<Message> {
         self.focused = focused;
+        self.minimized &= !focused;
         match self.quick.awaiting {
-            Some(request) if focused => after(SETTLE, Message::ReadSelection(request)),
+            Some((request, _)) if focused => after(SETTLE, Message::ReadSelection(request)),
             _ => Task::none(),
         }
     }
 
     pub(super) fn focus_timeout(&mut self, request: u64) {
-        if self.quick.awaiting == Some(request) && !self.focused {
+        if let Some((waiting, source)) = self.quick.awaiting
+            && waiting == request
+            && !self.focused
+        {
             self.quick.awaiting = None;
             self.quick.source = None;
-            self.notice = Some(NO_SELECTION.into());
+            self.notice = Some(source.unreadable().into());
         }
     }
 
     pub(super) fn read_selection(&mut self, request: u64) -> Task<Message> {
-        if self.quick.awaiting != Some(request) {
+        let Some((_, source)) = self
+            .quick
+            .awaiting
+            .filter(|(waiting, _)| *waiting == request)
+        else {
             return Task::none();
-        }
+        };
         self.quick.awaiting = None;
-        clipboard::read_primary().map(|found| Message::Received(Source::Selection, found))
+        match source {
+            Source::Selection => clipboard::read_primary(),
+            Source::Clipboard => clipboard::read(),
+        }
+        .map(move |found| Message::Received(source, found))
     }
 
     pub(super) fn analyze_clipboard(&mut self) -> Task<Message> {
@@ -236,10 +292,7 @@ impl Editor {
         self.show_view(true);
         let Some(new) = found.filter(|new| !new.trim().is_empty()) else {
             self.quick.source = None;
-            self.notice = Some(match source {
-                Source::Selection => NO_SELECTION.into(),
-                Source::Clipboard => "The clipboard holds no text that can be read.".into(),
-            });
+            self.notice = Some(source.unreadable().into());
             return operation::focus(EDITOR_ID);
         };
         if new.contains(|c| c == '\0' || is_separator(c)) {
@@ -265,11 +318,16 @@ impl Editor {
         self.notice = None;
     }
 
-    pub(super) fn ask_to_close(&mut self) {
+    /// `leaving` is closing the window or quitting.
+    pub(super) fn ask_to_close(&mut self, leaving: &Pending) {
         self.show_view(true);
         self.session.popup = false;
         self.notice = None;
-        self.quick.ask = Some(Ask::Close);
+        self.quick.ask = Some(if *leaving == Pending::Quit {
+            Ask::Quit
+        } else {
+            Ask::Close
+        });
     }
 
     pub(super) fn copy_quick(&mut self) -> Task<Message> {
@@ -295,10 +353,14 @@ impl Editor {
                 operation::focus(EDITOR_ID)
             }
             // The editor may have unsaved work of its own.
-            Some(Ask::Close) => {
+            Some(leaving) => {
                 self.fill(None, "");
                 self.show_view(false);
-                self.apply(Message::CloseRequested)
+                self.apply(if leaving == Ask::Quit {
+                    Message::Quit
+                } else {
+                    Message::CloseRequested
+                })
             }
             None => Task::none(),
         }
@@ -346,7 +408,9 @@ impl Editor {
         let question = match self.quick.ask.as_ref()? {
             Ask::Replace(..) => "Replace the edited Quick Review text with the new text?",
             Ask::Close => "Close and lose the edited Quick Review text?",
+            Ask::Quit => "Quit and lose the edited Quick Review text?",
         };
+        let keep = self.keep_button(self.quick.ask == Some(Ask::Close));
         Some(
             column![
                 text(question),
@@ -355,6 +419,7 @@ impl Editor {
                         .on_press(Message::CopyQuick),
                     button(text(self.keys.hint("Discard", Command::Discard)))
                         .on_press(Message::Discard),
+                    keep,
                     button("Cancel (Esc)").on_press(Message::Cancel),
                 ]
                 .spacing(6),

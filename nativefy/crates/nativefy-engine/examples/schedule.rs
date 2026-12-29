@@ -2,14 +2,18 @@
 //!
 //! cargo run --release -p nativefy-engine --example schedule
 
+use std::io::{BufWriter, stdin, stdout};
 use std::ops::Range;
+use std::process::Command;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use nativefy_core::Document;
 use nativefy_documents::{Kind, project};
-use nativefy_engine::{Config, Outcome, Report, Request, Scheduler};
+use nativefy_engine::{
+    Config, ENGINE_ARGUMENT, Options, Outcome, Program, Report, Request, Scheduler, serve,
+};
 
 const REPETITIONS: usize = 40;
 
@@ -128,10 +132,25 @@ fn summary(name: &str, mut times: Vec<f64>) {
     );
 }
 
+/// This program again, as the analyzer.
+fn program() -> Command {
+    let mut command = Command::new("/proc/self/exe");
+    command.arg(ENGINE_ARGUMENT).env_clear();
+    command
+}
+
+/// With the argument `thread` the analyzer runs in this process.
 fn main() {
+    let argument = std::env::args().nth(1);
+    if argument.as_deref() == Some(ENGINE_ARGUMENT) {
+        let output = BufWriter::new(stdout().lock());
+        return serve(stdin().lock(), output).expect("the parent speaks the protocol");
+    }
+    let apart: Option<Program> = (argument.as_deref() != Some("thread")).then_some(program);
     let (sender, reports) = channel();
     let sender = Mutex::new(sender);
-    let scheduler = Scheduler::new(Duration::ZERO, move |report| {
+    let options = Options::new(Duration::ZERO);
+    let scheduler = Scheduler::with(apart, options, move |report| {
         let _ = sender.lock().unwrap().send(report);
     });
     println!("case\tp50_ms\tp95_ms\tmax_ms");

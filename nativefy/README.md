@@ -4,12 +4,22 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 **[Read the central plan](PLANNING.md)** · [Release sequence](ROADMAP.md) · [Task checklist](docs/DEVELOPMENT_PLAN.md) · [Agent guide](AGENTS.md)
 
+## Status
+
+- Released: 0.1.0, a local editor. See the [release notes](docs/RELEASE_NOTES.md).
+- In this source, not released: review controls, find and replace, shortcut changes and the tray. These are NAT-014 to NAT-016 of v0.2.
+- Next: [NAT-017, Quick Review](docs/DEVELOPMENT_PLAN.md#nat-017--deliver-quick-review).
+- Open checks for the tray are listed under [NAT-016](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
+- 0.1.0 refuses a settings file that uses the newer choices.
+
+## What it does
+
 The current build is a plain editor for one TXT or Markdown file. It checks the text while you type, offline. Findings are underlined and listed. You accept one replacement at a time.
 
 Quick Review is a second view for outside text. It is a temporary buffer in memory. It is never saved. The text stays on this computer. Ctrl+Alt+A opens it from other programs, once turned on in settings.
 
 - UTF-8 only, up to 1 MiB.
-- New Ctrl+N, Open Ctrl+O, Save Ctrl+S, Save As Ctrl+Shift+S, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
+- New Ctrl+N, Open Ctrl+O, Save Ctrl+S, Save As Ctrl+Shift+S, close Ctrl+W, quit Ctrl+Q, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
 - Each save that changes a file first copies it to `name.backup-N.ext`. The ten newest are kept for each file.
 - Check all F7, pause or resume Shift+F7.
 - Review and settings keys are listed below.
@@ -20,9 +30,10 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 - Most findings are labelled Probable. You decide on each.
 - Fix all covers four proven rules and your own substitutions. It shows a preview first.
 - Autocorrect is off by default. It applies only your substitutions.
+- The checker runs in a second process. It ends after five idle minutes, or when the window closes.
 - An ignore lasts until the document closes. Words, rules and substitutions persist.
 - No screen-reader support. Iced 0.14 has none.
-- Unsaved text lives in memory only. There is no autosave. Logging out or killing the program loses it.
+- Unsaved text lives in memory only. There is no autosave. Logging out or killing the program loses it, also while it waits in the tray.
 
 [Save rules and limits](docs/DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
 
@@ -70,16 +81,27 @@ Settings, Shortcuts lets you change these keys. Select one, press Ctrl+Shift+K, 
 | Ctrl+Shift+X | Discard Quick Review |
 | Ctrl+D | Discard, when a prompt asks |
 
-On GNOME the clipboard can empty when Nativefy closes. Paste the copied text before closing.
+On GNOME the clipboard can empty when the window closes. Paste the copied text before closing.
+
+## Tray
+
+Ctrl+W closes the window. Nativefy then stays in the tray. Ctrl+Q ends it.
+
+- Click the icon, or start Nativefy again, to get the window back.
+- The menu also analyzes the clipboard, opens a file, changes the English variant and pauses the global shortcut.
+- Unsaved text is asked about first. Keep for later holds it in memory.
+- Without a tray, closing minimizes the window. GNOME needs an extension for the tray.
+- Nothing starts at login.
+- Ctrl+Shift+W in settings turns this off.
 
 ## Global shortcut
 
-Select text in another program and press Ctrl+Alt+A. Nativefy must be running. It may be minimized.
+Select text in another program and press Ctrl+Alt+A. Nativefy must be running. It may be minimized or in the tray.
 
 - It is off by default. Turn it on in settings.
 - The desktop then asks for your permission.
 - It needs an installed [desktop file](packaging/README.md).
-- A second launch uses the open window.
+- A second launch uses the running program.
 
 ## Settings keys
 
@@ -93,17 +115,20 @@ These work while settings are shown.
 | Ctrl+Shift+O | Reopen the last saved file, on or off |
 | Ctrl+G | Next rigor level |
 | Ctrl+Shift+Y | Autocorrect, on or off |
-| F4 | Next page: general, view, dictionary, substitutions, rules, shortcuts |
+| F4 | Next page: general, view, dictionary, substitutions, rules, shortcuts, background |
 | F2, Shift+F2 | Next or previous entry of the page |
 | Ctrl+Shift+K | Remove, switch or change the selected entry |
 | Ctrl+Shift+G | Global shortcut, on or off |
+| Ctrl+Shift+W | Keep running in the tray, on or off |
+| Ctrl+Shift+P | Power saving, on or off |
+| Ctrl+Shift+M | When the checker leaves memory |
 | Ctrl+Shift+N | Strict Offline Mode, on or off |
 | Ctrl+Shift+D | Diagnostics, on or off |
 | Ctrl+Shift+R | Save the diagnostic report |
 
 ## Prerequisites
 
-Only Ubuntu 26.04 x86_64 with KDE Plasma on Wayland has been tried.
+Only Ubuntu 26.04 x86_64 on Wayland has been tried. KDE Plasma was used in a real session. GNOME ran only in isolated test sessions.
 
 - `rustup`. It installs Rust 1.100.1 from `rust-toolchain.toml`.
 - A C linker: `sudo apt install build-essential`.
@@ -148,6 +173,7 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 | `crates/nativefy-documents` | TXT and Markdown reading, safe saving and source projection. |
 | `crates/nativefy-documents-probe` | NAT-005 experiment on DOCX, ODT and TeX. Not shipped. |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
+| `crates/nativefy-platform` | Single instance, global shortcut, window activation and tray. |
 | `crates/nativefy-settings` | Preferences and personal terms. The window reads and changes them. |
 
 Original code is MIT licensed. See the repository [LICENSE](../LICENSE). The package carries the third-party notices. Do not distribute the binary without them.

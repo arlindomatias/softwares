@@ -88,6 +88,18 @@ pub enum Rigor {
     Strict,
 }
 
+/// When an unused analyzer gives its memory back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Release {
+    /// After each check.
+    AtOnce,
+    OneMinute,
+    #[default]
+    FiveMinutes,
+    Never,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub dialect: Dialect,
@@ -100,6 +112,11 @@ pub struct Preferences {
     pub diagnostics: bool,
     /// Asks the desktop for the global shortcut at each start.
     pub global_shortcut: bool,
+    /// Closing the window keeps the program in the tray.
+    pub keep_running: bool,
+    /// Checks less often.
+    pub power_saving: bool,
+    pub release: Release,
     pub rigor: Rigor,
     /// IDs of the rules the user turned off.
     pub disabled_rules: Vec<String>,
@@ -122,6 +139,9 @@ impl Default for Preferences {
             strict_offline: true,
             diagnostics: true,
             global_shortcut: false,
+            keep_running: true,
+            power_saving: false,
+            release: Release::default(),
             rigor: Rigor::default(),
             disabled_rules: Vec::new(),
             substitutions: Vec::new(),
@@ -153,6 +173,12 @@ struct FileFormat {
     #[serde(default, skip_serializing_if = "is_off")]
     global_shortcut: bool,
     // Written only when changed, so that 0.1.0 still reads the rest.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    keep_running: bool,
+    #[serde(default, skip_serializing_if = "is_off")]
+    power_saving: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    release: Release,
     #[serde(default, skip_serializing_if = "is_default")]
     rigor: Rigor,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -163,22 +189,18 @@ struct FileFormat {
     autocorrect: bool,
     last_file: Option<String>,
     // Tables come last in TOML.
-    #[serde(default, skip_serializing_if = "is_plain")]
+    #[serde(default, skip_serializing_if = "is_default")]
     view: View,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     keys: BTreeMap<String, String>,
-}
-
-fn is_plain(view: &View) -> bool {
-    *view == View::default()
 }
 
 fn on() -> bool {
     true
 }
 
-fn is_default(rigor: &Rigor) -> bool {
-    *rigor == Rigor::default()
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 fn is_off(value: &bool) -> bool {
@@ -219,6 +241,9 @@ impl PreferencesStore {
                     strict_offline: file.strict_offline,
                     diagnostics: file.diagnostics,
                     global_shortcut: file.global_shortcut,
+                    keep_running: file.keep_running,
+                    power_saving: file.power_saving,
+                    release: file.release,
                     rigor: file.rigor,
                     disabled_rules: file.disabled_rules,
                     substitutions: file.substitutions,
@@ -290,6 +315,9 @@ impl PreferencesStore {
             strict_offline: preferences.strict_offline,
             diagnostics: preferences.diagnostics,
             global_shortcut: preferences.global_shortcut,
+            keep_running: preferences.keep_running,
+            power_saving: preferences.power_saving,
+            release: preferences.release,
             rigor: preferences.rigor,
             disabled_rules: preferences.disabled_rules.clone(),
             substitutions: preferences.substitutions.clone(),

@@ -2,18 +2,20 @@
 //! used: every launch names the private address.
 #![cfg(target_os = "linux")]
 
+#[path = "common/bus.rs"]
+mod bus;
+
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nativefy_platform::{Event, Events, Launch, Platform, Reason, ShortcutState, Start, start};
-use zbus::connection::{Builder, Connection};
+use bus::Bus;
+use nativefy_platform::{Event, Events, Launch, Reason, ShortcutState, Start, start};
+use zbus::connection::Connection;
 use zbus::message::Header;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 use zbus::{block_on, fdo, interface};
@@ -21,71 +23,6 @@ use zbus::{block_on, fdo, interface};
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const BACKEND: &str = "org.freedesktop.impl.portal.desktop.kde";
-
-struct Bus {
-    daemon: Child,
-    address: String,
-    _folder: tempfile::TempDir,
-}
-
-impl Bus {
-    fn new() -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        // No service directories, so no real portal can be started.
-        let config = folder.path().join("bus.conf");
-        let text = format!(
-            "<busconfig><type>session</type><listen>unix:dir={}</listen>\
-             <auth>EXTERNAL</auth><policy context=\"default\">\
-             <allow send_destination=\"*\" eavesdrop=\"true\"/>\
-             <allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>",
-            folder.path().display()
-        );
-        std::fs::write(&config, text).unwrap();
-        let mut daemon = Command::new("dbus-daemon")
-            .arg(format!("--config-file={}", config.display()))
-            .args(["--nofork", "--print-address"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("these tests need dbus-daemon on PATH");
-        let mut address = String::new();
-        BufReader::new(daemon.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-        assert!(address.starts_with("unix:"), "dbus-daemon did not start");
-        Self {
-            daemon,
-            address: address.trim().to_owned(),
-            _folder: folder,
-        }
-    }
-
-    fn connect(&self) -> Connection {
-        block_on(Builder::address(self.address.as_str()).unwrap().build()).unwrap()
-    }
-
-    fn launch(&self, open: Option<&Path>, token: Option<&str>) -> Start {
-        start(Launch {
-            open: open.map(Path::to_owned),
-            activation_token: token.map(str::to_owned),
-            bus_address: Some(self.address.clone()),
-        })
-    }
-
-    fn run(&self) -> (Platform, Events) {
-        let Start::Run(platform, events) = self.launch(None, None) else {
-            panic!("forwarded");
-        };
-        assert_eq!(platform.single_instance_failure(), None);
-        (platform, events)
-    }
-}
-
-impl Drop for Bus {
-    fn drop(&mut self) {
-        _ = self.daemon.kill();
-        _ = self.daemon.wait();
-    }
-}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Registry {

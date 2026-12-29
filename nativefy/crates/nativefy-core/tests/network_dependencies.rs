@@ -113,6 +113,13 @@ fn socket_capable_crates_have_the_reviewed_users_only() {
     }
 }
 
+/// Idle threads of `blocking` 1.7.0 wake twice a second and never end. It
+/// comes with zbus. See docs/DEPENDENCIES.md before allowing a newer one.
+#[test]
+fn the_bus_threads_can_go_idle() {
+    assert!(LOCK.contains("name = \"blocking\"\nversion = \"1.6.2\""));
+}
+
 fn sources(folder: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder).unwrap() {

@@ -1,10 +1,11 @@
-//! Single instance and global shortcut on the session bus. Linux only.
+//! Single instance, global shortcut and tray icon on the session bus. Linux only.
 //! See docs/PLATFORM_INTEGRATION.md.
 #![cfg(target_os = "linux")]
 
 mod instance;
 mod kwin;
 mod portal;
+mod tray;
 
 use std::fmt;
 use std::path::PathBuf;
@@ -59,6 +60,41 @@ pub enum Event {
         token: Option<String>,
     },
     Shortcut(ShortcutState),
+    /// Whether a panel shows the tray icon now.
+    TrayShown(bool),
+    Tray(TrayAction),
+}
+
+/// What the user chose in the tray.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    Open,
+    AnalyzeClipboard,
+    OpenFile,
+    British(bool),
+    /// Pause the shortcut, or resume it.
+    PauseShortcut,
+    Settings,
+    About,
+    Quit,
+}
+
+/// What the tray says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrayState {
+    pub british: bool,
+    pub shortcut_on: bool,
+    pub shortcut_paused: bool,
+    pub unsaved: bool,
+}
+
+/// The icon as long as it is shown. Dropping it removes it.
+pub struct Tray(Sender<TrayState>);
+
+impl Tray {
+    pub fn update(&self, state: TrayState) {
+        _ = self.0.try_send(state);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,9 +162,21 @@ pub struct Platform {
     commands: Option<Sender<Command>>,
     events: Sender<Event>,
     alone: Option<Reason>,
+    bus_address: Option<String>,
 }
 
 impl Platform {
+    /// Puts an icon in the tray. `Event::TrayShown` says whether a panel shows
+    /// it, now and after each change. `icon` is a square of RGBA pixels.
+    pub fn show_tray(&self, icon: (u32, &'static [u8]), state: TrayState) -> Tray {
+        Tray(tray::spawn(
+            self.bus_address.clone(),
+            icon,
+            state,
+            self.events.clone(),
+        ))
+    }
+
     /// Why other launches will not be forwarded to this process.
     pub fn single_instance_failure(&self) -> Option<Reason> {
         self.alone
@@ -172,11 +220,13 @@ impl Platform {
 /// bus the application runs alone.
 pub fn start(launch: Launch) -> Start {
     let (events, received) = async_channel::bounded(QUEUE);
+    let bus_address = launch.bus_address.clone();
     let alone = |reason, connection: Option<Connection>, events: Sender<Event>| Platform {
         commands: connection.clone().map(|c| portal::spawn(c, events.clone())),
         connection,
         events,
         alone: Some(reason),
+        bus_address: bus_address.clone(),
     };
     let platform = zbus::block_on(async {
         let connection = match connect(launch.bus_address.as_deref()).await {
@@ -189,6 +239,7 @@ pub fn start(launch: Launch) -> Start {
                 connection: Some(connection),
                 events,
                 alone: None,
+                bus_address: bus_address.clone(),
             }),
             Ok(false) => None,
             Err(reason) => Some(alone(reason, Some(connection), events)),

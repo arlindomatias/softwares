@@ -94,7 +94,7 @@ Implemented in `crates/nativefy-engine` for NAT-008.
 - `Analyzer` takes a `Snapshot` and sorted prose ranges. One call covers one block or the whole text.
 - Text between the ranges of a call is hidden from Harper. A sentence must not cross calls.
 - It is not `Send`. The worker thread owns it.
-- It loads on the first text. `release` drops what Harper allows to be dropped. Nothing calls it yet.
+- It loads on the first text. `release` drops what Harper allows to be dropped. See [the analyzer process](#analyzer-process).
 - On a dialect change call `set_dialect` and `Document::advance_generation`.
 - `capabilities` lists what the interface may advertise.
 
@@ -121,6 +121,30 @@ Implemented for NAT-010 in `crates/nativefy-engine/src/schedule.rs`.
 **Failure.** A panic ends the worker thread. A new one starts with a new analyzer. A `Failed` report names the revision. The same request is not retried until an edit or a full check. A hang inside Harper is not detected.
 
 **Window state.** Reports for another document, revision or generation are dropped. On each edit the window moves old findings with `Transaction::rebase`. Touched ones are dropped. The status says checking until the current revision is complete.
+
+### Analyzer process
+
+Implemented for NAT-016 in `crates/nativefy-engine/src/remote.rs`.
+
+Harper keeps its dictionary in statics until its process ends. After `release` one process still held 119 MB. So the window starts its own program again with one argument. That child holds the analyzer.
+
+- The two talk over the child's stdin and stdout. No socket or file is used.
+- A message is a length and that many bytes. Broken input ends the child.
+- The child gets no environment and no bus address.
+- One call carries the settings or one block. The cache stays in the window.
+- The window checks each returned range against its own text.
+- `/proc/self/exe` names the program, so a package upgrade does no harm.
+- The child ends when its pipe closes. So it never outlives the window.
+- A child that dies gives a `Failed` report. The next check starts another.
+- The scheduler ends it after an idle time. That is one timer, not polling.
+
+Alternatives considered:
+
+- `malloc_trim` alone. It gives back 3 MB of 122.
+- A separate program file. It needs packaging and a version check.
+- One child for each processor core. Each one costs about 120 MB. One thread already meets the time targets. So the limit is one analyzer.
+
+Tests call the analyzer in a thread, without a child. `tests/child.rs` compares both.
 
 ## Review loop
 
@@ -249,6 +273,24 @@ One logical GUI instance per user. A lightweight resident may launch a separate 
 - Without a usable bus, the app runs alone. So does a launch that gets no answer.
 - The answer means the request is queued, not handled.
 - One thread serves the portal. It waits for events only.
+
+### Without a window
+
+Implemented for NAT-016 in `crates/nativefy-gui/src/editor/resident.rs`.
+
+- iced runs as a daemon. Closing the window drops its surface, fonts and renderer.
+- The documents, history, ignores and findings stay in the one process.
+- The laid out text is dropped. It is built again with the same caret.
+- The scroll position is not kept.
+- The analyzer ends at once, unless the user keeps it.
+- Unsaved text is asked about first. Closing again keeps it in memory.
+- Save and Discard answer the prompt, and then the window closes.
+- Quit always asks about unsaved text. It opens the window for that.
+- A finished dialog or failed save also opens the window.
+- Closing quits if another launch could not reach this process.
+- The window pool has two threads. One per core only cost memory.
+
+`crates/nativefy-platform/src/tray.rs` serves StatusNotifierItem and dbusmenu. The item has its own bus connection. Closing that is the only way to remove an item. It registers again when the watcher returns.
 
 Default to lazy loading. Drop inactive analyzers, indexes and disposable rendering resources after a configurable idle interval. Offer immediate release and keep-warm options. Never evict dirty buffers. Pause workers on idle. Wake on events only. Select worker count using measured scaling and user limit. Power saving reduces concurrency and defers nonessential metrics.
 

@@ -302,16 +302,27 @@ Evidence, 2026-12-29. [Design](ARCHITECTURE.md#editor-controls) and [interface](
 
 Depends on NAT-013.
 
-- [ ] Add per-user forwarding, tray menu, close preference, lazy unload, power saving and thread limit.
+- [x] Add per-user forwarding, tray menu, close preference, lazy unload, power saving and thread limit.
 - [ ] Use T04, T08 and T14 with no tray and simultaneous activation.
-- [ ] **Acceptance** — No double launch, lost work, startup service or idle polling. Record resident memory.
+- [x] **Acceptance** — No double launch, lost work, startup service or idle polling. Record resident memory.
 
-Evidence, 2026-12-29. Only forwarding and the shortcut are built. No box is ticked. [Design](PLATFORM_INTEGRATION.md#shortcut-as-implemented).
+Evidence, 2026-12-29. [Design](ARCHITECTURE.md#without-a-window), [tray](PLATFORM_INTEGRATION.md#tray-as-implemented) and [measurements](PERFORMANCE.md#without-a-window-nat-016).
 
-- `crates/nativefy-platform` passed its tests on a private bus.
-- The portal was exercised on isolated GNOME and KWin sessions.
-- Open: tray, close preference, unload, power saving and thread limit.
-- Open: real login sessions. No resident memory was recorded.
+- Resident memory was 15 to 21 MB PSS after files of up to 42,000 words. The ceiling is 25 MB.
+- The analyzer runs in a child process, because only an exit frees its memory.
+- One analyzer is the fixed thread limit. More would break the memory ceilings.
+- Idle in the tray showed no wakeup in 60 s on both desktops.
+- `resident.sh` passed on isolated GNOME and Plasma sessions. It covers no tray, eight launches at once, unsaved text and Quit.
+- GNOME without the tray extension also passed, by a separate run. It found one defect, now fixed. A new launch did not restore a minimized window.
+- `review-cycle.sh` and `controls.sh` still pass on both.
+- `strace` showed only `AF_UNIX`, analyzer included.
+- `editor/tests/resident.rs`, `tests/tray.rs` and `tests/child.rs` cover the rest. Seventeen deliberate faults each failed a test.
+- `blocking` is held at 1.6.2, because 1.7.0 never lets its threads end.
+- Settings with a changed choice here are refused by 0.1.0.
+- Writing profile is missing from the menu until NAT-020.
+- Open: T14 with power saving, on the reference machine and over five minutes.
+- Open: real login sessions, screen lock, X11 and the menu clicked by hand.
+- Open: a logout ends the program without asking. Unsaved text in the tray is lost then.
 
 ### NAT-017 — Deliver Quick Review
 

@@ -15,6 +15,11 @@ pub fn icon() -> Option<Icon> {
     icon::from_rgba(PIXELS.to_vec(), SIDE, SIDE).ok()
 }
 
+/// A side and RGBA pixels.
+pub fn tray() -> (u32, &'static [u8]) {
+    (SIDE, PIXELS)
+}
+
 pub fn view() -> Image {
     Image::new(HANDLE.clone()).width(32).height(32)
 }

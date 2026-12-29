@@ -2,6 +2,7 @@
 //! See docs/LINGUISTIC_ENGINE.md and docs/HARPER_AUDIT.md.
 
 mod noise;
+mod remote;
 mod rules;
 mod schedule;
 mod text;
@@ -14,11 +15,12 @@ use harper_core::parsers::PlainEnglish;
 use harper_core::spell::{Dictionary, FstDictionary};
 use nativefy_core::{Category, Confidence, Finding, OffsetIndex, Snapshot};
 
+pub use remote::{ENGINE_ARGUMENT, serve};
 use rules::{REGIONAL_EXPLANATION, RULES, SPELLING, SUBSTITUTED};
 pub use rules::{Rule, SUBSTITUTION};
 pub use schedule::{
-    Config, Incremental, Outcome, Project, Report, Request, Scheduler, blocks, full_pass,
-    substitution_before,
+    Config, Incremental, Options, Outcome, Program, Project, Report, Request, Scheduler, Stop,
+    blocks, full_pass, substitution_before,
 };
 use text::{Masked, Normalized};
 
@@ -526,7 +528,8 @@ fn substitute(
     found
 }
 
-fn trim_heap() {
+/// Returns free heap to the system.
+pub fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: no preconditions. glibc only gives free pages back.
     unsafe {

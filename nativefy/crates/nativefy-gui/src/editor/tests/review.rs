@@ -233,7 +233,10 @@ pub(super) fn found(app: &App) -> Vec<&str> {
 
 /// Starts the real worker without debounce.
 pub(super) fn checked(mut app: App) -> Checked {
-    app.editor.worker.set_delay(0);
+    app.editor.worker.set_options(&Preferences {
+        analysis_delay_ms: 0,
+        ..app.editor.settings.clone()
+    });
     let mut checked = Checked::of(app);
     checked.settle();
     checked
