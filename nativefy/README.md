@@ -7,9 +7,9 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 ## Status
 
 - Released: 0.1.0, a local editor. See the [release notes](docs/RELEASE_NOTES.md).
-- In this source, not released: review controls, find and replace, shortcut changes and the tray. These are NAT-014 to NAT-016 of v0.2.
-- Next: [NAT-017, Quick Review](docs/DEVELOPMENT_PLAN.md#nat-017--deliver-quick-review).
-- Open checks for the tray are listed under [NAT-016](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
+- In this source, not released: review controls, find and replace, shortcut changes, the tray and the shortcut menu. These are NAT-014 to NAT-017 of v0.2.
+- Next: [NAT-018, targeted replacement](docs/DEVELOPMENT_PLAN.md#nat-018--qualify-targeted-replacement).
+- Open checks are listed under [NAT-016](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle) and [NAT-017](docs/DEVELOPMENT_PLAN.md#nat-017--deliver-quick-review).
 - 0.1.0 refuses a settings file that uses the newer choices.
 
 ## What it does
@@ -47,6 +47,7 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 | Ctrl+Shift+I | Ignore every issue like it in this document |
 | Ctrl+Shift+T | Turn off its rule |
 | Ctrl+Shift+A | Preview Fix all, then apply it |
+| Ctrl+Shift+F | Show all kinds of issue again |
 | Ctrl+Shift+L | Add a substitution |
 | Ctrl+K | Add the word to your dictionary |
 | Esc | Close the popup, then settings, then the selection |
@@ -96,7 +97,18 @@ Ctrl+W closes the window. Nativefy then stays in the tray. Ctrl+Q ends it.
 
 ## Global shortcut
 
-Select text in another program and press Ctrl+Alt+A. Nativefy must be running. It may be minimized or in the tray.
+Select text in another program and press Ctrl+Alt+A. Nativefy must be running. It may be minimized or in the tray. Its window comes forward with a menu.
+
+| Key | Action |
+|---|---|
+| 1 or Enter | Analyze the selection |
+| 2 | Fix spelling, one issue at a time |
+| 3 | Fix grammar, one issue at a time |
+| 4 | Analyze the clipboard instead |
+| 5 | Only open Nativefy |
+| Esc | Close the menu |
+
+Then copy the corrected text and paste it back yourself.
 
 - It is off by default. Turn it on in settings.
 - The desktop then asks for your permission.

@@ -223,8 +223,19 @@ Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.
 
 | Message | Effect |
 |---|---|
+| `Desktop(Activated)` | Raise the window and show the action menu. Nothing is read |
+| `Choose(n)` | Run that entry of the menu |
 | `QuickSelection` | Raise the window, read PRIMARY once, show Quick Review |
 | `OpenFile(path)` | Open a file as if chosen with Open |
+
+**Action menu.** `actions.rs` holds it.
+
+- It takes digits, Enter and Escape. Other typing does nothing.
+- The view, its text and its prompts stay as they were.
+- The selection is read after the choice, once.
+- Finished file work leaves the menu open. Any command closes it.
+
+**One kind of issue.** Fix spelling and Fix grammar check the whole text. `Analysis` shows one kind and keeps the others aside. Both follow every edit. The first issue opens by itself, unless the text was edited. Only four rules are proven for Fix all, so nothing more is applied at once.
 
 **Selection read.** Wayland gives PRIMARY only to the focused window. A focused window reads at once. Otherwise the read waits for the focus event. It then waits 100 ms more. The clipboard library learns of focus on its own thread. After two seconds without focus, a hint appears. Nothing polls.
 
@@ -235,14 +246,15 @@ Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.
 - `request_user_attention` asks for an activation token. It has no input serial. It then activates the window. The compositor decides what happens.
 - winit applies an outside token only to new windows.
 - iced exposes no token setting.
-- So a portal token cannot raise this window.
+- GNOME sends a token with each press. `wayland.rs` in `nativefy-platform` hands it to the compositor.
+- Without that, GNOME only showed a notice. The next keys then went to the other program.
+- It uses the Wayland connection of winit. This needs one unsafe block.
+- Later launches bring a token too. It is used the same way.
 - KWin refused the request while another program was in use.
-- On Plasma, `nativefy-platform` therefore asks KWin's KRunner interface.
+- Plasma sends no token. There `nativefy-platform` asks KWin's KRunner interface.
 - It activates only the window with Nativefy's exact title.
-- Using it needs Wayland calls of our own.
-- That needs a new direct dependency. None was added.
 
-In isolated KWin 6.6.7 this raised the window over an active program. PRIMARY was then read. The maintainer confirmed the shortcut on a real Plasma session. GNOME was not tried.
+In isolated KWin 6.6.7 this raised the window over an active program. PRIMARY was then read. The maintainer confirmed the shortcut on a real Plasma session. GNOME worked in isolated sessions.
 
 **Limits.** iced reads the clipboard on the event loop. A source program that never answers blocks the window. No public API bounds that read.
 

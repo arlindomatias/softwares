@@ -7,13 +7,13 @@ use iced::widget::operation;
 use iced::widget::text_editor::Cursor;
 use iced::widget::{button, column, row, text};
 use iced::{Element, Task, clipboard, window};
-use nativefy_core::{Document, Generation, Revision, Snapshot};
+use nativefy_core::{Document, DocumentId, Generation, Revision, Snapshot};
 use nativefy_documents::{LineEnding, MAX_BYTES, is_separator};
 
 use super::analysis::Analysis;
-use super::annotate::Buffer;
+use super::annotate::{Buffer, Label};
 use super::keys::Command;
-use super::{Counts, EDITOR_ID, Editor, Message, Pending, caret, position, too_large_notice};
+use super::{Counts, EDITOR_ID, Editor, Message, Pending, Side, caret, position, too_large_notice};
 
 /// How long a window brought forward may take to get the focus.
 const FOCUS_WAIT: Duration = Duration::from_secs(2);
@@ -103,14 +103,15 @@ impl Session {
 /// Where the text came from. The program that held it is unknown.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
-    Selection,
+    /// Reviews one kind of issue, or all.
+    Selection(Option<Label>),
     Clipboard,
 }
 
 impl Source {
     fn unreadable(self) -> &'static str {
         match self {
-            Self::Selection => {
+            Self::Selection(_) => {
                 "No selection could be read. Copy the text, then press Analyze clipboard."
             }
             Self::Clipboard => "The clipboard holds no text that can be read.",
@@ -136,6 +137,8 @@ pub struct Quick {
     /// The request that waits for the focus, and what it reads.
     awaiting: Option<(u64, Source)>,
     requests: u64,
+    /// Text whose first issue opens once it is checked, unless edited.
+    opens: Option<(DocumentId, Revision)>,
 }
 
 impl Quick {
@@ -147,6 +150,7 @@ impl Quick {
             source: None,
             awaiting: None,
             requests: 0,
+            opens: None,
         }
     }
 }
@@ -215,15 +219,30 @@ impl Editor {
         if !focused && let Some(platform) = &self.platform {
             platform.raise(vec![self.title(), other]);
         }
+        let permitted = self.use_token();
+        // Asking for attention too would show a notice on GNOME.
+        let attention =
+            (!focused && permitted.is_none()).then_some(window::UserAttention::Informational);
+        let permitted = permitted.unwrap_or_else(Task::none);
         // Wayland ignores the first two. The last one asks the compositor.
-        window::oldest().and_then(move |id| {
-            let attention = (!focused).then_some(window::UserAttention::Informational);
+        let raise = window::oldest().and_then(move |id| {
             Task::batch([
                 window::minimize(id, false),
                 window::gain_focus(id),
                 window::request_user_attention(id, attention),
             ])
-        })
+        });
+        Task::batch([permitted, raise])
+    }
+
+    /// Raises the window with the permission of the desktop, if it gave one.
+    pub(super) fn use_token(&mut self) -> Option<Task<Message>> {
+        let token = self.token.take()?;
+        let id = self.window?;
+        let activate = window::run(id, move |window| {
+            nativefy_platform::activate(window, window, &token);
+        });
+        Some(activate.discard())
     }
 
     /// Brings the window forward and reads the text once, when it has focus.
@@ -272,7 +291,7 @@ impl Editor {
         };
         self.quick.awaiting = None;
         match source {
-            Source::Selection => clipboard::read_primary(),
+            Source::Selection(_) => clipboard::read_primary(),
             Source::Clipboard => clipboard::read(),
         }
         .map(move |found| Message::Received(source, found))
@@ -316,6 +335,33 @@ impl Editor {
         self.quick.source = source;
         self.quick.ask = None;
         self.notice = None;
+        self.quick.opens = None;
+        if let Some(Source::Selection(Some(only))) = source {
+            let document = &self.session.document;
+            self.quick.opens = Some((document.id(), document.revision()));
+            self.session.analysis.show_only(document.id(), only);
+            if self.side == Side::Settings {
+                self.side = Side::Review;
+            }
+        }
+    }
+
+    /// Opens the first issue of the kind that the user asked for.
+    pub(super) fn start_review(&mut self) -> Task<Message> {
+        let document = &self.session.document;
+        let analysis = &self.session.analysis;
+        if self.hidden
+            || !(analysis.done() && analysis.current())
+            || self.quick.opens != Some((document.id(), document.revision()))
+        {
+            return Task::none();
+        }
+        self.quick.opens = None;
+        // The user may have started already.
+        if analysis.active().is_some() || self.actions || !self.editable() {
+            return Task::none();
+        }
+        self.go_to(0)
     }
 
     /// `leaving` is closing the window or quitting.
@@ -431,7 +477,7 @@ impl Editor {
 
     pub(super) fn quick_location(&self) -> String {
         let source = match self.quick.source {
-            Some(Source::Selection) => "Current selection · ",
+            Some(Source::Selection(_)) => "Current selection · ",
             Some(Source::Clipboard) => "Clipboard · ",
             None => "",
         };

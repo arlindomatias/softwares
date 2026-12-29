@@ -981,6 +981,7 @@ fn keystroke_cost() {
     }
 }
 
+mod actions;
 mod controls;
 mod desktop;
 mod find;

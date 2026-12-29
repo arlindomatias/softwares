@@ -20,6 +20,7 @@ use nativefy_documents::{
 use nativefy_platform::{Platform, ShortcutState, Tray, TrayState};
 use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Release, Rigor, Theme};
 
+mod actions;
 mod analysis;
 mod annotate;
 mod desktop;
@@ -79,6 +80,8 @@ pub struct Editor {
     keys: Keymap,
     /// The command that gets the next key.
     capturing: Option<Command>,
+    /// The action menu of the global shortcut is open.
+    actions: bool,
     /// Where the edit menu is open.
     menu: Option<Place>,
     /// The list shown in the settings, and its selected entry.
@@ -104,6 +107,8 @@ pub struct Editor {
     /// A new launch finds this process.
     reachable: bool,
     window: Option<window::Id>,
+    /// The desktop's permission to raise the window, for one use.
+    token: Option<String>,
     /// The program runs without a window.
     hidden: bool,
     /// Closing minimized the window, and it had no focus since.
@@ -191,6 +196,8 @@ pub enum Message {
     TurnOffRule,
     /// Ctrl+Shift+A. Opens the preview, then applies it.
     FixAll,
+    /// Ctrl+Shift+F ends a review of one kind of issue.
+    ShowAll,
     /// Ctrl+K.
     AddWord,
     /// F9.
@@ -250,6 +257,8 @@ pub enum Message {
     QuickSelection,
     /// Entry point: a file given from outside, handled as Open.
     OpenFile(PathBuf),
+    /// An entry of the action menu, from zero.
+    Choose(usize),
     /// Ctrl+Shift+V.
     AnalyzeClipboard,
     /// Ctrl+Shift+C.
@@ -329,6 +338,7 @@ impl Editor {
             find: Find::default(),
             keys: Keymap::default(),
             capturing: None,
+            actions: false,
             menu: None,
             list: List::default(),
             term: 0,
@@ -344,6 +354,7 @@ impl Editor {
             told: TrayState::default(),
             reachable: false,
             window: None,
+            token: None,
             hidden: false,
             minimized: false,
             next: None,
@@ -482,6 +493,33 @@ impl Editor {
                 | Message::WindowOpened
                 | Message::WindowClosed
         );
+        // What finishes by itself leaves the action menu open.
+        let finished = matches!(
+            message,
+            Message::Loaded(_)
+                | Message::Saved(_)
+                | Message::OpenPicked(_)
+                | Message::SavePicked(_)
+                | Message::DiagnosticsPicked(_)
+                | Message::Pasted(_)
+                | Message::FocusTimeout(_)
+                | Message::ReadSelection(_)
+                | Message::Received(..)
+        );
+        if !background && !finished && std::mem::take(&mut self.actions) {
+            match message {
+                Message::Choose(index) => return self.choose(index),
+                // The keys were meant for the menu, not for the text.
+                // Nor for a prompt that the menu covers.
+                Message::Cancel
+                | Message::Edit(Action::Edit(_))
+                | Message::Discard
+                | Message::Reload => {
+                    return operation::focus(EDITOR_ID);
+                }
+                _ => {}
+            }
+        }
         if !background {
             // Any action ends these two, and Escape does nothing else then.
             let menu = self.menu.take().is_some();
@@ -520,7 +558,7 @@ impl Editor {
                 return operation::focus(EDITOR_ID);
             }
             Message::Desktop(event) => return self.desktop(event),
-            Message::QuickSelection => return self.check(Source::Selection),
+            Message::QuickSelection => return self.check(Source::Selection(None)),
             Message::AnalyzeClipboard => return self.analyze_clipboard(),
             Message::CopyQuick if self.quick.shown => return self.copy_quick(),
             Message::DiscardQuick if self.quick.shown => return self.discard_quick(),
@@ -644,6 +682,7 @@ impl Editor {
                 // Each view takes only reports of its own document.
                 self.parked.analysis.report(report.clone());
                 self.session.analysis.report(report);
+                return self.start_review();
             }
             Message::Show(index) => {
                 self.session.analysis.select(Some(index));
@@ -669,6 +708,10 @@ impl Editor {
             Message::IgnoreAll => return self.ignore_all(),
             Message::TurnOffRule => return self.turn_off_rule(),
             Message::FixAll => return self.fix_all(),
+            Message::ShowAll => {
+                self.session.analysis.show_all();
+                return operation::focus(EDITOR_ID);
+            }
             Message::AddWord => return self.add_word(),
             Message::OpenFind(_)
             | Message::FindPattern(_)
@@ -740,6 +783,7 @@ impl Editor {
             | Message::Undo
             | Message::Redo
             | Message::Reload
+            | Message::Choose(_)
             | Message::Captured(_) => {}
         }
         Task::none()
@@ -1178,6 +1222,7 @@ impl Editor {
         // Each row keeps its place, so the editor keeps its focus and caret.
         let none = || Element::from(Space::new());
         let prompt = match &self.prompt {
+            _ if self.actions => self.actions_view(),
             _ if self.quick.shown => self.quick_prompt().unwrap_or_else(none),
             Some(Prompt::Unsaved(pending)) => column![
                 text(format!("Save changes to {}?", self.name())),
@@ -1242,7 +1287,7 @@ impl Editor {
         (&self.notice, status, self.counts_line()).hash(&mut texts);
         self.session.analysis.active().hash(&mut texts);
         (self.find.status(), self.find.previewing()).hash(&mut texts);
-        (self.menu.is_some(), self.focus.is_some()).hash(&mut texts);
+        (self.actions, self.menu.is_some(), self.focus.is_some()).hash(&mut texts);
         format!("{look:?}").hash(&mut texts);
         let [r, g, b, ..] = texts.finish().to_le_bytes();
         let page = container(page).padding(12).width(Fill).height(Fill).style(
@@ -1255,6 +1300,7 @@ impl Editor {
             content: page.into(),
             keys: &self.keys,
             capturing: self.capturing.is_some(),
+            actions: self.actions,
         }
         .into()
     }

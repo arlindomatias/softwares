@@ -20,6 +20,17 @@ Test selection, anchoring, tray, focus return and replacement independently. Inv
 
 The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma allow. It holds no real-session proof yet.
 
+### Action menu as implemented
+
+- Ctrl+Alt+A brings the window forward with five entries.
+- Analyze, Fix spelling, Fix grammar, Analyze clipboard and Open Nativefy.
+- The digits 1 to 5 choose. Enter takes the first. Escape closes it.
+- Nothing is read before the choice.
+- It is a row in the window, not a popup at the pointer.
+- Remote entries wait for AI delivery. They are not shown.
+- If no selection can be read, a hint names the clipboard way.
+- The way back is Copy corrected text and paste.
+
 ### Shortcut as implemented
 
 `nativefy-platform` asks the portal for Ctrl+Alt+A only when told. It reads no selection. The settings switch is off by default. Later starts bind again by themselves.

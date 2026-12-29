@@ -105,7 +105,7 @@ impl Editor {
     }
 
     pub(super) fn counts_line(&self) -> String {
-        let found = self.session.analysis.findings.len();
+        let found = self.session.analysis.total();
         let issues = if self.session.analysis.done() {
             plural(found, "issue")
         } else {
@@ -633,9 +633,19 @@ impl Editor {
             Space::new().into()
         };
 
+        let only: Element<_> = if self.session.analysis.only().is_some() {
+            button(text(self.keys.hint("Show all kinds", Command::ShowAll)).size(14))
+                .style(button::secondary)
+                .on_press(Message::ShowAll)
+                .into()
+        } else {
+            Space::new().into()
+        };
+
         column![
             title,
             text(summary).size(14),
+            only,
             fix,
             earlier,
             scrollable(cards).id(PANEL_ID).height(Fill).spacing(2),
