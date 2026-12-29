@@ -2,7 +2,8 @@
 
 [Plan](../PLANNING.md) · [Method](TESTING.md) · [Engine](LINGUISTIC_ENGINE.md)
 
-First evaluation of the adapter, 2026-12-28. Generated, do not edit by hand.
+First run on 2026-12-28. Rerun on 2026-12-29 with the noise filters.
+Generated, do not edit by hand. Real prose is in [PROSE_REPORT.md](PROSE_REPORT.md).
 
 ```sh
 cargo run --release -p nativefy-engine --example evaluate -- heldout > docs/LANGUAGE_REPORT.md
@@ -14,7 +15,8 @@ cargo run --release -p nativefy-engine --example evaluate -- heldout > docs/LANG
 - The held-out set is not independent. The same agent built the adapter.
 - The agent had read the Harper audit probes before writing it.
 - It was written before any engine run on it. Nothing was tuned on it.
-- The allowlist and filters came from `eval/tuning.tsv` alone.
+- The allowlist came from `eval/tuning.tsv` alone.
+- The noise filters came from real prose. This set was already seen then.
 - Units are single short sentences. Real documents differ.
 - Support is very small. Read the intervals, not the percentages.
 - Each dialect is scored apart. Shared sentences are not extra evidence.
@@ -35,7 +37,7 @@ No rule here comes near that.
 
 Read after the run, with no change to rules or fixtures:
 
-- Every false alarm is from spelling: names, accented loanwords, scientific terms.
+- Every false alarm is from spelling.
 - Biomedical text fares worst. No specialist dictionary is loaded yet.
 - `favorite` in H091 is a fixture mistake. It is American spelling.
 - It still counts as a false alarm in en-GB.
@@ -48,8 +50,8 @@ Fixture set: `crates/nativefy-engine/eval/heldout.tsv`.
 
 138 units, 39 of them clean, 99 annotated errors.
 
-- Top-1 accuracy on matched alerts: 61/64 = 95% [87, 98]
-- Top-5 accuracy on matched alerts: 61/64 = 95% [87, 98]
+- Top-1 accuracy on matched alerts: 62/64 = 97% [89, 99]
+- Top-5 accuracy on matched alerts: 62/64 = 97% [89, 99]
 - Errors with any alert on them, any category: 64/99 = 65% [55, 73]
 - Alerts marked High: 0
 
@@ -57,19 +59,19 @@ Fixture set: `crates/nativefy-engine/eval/heldout.tsv`.
 
 | Category | Errors | Alerts | Precision | Recall | F0.5 | False positive rate |
 |---|---:|---:|---|---|---:|---|
-| mech | 36 | 40 | 33/40 = 82% [68, 91] | 33/36 = 92% [78, 97] | 0.84 | 5/94 = 5% [2, 12] |
+| mech | 36 | 36 | 33/36 = 92% [78, 97] | 33/36 = 92% [78, 97] | 0.92 | 3/94 = 3% [1, 9] |
 | agr | 20 | 13 | 13/13 = 100% [77, 100] | 13/20 = 65% [43, 82] | 0.90 | 0/118 = 0% [0, 3] |
 | verb | 21 | 11 | 11/11 = 100% [74, 100] | 11/21 = 52% [32, 72] | 0.85 | 0/116 = 0% [0, 3] |
 | lex | 11 | 3 | 3/3 = 100% [44, 100] | 3/11 = 27% [10, 57] | 0.65 | 0/121 = 0% [0, 3] |
 | sent | 7 | 0 | - | 0/7 = 0% [0, 35] | - | 0/131 = 0% [0, 3] |
 | reg | 4 | 4 | 4/4 = 100% [51, 100] | 4/4 = 100% [51, 100] | 1.00 | 0/134 = 0% [0, 3] |
-| all | 99 | 71 | 64/71 = 90% [81, 95] | 64/99 = 65% [55, 73] | 0.84 | 5/39 = 13% [6, 27] |
+| all | 99 | 67 | 64/67 = 96% [88, 98] | 64/99 = 65% [55, 73] | 0.87 | 3/39 = 8% [3, 20] |
 
 ### Domain: general
 
 | Category | Errors | Alerts | Precision | Recall | F0.5 | False positive rate |
 |---|---:|---:|---|---|---:|---|
-| all | 64 | 46 | 42/46 = 91% [80, 97] | 42/64 = 66% [53, 76] | 0.85 | 2/26 = 8% [2, 24] |
+| all | 64 | 44 | 42/44 = 95% [85, 99] | 42/64 = 66% [53, 76] | 0.88 | 2/26 = 8% [2, 24] |
 
 ### Domain: academic
 
@@ -81,7 +83,7 @@ Fixture set: `crates/nativefy-engine/eval/heldout.tsv`.
 
 | Category | Errors | Alerts | Precision | Recall | F0.5 | False positive rate |
 |---|---:|---:|---|---|---:|---|
-| all | 10 | 10 | 7/10 = 70% [40, 89] | 7/10 = 70% [40, 89] | 0.70 | 3/9 = 33% [12, 65] |
+| all | 10 | 8 | 7/8 = 88% [53, 98] | 7/10 = 70% [40, 89] | 0.83 | 1/9 = 11% [2, 44] |
 
 ### Domain: ptbr
 
@@ -114,18 +116,14 @@ Fixture set: `crates/nativefy-engine/eval/heldout.tsv`.
 | SentenceCapitalization | 1 | 1 | 1/1 = 100% [21, 100] | 0/39 = 0% [0, 9] |
 | SimplePastToPastParticiple | 2 | 2 | 2/2 = 100% [34, 100] | 0/39 = 0% [0, 9] |
 | Spaces | 2 | 2 | 2/2 = 100% [34, 100] | 0/39 = 0% [0, 9] |
-| SpellCheck | 29 | 22 | 22/29 = 76% [58, 88] | 5/39 = 13% [6, 27] |
+| SpellCheck | 25 | 22 | 22/25 = 88% [70, 96] | 3/39 = 8% [3, 20] |
 | ThenThan | 1 | 1 | 1/1 = 100% [21, 100] | 0/39 = 0% [0, 9] |
 
 ### Unmatched alerts
 
 - H119 SpellCheck: `Oliveira` on “Dr. Oliveira and Mr. Nakamura will attend.”
-- H119 SpellCheck: `Nakamura` on “Dr. Oliveira and Mr. Nakamura will attend.”
 - H126 SpellCheck: `crème` on “The café on the corner serves a fine crème brûlée.”
-- H126 SpellCheck: `brûlée` on “The café on the corner serves a fine crème brûlée.”
 - H136 SpellCheck: `coli` on “Escherichia coli was cultured on agar plates.”
-- H138 SpellCheck: `immunohistochemistry` on “Apoptosis of hepatocytes was assessed by immunohistochemistry.”
-- H139 SpellCheck: `atorvastatin` on “Metformin and atorvastatin were continued during follow-up.”
 
 ### Missed errors
 
@@ -135,8 +133,8 @@ H020 `the`, H034 `Its`, H035 `it's`, H040 `are`, H041 `plays`, H042 `is`, H043 `
 
 138 units, 39 of them clean, 99 annotated errors.
 
-- Top-1 accuracy on matched alerts: 60/63 = 95% [87, 98]
-- Top-5 accuracy on matched alerts: 60/63 = 95% [87, 98]
+- Top-1 accuracy on matched alerts: 61/63 = 97% [89, 99]
+- Top-5 accuracy on matched alerts: 61/63 = 97% [89, 99]
 - Errors with any alert on them, any category: 63/99 = 64% [54, 72]
 - Alerts marked High: 0
 
@@ -144,19 +142,19 @@ H020 `the`, H034 `Its`, H035 `it's`, H040 `are`, H041 `plays`, H042 `is`, H043 `
 
 | Category | Errors | Alerts | Precision | Recall | F0.5 | False positive rate |
 |---|---:|---:|---|---|---:|---|
-| mech | 37 | 40 | 33/40 = 82% [68, 91] | 33/37 = 89% [75, 96] | 0.84 | 5/94 = 5% [2, 12] |
+| mech | 37 | 36 | 33/36 = 92% [78, 97] | 33/37 = 89% [75, 96] | 0.91 | 3/94 = 3% [1, 9] |
 | agr | 20 | 13 | 13/13 = 100% [77, 100] | 13/20 = 65% [43, 82] | 0.90 | 0/118 = 0% [0, 3] |
 | verb | 21 | 11 | 11/11 = 100% [74, 100] | 11/21 = 52% [32, 72] | 0.85 | 0/116 = 0% [0, 3] |
 | lex | 11 | 3 | 3/3 = 100% [44, 100] | 3/11 = 27% [10, 57] | 0.65 | 0/121 = 0% [0, 3] |
 | sent | 7 | 0 | - | 0/7 = 0% [0, 35] | - | 0/131 = 0% [0, 3] |
 | reg | 3 | 4 | 3/4 = 75% [30, 95] | 3/3 = 100% [44, 100] | 0.79 | 0/134 = 0% [0, 3] |
-| all | 99 | 71 | 63/71 = 89% [79, 94] | 63/99 = 64% [54, 72] | 0.82 | 5/39 = 13% [6, 27] |
+| all | 99 | 67 | 63/67 = 94% [86, 98] | 63/99 = 64% [54, 72] | 0.86 | 3/39 = 8% [3, 20] |
 
 ### Domain: general
 
 | Category | Errors | Alerts | Precision | Recall | F0.5 | False positive rate |
 |---|---:|---:|---|---|---:|---|
-| all | 64 | 47 | 42/47 = 89% [77, 95] | 42/64 = 66% [53, 76] | 0.83 | 2/26 = 8% [2, 24] |
+| all | 64 | 45 | 42/45 = 93% [82, 98] | 42/64 = 66% [53, 76] | 0.86 | 2/26 = 8% [2, 24] |
 
 ### Domain: academic
 
@@ -168,7 +166,7 @@ H020 `the`, H034 `Its`, H035 `it's`, H040 `are`, H041 `plays`, H042 `is`, H043 `
 
 | Category | Errors | Alerts | Precision | Recall | F0.5 | False positive rate |
 |---|---:|---:|---|---|---:|---|
-| all | 10 | 9 | 6/9 = 67% [35, 88] | 6/10 = 60% [31, 83] | 0.65 | 3/9 = 33% [12, 65] |
+| all | 10 | 7 | 6/7 = 86% [49, 97] | 6/10 = 60% [31, 83] | 0.79 | 1/9 = 11% [2, 44] |
 
 ### Domain: ptbr
 
@@ -201,19 +199,15 @@ H020 `the`, H034 `Its`, H035 `it's`, H040 `are`, H041 `plays`, H042 `is`, H043 `
 | SentenceCapitalization | 1 | 1 | 1/1 = 100% [21, 100] | 0/39 = 0% [0, 9] |
 | SimplePastToPastParticiple | 2 | 2 | 2/2 = 100% [34, 100] | 0/39 = 0% [0, 9] |
 | Spaces | 2 | 2 | 2/2 = 100% [34, 100] | 0/39 = 0% [0, 9] |
-| SpellCheck | 29 | 21 | 21/29 = 72% [54, 85] | 5/39 = 13% [6, 27] |
+| SpellCheck | 25 | 21 | 21/25 = 84% [65, 94] | 3/39 = 8% [3, 20] |
 | ThenThan | 1 | 1 | 1/1 = 100% [21, 100] | 0/39 = 0% [0, 9] |
 
 ### Unmatched alerts
 
 - H091 SpellCheck: `favorite` on “My favorite flavor is mint.”
 - H119 SpellCheck: `Oliveira` on “Dr. Oliveira and Mr. Nakamura will attend.”
-- H119 SpellCheck: `Nakamura` on “Dr. Oliveira and Mr. Nakamura will attend.”
 - H126 SpellCheck: `crème` on “The café on the corner serves a fine crème brûlée.”
-- H126 SpellCheck: `brûlée` on “The café on the corner serves a fine crème brûlée.”
 - H136 SpellCheck: `coli` on “Escherichia coli was cultured on agar plates.”
-- H138 SpellCheck: `immunohistochemistry` on “Apoptosis of hepatocytes was assessed by immunohistochemistry.”
-- H139 SpellCheck: `atorvastatin` on “Metformin and atorvastatin were continued during follow-up.”
 
 ### Missed errors
 
