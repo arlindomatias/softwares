@@ -170,6 +170,7 @@ Accessibility:
 - The maintainer saw it on Plasma Wayland on 2026-12-29.
 - The page now paints its own background, which repaints both buffers.
 - Both buffers were read in isolated KWin, before and after the fix.
+- The maintainer confirmed the fix in the real Plasma session that day.
 
 ## Open checks
 
