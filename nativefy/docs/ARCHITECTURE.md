@@ -179,7 +179,7 @@ Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.
 - Using it needs Wayland calls of our own.
 - That needs a new direct dependency. None was added.
 
-In isolated KWin 6.6.7 this raised the window over an active program. PRIMARY was then read. Real sessions and GNOME were not tried.
+In isolated KWin 6.6.7 this raised the window over an active program. PRIMARY was then read. The maintainer confirmed the shortcut on a real Plasma session. GNOME was not tried.
 
 **Limits.** iced reads the clipboard on the event loop. A source program that never answers blocks the window. No public API bounds that read.
 
