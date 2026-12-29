@@ -213,8 +213,9 @@ Evidence, 2026-12-29, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](SECURITY.md#
 - Open: the policy is not a sandbox. A TCP session bus would pass.
 - Open: the report dialog was not operated in a real session.
 - Open: `WAYLAND_DEBUG` would print the window title with the file name.
-- Open: F8 and F9 from `xdotool` under Xwayland had no effect.
-- Open: no GNOME run. No key was pressed by hand.
+- F8 and F9 from `xdotool` under Xwayland had no effect.
+- The maintainer pressed both by hand on Plasma Wayland. Both worked.
+- Open: no GNOME run. No other key was confirmed by hand.
 
 ### NAT-013 — Package and qualify the MVP
 
