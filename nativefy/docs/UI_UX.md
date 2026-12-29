@@ -83,6 +83,13 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - A prompt offers Copy, Discard or Cancel.
 - Keys are listed in the [README](../README.md#quick-review-keys).
 
+#### One kind of issue
+
+- Fix spelling and Fix grammar open the first issue of that kind.
+- The other kinds are hidden, and the status line counts them.
+- Ctrl+Shift+F or a button shows all kinds.
+- The number of issues below always covers every kind.
+
 ### Review controls as implemented for NAT-014
 
 - The review panel offers Fix all with the number of safe changes.

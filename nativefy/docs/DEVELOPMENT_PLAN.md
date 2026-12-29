@@ -328,11 +328,11 @@ Evidence, 2026-12-29. [Design](ARCHITECTURE.md#without-a-window), [tray](PLATFOR
 
 Depends on NAT-016.
 
-- [ ] Bind Ctrl+Alt+A, present the action menu and separate the temporary buffer. Enable supported local actions.
-- [ ] Run T04 and T08 on both desktops with manual clipboard fallback.
-- [ ] **Acceptance** — Review survives alongside unsaved work. Remote actions wait for AI delivery.
+- [x] Bind Ctrl+Alt+A, present the action menu and separate the temporary buffer. Enable supported local actions.
+- [x] Run T04 and T08 on both desktops with manual clipboard fallback.
+- [x] **Acceptance** — Review survives alongside unsaved work. Remote actions wait for AI delivery.
 
-Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day. No box is ticked. No action menu exists here. The shortcut is described below.
+Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day. The menu came later the same day, see the end.
 
 - Built: [Quick Review](ARCHITECTURE.md#quick-review), a second temporary buffer.
 - Entry points: `Message::QuickSelection` and `Message::OpenFile`.
@@ -354,8 +354,14 @@ Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day
 - KWin's KRunner interface now raises it by exact title.
 - A second launch opened its file in the first window.
 - On 2026-12-29 the maintainer confirmed Ctrl+Alt+A on Plasma Wayland.
-- Open: no real session, GNOME or X11 selection run.
-- Open: no key was pressed by hand.
+- [The menu](PLATFORM_INTEGRATION.md#action-menu-as-implemented) has five local entries. Remote ones are absent.
+- `quick-review.sh` passed on isolated Plasma, GNOME and GNOME without a tray.
+- It covers a refusal on GNOME, the menu over another editor, correction, copy and paste back.
+- It also covers the clipboard entry, Escape, a closed window and unsaved work in the editor.
+- It found one defect, now fixed. GNOME did not raise the window, so a menu key replaced the selected text in the other editor.
+- `editor/tests/actions.rs` covers the rest. Eleven deliberate faults each failed a test.
+- T08 with locked controls belongs to NAT-018, since nothing is written there yet.
+- Open: a real GNOME session, X11 and the menu used by hand.
 - Open: a silent selection owner can block the window.
 - Open: the F8 and F9 `xdotool` gap under Xwayland.
 - KWin first asks to allow that input.

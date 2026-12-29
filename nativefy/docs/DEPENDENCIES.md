@@ -206,6 +206,17 @@ Cost: the stripped release example is 3,250,488 bytes. An empty program is 337,2
 
 `blocking` is held at 1.6.2 in `Cargo.lock` (NAT-016). In 1.7.0 idle threads never end and wake twice each second. The cause is a changed condition in its `main_loop`. With 1.6.2 they end after half a second. `zbus` allows both. A test fails if the version changes. Read `main_loop` before allowing a newer one.
 
+NAT-017 adds three direct dependencies for raising the window on GNOME. winit already locked all of them. No package was added.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `wayland-client` | 0.31.15 | MIT | Speak over winit's Wayland connection. |
+| `wayland-protocols` | 0.32.13 | MIT | The `xdg-activation` protocol. |
+| `raw-window-handle` | 0.6.2 | MIT, Apache-2.0 or Zlib | Get that connection and the surface. |
+
+- Changing winit or iced was considered. A patched copy costs more upkeep.
+- A new window for each press was considered. GNOME may refuse its focus too.
+
 NAT-016 adds no dependency. The tray uses `zbus`.
 
 - `ksni` was considered for the tray. The protocol took about 500 lines here.

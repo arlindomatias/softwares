@@ -21,9 +21,15 @@ impl Editor {
     }
 
     pub(super) fn desktop(&mut self, event: Event) -> Task<Message> {
+        if let Event::Activated { token }
+        | Event::ShowRequested { token }
+        | Event::OpenRequested { token, .. } = &event
+        {
+            self.token = token.clone();
+        }
         match event {
             Event::Activated { .. } if self.settings.global_shortcut && !self.shortcut_paused => {
-                self.check(Source::Selection)
+                self.open_actions()
             }
             Event::Activated { .. } => Task::none(),
             Event::ShowRequested { .. } => self.raise(self.title()),
@@ -72,7 +78,10 @@ impl Editor {
         let title = self.title();
         match action {
             TrayAction::Open => self.raise(title),
-            TrayAction::AnalyzeClipboard => self.check(Source::Clipboard),
+            TrayAction::AnalyzeClipboard => {
+                self.actions = false;
+                self.check(Source::Clipboard)
+            }
             TrayAction::OpenFile => {
                 self.show_view(false);
                 self.raise_then(Message::Open)

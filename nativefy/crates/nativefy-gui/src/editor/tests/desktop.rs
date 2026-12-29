@@ -69,6 +69,9 @@ fn a_press_opens_quick_review_and_leaves_the_document_alone() {
     app.send(Message::ToggleShortcut);
     app.primary = Some("teh selected text".into());
     press(&mut app);
+    // Nothing is read before the choice.
+    assert_eq!((app.reads, app.text()), (0, "my draft"));
+    app.send(Message::Choose(0));
     assert!(app.editor.quick.shown);
     assert_eq!(app.text(), "teh selected text");
     app.send(Message::ToggleQuick);

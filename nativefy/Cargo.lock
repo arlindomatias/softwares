@@ -2208,8 +2208,11 @@ dependencies = [
  "async-channel",
  "futures-lite",
  "nativefy-core",
+ "raw-window-handle",
  "rustix 1.1.7",
  "tempfile",
+ "wayland-client",
+ "wayland-protocols",
  "zbus",
 ]
 

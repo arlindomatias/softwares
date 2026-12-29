@@ -6,12 +6,14 @@ mod instance;
 mod kwin;
 mod portal;
 mod tray;
+mod wayland;
 
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use async_channel::{Receiver, Sender};
+pub use wayland::activate;
 use zbus::connection::{Builder, Connection};
 
 /// Events not yet read. A caller that falls behind loses the newest.

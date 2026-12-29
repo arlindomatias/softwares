@@ -184,6 +184,7 @@ commands! {
     IgnoreAll "ignore-all" "Ignore all like it" "Ctrl+Shift+I" Message::IgnoreAll;
     TurnOffRule "turn-off-rule" "Turn off rule" "Ctrl+Shift+T" Message::TurnOffRule;
     FixAll "fix-all" "Fix all" "Ctrl+Shift+A" Message::FixAll;
+    ShowAll "show-all" "Show all kinds of issue" "Ctrl+Shift+F" Message::ShowAll;
     AddWord "add-word" "Add word" "Ctrl+K" Message::AddWord;
     Review "review" "Review panel" "F9" Message::TogglePanel;
     Focus "focus-mode" "Focus mode" "F10" Message::ToggleFocus;
@@ -319,6 +320,11 @@ impl Press {
         if !self.modifiers.command() || self.modifiers.alt() {
             return None;
         }
+        self.digit()
+    }
+
+    /// The digits 1 to 5 from zero, with any modifiers.
+    fn digit(&self) -> Option<usize> {
         [
             (Code::Digit1, Code::Numpad1),
             (Code::Digit2, Code::Numpad2),
@@ -337,6 +343,8 @@ pub struct Listener<'a> {
     pub keys: &'a Keymap,
     /// The next key is a choice for a command.
     pub capturing: bool,
+    /// The action menu takes digits, Enter and Escape.
+    pub actions: bool,
 }
 
 impl Listener<'_> {
@@ -371,6 +379,15 @@ impl Listener<'_> {
         );
         if self.capturing && *key != Key::Named(Named::Escape) {
             return (!modifier).then_some(Message::Captured(press));
+        }
+        if self.actions && *key != Key::Named(Named::Escape) {
+            // The keys of the shortcut may still be down.
+            if *key == Key::Named(Named::Enter) {
+                return Some(Message::Choose(0));
+            }
+            if let Some(index) = press.digit() {
+                return Some(Message::Choose(index));
+            }
         }
         self.keys.message(&press)
     }
@@ -419,6 +436,10 @@ impl Widget<Message, Theme, Renderer> for Listener<'_> {
     ) {
         if let Some(message) = self.message(event) {
             shell.publish(message);
+            shell.capture_event();
+            return;
+        }
+        if self.actions && matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { .. })) {
             shell.capture_event();
             return;
         }

@@ -24,7 +24,7 @@ NAT-017 built this part. Replace original and Save As are not built.
 - Save, Save As, New and Open do nothing there.
 - Copy corrected text copies the whole buffer.
 - The clipboard is read only on your request.
-- The selection is read once for each request.
+- The selection is read once for each request. From the shortcut that is after the choice in the menu.
 - New text replaces unedited or copied text at once.
 - Otherwise a prompt offers Copy, Discard or Cancel.
 - The new text waits for that answer.

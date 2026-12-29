@@ -285,7 +285,10 @@ fn the_menu_changes_settings_without_a_window() {
     assert!(app.editor.hidden, "a paused shortcut does nothing");
     tray(&mut app, TrayAction::PauseShortcut);
     app.send(Message::Desktop(Event::Activated { token: None }));
-    assert!(!app.editor.hidden && app.editor.quick.shown);
+    assert!(!app.editor.hidden && app.editor.actions);
+    // The tray asks for the clipboard itself, so the menu goes.
+    tray(&mut app, TrayAction::AnalyzeClipboard);
+    assert!(app.editor.quick.shown && !app.editor.actions);
 
     tray(&mut app, TrayAction::Settings);
     assert!(app.editor.side == Side::Settings);

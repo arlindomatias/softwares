@@ -15,6 +15,8 @@ use nativefy_engine::{
 use nativefy_settings::{Dirs, Preferences, PreferencesStore, Release, TermStore};
 
 use super::Message;
+use super::annotate::Label;
+use super::review::label;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum State {
@@ -41,6 +43,10 @@ pub struct Analysis {
     /// Of the current revision, in text order. While checking they are what
     /// is left of the last result, or the blocks done so far.
     pub findings: Vec<Finding>,
+    /// The only kind shown in that document.
+    only: Option<(DocumentId, Label)>,
+    /// Findings of the other kinds, kept in step.
+    others: Vec<Finding>,
     state: State,
     paused: bool,
     /// The findings come from a report for this revision.
@@ -256,6 +262,7 @@ impl Analysis {
             .is_none_or(|old| old.0 != key.0 || old.2 != key.2 || old.3 != kind)
         {
             self.findings.clear();
+            self.others.clear();
             self.active = None;
         }
         if self.submitted.is_none_or(|old| old.0 != key.0) {
@@ -292,14 +299,16 @@ impl Analysis {
             Some((range, finding.rule.clone()))
         });
         self.current = false;
-        self.findings.retain_mut(|finding| {
+        let follows_edit = |finding: &mut Finding| {
             let Some(range) = done.rebase(finding) else {
                 return false;
             };
             finding.range = range;
             finding.revision = done.after();
             true
-        });
+        };
+        self.findings.retain_mut(follows_edit);
+        self.others.retain_mut(follows_edit);
         self.active = active.and_then(|(range, rule)| {
             self.findings
                 .iter()
@@ -337,6 +346,10 @@ impl Analysis {
         let before = found.len();
         found.retain(|new| !self.ignored_all.iter().any(|old| alike(old, new)));
         self.hidden = before - found.len();
+        self.others.clear();
+        if let Some(only) = self.only() {
+            (found, self.others) = found.into_iter().partition(|new| label(new) == only);
+        }
         let active = self.active_finding().map(|old| {
             found
                 .iter()
@@ -344,6 +357,30 @@ impl Analysis {
         });
         self.findings = found;
         self.active = active.flatten();
+    }
+
+    /// Shows one kind of issue in this document.
+    pub fn show_only(&mut self, document: DocumentId, kind: Label) {
+        self.only = Some((document, kind));
+    }
+
+    pub fn only(&self) -> Option<Label> {
+        let (document, kind) = self.only?;
+        (self.submitted?.0 == document).then_some(kind)
+    }
+
+    pub fn show_all(&mut self) {
+        let active = self.active_finding().cloned();
+        self.only = None;
+        self.findings.append(&mut self.others);
+        self.findings
+            .sort_by_key(|finding| (finding.range.start, finding.range.end));
+        self.active = active.and_then(|old| self.findings.iter().position(|new| same(&old, new)));
+    }
+
+    /// Findings of every kind.
+    pub fn total(&self) -> usize {
+        self.findings.len() + self.others.len()
     }
 
     pub fn current(&self) -> bool {
@@ -443,6 +480,14 @@ impl Analysis {
             (_, State::Done, 0) => "No issues found.".into(),
             (_, State::Done, 1) => "1 possible issue found.".into(),
             (_, State::Done, n) => format!("{n} possible issues found."),
+        };
+        let status = match self.only() {
+            Some(kind) if self.done() => format!(
+                "{}: {status} {} of other kinds.",
+                kind.name(),
+                self.others.len()
+            ),
+            _ => status,
         };
         match self.ignored.len() + self.hidden {
             0 => status,

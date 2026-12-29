@@ -209,8 +209,10 @@ impl Editor {
         {
             platform.raise(vec![self.title()]);
         }
+        let permitted = self.use_token().unwrap_or_else(Task::none);
         let next = self.next.take();
         Task::batch([
+            permitted,
             operation::focus(EDITOR_ID),
             next.map_or_else(Task::none, |message| self.apply(message)),
         ])
