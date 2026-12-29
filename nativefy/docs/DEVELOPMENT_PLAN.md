@@ -287,7 +287,6 @@ Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day
 - KWin first refused to raise the window over another program.
 - KWin's KRunner interface now raises it by exact title.
 - A second launch opened its file in the first window.
-- On 2026-12-29 the maintainer confirmed Ctrl+Alt+A on Plasma Wayland.
 - Open: no real session, GNOME or X11 selection run.
 - Open: no key was pressed by hand.
 - Open: a silent selection owner can block the window.
