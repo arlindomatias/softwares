@@ -89,6 +89,14 @@ Reviewed on 2026-12-29 for NAT-013. 298 crates are linked into the Linux program
 - `paste`, `ttf-parser`, `zbus_names`, `zvariant` and `zvariant_derive` are listed as unmaintained.
 - No other linked version is affected.
 
+## Regular expressions (NAT-015)
+
+`regex` `=1.13.2` is now a direct dependency of the window. License: MIT or Apache-2.0.
+
+- Reason: Find needs patterns that cannot hang on a bad input.
+- Cost: no new crate. Harper already linked this version.
+- Limit: no lookaround and no back references.
+
 ## Harper
 
 Audited on 2026-12-28 for NAT-002. `harper-core =3.2.0` with default features off. Apache-2.0.

@@ -160,6 +160,25 @@ Implemented for NAT-014.
 - It is its own undo step. After undo that word stays until edited.
 - Ignore all keeps the rule and word until the document is replaced.
 
+### Editor controls
+
+Implemented for NAT-015.
+
+- `keys.rs` holds one table of commands, IDs and default keys.
+- `Listener` wraps the page and takes command keys first.
+- So no text field or editor can type or swallow them.
+- Settings store only keys that differ from the default.
+- Stored keys that clash are all dropped, and the user is told.
+- `find.rs` searches the visible text again after each change.
+- Patterns use the `regex` crate, whose time is linear.
+- A compiled pattern may take 1 MiB. A search may take 300 ms.
+- A search that stops early cannot be used for Replace all.
+- A match must cover whole graphemes.
+- Replacing is a user edit, so it ignores protected ranges.
+- It goes through `Document::apply_all` as one undo step.
+- `Look` gives the editor and its mirror the same layout.
+- Line numbers are drawn in the left padding of the editor.
+
 ## Quick Review
 
 Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.

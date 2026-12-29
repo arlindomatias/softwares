@@ -6,6 +6,7 @@ assert "/run/user/" not in os.environ["DBUS_SESSION_BUS_ADDRESS"], "live bus"
 CODES = {c: base + i for base, row in ((2, "1234567890-="), (16, "qwertyuiop[]"), (30, "asdfghjkl;'"), (44, "zxcvbnm,./")) for i, c in enumerate(row)}
 CODES.update({" ": 57, "ctrl": 29, "shift": 42, "alt": 56, "enter": 28, "esc": 1, "tab": 15, "back": 14, "home": 102, "end": 107, "left": 105, "right": 106, "ro": 89})
 CODES.update({"f%d" % n: 58 + n for n in range(1, 11)})
+CODES.update({"f11": 87, "f12": 88, "menu": 127})
 GAP = float(os.environ.get("GAP", "0.02"))
 
 if os.environ["XDG_CURRENT_DESKTOP"] == "KDE":

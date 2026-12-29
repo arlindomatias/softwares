@@ -281,9 +281,22 @@ Evidence, 2026-12-29. [Design](ARCHITECTURE.md#review-controls) and [safe rules]
 
 Depends on NAT-013.
 
-- [ ] Add find and replace, regex preview, view controls, focus mode, context menu and keyboard remapping.
-- [ ] Run T15 with conflicting bindings, wrapping and empty matches.
-- [ ] **Acceptance** — All planned controls in UI_UX are reachable and reversible.
+- [x] Add find and replace, regex preview, view controls, focus mode, context menu and keyboard remapping.
+- [x] Run T15 with conflicting bindings, wrapping and empty matches.
+- [x] **Acceptance** — All planned controls in UI_UX are reachable and reversible.
+
+Evidence, 2026-12-29. [Design](ARCHITECTURE.md#editor-controls) and [interface](UI_UX.md#editor-controls-as-implemented-for-nat-015).
+
+- `editor/tests/find.rs` covers patterns, empty matches, graphemes, CRLF and one undo.
+- `editor/tests/view.rs` covers conflicting keys, looks, menu and focus mode.
+- The mirror matched the editor in four looks, with a long wrapped word.
+- `editing.sh` passed by keyboard on isolated GNOME and Plasma sessions.
+- Twelve patterns on 1 MiB took at most 90 ms each.
+- Replacing 134,430 matches took under 2 s.
+- 295 tests passed, 0 failed. Clippy and fmt are clean.
+- Not supported: a screen reader, because Iced 0.14 has none.
+- Not tried on a desktop: right click, other keyboard layouts, input methods.
+- Settings with a changed look or key are refused by 0.1.0.
 
 ### NAT-016 — Implement resident lifecycle
 

@@ -409,7 +409,7 @@ impl Analysis {
         let status = match (self.paused, self.state, self.findings.len()) {
             (true, ..) => "Checking paused.".into(),
             (_, State::Checking, _) => "Checking…".into(),
-            (_, State::Failed, _) => "Checking failed. Press F7 to try again.".into(),
+            (_, State::Failed, _) => "Checking failed. Check all tries again.".into(),
             (_, State::Done, 0) => "No issues found.".into(),
             (_, State::Done, 1) => "1 possible issue found.".into(),
             (_, State::Done, n) => format!("{n} possible issues found."),

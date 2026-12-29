@@ -11,6 +11,7 @@ use nativefy_documents::{LineEnding, MAX_BYTES, is_separator};
 
 use super::analysis::Analysis;
 use super::annotate::Buffer;
+use super::keys::Command;
 use super::{Counts, EDITOR_ID, Editor, Message, too_large_notice};
 
 /// How long a window brought forward may take to get the focus.
@@ -19,7 +20,7 @@ const FOCUS_WAIT: Duration = Duration::from_secs(2);
 const SETTLE: Duration = Duration::from_millis(100);
 
 const NO_SELECTION: &str =
-    "No selection could be read. Copy the text, then press Analyze clipboard (Ctrl+Shift+V).";
+    "No selection could be read. Copy the text, then press Analyze clipboard.";
 
 /// A text and the settings it was checked with.
 pub type Version = (Revision, Generation);
@@ -317,17 +318,27 @@ impl Editor {
         let filled = !self.session.document.text().is_empty();
         row![
             text("Quick Review").size(18),
-            button("Editor (Ctrl+B)").on_press(Message::ToggleQuick),
-            button("Copy corrected text (Ctrl+Shift+C)")
-                .on_press_maybe(filled.then_some(Message::CopyQuick)),
-            button("Analyze clipboard (Ctrl+Shift+V)").on_press(Message::AnalyzeClipboard),
-            button("Check selection (Ctrl+Shift+B)").on_press(Message::QuickSelection),
-            button("Discard (Ctrl+Shift+X)")
+            button(text(self.keys.hint("Editor", Command::Quick))).on_press(Message::ToggleQuick),
+            button(text(
+                self.keys.hint("Copy corrected text", Command::QuickCopy)
+            ))
+            .on_press_maybe(filled.then_some(Message::CopyQuick)),
+            button(text(
+                self.keys.hint("Analyze clipboard", Command::QuickClipboard)
+            ))
+            .on_press(Message::AnalyzeClipboard),
+            button(text(
+                self.keys.hint("Check selection", Command::QuickSelection)
+            ))
+            .on_press(Message::QuickSelection),
+            button(text(self.keys.hint("Discard", Command::QuickDiscard)))
                 .on_press_maybe(filled.then_some(Message::DiscardQuick)),
+            button(text(self.keys.hint("Find", Command::Find))).on_press(Message::OpenFind(false)),
             button("Undo").on_press_maybe(free.then_some(Message::Undo)),
             button("Redo").on_press_maybe(free.then_some(Message::Redo)),
-            button("Review (F9)").on_press(Message::TogglePanel),
-            button("Settings (Ctrl+,)").on_press(Message::ToggleSettings),
+            button(text(self.keys.hint("Review", Command::Review))).on_press(Message::TogglePanel),
+            button(text(self.keys.hint("Settings", Command::Settings)))
+                .on_press(Message::ToggleSettings),
         ]
     }
 
@@ -340,8 +351,10 @@ impl Editor {
             column![
                 text(question),
                 row![
-                    button("Copy (Ctrl+Shift+C)").on_press(Message::CopyQuick),
-                    button("Discard (Ctrl+D)").on_press(Message::Discard),
+                    button(text(self.keys.hint("Copy", Command::QuickCopy)))
+                        .on_press(Message::CopyQuick),
+                    button(text(self.keys.hint("Discard", Command::Discard)))
+                        .on_press(Message::Discard),
                     button("Cancel (Esc)").on_press(Message::Cancel),
                 ]
                 .spacing(6),

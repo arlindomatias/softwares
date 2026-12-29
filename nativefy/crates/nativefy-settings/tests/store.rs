@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nativefy_settings::{
-    Dialect, Dirs, Error, Preferences, PreferencesStore, Rigor, Store, TermStore, Theme,
+    Dialect, Dirs, Error, Preferences, PreferencesStore, Rigor, Store, TermStore, Theme, View,
 };
 
 fn temp_dirs() -> (tempfile::TempDir, Dirs) {
@@ -28,6 +28,12 @@ fn opted_in() -> Preferences {
         disabled_rules: vec!["Spaces".into()],
         substitutions: vec![("teh".into(), "the".into())],
         autocorrect: true,
+        view: View {
+            zoom: 125,
+            line_numbers: true,
+            ..View::default()
+        },
+        keys: [("save".into(), "F6".into())].into(),
     }
 }
 
@@ -443,6 +449,8 @@ fn only_a_changed_choice_adds_a_key() {
         "disabled_rules",
         "substitutions",
         "autocorrect",
+        "view",
+        "keys",
     ] {
         assert!(!text.contains(key), "{key}");
     }
@@ -481,4 +489,19 @@ fn a_linked_settings_file_stays_a_link() {
             .contains("reopen_last_file = true")
     );
     assert_eq!(fs::read_dir(&dirs.config).unwrap().count(), 1);
+}
+
+#[test]
+fn extreme_view_values_are_bounded() {
+    let (_root, dirs) = temp_dirs();
+    fs::create_dir_all(&dirs.config).unwrap();
+    let text = "schema_version = 1\n[view]\nzoom = 0\nfont_size = 4000000000\nline_spacing = 0\n";
+    fs::write(dirs.config.join("settings.toml"), text).unwrap();
+    let store = PreferencesStore::open(&dirs.config);
+    assert_eq!(store.problem(), None);
+    let view = store.preferences().view;
+    assert_eq!(
+        (view.zoom, view.font_size, view.line_spacing),
+        (50, 48, 100)
+    );
 }

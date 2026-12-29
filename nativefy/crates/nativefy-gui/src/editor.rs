@@ -6,13 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use iced::keyboard::{self, Key, Modifiers, key::Physical};
 use iced::widget::text_editor;
-use iced::widget::text_editor::{
-    Action, Binding, Cursor, Edit, KeyPress, Motion, Position, Status,
-};
+use iced::widget::text_editor::{Action, Binding, Cursor, Edit, KeyPress, Motion, Position};
 use iced::widget::{Space, button, column, container, operation, row, text};
-use iced::{Element, Fill, Subscription, Task, event, window};
+use iced::{Element, Fill, Padding, Point, Subscription, Task, event, window};
 use nativefy_core::{
     Code, Diagnostics, DocumentId, IDENTITY, NetworkPolicy, Revision, Snapshot, Transaction,
     Version,
@@ -26,12 +23,18 @@ use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Rigor, The
 mod analysis;
 mod annotate;
 mod desktop;
+mod find;
+mod keys;
+mod look;
 mod quick;
 mod review;
 mod settings;
 
 use analysis::Worker;
-use annotate::{Annotated, Buffer, PADDING};
+use annotate::{Annotated, Buffer, PADDING, Place};
+use find::Find;
+use keys::{Command, Keymap, Listener, Press};
+use look::Clip;
 use nativefy_documents::Kind;
 use nativefy_engine::{Outcome, Report};
 use quick::{Quick, Session, Source};
@@ -69,6 +72,14 @@ pub struct Editor {
     /// What this session uses, saved or not.
     settings: Preferences,
     side: Side,
+    /// In focus mode, the side to come back to.
+    focus: Option<Side>,
+    find: Find,
+    keys: Keymap,
+    /// The command that gets the next key.
+    capturing: Option<Command>,
+    /// Where the edit menu is open.
+    menu: Option<Place>,
     /// The list shown in the settings, and its selected entry.
     list: List,
     term: usize,
@@ -220,6 +231,33 @@ pub enum Message {
     /// The focus had time to reach the clipboard.
     ReadSelection(u64),
     Received(Source, Option<String>),
+    /// Ctrl+F, or Ctrl+H when true.
+    OpenFind(bool),
+    FindPattern(String),
+    FindWith(String),
+    /// Ctrl+J.
+    ToggleCase,
+    /// Ctrl+M.
+    ToggleRegex,
+    /// F3, or Shift+F3 when false.
+    FindStep(bool),
+    ReplaceOne,
+    /// Ctrl+Shift+H. Opens the preview, then applies it.
+    ReplaceAll,
+    /// In or out, or back to normal when zero.
+    Zoom(i8),
+    /// F10.
+    ToggleFocus,
+    /// F11.
+    ToggleFullscreen,
+    /// A right click in the editor.
+    OpenMenu(Point),
+    /// The Menu key.
+    MenuAtCaret,
+    Clip(Clip),
+    Pasted(Option<String>),
+    /// The key for the command that waits for one.
+    Captured(Press),
 }
 
 impl Editor {
@@ -256,6 +294,11 @@ impl Editor {
             dirs: None,
             settings: Preferences::default(),
             side: Side::default(),
+            focus: None,
+            find: Find::default(),
+            keys: Keymap::default(),
+            capturing: None,
+            menu: None,
             list: List::default(),
             term: 0,
             draft: Default::default(),
@@ -282,6 +325,11 @@ impl Editor {
                 }
                 let mut problems = Vec::from_iter(store.problem().map(|p| p.to_string()));
                 problems.extend(problem);
+                let (keys, bad) = Keymap::load(&store.preferences().keys);
+                editor.keys = keys;
+                if bad {
+                    problems.push("Some of your shortcuts cannot be used. Check Settings.".into());
+                }
                 if store.preferences().reopen_last_file {
                     match store.file_to_reopen() {
                         Ok(path) => reopen = path,
@@ -369,21 +417,46 @@ impl Editor {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.apply(message);
         self.follow();
+        self.find.refresh(&self.session.document);
         task
     }
 
     fn apply(&mut self, message: Message) -> Task<Message> {
+        let background = matches!(
+            message,
+            Message::Analyzed(_) | Message::Desktop(_) | Message::WindowFocus(_)
+        );
+        if !background {
+            // Any action ends these two, and Escape does nothing else then.
+            let menu = self.menu.take().is_some();
+            let capturing = self.capturing.take();
+            match (&message, capturing) {
+                (Message::Captured(press), Some(command)) => {
+                    self.capture(command, press);
+                    return Task::none();
+                }
+                (Message::Cancel, _) if menu || capturing.is_some() => {
+                    self.notice = None;
+                    return operation::focus(EDITOR_ID);
+                }
+                _ => {}
+            }
+        }
         match message {
             Message::New | Message::Open | Message::Save | Message::SaveAs | Message::Reload
                 if self.quick.shown =>
             {
-                self.notice = Some("Quick Review is never saved. Ctrl+B opens the editor.".into());
+                self.notice = Some(format!(
+                    "Quick Review is never saved. {} opens the editor.",
+                    self.keys.of(Command::Quick)
+                ));
             }
             Message::Discard if self.quick.shown => return self.discard_asked(),
             Message::Cancel if self.quick.shown => {
                 if self.quick.ask.take().is_none() {
                     self.escape();
                 }
+                return operation::focus(EDITOR_ID);
             }
             Message::ToggleQuick => {
                 self.show_view(!self.quick.shown);
@@ -482,6 +555,7 @@ impl Editor {
                 } else {
                     self.escape();
                 }
+                return operation::focus(EDITOR_ID);
             }
             Message::CloseRequested => {
                 if self.quick_dirty() {
@@ -539,6 +613,34 @@ impl Editor {
             Message::TurnOffRule => return self.turn_off_rule(),
             Message::FixAll => return self.fix_all(),
             Message::AddWord => return self.add_word(),
+            Message::OpenFind(_)
+            | Message::FindPattern(_)
+            | Message::FindWith(_)
+            | Message::ToggleCase
+            | Message::ToggleRegex
+            | Message::FindStep(_)
+            | Message::ReplaceOne
+            | Message::ReplaceAll => return self.change_find(message),
+            Message::Zoom(step) => self.zoom(step),
+            Message::ToggleFocus => {
+                self.session.popup = false;
+                self.side = match self.focus.take() {
+                    Some(side) => side,
+                    None => {
+                        self.focus = Some(self.side);
+                        Side::Hidden
+                    }
+                };
+                return operation::focus(EDITOR_ID);
+            }
+            Message::ToggleFullscreen => return self.toggle_fullscreen(),
+            Message::OpenMenu(at) => self.open_menu(at),
+            Message::MenuAtCaret => {
+                self.session.popup = false;
+                self.menu = Some(Place::Caret);
+            }
+            Message::Clip(clip) => return self.clip(clip),
+            Message::Pasted(found) => self.pasted(found),
             Message::TogglePanel
             | Message::ToggleSettings
             | Message::Theme(_)
@@ -576,7 +678,8 @@ impl Editor {
             | Message::SaveAs
             | Message::Undo
             | Message::Redo
-            | Message::Reload => {}
+            | Message::Reload
+            | Message::Captured(_) => {}
         }
         Task::none()
     }
@@ -797,6 +900,7 @@ impl Editor {
         let Action::Edit(edit) = action else {
             // Moving the caret ends a group of typing. Scrolling does not.
             if !matches!(action, Action::Scroll { .. }) {
+                self.find.current = None;
                 self.session.document.break_undo_group();
             }
             self.session.content.perform(action);
@@ -921,14 +1025,7 @@ impl Editor {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             window::close_requests().map(|_| Message::CloseRequested),
-            // Keys the focused editor did not take.
-            event::listen_with(|event, status, _window| match event {
-                iced::Event::Keyboard(keyboard::Event::KeyPressed {
-                    key,
-                    physical_key,
-                    modifiers,
-                    ..
-                }) if status == event::Status::Ignored => shortcut(&key, physical_key, modifiers),
+            event::listen_with(|event, _status, _window| match event {
                 iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocus(true)),
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(false)),
                 _ => None,
@@ -937,6 +1034,7 @@ impl Editor {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let keys = &self.keys;
         let toolbar = if self.quick.shown {
             self.quick_toolbar()
         } else {
@@ -947,25 +1045,47 @@ impl Editor {
                 button("Save As").on_press_maybe(self.ready().then_some(Message::SaveAs)),
                 button("Undo").on_press_maybe(self.editable().then_some(Message::Undo)),
                 button("Redo").on_press_maybe(self.editable().then_some(Message::Redo)),
-                button("Review (F9)").on_press(Message::TogglePanel),
-                button("Settings (Ctrl+,)").on_press(Message::ToggleSettings),
-                button("Quick Review (Ctrl+B)").on_press(Message::ToggleQuick),
+                button(text(keys.hint("Review", Command::Review))).on_press(Message::TogglePanel),
+                button(text(keys.hint("Settings", Command::Settings)))
+                    .on_press(Message::ToggleSettings),
+                button(text(keys.hint("Find", Command::Find))).on_press(Message::OpenFind(false)),
+                button(text(keys.hint("Quick Review", Command::Quick)))
+                    .on_press(Message::ToggleQuick),
             ]
         }
         .spacing(6)
         .align_y(iced::Center)
         .wrap();
-        let toolbar = row![crate::logo::view(), toolbar]
-            .spacing(8)
-            .align_y(iced::Center);
+        let toolbar = if self.focus.is_some() {
+            let leave = keys.hint("Leave focus mode", Command::Focus);
+            row![
+                button(text(leave).size(14))
+                    .style(button::text)
+                    .on_press(Message::ToggleFocus),
+            ]
+        } else {
+            row![crate::logo::view(), toolbar]
+                .spacing(8)
+                .align_y(iced::Center)
+        };
+
+        let look = self.look();
 
         let editor = text_editor(&self.session.content)
             .id(EDITOR_ID)
             .on_action(Message::Edit)
             .key_binding(binding)
-            .padding(PADDING)
+            .padding(Padding::new(PADDING).left(PADDING + look.gutter))
+            .font(look.font)
+            .size(look.size)
+            .line_height(look.spacing)
+            .wrapping(look.wrapping)
             .height(Fill);
-        let popup = (self.session.popup).then(|| self.popup_view()).flatten();
+        let popup = match self.menu {
+            Some(_) => Some(self.menu_view()),
+            None if self.session.popup => self.popup_view(),
+            None => None,
+        };
         let editor = Annotated::new(
             editor,
             &self.session.content,
@@ -974,7 +1094,10 @@ impl Editor {
             popup,
             Message::Show,
             Message::Dismiss,
-        );
+        )
+        .look(look)
+        .matches(&self.find.matches, self.find.current)
+        .menu(self.menu, Message::OpenMenu);
 
         let location = match &self.file {
             _ if self.quick.shown => self.quick_location(),
@@ -983,15 +1106,15 @@ impl Editor {
         };
 
         let pause = if self.session.analysis.paused() {
-            "Resume (Shift+F7)"
+            "Resume"
         } else {
-            "Pause (Shift+F7)"
+            "Pause"
         };
         let checking = row![
             text(self.session.analysis.status()),
-            button(pause).on_press(Message::TogglePause),
-            button("Check all (F7)").on_press(Message::CheckAll),
-            button("Next issue (F8)").on_press(Message::Step(true)),
+            button(text(keys.hint(pause, Command::Pause))).on_press(Message::TogglePause),
+            button(text(keys.hint("Check all", Command::CheckAll))).on_press(Message::CheckAll),
+            button(text(keys.hint("Next issue", Command::NextIssue))).on_press(Message::Step(true)),
         ]
         .spacing(6)
         .align_y(iced::Center)
@@ -1004,8 +1127,8 @@ impl Editor {
             Some(Prompt::Unsaved(_)) => column![
                 text(format!("Save changes to {}?", self.name())),
                 row![
-                    button("Save (Ctrl+S)").on_press(Message::Save),
-                    button("Discard (Ctrl+D)").on_press(Message::Discard),
+                    button(text(keys.hint("Save", Command::Save))).on_press(Message::Save),
+                    button(text(keys.hint("Discard", Command::Discard))).on_press(Message::Discard),
                     button("Cancel (Esc)").on_press(Message::Cancel),
                 ]
                 .spacing(6),
@@ -1013,8 +1136,11 @@ impl Editor {
             .spacing(8)
             .into(),
             Some(Prompt::Conflict) => row![
-                button("Discard my changes and reload (Ctrl+R)").on_press(Message::Reload),
-                button("Save As (Ctrl+Shift+S)").on_press(Message::SaveAs),
+                button(text(
+                    keys.hint("Discard my changes and reload", Command::Reload)
+                ))
+                .on_press(Message::Reload),
+                button(text(keys.hint("Save As", Command::SaveAs))).on_press(Message::SaveAs),
                 button("Cancel (Esc)").on_press(Message::Cancel),
             ]
             .spacing(6)
@@ -1022,20 +1148,32 @@ impl Editor {
             None => none(),
         };
         let notice = self.notice.as_ref().map_or_else(none, |n| text(n).into());
+        let find = self.find_bar().unwrap_or_else(none);
         let side = match self.side {
+            _ if self.find.previewing() => self.replace_view(),
             Side::Review => self.review_view(),
             Side::Settings => self.settings_view(),
             Side::Hidden => none(),
         };
 
+        let status = if self.focus.is_some() {
+            none()
+        } else {
+            column![
+                checking,
+                text(self.counts_line()).size(13),
+                text(location).size(13),
+            ]
+            .spacing(8)
+            .into()
+        };
         let page = column![
             toolbar,
             prompt,
             notice,
+            find,
             row![Element::from(editor), side].spacing(8).height(Fill),
-            checking,
-            text(self.counts_line()).size(13),
-            text(location).size(13),
+            status,
         ]
         .spacing(8);
 
@@ -1047,16 +1185,22 @@ impl Editor {
         let status = self.session.analysis.status();
         (&self.notice, status, self.counts_line()).hash(&mut texts);
         self.session.analysis.active().hash(&mut texts);
+        (self.find.status(), self.find.previewing()).hash(&mut texts);
+        (self.menu.is_some(), self.focus.is_some()).hash(&mut texts);
+        format!("{look:?}").hash(&mut texts);
         let [r, g, b, ..] = texts.finish().to_le_bytes();
-        container(page)
-            .padding(12)
-            .width(Fill)
-            .height(Fill)
-            .style(move |theme: &iced::Theme| {
+        let page = container(page).padding(12).width(Fill).height(Fill).style(
+            move |theme: &iced::Theme| {
                 container::Style::from(theme.palette().background)
                     .border(iced::border::color(iced::Color::from_rgb8(r, g, b)))
-            })
-            .into()
+            },
+        );
+        Listener {
+            content: page.into(),
+            keys: &self.keys,
+            capturing: self.capturing.is_some(),
+        }
+        .into()
     }
 
     pub fn theme(&self) -> Option<iced::Theme> {
@@ -1085,95 +1229,10 @@ fn no_dialog_notice() -> String {
         .into()
 }
 
-fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Message> {
-    use keyboard::key::{Code, Named};
-    let plain = !modifiers.command() && !modifiers.alt();
-    match key {
-        Key::Named(Named::Escape) => return Some(Message::Cancel),
-        Key::Named(Named::F2) if plain => return Some(Message::StepTerm(!modifiers.shift())),
-        Key::Named(Named::F4) if plain => return Some(Message::NextList),
-        Key::Named(Named::F7) if plain => {
-            return Some(if modifiers.shift() {
-                Message::TogglePause
-            } else {
-                Message::CheckAll
-            });
-        }
-        Key::Named(Named::F8) if plain => return Some(Message::Step(!modifiers.shift())),
-        Key::Named(Named::F9) if plain => return Some(Message::TogglePanel),
-        _ => {}
-    }
-    if !modifiers.command() || modifiers.alt() {
-        return None;
-    }
-    // By position, since some layouts need Shift for digits.
-    if let Physical::Code(code) = physical {
-        let rank = [
-            (Code::Digit1, Code::Numpad1),
-            (Code::Digit2, Code::Numpad2),
-            (Code::Digit3, Code::Numpad3),
-            (Code::Digit4, Code::Numpad4),
-            (Code::Digit5, Code::Numpad5),
-        ]
-        .iter()
-        .position(|&(digit, pad)| code == digit || code == pad);
-        if let Some(rank) = rank {
-            return Some(Message::Accept(rank));
-        }
-    }
-    let message = match (
-        key.to_latin(physical)?.to_ascii_lowercase(),
-        modifiers.shift(),
-    ) {
-        ('n', false) => Message::New,
-        ('o', false) => Message::Open,
-        ('o', true) => Message::ToggleReopen,
-        ('s', false) => Message::Save,
-        ('s', true) => Message::SaveAs,
-        ('z', false) => Message::Undo,
-        ('z', true) | ('y', false) => Message::Redo,
-        ('d', false) => Message::Discard,
-        ('r', false) => Message::Reload,
-        ('i', false) => Message::Ignore,
-        ('i', true) => Message::IgnoreAll,
-        ('t', true) => Message::TurnOffRule,
-        ('a', true) => Message::FixAll,
-        ('g', false) => Message::NextRigor,
-        ('y', true) => Message::ToggleAutocorrect,
-        ('l', true) => Message::NewSubstitution,
-        ('k', false) => Message::AddWord,
-        ('k', true) => Message::RemoveTerm(None),
-        ('n', true) => Message::ToggleOffline,
-        ('g', true) => Message::ToggleShortcut,
-        ('d', true) => Message::ToggleDiagnostics,
-        ('r', true) => Message::SaveDiagnostics,
-        (',', _) => Message::ToggleSettings,
-        ('t', false) => Message::NextTheme,
-        ('e', false) => Message::NextDialect,
-        ('l', false) => Message::NextDelay,
-        ('b', false) => Message::ToggleQuick,
-        ('b', true) => Message::QuickSelection,
-        ('v', true) => Message::AnalyzeClipboard,
-        ('c', true) => Message::CopyQuick,
-        ('x', true) => Message::DiscardQuick,
-        _ => return None,
-    };
-    Some(message)
-}
-
+/// The commands took their keys before. A key with Ctrl must not type.
 fn binding(press: KeyPress) -> Option<Binding<Message>> {
-    if matches!(press.status, Status::Focused { .. }) {
-        // The editor would give up the focus.
-        if press.key == Key::Named(keyboard::key::Named::Escape) {
-            return Some(Binding::Custom(Message::Cancel));
-        }
-        if press.modifiers.command()
-            && let Some(message) = shortcut(&press.key, press.physical_key, press.modifiers)
-        {
-            return Some(Binding::Custom(message));
-        }
-    }
-    Binding::from_key_press(press)
+    let ctrl = press.modifiers.command() && !press.modifiers.alt();
+    Binding::from_key_press(press).filter(|found| !(ctrl && matches!(found, Binding::Insert(_))))
 }
 
 /// The widget position of a byte offset of its text. A column is a byte index

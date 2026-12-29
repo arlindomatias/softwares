@@ -42,6 +42,23 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 | F9 | Show or hide the review panel |
 | Ctrl+, | Show or hide settings |
 
+## Find and view keys
+
+| Key | Action |
+|---|---|
+| Ctrl+F, Ctrl+H | Find, or find and replace |
+| F3, Shift+F3 | Next or previous match |
+| Enter | Next match, or replace this one |
+| Ctrl+Shift+H | Preview Replace all, then apply it |
+| Ctrl+J, Ctrl+M | Match case, regular expression |
+| Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, out or back to normal |
+| F10, F11 | Focus mode, full screen |
+| Menu or right click | Edit menu |
+
+`${1}` in the new text stands for the first group. Replace also changes code and markup.
+
+Settings, Shortcuts lets you change these keys. Select one, press Ctrl+Shift+K, then the new key. Copy, cut, paste, select all, Escape and Ctrl+1 to Ctrl+5 stay fixed.
+
 ## Quick Review keys
 
 | Key | Action |
@@ -76,9 +93,9 @@ These work while settings are shown.
 | Ctrl+Shift+O | Reopen the last saved file, on or off |
 | Ctrl+G | Next rigor level |
 | Ctrl+Shift+Y | Autocorrect, on or off |
-| F4 | Next page: general, dictionary, substitutions, rules |
+| F4 | Next page: general, view, dictionary, substitutions, rules, shortcuts |
 | F2, Shift+F2 | Next or previous entry of the page |
-| Ctrl+Shift+K | Remove the selected entry, or switch the rule |
+| Ctrl+Shift+K | Remove, switch or change the selected entry |
 | Ctrl+Shift+G | Global shortcut, on or off |
 | Ctrl+Shift+N | Strict Offline Mode, on or off |
 | Ctrl+Shift+D | Diagnostics, on or off |
