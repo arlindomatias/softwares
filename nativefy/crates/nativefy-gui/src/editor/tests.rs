@@ -566,6 +566,28 @@ fn damaged_preferences_are_reported_and_kept() {
 }
 
 #[test]
+fn every_store_problem_is_reported_and_the_editor_still_works() {
+    let mut app = App::new();
+    let dirs_now = dirs(&app.folder);
+    fs::create_dir(&dirs_now.config).unwrap();
+    fs::create_dir(&dirs_now.data).unwrap();
+    let database = dirs_now.data.join("user.db");
+    fs::write(&database, "nonsense").unwrap();
+    let settings = dirs_now.config.join("settings.toml");
+    let gone = "schema_version = 1\nreopen_last_file = true\nlast_file = \"/nowhere/a.txt\"\n";
+    for (content, other) in [("nonsense", "settings.toml"), (gone, "no longer available")] {
+        fs::write(&settings, content).unwrap();
+        let (editor, _) = Editor::boot(Ok(dirs(&app.folder)));
+        app.editor = editor;
+        assert!(notice(&app).contains("user.db"), "{}", notice(&app));
+        assert!(notice(&app).contains(other), "{}", notice(&app));
+        app.type_in("x");
+        assert_eq!(app.text(), "x");
+        assert_eq!(read(&database), "nonsense");
+    }
+}
+
+#[test]
 fn keys_reach_the_focused_editor() {
     let (mut editor, _) = Editor::boot(Err(nativefy_settings::Error::NoHome));
     let pressed = |key: &str, code, modifiers| {

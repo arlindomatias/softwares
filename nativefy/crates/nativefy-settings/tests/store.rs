@@ -443,3 +443,26 @@ fn only_a_changed_choice_adds_a_key() {
     store.save(changed.clone()).unwrap();
     assert_eq!(PreferencesStore::open(&dirs.config).preferences(), &changed);
 }
+
+/// Some users keep their settings in another folder behind a link.
+#[cfg(unix)]
+#[test]
+fn a_linked_settings_file_stays_a_link() {
+    let (_keep, dirs) = temp_dirs();
+    let real = dirs.data.join("mine.toml");
+    fs::create_dir_all(&dirs.data).unwrap();
+    fs::create_dir_all(&dirs.config).unwrap();
+    fs::write(&real, "schema_version = 1\n").unwrap();
+    let link = dirs.config.join("settings.toml");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    PreferencesStore::open(&dirs.config)
+        .save(opted_in())
+        .unwrap();
+    assert!(link.symlink_metadata().unwrap().is_symlink());
+    assert!(
+        fs::read_to_string(&real)
+            .unwrap()
+            .contains("reopen_last_file = true")
+    );
+    assert_eq!(fs::read_dir(&dirs.config).unwrap().count(), 1);
+}
