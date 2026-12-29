@@ -33,6 +33,8 @@ Conservative is the proposed default. It shows validated high-confidence rules. 
 
 **Decision, 2026-12-28.** No rule has reached High yet, so Conservative would show nothing. The MVP shows Probable findings, labels them as probable and accepts them one at a time. It offers no Fix all or autocorrect. Rigor levels arrive with NAT-014. See the [language report](LANGUAGE_REPORT.md).
 
+**Decision, 2026-12-29.** Four rules are High in their plain cases: repeated words, double spaces, a blank before a comma, and a or an. See the [safe rules report](SAFE_RULES_REPORT.md). Substitutions are High because the user chose them. Balanced stays the default, since Conservative would hide spelling. Autocorrect is limited to substitutions. Alternative: run the four rules while typing. That needs Harper on the window thread, so it was left out.
+
 Offer Accept, Ignore once, Ignore all in this document, Disable rule, Add word and dictionary removal. Bind one-time ignores to an occurrence until edited. Reapply document ignores only in that buffer. Provide user-managed literal substitutions and enable/disable per rule. Personal dictionary import/export is excluded.
 
 Each alert explains the rule locally. Example for “The results indicates” — “The plural subject ‘results’ takes ‘indicate’.” Fix all previews current, nonoverlapping high-confidence safe edits, applies them in reverse offset order and supports one-step undo. Keep contextual, scientific, protected and AI proposals manual. Optional autocorrect starts off and acts only on validated safe completed tokens. Undo suppresses immediate reapplication.

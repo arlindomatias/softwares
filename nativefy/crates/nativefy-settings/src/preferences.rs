@@ -27,6 +27,16 @@ pub enum Theme {
     Dark,
 }
 
+/// Which findings are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Rigor {
+    Conservative,
+    #[default]
+    Balanced,
+    Strict,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub dialect: Dialect,
@@ -39,6 +49,13 @@ pub struct Preferences {
     pub diagnostics: bool,
     /// Asks the desktop for the global shortcut at each start.
     pub global_shortcut: bool,
+    pub rigor: Rigor,
+    /// IDs of the rules the user turned off.
+    pub disabled_rules: Vec<String>,
+    /// Pairs of a literal text and what replaces it.
+    pub substitutions: Vec<(String, String)>,
+    /// Applies the substitutions while the user types.
+    pub autocorrect: bool,
 }
 
 impl Default for Preferences {
@@ -51,6 +68,10 @@ impl Default for Preferences {
             strict_offline: true,
             diagnostics: true,
             global_shortcut: false,
+            rigor: Rigor::default(),
+            disabled_rules: Vec::new(),
+            substitutions: Vec::new(),
+            autocorrect: false,
         }
     }
 }
@@ -75,11 +96,24 @@ struct FileFormat {
     // Written only when on, for the same reason.
     #[serde(default, skip_serializing_if = "is_off")]
     global_shortcut: bool,
+    // Written only when changed, so that 0.1.0 still reads the rest.
+    #[serde(default, skip_serializing_if = "is_default")]
+    rigor: Rigor,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    disabled_rules: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    substitutions: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "is_off")]
+    autocorrect: bool,
     last_file: Option<String>,
 }
 
 fn on() -> bool {
     true
+}
+
+fn is_default(rigor: &Rigor) -> bool {
+    *rigor == Rigor::default()
 }
 
 fn is_off(value: &bool) -> bool {
@@ -120,6 +154,10 @@ impl PreferencesStore {
                     strict_offline: file.strict_offline,
                     diagnostics: file.diagnostics,
                     global_shortcut: file.global_shortcut,
+                    rigor: file.rigor,
+                    disabled_rules: file.disabled_rules,
+                    substitutions: file.substitutions,
+                    autocorrect: file.autocorrect,
                 };
                 store.last_file = file.last_file.filter(|_| file.reopen_last_file);
             }
@@ -185,6 +223,10 @@ impl PreferencesStore {
             strict_offline: preferences.strict_offline,
             diagnostics: preferences.diagnostics,
             global_shortcut: preferences.global_shortcut,
+            rigor: preferences.rigor,
+            disabled_rules: preferences.disabled_rules.clone(),
+            substitutions: preferences.substitutions.clone(),
+            autocorrect: preferences.autocorrect,
             last_file: last_file.clone(),
         };
         let text = toml::to_string(&file).expect("preferences always serialize");

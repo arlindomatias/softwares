@@ -31,7 +31,8 @@ Brackets give the Wilson 95% interval in percent.
 
 ## Verdict
 
-No rule or category is High. All alerts are Probable and manual only.
+This set makes no rule High. Its support is too small.
+Four rules are High through [separate evidence](SAFE_RULES_REPORT.md).
 An unbroken run needs 73 correct alerts to put the lower bound at 95%.
 No rule here comes near that.
 
@@ -53,7 +54,7 @@ Fixture set: `crates/nativefy-engine/eval/heldout.tsv`.
 - Top-1 accuracy on matched alerts: 62/64 = 97% [89, 99]
 - Top-5 accuracy on matched alerts: 62/64 = 97% [89, 99]
 - Errors with any alert on them, any category: 64/99 = 65% [55, 73]
-- Alerts marked High: 0
+- Alerts marked High: 9
 
 ### By category
 
@@ -136,7 +137,7 @@ H020 `the`, H034 `Its`, H035 `it's`, H040 `are`, H041 `plays`, H042 `is`, H043 `
 - Top-1 accuracy on matched alerts: 61/63 = 97% [89, 99]
 - Top-5 accuracy on matched alerts: 61/63 = 97% [89, 99]
 - Errors with any alert on them, any category: 63/99 = 64% [54, 72]
-- Alerts marked High: 0
+- Alerts marked High: 9
 
 ### By category
 

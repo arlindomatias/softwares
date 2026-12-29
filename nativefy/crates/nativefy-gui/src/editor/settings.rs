@@ -1,12 +1,15 @@
 //! The settings panel and the personal dictionary.
 
 use iced::widget::operation;
-use iced::widget::{Space, button, column, container, row, scrollable, text};
+use iced::widget::{
+    Space, button, column, container, keyed_column, row, scrollable, text, text_input,
+};
 use iced::{Element, Fill, Task};
 use nativefy_core::Code;
-use nativefy_engine::Dialect as Checked;
-use nativefy_settings::{Dialect, Preferences, Theme};
+use nativefy_engine::Substitution;
+use nativefy_settings::{Dialect, Preferences, Rigor, Theme};
 
+use super::analysis::checks;
 use super::review::{PANEL_WIDTH, plural};
 use super::{EDITOR_ID, Editor, Message, Side, pick_save};
 
@@ -16,8 +19,32 @@ const THEMES: [(Theme, &str); 3] = [
     (Theme::Light, "Light"),
     (Theme::Dark, "Dark"),
 ];
-/// Terms shown at once, around the selected one.
+const RIGORS: [(Rigor, &str); 3] = [
+    (Rigor::Conservative, "Conservative"),
+    (Rigor::Balanced, "Balanced"),
+    (Rigor::Strict, "Strict"),
+];
+const LISTS: [(List, &str); 4] = [
+    (List::General, "General"),
+    (List::Words, "Dictionary"),
+    (List::Substitutions, "Substitutions"),
+    (List::Rules, "Rules"),
+];
+const SETTINGS_ID: &str = "settings";
+const FROM_ID: &str = "from";
+const TO_ID: &str = "to";
+/// Entries shown at once, around the selected one.
 const TERMS: usize = 100;
+
+/// The pages of the settings. All but the first hold a list.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum List {
+    #[default]
+    General,
+    Words,
+    Substitutions,
+    Rules,
+}
 
 impl Editor {
     pub(super) fn change_settings(&mut self, message: Message) -> Task<Message> {
@@ -44,7 +71,26 @@ impl Editor {
             }
             Message::Dialect(dialect) => self.set_dialect(dialect),
             Message::Delay(analysis_delay_ms) => self.set_delay(analysis_delay_ms),
-            Message::RemoveTerm(Some(index)) => self.remove_term(index),
+            Message::Rigor(rigor) => self.set_rigor(rigor),
+            Message::List(list) => self.show_list(list),
+            Message::RemoveTerm(Some(index)) => self.act_on_entry(index),
+            Message::NewSubstitution => {
+                self.side = Side::Settings;
+                self.session.popup = false;
+                self.show_list(List::Substitutions);
+                return operation::focus(FROM_ID);
+            }
+            // The focus stays in the field.
+            Message::DraftFrom(from) => {
+                self.draft.0 = from;
+                return Task::none();
+            }
+            Message::DraftTo(to) => {
+                self.draft.1 = to;
+                return Task::none();
+            }
+            Message::DraftNext => return operation::focus(TO_ID),
+            Message::AddSubstitution => return self.add_substitution(),
             // The keys below act only where their setting is shown.
             _ if self.side != Side::Settings => return Task::none(),
             Message::NextTheme => {
@@ -59,6 +105,21 @@ impl Editor {
                 Dialect::EnUs => Dialect::EnGb,
                 Dialect::EnGb => Dialect::EnUs,
             }),
+            Message::NextRigor => {
+                let at = RIGORS.iter().position(|r| r.0 == self.settings.rigor);
+                self.set_rigor(RIGORS[(at.unwrap_or(0) + 1) % RIGORS.len()].0);
+            }
+            Message::NextList => {
+                let at = LISTS.iter().position(|l| l.0 == self.list);
+                self.show_list(LISTS[(at.unwrap_or(0) + 1) % LISTS.len()].0);
+            }
+            Message::ToggleAutocorrect => {
+                self.show_list(List::Substitutions);
+                self.store(Preferences {
+                    autocorrect: !self.settings.autocorrect,
+                    ..self.settings.clone()
+                });
+            }
             Message::NextDelay => {
                 let next = DELAYS
                     .iter()
@@ -87,13 +148,21 @@ impl Editor {
                     .map(Message::DiagnosticsPicked);
             }
             Message::StepTerm(forward) => {
-                let count = self.worker.config().terms.len();
+                let count = self.entries();
                 if count > 0 {
                     let step = if forward { 1 } else { count - 1 };
                     self.term = (self.term.min(count - 1) + step) % count;
+                    // Near enough, since entries differ in height.
+                    let shown =
+                        count.min(self.term / TERMS * TERMS + TERMS) - self.term / TERMS * TERMS;
+                    let y = (self.term % TERMS) as f32 / shown.max(2).saturating_sub(1) as f32;
+                    return Task::batch([
+                        operation::focus(EDITOR_ID),
+                        operation::snap_to(SETTINGS_ID, operation::RelativeOffset { x: 0.0, y }),
+                    ]);
                 }
             }
-            Message::RemoveTerm(None) => self.remove_term(self.term),
+            Message::RemoveTerm(None) => self.act_on_entry(self.term),
             _ => {}
         }
         operation::focus(EDITOR_ID)
@@ -135,16 +204,113 @@ impl Editor {
         if dialect == self.settings.dialect {
             return;
         }
-        self.store(Preferences {
+        self.change_checks(Preferences {
             dialect,
             ..self.settings.clone()
         });
-        let mut config = self.worker.config().clone();
-        config.dialect = match dialect {
-            Dialect::EnUs => Checked::American,
-            Dialect::EnGb => Checked::British,
+    }
+
+    fn set_rigor(&mut self, rigor: Rigor) {
+        if rigor != self.settings.rigor {
+            self.change_checks(Preferences {
+                rigor,
+                ..self.settings.clone()
+            });
+        }
+    }
+
+    /// Stores a choice and checks the text again with it.
+    fn change_checks(&mut self, preferences: Preferences) -> bool {
+        let saved = self.store(preferences);
+        let terms = self.worker.config().terms.clone();
+        self.reconfigure(checks(&self.settings, terms));
+        saved
+    }
+
+    /// Turns a rule off, or on again.
+    pub(super) fn switch_rule(&mut self, rule: &str) {
+        let mut disabled_rules = self.settings.disabled_rules.clone();
+        let on = disabled_rules.iter().any(|off| off == rule);
+        if on {
+            disabled_rules.retain(|off| off != rule);
+        } else {
+            disabled_rules.push(rule.to_owned());
+        }
+        if self.change_checks(Preferences {
+            disabled_rules,
+            ..self.settings.clone()
+        }) && !on
+        {
+            self.notice = Some("Rule turned off. Settings can turn it on again.".into());
+        }
+    }
+
+    fn add_substitution(&mut self) -> Task<Message> {
+        let (from, to) = self.draft.clone();
+        let added = Substitution {
+            from: from.trim().to_owned(),
+            to: to.trim().to_owned(),
         };
-        self.reconfigure(config);
+        if let Some(problem) = added.problem() {
+            self.notice = Some(format!("Not added. {problem}"));
+            return operation::focus(FROM_ID);
+        }
+        let mut substitutions = self.settings.substitutions.clone();
+        // A new choice for the same text replaces the old one.
+        substitutions.retain(|old| old.0 != added.from);
+        substitutions.push((added.from, added.to));
+        self.term = substitutions.len() - 1;
+        if self.change_checks(Preferences {
+            substitutions,
+            ..self.settings.clone()
+        }) {
+            self.notice = None;
+        }
+        self.draft = Default::default();
+        operation::focus(FROM_ID)
+    }
+
+    fn show_list(&mut self, list: List) {
+        if list != self.list {
+            self.list = list;
+            self.term = 0;
+        }
+    }
+
+    fn entries(&self) -> usize {
+        match self.list {
+            List::General => 0,
+            List::Words => self.worker.config().terms.len(),
+            List::Substitutions => self.settings.substitutions.len(),
+            List::Rules => nativefy_engine::rules().len(),
+        }
+    }
+
+    /// Removes a word or substitution, or switches a rule.
+    fn act_on_entry(&mut self, index: usize) {
+        match self.list {
+            List::General => {}
+            List::Words => self.remove_term(index),
+            List::Substitutions if index < self.settings.substitutions.len() => {
+                let mut substitutions = self.settings.substitutions.clone();
+                let (from, _) = substitutions.remove(index);
+                self.term = self.term.min(substitutions.len().saturating_sub(1));
+                if self.change_checks(Preferences {
+                    substitutions,
+                    ..self.settings.clone()
+                }) {
+                    self.notice = Some(format!("Removed the substitution of “{from}”."));
+                }
+            }
+            List::Substitutions => {}
+            List::Rules => {
+                if let Some(rule) = nativefy_engine::rules().get(index) {
+                    self.term = index;
+                    self.notice = None;
+                    self.switch_rule(rule.name);
+                }
+            }
+        }
     }
 
     fn set_delay(&mut self, analysis_delay_ms: u32) {
@@ -221,46 +387,32 @@ impl Editor {
             .style(button::secondary)
             .on_press_maybe(now.diagnostics.then_some(Message::SaveDiagnostics));
 
-        let terms = &self.worker.config().terms;
-        let mut list = column![].spacing(4);
-        let first = self.term / TERMS * TERMS;
-        for (index, term) in terms.iter().enumerate().skip(first).take(TERMS) {
-            let selected = index == self.term;
-            let mark = if selected { "▸ " } else { "" };
-            let name = container(text(format!("{mark}{term}")).size(14)).width(Fill);
-            list = list.push(
-                row![
-                    name,
-                    choice("Remove".into(), false, Message::RemoveTerm(Some(index)))
-                ]
-                .spacing(6)
-                .align_y(iced::Center),
-            );
-        }
-        let hint = if terms.is_empty() {
-            "Empty. Add a word from a spelling issue with Ctrl+K."
-        } else {
-            "F2 and Shift+F2 select. Ctrl+Shift+K removes."
+        let rigors = RIGORS.map(|(rigor, name)| {
+            choice(name.into(), now.rigor == rigor, Message::Rigor(rigor)).into()
+        });
+        let shown = match now.rigor {
+            Rigor::Conservative => "Shows only what Fix all may apply.",
+            Rigor::Balanced => "Also shows probable issues.",
+            Rigor::Strict => "Also shows doubtful issues. Many are wrong.",
         };
+        let lists = LISTS
+            .map(|(list, name)| choice(name.into(), self.list == list, Message::List(list)).into());
 
         let body = column![
             text("Theme (Ctrl+T)"),
             row(themes).spacing(6),
             text("English (Ctrl+E)"),
             row(dialects).spacing(6),
+            text("Quick Review from anywhere (Ctrl+Shift+G)"),
+            choice(global, now.global_shortcut, Message::ToggleShortcut),
+            text(self.shortcut_line()).size(13),
             text("Check after a pause, ms (Ctrl+L)"),
             row(delays).spacing(6).wrap(),
             choice(reopen, now.reopen_last_file, Message::ToggleReopen),
             text("(Ctrl+Shift+O)").size(13),
-            text(format!(
-                "Personal dictionary: {}",
-                plural(terms.len(), "word")
-            )),
-            text(hint).size(13),
-            list,
-            text("Quick Review from anywhere (Ctrl+Shift+G)"),
-            choice(global, now.global_shortcut, Message::ToggleShortcut),
-            text(self.shortcut_line()).size(13),
+            text("Rigor (Ctrl+G)"),
+            row(rigors).spacing(6).wrap(),
+            text(shown).size(13),
             text("Network (Ctrl+Shift+N)"),
             choice(offline, now.strict_offline, Message::ToggleOffline),
             text("Analysis always runs on this computer.").size(13),
@@ -275,9 +427,125 @@ impl Editor {
         ]
         .spacing(8);
 
-        column![title, scrollable(body).height(Fill).spacing(2)]
-            .spacing(8)
-            .width(PANEL_WIDTH)
+        let body: Element<_> = match self.list {
+            List::General => body.into(),
+            list => self.list_view(list),
+        };
+        // Each page has its own scroll position.
+        let page = keyed_column([(
+            self.list as usize,
+            scrollable(body)
+                .id(SETTINGS_ID)
+                .height(Fill)
+                .spacing(2)
+                .into(),
+        )])
+        .height(Fill);
+        column![
+            title,
+            text("Pages (F4)").size(13),
+            row(lists).spacing(6).wrap(),
+            page
+        ]
+        .spacing(8)
+        .width(PANEL_WIDTH)
+        .into()
+    }
+
+    /// The chosen list, with one page around the selected entry.
+    fn list_view(&self, list: List) -> Element<'_, Message> {
+        let small = |name: &'static str, index| {
+            button(text(name).size(14))
+                .style(button::secondary)
+                .on_press(Message::RemoveTerm(Some(index)))
+        };
+        let count = self.entries();
+        let words = &self.worker.config().terms;
+        let first = self.term / TERMS * TERMS;
+        let entries = (first..count.min(first + TERMS)).map(|index| {
+            let (name, action) = match list {
+                List::General | List::Words => (words[index].clone(), "Remove"),
+                List::Substitutions => {
+                    let (from, to) = &self.settings.substitutions[index];
+                    (format!("{from} → {to}"), "Remove")
+                }
+                List::Rules => {
+                    let rule = &nativefy_engine::rules()[index];
+                    let off = self.settings.disabled_rules.iter().any(|r| r == rule.name);
+                    let name = format!("{}: {}", rule.capability, rule.explanation);
+                    (name, if off { "Off" } else { "On" })
+                }
+            };
+            let mark = if index == self.term { "▸ " } else { "" };
+            let name = container(text(format!("{mark}{name}")).size(14)).width(Fill);
+            row![name, small(action, index)]
+                .spacing(6)
+                .align_y(iced::Center)
+                .into()
+        });
+        let entries = column(entries).spacing(4);
+        let (title, hint) = match list {
+            List::General | List::Words => (
+                format!("Personal dictionary: {}", plural(count, "word")),
+                if count == 0 {
+                    "Empty. Add a word from a spelling issue with Ctrl+K."
+                } else {
+                    "F2 and Shift+F2 select. Ctrl+Shift+K removes."
+                },
+            ),
+            List::Substitutions => (
+                plural(count, "substitution"),
+                if count == 0 {
+                    "Empty. Upper and lower case count."
+                } else {
+                    "F2 and Shift+F2 select. Ctrl+Shift+K removes."
+                },
+            ),
+            List::Rules => (
+                format!(
+                    "{} turned off",
+                    plural(self.settings.disabled_rules.len(), "rule")
+                ),
+                "F2 and Shift+F2 select. Ctrl+Shift+K switches.",
+            ),
+        };
+        let page = column![text(title), text(hint).size(13)].spacing(8);
+        if list != List::Substitutions {
+            return page.push(entries).into();
+        }
+        let (from, to) = &self.draft;
+        let on = self.settings.autocorrect;
+        let autocorrect =
+            button(text(format!("Autocorrect: {}", if on { "on" } else { "off" })).size(14))
+                .style(if on {
+                    button::primary
+                } else {
+                    button::secondary
+                })
+                .on_press(Message::ToggleAutocorrect);
+        page.push(autocorrect)
+            .push(text("(Ctrl+Shift+Y) Applies them to finished words as you type.").size(13))
+            .push(text("New (Ctrl+Shift+L)").size(13))
+            .push(
+                text_input("Replace this", from)
+                    .id(FROM_ID)
+                    .size(14)
+                    .on_input(Message::DraftFrom)
+                    .on_submit(Message::DraftNext),
+            )
+            .push(
+                text_input("with this", to)
+                    .id(TO_ID)
+                    .size(14)
+                    .on_input(Message::DraftTo)
+                    .on_submit(Message::AddSubstitution),
+            )
+            .push(
+                button(text("Add (Enter)").size(14))
+                    .style(button::secondary)
+                    .on_press(Message::AddSubstitution),
+            )
+            .push(entries)
             .into()
     }
 }

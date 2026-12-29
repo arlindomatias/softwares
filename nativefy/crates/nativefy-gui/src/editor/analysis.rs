@@ -1,12 +1,16 @@
 //! What the window knows about the findings of its document.
 
+use std::ops::Range;
+use std::sync::Arc;
 use std::time::Duration;
 
 use iced::Task;
 use iced::futures::channel::mpsc;
 use nativefy_core::{Document, DocumentId, Finding, Generation, Revision, Transaction};
 use nativefy_documents::Kind;
-use nativefy_engine::{Config, Dialect, Outcome, Project, Report, Request, Scheduler};
+use nativefy_engine::{
+    Config, Dialect, Outcome, Project, Report, Request, Rigor, Scheduler, Substitution,
+};
 use nativefy_settings::{Dirs, Preferences, PreferencesStore, TermStore};
 
 use super::Message;
@@ -43,6 +47,12 @@ pub struct Analysis {
     active: Option<usize>,
     /// Ignored for this session, moved along with every edit.
     ignored: Vec<Finding>,
+    /// Rules and texts ignored in the whole document.
+    ignored_all: Vec<(String, String)>,
+    /// How many findings those hid.
+    hidden: usize,
+    /// Texts whose autocorrection was undone, moved along with every edit.
+    kept: Vec<(Range<usize>, String)>,
     /// Submit again: the worker may have moved on to the other view.
     resend: bool,
 }
@@ -55,23 +65,63 @@ fn same(a: &Finding, b: &Finding) -> bool {
         && a.replacements == b.replacements
 }
 
-/// Whether an ignored range still holds the same whole word.
-fn intact(text: &str, finding: &Finding) -> bool {
-    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-    let Some(found) = text.get(finding.range.clone()) else {
-        return false;
-    };
-    found == finding.expected
-        && !(word(found.chars().next()) && word(text[..finding.range.start].chars().next_back()))
-        && !(word(found.chars().next_back()) && word(text[finding.range.end..].chars().next()))
+/// The same alert anywhere in the document.
+fn alike((rule, expected): &(String, String), finding: &Finding) -> bool {
+    *rule == finding.rule && *expected == finding.expected
 }
 
-/// The dialect and personal terms of the user, and what went wrong.
-pub fn config(dirs: &Dirs, preferences: &PreferencesStore) -> (Config, Option<String>) {
-    let dialect = match preferences.preferences().dialect {
-        nativefy_settings::Dialect::EnUs => Dialect::American,
-        nativefy_settings::Dialect::EnGb => Dialect::British,
+/// Whether a range still holds the same whole word.
+fn intact(text: &str, range: &Range<usize>, expected: &str) -> bool {
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let Some(found) = text.get(range.clone()) else {
+        return false;
     };
+    found == expected
+        && !(word(found.chars().next()) && word(text[..range.start].chars().next_back()))
+        && !(word(found.chars().next_back()) && word(text[range.end..].chars().next()))
+}
+
+/// Moves a range across an edit. False if the edit changed it.
+/// Unlike a finding, it survives typing right next to it.
+fn follows(range: &mut Range<usize>, expected: &str, done: &Transaction, text: &str) -> bool {
+    let (mut added, mut removed) = (0, 0);
+    for change in done.changes() {
+        if change.range.end <= range.start {
+            added += change.inserted.len();
+            removed += change.removed.len();
+        } else if change.range.start < range.end {
+            return false;
+        }
+    }
+    *range = range.start + added - removed..range.end + added - removed;
+    intact(text, range, expected)
+}
+
+/// How the user wants the text checked.
+pub fn checks(preferences: &Preferences, terms: Arc<[String]>) -> Config {
+    Config {
+        dialect: match preferences.dialect {
+            nativefy_settings::Dialect::EnUs => Dialect::American,
+            nativefy_settings::Dialect::EnGb => Dialect::British,
+        },
+        terms,
+        rigor: match preferences.rigor {
+            nativefy_settings::Rigor::Conservative => Rigor::Conservative,
+            nativefy_settings::Rigor::Balanced => Rigor::Balanced,
+            nativefy_settings::Rigor::Strict => Rigor::Strict,
+        },
+        disabled: preferences.disabled_rules.clone().into(),
+        substitutions: preferences
+            .substitutions
+            .iter()
+            .cloned()
+            .map(|(from, to)| Substitution { from, to })
+            .collect(),
+    }
+}
+
+/// The checks and personal terms of the user, and what went wrong.
+pub fn config(dirs: &Dirs, preferences: &PreferencesStore) -> (Config, Option<String>) {
     // Starting with defaults writes nothing.
     let (mut listed, mut problem) = (Vec::new(), None);
     if TermStore::exists(&dirs.data) {
@@ -82,10 +132,7 @@ pub fn config(dirs: &Dirs, preferences: &PreferencesStore) -> (Config, Option<St
             Err(error) => problem = Some(error),
         }
     }
-    let config = Config {
-        dialect,
-        terms: listed.into(),
-    };
+    let config = checks(preferences.preferences(), listed.into());
     (config, problem.map(|p| p.to_string()))
 }
 
@@ -183,6 +230,9 @@ impl Analysis {
         }
         if self.submitted.is_none_or(|old| old.0 != key.0) {
             self.ignored.clear();
+            self.ignored_all.clear();
+            self.hidden = 0;
+            self.kept.clear();
         }
         self.submitted = Some(key);
         self.state = State::Checking;
@@ -225,22 +275,10 @@ impl Analysis {
                 .iter()
                 .position(|f| f.range == range && f.rule == rule)
         });
-        // Unlike a finding, an ignore survives typing right next to it.
-        self.ignored.retain_mut(|finding| {
-            let mut range = finding.range.clone();
-            let (mut added, mut removed) = (0, 0);
-            for change in done.changes() {
-                if change.range.end <= range.start {
-                    added += change.inserted.len();
-                    removed += change.removed.len();
-                } else if change.range.start < range.end {
-                    return false;
-                }
-            }
-            range = range.start + added - removed..range.end + added - removed;
-            finding.range = range;
-            intact(text, finding)
-        });
+        self.ignored
+            .retain_mut(|finding| follows(&mut finding.range, &finding.expected, done, text));
+        self.kept
+            .retain_mut(|(range, expected)| follows(range, expected, done, text));
     }
 
     /// Reports for another revision are dropped.
@@ -266,6 +304,9 @@ impl Analysis {
         self.state = state;
         self.current = true;
         found.retain(|new| !self.ignored.iter().any(|old| same(old, new)));
+        let before = found.len();
+        found.retain(|new| !self.ignored_all.iter().any(|old| alike(old, new)));
+        self.hidden = before - found.len();
         let active = self.active_finding().map(|old| {
             found
                 .iter()
@@ -296,6 +337,48 @@ impl Analysis {
         if let Some(index) = self.active.take() {
             self.ignored.push(self.findings.remove(index));
         }
+    }
+
+    /// Hides every finding like the active one until the document is replaced.
+    pub fn ignore_all(&mut self) {
+        let Some(active) = self.active_finding() else {
+            return;
+        };
+        let pattern = (active.rule.clone(), active.expected.clone());
+        let before = self.findings.len();
+        self.findings.retain(|finding| !alike(&pattern, finding));
+        self.hidden += before - self.findings.len();
+        self.ignored_all.push(pattern);
+        self.active = None;
+    }
+
+    /// Autocorrect leaves this text alone until it is edited.
+    pub fn keep(&mut self, range: Range<usize>, expected: String) {
+        self.kept.push((range, expected));
+    }
+
+    pub fn is_kept(&self, range: &Range<usize>) -> bool {
+        self.kept.iter().any(|(kept, _)| kept == range)
+    }
+
+    /// The findings Fix all may apply, in text order. Those that overlap each
+    /// other need a decision, so they are left out.
+    pub fn safe(&self) -> Vec<&Finding> {
+        let safe: Vec<&Finding> = self
+            .findings
+            .iter()
+            .filter(|finding| !finding.manual_only)
+            .collect();
+        let mut end = 0;
+        let mut alone = Vec::new();
+        for (i, finding) in safe.iter().enumerate() {
+            let next = safe.get(i + 1).map_or(usize::MAX, |next| next.range.start);
+            if end <= finding.range.start && finding.range.end <= next {
+                alone.push(*finding);
+            }
+            end = end.max(finding.range.end);
+        }
+        alone
     }
 
     pub fn done(&self) -> bool {
@@ -331,7 +414,7 @@ impl Analysis {
             (_, State::Done, 1) => "1 possible issue found.".into(),
             (_, State::Done, n) => format!("{n} possible issues found."),
         };
-        match self.ignored.len() {
+        match self.ignored.len() + self.hidden {
             0 => status,
             n => format!("{status} {n} ignored."),
         }

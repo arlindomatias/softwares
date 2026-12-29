@@ -376,7 +376,8 @@ Brackets give the Wilson 95% interval in percent.
 
 ## Verdict
 
-No rule or category is High. All alerts are Probable and manual only.
+This set makes no rule High. Its support is too small.
+Four rules are High through [separate evidence](SAFE_RULES_REPORT.md).
 An unbroken run needs 73 correct alerts to put the lower bound at 95%.
 No rule here comes near that.
 

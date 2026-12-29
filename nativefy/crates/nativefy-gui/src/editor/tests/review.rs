@@ -489,6 +489,9 @@ fn a_word_is_added_listed_and_removed() {
     window.press(ctrl_shift("K", Code::KeyK));
     assert_eq!(window.app.editor.worker.config().terms.len(), 1);
     window.press(ctrl(",", Code::Comma));
+    window.press(ctrl_shift("K", Code::KeyK));
+    assert_eq!(window.app.editor.worker.config().terms.len(), 1);
+    window.press(f(Named::F4, Code::F4));
     window.press(f(Named::F2, Code::F2));
     window.press(ctrl_shift("K", Code::KeyK));
     assert!(window.app.editor.worker.config().terms.is_empty());
@@ -872,6 +875,7 @@ fn every_review_action_has_a_key_that_works_with_or_without_focus() {
         assert_eq!(settings.dialect, Dialect::EnGb);
         assert_eq!(settings.analysis_delay_ms, 800);
         assert!(settings.reopen_last_file);
+        window.press(f(Named::F4, Code::F4));
         window.press(f(Named::F2, Code::F2));
         window.press(shift(Named::F2, Code::F2));
         window.press(ctrl_shift("K", Code::KeyK));
@@ -1055,6 +1059,10 @@ fn long_review_cycles_lose_nothing() {
         let mut app = App::new();
         let path = app.file(["a.txt", "a.md"][random(2)], &format!("{mark}{source}"));
         app.send(Message::Delay(0));
+        app.send(Message::DraftFrom("teh".into()));
+        app.send(Message::DraftTo("the".into()));
+        app.send(Message::AddSubstitution);
+        app.send(Message::ToggleAutocorrect);
         app.open(&path);
         let mut checked = checked(app);
         let mut opened = source;
@@ -1064,7 +1072,7 @@ fn long_review_cycles_lose_nothing() {
             checked.found();
             let before = checked.app.text().to_owned();
             let count = checked.app.editor.session.analysis.findings.len();
-            match random(10) {
+            match random(12) {
                 0..=4 if count > 0 => {
                     let index = random(count);
                     let finding = checked.app.editor.session.analysis.findings[index].clone();
@@ -1101,9 +1109,24 @@ fn long_review_cycles_lose_nothing() {
                 7 => checked.app.send(Message::Redo),
                 8 if count > 0 && random(3) == 0 => {
                     checked.app.send(Message::Show(random(count)));
-                    checked.app.send(Message::Ignore);
+                    checked
+                        .app
+                        .send([Message::Ignore, Message::IgnoreAll][random(2)].clone());
                     ignored = true;
                 }
+                10 => {
+                    checked.app.send(Message::FixAll);
+                    if checked.app.editor.session.previewing() {
+                        checked.app.send(Message::FixAll);
+                        let after = checked.app.text().to_owned();
+                        assert_ne!(after, before, "seed {seed}");
+                        checked.app.send(Message::Undo);
+                        assert_eq!(checked.app.text(), before, "seed {seed}");
+                        checked.app.send(Message::Redo);
+                        assert_eq!(checked.app.text(), after, "seed {seed}");
+                    }
+                }
+                11 => checked.app.type_in([" teh ", "teh, ", "x "][random(3)]),
                 _ => {
                     checked.app.send(Message::Save);
                     assert!(!checked.app.editor.dirty(), "{}", notice(&checked.app));

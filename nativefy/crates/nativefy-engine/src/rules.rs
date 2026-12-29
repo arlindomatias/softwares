@@ -2,11 +2,13 @@
 
 use nativefy_core::{Category, Confidence};
 
-pub(crate) struct Rule {
+/// One analysis rule, as the interface may list it.
+pub struct Rule {
+    /// The rule ID in findings.
     pub name: &'static str,
     pub capability: &'static str,
     pub category: Category,
-    /// From held-out evidence only. See docs/LANGUAGE_REPORT.md.
+    /// From held-out evidence only. See docs/SAFE_RULES_REPORT.md.
     pub confidence: Confidence,
     pub explanation: &'static str,
 }
@@ -17,7 +19,6 @@ const fn rule(
     category: Category,
     explanation: &'static str,
 ) -> Rule {
-    // No rule has enough support for High yet.
     let confidence = Confidence::Probable;
     Rule {
         name,
@@ -28,14 +29,31 @@ const fn rule(
     }
 }
 
+/// A rule that passed docs/SAFE_RULES_REPORT.md. Fix all may use it.
+const fn high(rule: Rule) -> Rule {
+    Rule {
+        confidence: Confidence::High,
+        ..rule
+    }
+}
+
 use Category::{Agreement, LexicalContext, Mechanics, VerbAndPhrase};
 
 pub(crate) const SPELLING: &str = "SpellCheck";
 pub(crate) const REGIONAL_EXPLANATION: &str =
     "This spelling belongs to another English dialect than the selected one.";
 
+/// Findings of the user's own substitutions. Not a rule to turn off.
+pub const SUBSTITUTION: &str = "Substitution";
+pub(crate) static SUBSTITUTED: Rule = high(rule(
+    SUBSTITUTION,
+    "Your substitutions",
+    LexicalContext,
+    "You chose this replacement in Settings.",
+));
+
 /// Order is priority. The first rule on a range names the finding.
-pub(crate) const RULES: &[Rule] = &[
+pub(crate) static RULES: &[Rule] = &[
     rule(
         "Cant",
         "Apostrophes",
@@ -72,12 +90,12 @@ pub(crate) const RULES: &[Rule] = &[
         Agreement,
         "This form of \u{201c}be\u{201d} does not agree with its pronoun subject.",
     ),
-    rule(
+    high(rule(
         "AnA",
         "Articles",
         Agreement,
         "Use \u{201c}an\u{201d} before a vowel sound and \u{201c}a\u{201d} before a consonant sound.",
-    ),
+    )),
     rule(
         "RegularIrregulars",
         "Plurals",
@@ -174,24 +192,24 @@ pub(crate) const RULES: &[Rule] = &[
         Mechanics,
         "This word has a standard capitalization.",
     ),
-    rule(
+    high(rule(
         "CommaFixes",
         "Punctuation and spacing",
         Mechanics,
         "Check the spacing around this comma.",
-    ),
-    rule(
+    )),
+    high(rule(
         "Spaces",
         "Punctuation and spacing",
         Mechanics,
         "Check the number of spaces here.",
-    ),
-    rule(
+    )),
+    high(rule(
         "RepeatedWords",
         "Repeated words",
         Mechanics,
         "The same word appears twice in a row.",
-    ),
+    )),
     rule(
         SPELLING,
         "Spelling",

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nativefy_settings::{
-    Dialect, Dirs, Error, Preferences, PreferencesStore, Store, TermStore, Theme,
+    Dialect, Dirs, Error, Preferences, PreferencesStore, Rigor, Store, TermStore, Theme,
 };
 
 fn temp_dirs() -> (tempfile::TempDir, Dirs) {
@@ -24,6 +24,10 @@ fn opted_in() -> Preferences {
         strict_offline: false,
         diagnostics: false,
         global_shortcut: true,
+        rigor: Rigor::Conservative,
+        disabled_rules: vec!["Spaces".into()],
+        substitutions: vec![("teh".into(), "the".into())],
+        autocorrect: true,
     }
 }
 
@@ -431,13 +435,25 @@ fn only_a_changed_choice_adds_a_key() {
     let mut store = PreferencesStore::open(&dirs.config);
     store.save(Preferences::default()).unwrap();
     let text = fs::read_to_string(&settings).unwrap();
-    for key in ["strict_offline", "diagnostics", "global_shortcut"] {
+    for key in [
+        "strict_offline",
+        "diagnostics",
+        "global_shortcut",
+        "rigor",
+        "disabled_rules",
+        "substitutions",
+        "autocorrect",
+    ] {
         assert!(!text.contains(key), "{key}");
     }
     let changed = Preferences {
         strict_offline: false,
         diagnostics: false,
         global_shortcut: true,
+        rigor: Rigor::Strict,
+        disabled_rules: vec!["AnA".into()],
+        substitutions: vec![("a \"b\"".into(), "ç\\d".into()), ("x".into(), "".into())],
+        autocorrect: true,
         ..Preferences::default()
     };
     store.save(changed.clone()).unwrap();

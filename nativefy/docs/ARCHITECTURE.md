@@ -140,6 +140,26 @@ Implemented for NAT-011 in `crates/nativefy-gui/src/editor`.
 - The delay reaches the worker through `Scheduler::set_debounce`.
 - A launch with default settings writes nothing.
 
+### Review controls
+
+Implemented for NAT-014.
+
+- `Config` carries rigor, disabled rules and substitutions to the worker.
+- Any change advances the generation. Old findings and previews end.
+- Conservative shows High. Balanced adds Probable. Strict adds what `noise.rs` hides.
+- A disabled rule is skipped by ID. Another rule may still report the range.
+- Substitutions are literal whole words. Case counts. Both sides use NFC.
+- They skip code, links and paths. They may replace a whole gene name.
+- A replacement that contains its own source is refused.
+- Fix all takes current findings that are not `manual_only`.
+- Findings that overlap each other are left to the user.
+- The batch goes through `Document::apply_all`, so one undo restores it.
+- A batch that would change Markdown structure is refused as a whole.
+- Autocorrect runs in the window when a blank ends a word.
+- It uses substitutions only. Harper would block typing while it loads.
+- It is its own undo step. After undo that word stays until edited.
+- Ignore all keeps the rule and word until the document is replaced.
+
 ## Quick Review
 
 Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.

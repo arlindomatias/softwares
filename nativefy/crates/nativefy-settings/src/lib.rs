@@ -12,7 +12,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub use preferences::{Dialect, Preferences, PreferencesStore, Theme};
+pub use preferences::{Dialect, Preferences, PreferencesStore, Rigor, Theme};
 pub use terms::TermStore;
 
 /// The two Nativefy folders.

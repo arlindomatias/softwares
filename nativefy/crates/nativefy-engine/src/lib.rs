@@ -14,9 +14,11 @@ use harper_core::parsers::PlainEnglish;
 use harper_core::spell::{Dictionary, FstDictionary};
 use nativefy_core::{Category, Confidence, Finding, OffsetIndex, Snapshot};
 
-use rules::{REGIONAL_EXPLANATION, RULES, Rule, SPELLING};
+use rules::{REGIONAL_EXPLANATION, RULES, SPELLING, SUBSTITUTED};
+pub use rules::{Rule, SUBSTITUTION};
 pub use schedule::{
     Config, Incremental, Outcome, Project, Report, Request, Scheduler, blocks, full_pass,
+    substitution_before,
 };
 use text::{Masked, Normalized};
 
@@ -59,6 +61,63 @@ impl Dialect {
     }
 }
 
+/// Which findings are reported.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rigor {
+    /// High confidence only.
+    Conservative,
+    /// Also probable findings.
+    #[default]
+    Balanced,
+    /// Also findings that are usually wrong on published prose.
+    Strict,
+}
+
+impl Rigor {
+    fn least(self) -> Confidence {
+        match self {
+            Self::Conservative => Confidence::High,
+            Self::Balanced => Confidence::Probable,
+            Self::Strict => Confidence::Tentative,
+        }
+    }
+}
+
+/// A literal replacement chosen by the user. Case counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Substitution {
+    pub from: String,
+    pub to: String,
+}
+
+impl Substitution {
+    /// Why it cannot be used, for the user.
+    pub fn problem(&self) -> Option<&'static str> {
+        let from = text::nfc(&self.from);
+        if self.from.trim().is_empty() || self.from.trim() != self.from {
+            Some("The text to replace is empty or has outer spaces.")
+        } else if [&self.from, &self.to]
+            .iter()
+            .any(|part| part.contains(char::is_control))
+        {
+            Some("Line breaks and tabs are not possible here.")
+        } else if text::whole_words(&text::nfc(&self.to), &from)
+            .next()
+            .is_some()
+        {
+            // It would match its own result forever.
+            Some("The replacement contains the text to replace.")
+        } else {
+            None
+        }
+    }
+}
+
+/// Every rule, in order of priority.
+pub fn rules() -> &'static [Rule] {
+    RULES
+}
+
 /// Something the interface may advertise. Coverage of each one is partial.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capability {
@@ -93,6 +152,7 @@ pub fn capabilities(dialect: Dialect) -> Vec<Capability> {
 
 struct Lint {
     rule: &'static Rule,
+    confidence: Confidence,
     replacements: Vec<String>,
 }
 
@@ -108,6 +168,9 @@ pub fn analyzer_version() -> &'static str {
 pub struct Analyzer {
     dialect: Dialect,
     terms: HashSet<String>,
+    rigor: Rigor,
+    disabled: HashSet<String>,
+    substitutions: Vec<Substitution>,
     group: Option<LintGroup>,
 }
 
@@ -117,6 +180,9 @@ impl Analyzer {
         Self {
             dialect,
             terms: HashSet::new(),
+            rigor: Rigor::default(),
+            disabled: HashSet::new(),
+            substitutions: Vec::new(),
             group: None,
         }
     }
@@ -139,6 +205,20 @@ impl Analyzer {
             .into_iter()
             .map(|term| text::nfc(term.as_ref()))
             .collect();
+    }
+
+    pub fn set_rigor(&mut self, rigor: Rigor) {
+        self.rigor = rigor;
+    }
+
+    /// Rule IDs that report nothing. Unknown ones do no harm.
+    pub fn set_disabled_rules<T: Into<String>>(&mut self, rules: impl IntoIterator<Item = T>) {
+        self.disabled = rules.into_iter().map(Into::into).collect();
+    }
+
+    /// Unusable ones are dropped.
+    pub fn set_substitutions(&mut self, substitutions: &[Substitution]) {
+        self.substitutions = usable(substitutions);
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -173,24 +253,16 @@ impl Analyzer {
             return Vec::new();
         }
 
-        let between: Vec<Range<usize>> = prose
-            .windows(2)
-            .map(|pair| pair[0].end - base..pair[1].start - base)
-            .filter(|gap| !gap.is_empty())
-            .collect();
-        let mut gaps = between.clone();
-        gaps.extend(text::code(source));
-        gaps.sort_by_key(|gap| gap.start);
-        for i in 1..gaps.len() {
-            gaps[i].start = gaps[i].start.max(gaps[i - 1].end);
-            gaps[i].end = gaps[i].end.max(gaps[i].start);
-        }
-        let masked = text::mask(source, &gaps);
+        let (between, masked) = mask(source, prose);
         let normalized = Normalized::new(&masked.text);
         let loading = self.group.is_none();
 
         let mut by_range: BTreeMap<(usize, usize), Vec<Lint>> = BTreeMap::new();
-        for (range, lint) in self.lint(source, &masked, &normalized) {
+        let chosen = substitute(source, &masked, &normalized, &self.substitutions);
+        for (range, lint) in chosen
+            .into_iter()
+            .chain(self.lint(source, &masked, &normalized))
+        {
             by_range
                 .entry((range.start, range.end))
                 .or_default()
@@ -237,6 +309,9 @@ impl Analyzer {
 
         let mut kept = Vec::new();
         for rule in RULES {
+            if self.disabled.contains(rule.name) {
+                continue;
+            }
             for lint in organized.remove(rule.name).unwrap_or_default() {
                 let Some(bytes) = offsets.byte_range(lint.span.start..lint.span.end) else {
                     continue;
@@ -299,10 +374,25 @@ impl Analyzer {
                         }
                     })
                     .collect();
-                if noise::is_noise(rule.name, flagged, before, after, &replacements) {
+                let noise = noise::is_noise(rule.name, flagged, before, after, &replacements);
+                let confidence = if noise {
+                    Confidence::Tentative
+                } else if noise::is_unproven(rule.name, flagged, before, after) {
+                    rule.confidence.min(Confidence::Probable)
+                } else {
+                    rule.confidence
+                };
+                if confidence < self.rigor.least() {
                     continue;
                 }
-                kept.push((range, Lint { rule, replacements }));
+                kept.push((
+                    range,
+                    Lint {
+                        rule,
+                        confidence,
+                        replacements,
+                    },
+                ));
             }
         }
         kept
@@ -324,11 +414,13 @@ impl Analyzer {
         snapshot: &Snapshot,
         range: Range<usize>,
         expected: String,
-        lints: Vec<Lint>,
+        mut lints: Vec<Lint>,
     ) -> Finding {
-        let primary = lints[0].rule;
+        // The sort is stable, so rule order decides between equals.
+        lints.sort_by_key(|lint| std::cmp::Reverse(lint.confidence));
+        let (primary, confidence) = (lints[0].rule, lints[0].confidence);
         // Other rules misread a bare "cant" as a verb.
-        let used = if primary.name == "Cant" {
+        let used = if ["Cant", SUBSTITUTION].contains(&primary.name) {
             1
         } else {
             lints.len()
@@ -361,14 +453,77 @@ impl Analyzer {
             rule: primary.name.to_owned(),
             rule_version: harper_core::core_version().to_owned(),
             category,
-            confidence: primary.confidence,
+            confidence,
             explanation: explanation.to_owned(),
             range,
             expected,
+            manual_only: confidence < Confidence::High || replacements.is_empty(),
             replacements,
-            manual_only: primary.confidence < Confidence::High,
         }
     }
+}
+
+fn usable(substitutions: &[Substitution]) -> Vec<Substitution> {
+    substitutions
+        .iter()
+        .filter(|substitution| substitution.problem().is_none())
+        .cloned()
+        .collect()
+}
+
+/// The gaps between the prose ranges, and the source with them and code hidden.
+fn mask(source: &str, prose: &[Range<usize>]) -> (Vec<Range<usize>>, Masked) {
+    let base = prose[0].start;
+    let between: Vec<Range<usize>> = prose
+        .windows(2)
+        .map(|pair| pair[0].end - base..pair[1].start - base)
+        .filter(|gap| !gap.is_empty())
+        .collect();
+    let mut gaps = between.clone();
+    gaps.extend(text::code(source));
+    gaps.sort_by_key(|gap| gap.start);
+    for i in 1..gaps.len() {
+        gaps[i].start = gaps[i].start.max(gaps[i - 1].end);
+        gaps[i].end = gaps[i].end.max(gaps[i].start);
+    }
+    let masked = text::mask(source, &gaps);
+    (between, masked)
+}
+
+/// Where the user's substitutions apply. They may cover a whole gene name or
+/// quantity, but never a part of a link, a path or other machine text.
+fn substitute(
+    source: &str,
+    masked: &Masked,
+    normalized: &Normalized,
+    substitutions: &[Substitution],
+) -> Vec<(Range<usize>, Lint)> {
+    if substitutions.is_empty() {
+        return Vec::new();
+    }
+    let skipped = text::skipped(source);
+    let mut found = Vec::new();
+    for Substitution { from, to } in substitutions {
+        for bytes in text::whole_words(&normalized.text, &text::nfc(from)) {
+            let Some(range) = normalized.source(bytes) else {
+                continue;
+            };
+            if text::overlaps(&masked.hidden, &range)
+                || text::splits_token(source, &skipped, &range)
+            {
+                continue;
+            }
+            found.push((
+                range,
+                Lint {
+                    rule: &SUBSTITUTED,
+                    confidence: SUBSTITUTED.confidence,
+                    replacements: vec![to.clone()],
+                },
+            ));
+        }
+    }
+    found
 }
 
 fn trim_heap() {

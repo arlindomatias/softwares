@@ -1,7 +1,9 @@
 //! The contract of the adapter on synthetic text.
 
 use nativefy_core::{Category, Confidence, Document, EditError, Finding, Protection};
-use nativefy_engine::{Analyzer, Dialect, capabilities};
+use nativefy_engine::{
+    Analyzer, Dialect, Rigor, SUBSTITUTION, Substitution, capabilities, rules, substitution_before,
+};
 
 const DIALECTS: [Dialect; 2] = [Dialect::American, Dialect::British];
 
@@ -63,17 +65,156 @@ fn a_finding_carries_the_core_fields() {
     assert!(finding.manual_only);
 }
 
+/// The texts of the findings that Fix all may change.
+fn high(text: &str) -> Vec<String> {
+    let mut all: Vec<Vec<String>> = DIALECTS
+        .iter()
+        .map(|&dialect| {
+            analyze(&mut Analyzer::new(dialect), text)
+                .into_iter()
+                .filter(|f| {
+                    assert_eq!(f.manual_only, f.confidence < Confidence::High);
+                    !f.manual_only
+                })
+                .map(|f| f.expected)
+                .collect()
+        })
+        .collect();
+    assert_eq!(all[0], all[1]);
+    all.remove(0)
+}
+
 #[test]
-fn nothing_is_high_confidence() {
-    let text = "i dont recieve  it , and she go to a apple.";
-    for dialect in DIALECTS {
-        let findings = analyze(&mut Analyzer::new(dialect), text);
-        assert!(findings.len() > 3);
-        for finding in findings {
-            assert!(finding.manual_only);
-            assert!(finding.confidence < Confidence::High);
-        }
+fn only_plain_cases_of_the_proven_rules_are_high() {
+    for (text, expected) in [
+        (
+            "We saw the the cell  and a apple , too.",
+            &["the the", "  ", "a", " "][..],
+        ),
+        ("The the cell grew.", &["The the"]),
+        ("A apple fell.", &["A"]),
+        // A person decides about names, acronyms, letters and columns.
+        ("We heard Duran Duran and five Vulpes vulpes.", &[]),
+        ("They took part in in-depth interviews.", &[]),
+        ("He used a MRI scan.", &[]),
+        ("Patients in arm A and arm B recovered.", &[]),
+        ("The value    of it is low.", &[]),
+        ("We know f(x,y) and f(x , y) well.", &[]),
+        // Other rules stay manual.
+        ("i dont recieve it and she go home.", &[]),
+    ] {
+        assert_eq!(high(text), expected, "{text}");
     }
+}
+
+#[test]
+fn rigor_shows_more_or_less() {
+    let count = |rigor, text: &str| {
+        let mut analyzer = Analyzer::new(Dialect::American);
+        analyzer.set_rigor(rigor);
+        let found = analyze(&mut analyzer, text);
+        found.into_iter().map(|f| f.confidence).collect::<Vec<_>>()
+    };
+    use Confidence::{High, Probable, Tentative};
+    let text = "We recieve the the cell by seroprevalence.";
+    assert_eq!(count(Rigor::Conservative, text), [High]);
+    assert_eq!(count(Rigor::Balanced, text), [Probable, High]);
+    assert_eq!(count(Rigor::Strict, text), [Probable, High, Tentative]);
+}
+
+#[test]
+fn a_disabled_rule_reports_nothing_and_others_still_do() {
+    let mut analyzer = Analyzer::new(Dialect::American);
+    let text = "We recieve the the cell.";
+    for rule in rules() {
+        analyzer.set_disabled_rules([rule.name]);
+        let found = analyze(&mut analyzer, text);
+        assert!(found.iter().all(|f| f.rule != rule.name), "{}", rule.name);
+        let hidden = usize::from(["SpellCheck", "RepeatedWords"].contains(&rule.name));
+        assert_eq!(found.len(), 2 - hidden, "{}", rule.name);
+    }
+    analyzer.set_disabled_rules(rules().iter().map(|rule| rule.name));
+    assert!(analyze(&mut analyzer, "She go to a apple , i dont recieve  it.").is_empty());
+}
+
+fn pair(from: &str, to: &str) -> Substitution {
+    Substitution {
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
+#[test]
+fn substitutions_are_literal_whole_and_spare_machine_text() {
+    let mut analyzer = Analyzer::new(Dialect::American);
+    analyzer.set_disabled_rules(rules().iter().map(|rule| rule.name));
+    analyzer.set_substitutions(&[
+        pair("covid19", "COVID-19"),
+        pair("teh", "the"),
+        pair("in vitro", "in glass"),
+        pair("cafe\u{301}", "coffee"),
+    ]);
+    for (text, expected) in [
+        ("See teh cell, (teh) \u{201c}teh\u{201d}.", &["teh"; 3][..]),
+        ("Teh tehe ateh cells.", &[]),
+        ("See `teh` at http://a.org/teh/x and teh/teh/b.txt.", &[]),
+        ("New covid19 cases.", &["covid19"]),
+        ("New covid19x cases.", &[]),
+        ("Grown in vitro only.", &["in vitro"]),
+        // Both sides are compared in NFC.
+        ("A caf\u{e9} here.", &["caf\u{e9}"]),
+    ] {
+        let found = analyze(&mut analyzer, text);
+        let texts: Vec<_> = found.iter().map(|f| f.expected.as_str()).collect();
+        assert_eq!(texts, expected, "{text}");
+        assert!(
+            found
+                .iter()
+                .all(|f| f.rule == SUBSTITUTION && !f.manual_only)
+        );
+    }
+    // The choice of the user comes before other rules on the same word.
+    let mut analyzer = Analyzer::new(Dialect::American);
+    analyzer.set_substitutions(&[pair("recieve", "obtain")]);
+    let found = analyze(&mut analyzer, "We recieve it.");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].replacements, ["obtain"]);
+}
+
+#[test]
+fn unusable_substitutions_are_refused() {
+    for (from, to) in [
+        ("", "x"),
+        (" a", "x"),
+        ("a\nb", "x"),
+        ("a", "x\ty"),
+        ("TB", "tuberculosis (TB)"),
+        ("a", "a"),
+    ] {
+        assert!(pair(from, to).problem().is_some(), "{from} {to}");
+        let mut analyzer = Analyzer::new(Dialect::American);
+        analyzer.set_substitutions(&[pair(from, to)]);
+        assert!(analyze(&mut analyzer, "We saw a TB case.").is_empty());
+    }
+    assert!(pair("very", "").problem().is_none());
+    assert!(pair("teh", "tehran").problem().is_none());
+}
+
+#[test]
+fn a_finished_word_is_substituted_only_in_prose() {
+    let text = "See teh cell.\n\nRun teh now, teh";
+    let snapshot = Document::new(text).snapshot();
+    let list = [pair("teh", "the"), pair("now, teh", "later")];
+    let at = |prose: &[std::ops::Range<usize>], end| {
+        substitution_before(&snapshot, prose, end, &list).map(|p| (p.range, p.replacement))
+    };
+    let whole = std::slice::from_ref(&(0..text.len())).to_vec();
+    assert_eq!(at(&whole, 7), Some((4..7, "the".into())));
+    assert_eq!(at(&whole, 6), None);
+    // The longest one wins.
+    assert_eq!(at(&whole, text.len()), Some((23..31, "later".into())));
+    let hidden = [0..4, 7..text.len()];
+    assert_eq!(at(&hidden, 7), None);
 }
 
 #[test]

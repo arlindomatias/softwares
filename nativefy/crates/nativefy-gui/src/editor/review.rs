@@ -1,12 +1,15 @@
 //! The review loop: findings, their cards, the popup and the actions on them.
 
+use std::collections::HashMap;
+
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::widget::text_editor::{Action, Motion};
 use iced::widget::{Space, button, column, container, opaque, row, scrollable, text};
 use iced::{Element, Fill, Task};
 use nativefy_core::Code;
-use nativefy_core::{Category, Confidence, Finding};
+use nativefy_core::{Category, Confidence, Finding, Proposal, Transaction};
 use nativefy_documents::{Kind, MAX_BYTES, keeps_structure, project};
+use nativefy_engine::{SUBSTITUTION, substitution_before};
 use nativefy_settings::TermStore;
 
 use super::annotate::{Label, Mark, POPUP_WIDTH};
@@ -19,6 +22,10 @@ pub const PAGE: usize = 40;
 const HEADER: f32 = 30.0;
 const SPACING: f32 = 4.0;
 const SPELLING: &str = "SpellCheck";
+/// What may stand between a finished word and the blank after it.
+const CLOSING: &[char] = &[
+    '.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '\u{201d}', '\u{2019}',
+];
 
 pub fn label(finding: &Finding) -> Label {
     match finding.category {
@@ -116,7 +123,9 @@ impl Editor {
     }
 
     pub(super) fn escape(&mut self) {
-        if self.session.popup && self.session.analysis.active().is_some() {
+        if self.session.previewing() {
+            self.session.preview = None;
+        } else if self.session.popup && self.session.analysis.active().is_some() {
             self.session.popup = false;
         } else if self.side == Side::Settings {
             self.side = Side::Review;
@@ -210,33 +219,174 @@ impl Editor {
         let Some(proposal) = finding.proposal(rank) else {
             return Task::none();
         };
-        let kind = self.kind();
-        let source = self.session.document.text();
-        // The document refuses anything else.
-        if source.get(proposal.range.clone()) == Some(proposal.expected.as_str()) {
-            let mut after = source.to_owned();
-            after.replace_range(proposal.range.clone(), &proposal.replacement);
-            if after.len() > MAX_BYTES - 3 && after.len() > source.len() {
-                self.notice = Some(too_large_notice());
-                return Task::none();
-            }
-            if !keeps_structure(kind, source, &after) {
-                self.notice = Some(
-                    "Not applied. The replacement would change the Markdown structure.".into(),
-                );
-                return Task::none();
-            }
-        }
-        let done = project(source, kind)
-            .protection(&self.session.document.snapshot())
-            .and_then(|protection| self.session.document.apply(&proposal, &protection));
-        match done {
-            Ok(done) => {
-                self.show(Some(done));
+        match self.replace_texts(&[proposal]) {
+            Ok(()) => {
                 self.session.analysis.select(None);
                 self.notice = None;
             }
-            Err(error) => self.notice = Some(format!("Not applied: {error}.")),
+            Err(problem) => self.notice = Some(problem),
+        }
+        operation::focus(EDITOR_ID)
+    }
+
+    /// Applies all of them as one undo step, or none and says why not.
+    pub(super) fn replace_texts(&mut self, proposals: &[Proposal]) -> Result<(), String> {
+        let kind = self.kind();
+        let source = self.session.document.text();
+        let mut after = String::with_capacity(source.len());
+        let mut copied = 0;
+        for proposal in proposals {
+            // The document refuses anything stale or out of order.
+            if source.get(proposal.range.clone()) == Some(proposal.expected.as_str())
+                && copied <= proposal.range.start
+            {
+                after.push_str(&source[copied..proposal.range.start]);
+                after.push_str(&proposal.replacement);
+                copied = proposal.range.end;
+            }
+        }
+        after.push_str(&source[copied..]);
+        if after.len() > MAX_BYTES - 3 && after.len() > source.len() {
+            return Err(too_large_notice());
+        }
+        if !keeps_structure(kind, source, &after) {
+            return Err(if proposals.len() == 1 {
+                "Not applied. The replacement would change the Markdown structure."
+            } else {
+                "Not applied. A replacement would change the Markdown structure. Accept them one at a time."
+            }
+            .into());
+        }
+        let done = project(source, kind)
+            .protection(&self.session.document.snapshot())
+            .and_then(|protection| self.session.document.apply_all(proposals, &protection))
+            .map_err(|error| format!("Not applied: {error}."))?;
+        self.show(Some(done));
+        Ok(())
+    }
+
+    /// Opens the preview of Fix all. Applies it if it is already open.
+    pub(super) fn fix_all(&mut self) -> Task<Message> {
+        if !self.editable() {
+            return Task::none();
+        }
+        let analysis = &self.session.analysis;
+        let safe = analysis.safe();
+        if !(analysis.done() && analysis.current()) {
+            self.notice = Some(if analysis.paused() {
+                "Nothing fixed. Resume checking first (Shift+F7).".into()
+            } else {
+                "Nothing fixed. The text is still being checked.".into()
+            });
+        } else if safe.is_empty() {
+            self.notice = Some("Nothing to fix at once. Accept issues one at a time.".into());
+        } else if self.session.previewing() {
+            let proposals: Vec<Proposal> = safe.iter().filter_map(|f| f.proposal(0)).collect();
+            self.session.preview = None;
+            self.notice = Some(match self.replace_texts(&proposals) {
+                Ok(()) => {
+                    self.session.analysis.select(None);
+                    let fixed = plural(proposals.len(), "issue");
+                    format!("Fixed {fixed}. One undo (Ctrl+Z) restores the text.")
+                }
+                Err(problem) => problem,
+            });
+        } else {
+            self.session.preview = Some(self.session.version());
+            self.session.popup = false;
+            self.side = Side::Review;
+            self.notice = None;
+        }
+        operation::focus(EDITOR_ID)
+    }
+
+    /// Applies a substitution to the word that a typed blank just completed.
+    pub(super) fn autocorrect(&mut self) {
+        let substitutions = std::sync::Arc::clone(&self.worker.config().substitutions);
+        if !self.settings.autocorrect || substitutions.is_empty() {
+            return;
+        }
+        let at = caret(&self.session.content);
+        let source = self.session.document.text();
+        let Some(typed) = source.get(..at) else {
+            return;
+        };
+        let Some(before) = typed
+            .strip_suffix("\r\n")
+            .or_else(|| typed.strip_suffix(char::is_whitespace))
+        else {
+            return;
+        };
+        let end = before.trim_end_matches(CLOSING).len();
+        // Parsing the text can wait until a word matches.
+        let whole = [before.len(), end];
+        if !substitutions
+            .iter()
+            .any(|s| whole.iter().any(|&end| source[..end].ends_with(&s.from)))
+        {
+            return;
+        }
+        let prose = project(source, self.kind()).prose;
+        let snapshot = self.session.document.snapshot();
+        let proposal = whole
+            .iter()
+            .find_map(|&end| substitution_before(&snapshot, &prose, end, &substitutions));
+        let Some(proposal) = proposal.filter(|p| !self.session.analysis.is_kept(&p.range)) else {
+            return;
+        };
+        // A refusal leaves the text as typed. The finding still explains it.
+        if self.replace_texts(std::slice::from_ref(&proposal)).is_ok() {
+            self.move_caret(at - proposal.expected.len() + proposal.replacement.len());
+        }
+    }
+
+    /// Undoing an autocorrection is a decision for the text as typed.
+    pub(super) fn keep_undone(&mut self, done: Option<&Transaction>) {
+        let Some([change]) = done.map(Transaction::changes) else {
+            return;
+        };
+        let known = self
+            .worker
+            .config()
+            .substitutions
+            .iter()
+            .any(|s| s.from == change.inserted && s.to == change.removed);
+        if self.settings.autocorrect && known {
+            let start = change.range.start;
+            self.session.analysis.keep(
+                start..start + change.inserted.len(),
+                change.inserted.clone(),
+            );
+        }
+    }
+
+    pub(super) fn ignore_all(&mut self) -> Task<Message> {
+        if !self.editable() || self.session.analysis.active().is_none() {
+            return Task::none();
+        }
+        self.session.analysis.ignore_all();
+        self.session.popup = false;
+        operation::focus(EDITOR_ID)
+    }
+
+    /// Turns off the rule of the selected finding, in every document.
+    pub(super) fn turn_off_rule(&mut self) -> Task<Message> {
+        if !self.editable() {
+            return Task::none();
+        }
+        let Some(rule) = self
+            .session
+            .analysis
+            .active_finding()
+            .map(|finding| finding.rule.clone())
+        else {
+            return Task::none();
+        };
+        if rule == SUBSTITUTION {
+            self.notice = Some("This is your own substitution. Settings can remove it.".into());
+        } else {
+            self.switch_rule(&rule);
+            self.session.popup = false;
         }
         operation::focus(EDITOR_ID)
     }
@@ -344,9 +494,16 @@ impl Editor {
                 .style(button::secondary)
                 .on_press(message)
         };
-        let mut actions = row![small("Ignore (Ctrl+I)", Message::Ignore)].spacing(6);
+        let mut actions = row![
+            small("Ignore (Ctrl+I)", Message::Ignore),
+            small("Ignore all here (Ctrl+Shift+I)", Message::IgnoreAll),
+        ]
+        .spacing(6);
         if finding.rule == SPELLING {
             actions = actions.push(small("Add word (Ctrl+K)", Message::AddWord));
+        }
+        if finding.rule != SUBSTITUTION {
+            actions = actions.push(small("Turn off rule (Ctrl+Shift+T)", Message::TurnOffRule));
         }
         details.push(actions.wrap())
     }
@@ -365,7 +522,52 @@ impl Editor {
         ))
     }
 
+    /// What Fix all would change, equal changes together.
+    fn preview_view(&self) -> Element<'_, Message> {
+        let safe = self.session.analysis.safe();
+        let mut changes: Vec<(String, usize)> = Vec::new();
+        let mut index = HashMap::new();
+        for finding in &safe {
+            let line = change(&finding.expected, &finding.replacements[0]);
+            let at = *index.entry(line.clone()).or_insert(changes.len());
+            if at == changes.len() {
+                changes.push((line, 0));
+            }
+            changes[at].1 += 1;
+        }
+        let lines = changes.into_iter().map(|(line, times)| {
+            let line = if times > 1 {
+                format!("{line}  ×{times}")
+            } else {
+                line
+            };
+            text(line).size(14).into()
+        });
+        let apply = format!("Fix {} (Ctrl+Shift+A)", plural(safe.len(), "issue"));
+        column![
+            text("Fix all").size(18),
+            text("One undo restores the text.").size(14),
+            row![
+                button(text(apply).size(14)).on_press(Message::FixAll),
+                button(text("Cancel (Esc)").size(14))
+                    .style(button::secondary)
+                    .on_press(Message::Cancel),
+            ]
+            .spacing(6)
+            .wrap(),
+            scrollable(column(lines).spacing(SPACING).width(Fill))
+                .height(Fill)
+                .spacing(2),
+        ]
+        .spacing(6)
+        .width(PANEL_WIDTH)
+        .into()
+    }
+
     pub(super) fn review_view(&self) -> Element<'_, Message> {
+        if self.session.previewing() {
+            return self.preview_view();
+        }
         let findings = &self.session.analysis.findings;
         let active = self.session.analysis.active();
         let title = row![
@@ -425,9 +627,19 @@ impl Editor {
             Space::new().into()
         };
 
+        let safe = self.session.analysis.safe().len();
+        let fix: Element<_> = if safe > 0 {
+            button(text(format!("Fix all: {safe} (Ctrl+Shift+A)")).size(14))
+                .on_press(Message::FixAll)
+                .into()
+        } else {
+            Space::new().into()
+        };
+
         column![
             title,
             text(summary).size(14),
+            fix,
             earlier,
             scrollable(cards).id(PANEL_ID).height(Fill).spacing(2),
         ]
