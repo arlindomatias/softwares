@@ -72,6 +72,7 @@ impl Editor {
                 });
             }
             Message::ToggleOffline => self.set_strict(!self.settings.strict_offline),
+            Message::ToggleShortcut => self.toggle_shortcut(),
             Message::ToggleDiagnostics => {
                 let diagnostics = !self.settings.diagnostics;
                 self.diagnostics.set_enabled(diagnostics);
@@ -99,7 +100,7 @@ impl Editor {
     }
 
     /// Uses the settings and tries to save them. True if they were saved.
-    fn store(&mut self, preferences: Preferences) -> bool {
+    pub(super) fn store(&mut self, preferences: Preferences) -> bool {
         self.settings = preferences.clone();
         let Some(store) = &mut self.preferences else {
             return false;
@@ -214,6 +215,7 @@ impl Editor {
         } else {
             "The network block is not enforced."
         };
+        let global = format!("Global shortcut: {}", on(now.global_shortcut));
         let recording = format!("Diagnostics: {}", on(now.diagnostics));
         let report = button(text("Save report").size(14))
             .style(button::secondary)
@@ -256,6 +258,9 @@ impl Editor {
             )),
             text(hint).size(13),
             list,
+            text("Quick Review from anywhere (Ctrl+Shift+G)"),
+            choice(global, now.global_shortcut, Message::ToggleShortcut),
+            text(self.shortcut_line()).size(13),
             text("Network (Ctrl+Shift+N)"),
             choice(offline, now.strict_offline, Message::ToggleOffline),
             text("Analysis always runs on this computer.").size(13),

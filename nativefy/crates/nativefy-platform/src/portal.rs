@@ -15,7 +15,7 @@ use zbus::message::Message;
 use zbus::zvariant::{DynamicType, OwnedObjectPath, OwnedValue, Value};
 use zbus::{MatchRule, MessageStream, message};
 
-use crate::{Event, Reason, ShortcutState};
+use crate::{Command, Event, Reason, ShortcutState};
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -52,13 +52,14 @@ struct Binding {
 
 enum Next {
     Bind,
+    Release,
     Signal(Message),
     Bound(Binding),
     Stop,
 }
 
-pub(crate) fn spawn(connection: Connection, events: Sender<Event>) -> Sender<()> {
-    let (binds, commands) = async_channel::bounded(1);
+pub(crate) fn spawn(connection: Connection, events: Sender<Event>) -> Sender<Command> {
+    let (sender, commands) = async_channel::unbounded();
     let spawned = std::thread::Builder::new()
         .name("nativefy-portal".into())
         .spawn({
@@ -69,14 +70,18 @@ pub(crate) fn spawn(connection: Connection, events: Sender<Event>) -> Sender<()>
         let state = ShortcutState::Unavailable(Reason::PortalError);
         _ = events.try_send(Event::Shortcut(state));
     }
-    binds
+    sender
 }
 
-async fn run(connection: Connection, commands: Receiver<()>, events: Sender<Event>) {
+async fn run(connection: Connection, commands: Receiver<Command>, events: Sender<Event>) {
     let report = |state| _ = events.try_send(Event::Shortcut(state));
     // No bus traffic until the first request.
-    if commands.recv().await.is_err() {
-        return;
+    loop {
+        match commands.recv().await {
+            Ok(Command::Bind) => break,
+            Ok(Command::Release) => {}
+            Err(_) => return,
+        }
     }
     let Ok(mut signals) = subscribe(&connection).await else {
         report(ShortcutState::Unavailable(Reason::PortalError));
@@ -101,6 +106,10 @@ async fn run(connection: Connection, commands: Receiver<()>, events: Sender<Even
                 )));
             }
             Next::Bind => {}
+            Next::Release => {
+                pending = None;
+                close(&connection, session.take()).await;
+            }
             Next::Bound(binding) => {
                 pending = None;
                 session = binding.session;
@@ -122,7 +131,8 @@ async fn run(connection: Connection, commands: Receiver<()>, events: Sender<Even
 
         let command = async {
             match commands.recv().await {
-                Ok(()) => Next::Bind,
+                Ok(Command::Bind) => Next::Bind,
+                Ok(Command::Release) => Next::Release,
                 Err(_) => Next::Stop,
             }
         };

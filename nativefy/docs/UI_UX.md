@@ -61,6 +61,12 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - It says this version has no online features.
 - It says this is not an operating system sandbox.
 
+### Global shortcut
+
+- Ctrl+Shift+G or a button switches it in settings.
+- A line below shows the desktop's answer.
+- It asks you to press the keys as a test.
+
 ### Quick Review as implemented for NAT-017
 
 - The window shows one view at a time.

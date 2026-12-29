@@ -147,22 +147,32 @@ impl Editor {
         self.session.analysis.resume_view();
     }
 
-    /// Brings the window forward and reads PRIMARY once, when it has focus.
-    pub(super) fn check_selection(&mut self) -> Task<Message> {
-        self.show_view(true);
+    /// Brings the window forward, as far as the desktop allows. The desktop
+    /// may know the current title or `other`.
+    pub(super) fn raise(&self, other: String) -> Task<Message> {
         let focused = self.focused;
+        if !focused && let Some(platform) = &self.platform {
+            platform.raise(vec![self.title(), other]);
+        }
         // Wayland ignores the first two. The last one asks the compositor.
-        let raise = window::oldest().and_then(move |id| {
+        window::oldest().and_then(move |id| {
             let attention = (!focused).then_some(window::UserAttention::Informational);
             Task::batch([
                 window::minimize(id, false),
                 window::gain_focus(id),
                 window::request_user_attention(id, attention),
             ])
-        });
+        })
+    }
+
+    /// Brings the window forward and reads PRIMARY once, when it has focus.
+    pub(super) fn check_selection(&mut self) -> Task<Message> {
+        let before = self.title();
+        self.show_view(true);
+        let raise = self.raise(before);
         self.quick.requests += 1;
         self.quick.awaiting = Some(self.quick.requests);
-        let next = if focused {
+        let next = if self.focused {
             self.read_selection(self.quick.requests)
         } else {
             self.notice = Some("Waiting for the window to get the focus…".into());

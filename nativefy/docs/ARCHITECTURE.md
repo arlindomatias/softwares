@@ -156,7 +156,7 @@ Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.
 - The block cache holds only the last text.
 - So the first edit after a switch rechecks everything.
 
-**Entry points.** A later task will send these messages.
+**Entry points.** `desktop.rs` in the GUI sends these messages.
 
 | Message | Effect |
 |---|---|
@@ -173,10 +173,13 @@ Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.
 - winit applies an outside token only to new windows.
 - iced exposes no token setting.
 - So a portal token cannot raise this window.
+- KWin refused the request while another program was in use.
+- On Plasma, `nativefy-platform` therefore asks KWin's KRunner interface.
+- It activates only the window with Nativefy's exact title.
 - Using it needs Wayland calls of our own.
 - That needs a new direct dependency. None was added.
 
-In isolated KWin 6.6.7 the request raised a covered window. It also restored a minimized one. PRIMARY was then read. No token came from outside. Real sessions and GNOME were not tried.
+In isolated KWin 6.6.7 this raised the window over an active program. PRIMARY was then read. Real sessions and GNOME were not tried.
 
 **Limits.** iced reads the clipboard on the event loop. A source program that never answers blocks the window. No public API bounds that read.
 
@@ -199,7 +202,7 @@ Implemented for NAT-012. [Controls and limits](SECURITY.md#local-only-enforcemen
 
 One logical GUI instance per user. A lightweight resident may launch a separate on-demand editor process if profiling justifies it. Keep a single owner for documents, shortcut and budget writes. Use a user-scoped session bus name or access-controlled local IPC. Validate command kinds, path lengths and caller identity. Forward open requests and activation signals without text in process arguments. Serialize simultaneous requests.
 
-`crates/nativefy-platform` implements forwarding and the shortcut on Linux. The window does not use it yet.
+`crates/nativefy-platform` implements forwarding and the shortcut on Linux.
 
 - The first process owns `nativefy.Instance` on the session bus. A bus name needs a dot. The app ID stays `nativefy`.
 - A later launch calls `Activate` or `Open`, then exits. `Open` carries the path as bytes. Paths are absolute and at most 4096 bytes.

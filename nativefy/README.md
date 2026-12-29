@@ -6,7 +6,7 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 The current build is a plain editor for one TXT or Markdown file. It checks the text while you type, offline. Findings are underlined and listed. You accept one replacement at a time.
 
-Quick Review is a second view for outside text. It is a temporary buffer in memory. It is never saved. The text stays on this computer. There is no global shortcut yet.
+Quick Review is a second view for outside text. It is a temporary buffer in memory. It is never saved. The text stays on this computer. Ctrl+Alt+A opens it from other programs, once turned on in settings.
 
 - UTF-8 only, up to 1 MiB.
 - New Ctrl+N, Open Ctrl+O, Save Ctrl+S, Save As Ctrl+Shift+S, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
@@ -49,6 +49,15 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 
 On GNOME the clipboard can empty when Nativefy closes. Paste the copied text before closing.
 
+## Global shortcut
+
+Select text in another program and press Ctrl+Alt+A. Nativefy must be running. It may be minimized.
+
+- It is off by default. Turn it on in settings.
+- The desktop then asks for your permission.
+- It needs an installed [desktop file](packaging/README.md).
+- A second launch uses the open window.
+
 ## Settings keys
 
 These work while settings are shown.
@@ -61,6 +70,7 @@ These work while settings are shown.
 | Ctrl+Shift+O | Reopen the last saved file, on or off |
 | F2, Shift+F2 | Next or previous dictionary word |
 | Ctrl+Shift+K | Remove the selected word |
+| Ctrl+Shift+G | Global shortcut, on or off |
 | Ctrl+Shift+N | Strict Offline Mode, on or off |
 | Ctrl+Shift+D | Diagnostics, on or off |
 | Ctrl+Shift+R | Save the diagnostic report |

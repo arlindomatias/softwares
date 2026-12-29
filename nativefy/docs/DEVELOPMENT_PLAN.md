@@ -251,6 +251,13 @@ Depends on NAT-013.
 - [ ] Use T04, T08 and T14 with no tray and simultaneous activation.
 - [ ] **Acceptance** — No double launch, lost work, startup service or idle polling. Record resident memory.
 
+Evidence, 2026-12-29. Only forwarding and the shortcut are built. No box is ticked. [Design](PLATFORM_INTEGRATION.md#shortcut-as-implemented).
+
+- `crates/nativefy-platform` passed its tests on a private bus.
+- The portal was exercised on isolated GNOME and KWin sessions.
+- Open: tray, close preference, unload, power saving and thread limit.
+- Open: real login sessions. No resident memory was recorded.
+
 ### NAT-017 — Deliver Quick Review
 
 Depends on NAT-016.
@@ -259,7 +266,7 @@ Depends on NAT-016.
 - [ ] Run T04 and T08 on both desktops with manual clipboard fallback.
 - [ ] **Acceptance** — Review survives alongside unsaved work. Remote actions wait for AI delivery.
 
-Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day. No box is ticked. No global shortcut or action menu exists here.
+Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day. No box is ticked. No action menu exists here. The shortcut is described below.
 
 - Built: [Quick Review](ARCHITECTURE.md#quick-review), a second temporary buffer.
 - Entry points: `Message::QuickSelection` and `Message::OpenFile`.
@@ -274,8 +281,12 @@ Evidence, 2026-12-29. The maintainer moved the GUI slice before NAT-013 that day
 - Clipboard check, replace prompt and close prompt worked.
 - The editor stayed empty and untouched.
 - No file in the private home held the text.
-- An edited temporary build fired the entry point itself.
-- It raised a covered and a minimized window.
+- The global shortcut and the single instance are wired in.
+- The release binary then ran with the real portal and injected keys.
+- Consent, Ctrl+Alt+A, accept, copy and read back worked.
+- KWin first refused to raise the window over another program.
+- KWin's KRunner interface now raises it by exact title.
+- A second launch opened its file in the first window.
 - Open: no real session, GNOME or X11 selection run.
 - Open: no key was pressed by hand.
 - Open: a silent selection owner can block the window.

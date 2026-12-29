@@ -101,7 +101,12 @@ fn the_switches_work_by_mouse_and_keyboard_where_shown() {
     app.send(Message::ToggleSettings);
     for label in ["Strict Offline Mode: on", "Diagnostics: on"] {
         let messages: Vec<Message> = {
-            let mut ui = simulator(app.editor.view());
+            // Tall enough to show the whole panel.
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(1024.0, 1200.0),
+                app.editor.view(),
+            );
             ui.click(label).expect(label);
             ui.into_messages().collect()
         };

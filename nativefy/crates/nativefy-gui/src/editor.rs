@@ -19,10 +19,12 @@ use nativefy_core::{
 use nativefy_documents::{
     DocumentFile, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
+use nativefy_platform::{Platform, ShortcutState};
 use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Theme};
 
 mod analysis;
 mod annotate;
+mod desktop;
 mod quick;
 mod review;
 mod settings;
@@ -72,6 +74,9 @@ pub struct Editor {
     diagnostics: Diagnostics,
     /// When the running open or save began.
     started: Instant,
+    platform: Option<Platform>,
+    /// The last answer of the desktop. `None` while it is awaited.
+    shortcut: Option<ShortcutState>,
 }
 
 /// What the right side shows.
@@ -163,6 +168,9 @@ pub enum Message {
     RemoveTerm(Option<usize>),
     /// Ctrl+Shift+N. Strict Offline Mode.
     ToggleOffline,
+    /// Ctrl+Shift+G.
+    ToggleShortcut,
+    Desktop(nativefy_platform::Event),
     /// Ctrl+Shift+D.
     ToggleDiagnostics,
     /// Ctrl+Shift+R.
@@ -173,7 +181,6 @@ pub enum Message {
     /// Ctrl+Shift+B, and the entry point of a global shortcut.
     QuickSelection,
     /// Entry point: a file given from outside, handled as Open.
-    #[allow(dead_code)] // Nothing sends it until the single instance exists.
     OpenFile(PathBuf),
     /// Ctrl+Shift+V.
     AnalyzeClipboard,
@@ -190,7 +197,16 @@ pub enum Message {
 }
 
 impl Editor {
+    #[cfg(test)]
     pub fn boot(dirs: Result<Dirs, nativefy_settings::Error>) -> (Self, Task<Message>) {
+        Self::launch(dirs, None)
+    }
+
+    /// `open` is a file named at the start. It replaces the last saved one.
+    pub fn launch(
+        dirs: Result<Dirs, nativefy_settings::Error>,
+        open: Option<PathBuf>,
+    ) -> (Self, Task<Message>) {
         let session = Session::default();
         let parked = Session::default();
         let mut editor = Self {
@@ -218,6 +234,8 @@ impl Editor {
             network: NetworkPolicy::default(),
             diagnostics: diagnostics(true),
             started: Instant::now(),
+            platform: None,
+            shortcut: None,
         };
         let mut reopen = None;
         match dirs {
@@ -249,7 +267,9 @@ impl Editor {
             Err(error) => editor.notice = Some(error.to_string()),
         }
         editor.diagnostics.count(Code::Startup);
-        let load = reopen.map_or_else(Task::none, |path| editor.load(path));
+        let load = open
+            .or(reopen)
+            .map_or_else(Task::none, |path| editor.load(path));
         (editor, Task::batch([operation::focus(EDITOR_ID), load]))
     }
 
@@ -342,6 +362,7 @@ impl Editor {
                 self.notice = None;
                 return operation::focus(EDITOR_ID);
             }
+            Message::Desktop(event) => return self.desktop(event),
             Message::QuickSelection => return self.check_selection(),
             Message::AnalyzeClipboard => return self.analyze_clipboard(),
             Message::CopyQuick if self.quick.shown => return self.copy_quick(),
@@ -498,6 +519,7 @@ impl Editor {
             | Message::StepTerm(_)
             | Message::RemoveTerm(_)
             | Message::ToggleOffline
+            | Message::ToggleShortcut
             | Message::ToggleDiagnostics
             | Message::SaveDiagnostics => return self.change_settings(message),
             Message::DiagnosticsPicked(path) => {
@@ -1037,6 +1059,7 @@ fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Messa
         ('k', false) => Message::AddWord,
         ('k', true) => Message::RemoveTerm(None),
         ('n', true) => Message::ToggleOffline,
+        ('g', true) => Message::ToggleShortcut,
         ('d', true) => Message::ToggleDiagnostics,
         ('r', true) => Message::SaveDiagnostics,
         (',', _) => Message::ToggleSettings,

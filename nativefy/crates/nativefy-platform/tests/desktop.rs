@@ -366,6 +366,26 @@ fn binds_only_when_asked_and_reports_presses() {
 }
 
 #[test]
+fn a_released_shortcut_is_silent_until_bound_again() {
+    let bus = Bus::new();
+    let portal = Portal::new(&bus, ACCEPT);
+    let (platform, events) = bus.run();
+    platform.release_shortcut();
+    platform.bind_shortcut();
+    assert_eq!(next(&events), bound());
+
+    platform.release_shortcut();
+    thread::sleep(Duration::from_millis(300));
+    portal.press(&portal.frontend);
+    silent(&events);
+
+    platform.bind_shortcut();
+    assert_eq!(next(&events), bound());
+    portal.press(&portal.frontend);
+    assert!(matches!(next(&events), Event::Activated { .. }));
+}
+
+#[test]
 fn a_denial_is_reported_once() {
     // Plasma answers 1 and GNOME answers 2.
     for code in [1, 2] {
@@ -721,4 +741,58 @@ fn a_network_bus_is_never_contacted() {
     thread::sleep(Duration::from_millis(100));
     assert!(!contacted.load(Ordering::SeqCst));
     assert_eq!(platform.single_instance_failure(), Some(Reason::RemoteBus));
+}
+
+type Windows = Vec<(
+    String,
+    String,
+    String,
+    i32,
+    f64,
+    HashMap<String, OwnedValue>,
+)>;
+
+struct Runner {
+    ran: Arc<Mutex<Vec<String>>>,
+}
+
+#[interface(name = "org.kde.krunner1")]
+impl Runner {
+    #[zbus(name = "Match")]
+    fn find(&self, _query: &str) -> Windows {
+        [("0_a", "x - Nativefy - Browser"), ("0_b", "x - Nativefy")]
+            .map(|(id, title)| {
+                let icon = String::new();
+                (id.into(), title.into(), icon, 100, 0.8, HashMap::new())
+            })
+            .into()
+    }
+
+    fn run(&self, id: &str, _action: &str) {
+        self.ran.lock().unwrap().push(id.to_owned());
+    }
+}
+
+#[test]
+fn only_the_window_with_the_exact_title_is_raised() {
+    let bus = Bus::new();
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let kwin = bus.connect();
+    block_on(async {
+        let runner = Runner {
+            ran: Arc::clone(&ran),
+        };
+        kwin.object_server()
+            .at("/WindowsRunner", runner)
+            .await
+            .unwrap();
+        kwin.request_name("org.kde.KWin").await.unwrap();
+    });
+    let (platform, _events) = bus.run();
+    platform.raise(vec!["Nativefy".into()]);
+    thread::sleep(Duration::from_millis(300));
+    assert!(ran.lock().unwrap().is_empty());
+    platform.raise(vec!["gone - Nativefy".into(), "x - Nativefy".into()]);
+    until(|| !ran.lock().unwrap().is_empty());
+    assert_eq!(*ran.lock().unwrap(), ["0_b"]);
 }

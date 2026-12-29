@@ -950,6 +950,7 @@ fn keystroke_cost() {
     }
 }
 
+mod desktop;
 mod offline;
 mod quick;
 mod review;

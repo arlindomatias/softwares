@@ -88,7 +88,11 @@ fn main() {
     let home = std::env::temp_dir().join("nativefy-no-display");
     let found = run(
         env!("CARGO_BIN_EXE_nativefy"),
-        &[("HOME", home.to_str().unwrap())],
+        &[
+            ("HOME", home.to_str().unwrap()),
+            // Never the real session, which may hold a running instance.
+            ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus"),
+        ],
     );
     let error = String::from_utf8_lossy(&found.stderr);
     assert!(!found.status.success());

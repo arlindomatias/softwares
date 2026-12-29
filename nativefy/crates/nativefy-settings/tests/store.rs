@@ -23,6 +23,7 @@ fn opted_in() -> Preferences {
         reopen_last_file: true,
         strict_offline: false,
         diagnostics: false,
+        global_shortcut: true,
     }
 }
 
@@ -424,18 +425,21 @@ fn strict_offline_is_on_unless_the_user_turned_it_off() {
 }
 
 #[test]
-fn only_a_switched_off_choice_adds_a_key() {
+fn only_a_changed_choice_adds_a_key() {
     let (_root, dirs) = temp_dirs();
     let settings = dirs.config.join("settings.toml");
     let mut store = PreferencesStore::open(&dirs.config);
     store.save(Preferences::default()).unwrap();
     let text = fs::read_to_string(&settings).unwrap();
-    assert!(!text.contains("strict_offline") && !text.contains("diagnostics"));
-    let off = Preferences {
+    for key in ["strict_offline", "diagnostics", "global_shortcut"] {
+        assert!(!text.contains(key), "{key}");
+    }
+    let changed = Preferences {
         strict_offline: false,
         diagnostics: false,
+        global_shortcut: true,
         ..Preferences::default()
     };
-    store.save(off.clone()).unwrap();
-    assert_eq!(PreferencesStore::open(&dirs.config).preferences(), &off);
+    store.save(changed.clone()).unwrap();
+    assert_eq!(PreferencesStore::open(&dirs.config).preferences(), &changed);
 }

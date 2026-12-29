@@ -37,6 +37,8 @@ pub struct Preferences {
     pub strict_offline: bool,
     /// Keeps content-free counts in memory.
     pub diagnostics: bool,
+    /// Asks the desktop for the global shortcut at each start.
+    pub global_shortcut: bool,
 }
 
 impl Default for Preferences {
@@ -48,6 +50,7 @@ impl Default for Preferences {
             reopen_last_file: false,
             strict_offline: true,
             diagnostics: true,
+            global_shortcut: false,
         }
     }
 }
@@ -69,11 +72,18 @@ struct FileFormat {
     strict_offline: bool,
     #[serde(default = "on", skip_serializing_if = "is_on")]
     diagnostics: bool,
+    // Written only when on, for the same reason.
+    #[serde(default, skip_serializing_if = "is_off")]
+    global_shortcut: bool,
     last_file: Option<String>,
 }
 
 fn on() -> bool {
     true
+}
+
+fn is_off(value: &bool) -> bool {
+    !*value
 }
 
 fn is_on(value: &bool) -> bool {
@@ -109,6 +119,7 @@ impl PreferencesStore {
                     reopen_last_file: file.reopen_last_file,
                     strict_offline: file.strict_offline,
                     diagnostics: file.diagnostics,
+                    global_shortcut: file.global_shortcut,
                 };
                 store.last_file = file.last_file.filter(|_| file.reopen_last_file);
             }
@@ -173,6 +184,7 @@ impl PreferencesStore {
             reopen_last_file: preferences.reopen_last_file,
             strict_offline: preferences.strict_offline,
             diagnostics: preferences.diagnostics,
+            global_shortcut: preferences.global_shortcut,
             last_file: last_file.clone(),
         };
         let text = toml::to_string(&file).expect("preferences always serialize");
