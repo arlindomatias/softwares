@@ -115,7 +115,7 @@ Network and build behavior:
 3. License and copyright texts for every linked crate. `cfg_aliases` also has a notices file. Some crates ship no license file.
 4. MPL-2.0 text and source locations. Unicode-3.0 text.
 
-No notice bundle exists yet. This belongs to packaging.
+The package carries them since NAT-013. See [packaging](../packaging/README.md). The unknown sources above remain a residual risk.
 
 ## Coverage
 
