@@ -196,7 +196,8 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](ARCHITECTURE
 - The release binary completed the cycle by keyboard on isolated GNOME and Plasma. `review-cycle.sh` compares the saved bytes after each step.
 - Fast typing was complete. Brazilian dead keys gave the right accents on both desktops. An ibus input method composed Chinese text on GNOME. `typing.sh` covers both.
 - Underline colors have a contrast of at least 4.9 on both themes. With simulated red or green color blindness, clarity and consistency look alike. Their patterns and names differ.
-- Open: an input method on Plasma. The isolated session did not compose text in a KDE dialog either. No X11 run here.
+- Open: no X11 run here.
+- Out of scope for now, by the maintainer: languages other than English. An input method on Plasma stays untested. The isolated session did not compose text in a KDE dialog either.
 - Open: T15 fails for screen readers, a declared limitation. No person with a color vision deficiency tried it.
 
 ### NAT-012 — Enforce local-only operation
