@@ -163,6 +163,8 @@ commands! {
     Open "open" "Open" "Ctrl+O" Message::Open;
     Save "save" "Save" "Ctrl+S" Message::Save;
     SaveAs "save-as" "Save As" "Ctrl+Shift+S" Message::SaveAs;
+    Close "close" "Close the window" "Ctrl+W" Message::CloseRequested;
+    Quit "quit" "Quit" "Ctrl+Q" Message::Quit;
     Undo "undo" "Undo" "Ctrl+Z" Message::Undo;
     Redo "redo" "Redo" "Ctrl+Shift+Z" Message::Redo;
     RedoToo "redo-too" "Redo, second key" "Ctrl+Y" Message::Redo;
@@ -210,6 +212,9 @@ commands! {
     NewSubstitution "new-substitution" "New substitution" "Ctrl+Shift+L" Message::NewSubstitution;
     Offline "offline" "Strict Offline Mode" "Ctrl+Shift+N" Message::ToggleOffline;
     Shortcut "global-shortcut" "Global shortcut" "Ctrl+Shift+G" Message::ToggleShortcut;
+    KeepRunning "keep-running" "Keep running in the tray" "Ctrl+Shift+W" Message::ToggleKeepRunning;
+    PowerSaving "power-saving" "Power saving" "Ctrl+Shift+P" Message::TogglePowerSaving;
+    Release "release" "Free the checker when idle" "Ctrl+Shift+M" Message::NextRelease;
     Diagnostics "diagnostics" "Diagnostics" "Ctrl+Shift+D" Message::ToggleDiagnostics;
     DiagnosticReport "diagnostic-report" "Save diagnostic report" "Ctrl+Shift+R" Message::SaveDiagnostics;
 }

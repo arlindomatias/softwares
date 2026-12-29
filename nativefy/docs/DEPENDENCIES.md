@@ -204,7 +204,11 @@ Native requirements: none at build time. A session bus at run time. The shortcut
 
 Cost: the stripped release example is 3,250,488 bytes. An empty program is 337,200 bytes. The window already links `zbus`, so its growth is smaller. That growth is not measured.
 
-The `blocking` crate keeps a pool thread after connecting. It wakes twice each second. mundy already connects through `zbus`, so expect it today.
+`blocking` is held at 1.6.2 in `Cargo.lock` (NAT-016). In 1.7.0 idle threads never end and wake twice each second. The cause is a changed condition in its `main_loop`. With 1.6.2 they end after half a second. `zbus` allows both. A test fails if the version changes. Read `main_loop` before allowing a newer one.
+
+NAT-016 adds no dependency. The tray uses `zbus`.
+
+- `ksni` was considered for the tray. The protocol took about 500 lines here.
 
 ## Procurement checklist
 

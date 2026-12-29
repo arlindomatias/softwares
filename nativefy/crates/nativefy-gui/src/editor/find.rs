@@ -298,7 +298,7 @@ impl Editor {
         match self.replace_found(&[proposal]) {
             Ok(()) => {
                 self.notice = None;
-                self.move_caret(end);
+                self.session.move_caret(end);
                 self.find.refresh(&self.session.document);
                 self.step_match(true);
             }

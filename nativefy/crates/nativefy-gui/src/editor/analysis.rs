@@ -9,9 +9,10 @@ use iced::futures::channel::mpsc;
 use nativefy_core::{Document, DocumentId, Finding, Generation, Revision, Transaction};
 use nativefy_documents::Kind;
 use nativefy_engine::{
-    Config, Dialect, Outcome, Project, Report, Request, Rigor, Scheduler, Substitution,
+    Config, Dialect, Options, Outcome, Program, Project, Report, Request, Rigor, Scheduler,
+    Substitution,
 };
-use nativefy_settings::{Dirs, Preferences, PreferencesStore, TermStore};
+use nativefy_settings::{Dirs, Preferences, PreferencesStore, Release, TermStore};
 
 use super::Message;
 
@@ -23,12 +24,13 @@ enum State {
     Failed,
 }
 
+/// The shortest wait after an edit while saving power.
+const SAVING_DELAY: Duration = Duration::from_millis(1500);
+
 /// The one analysis thread, shared by both views.
-#[derive(Default)]
 pub struct Worker {
     scheduler: Option<Scheduler>,
-    /// Quiet time after an edit before it is checked.
-    delay: Duration,
+    options: Options,
     config: Config,
 }
 
@@ -120,6 +122,26 @@ pub fn checks(preferences: &Preferences, terms: Arc<[String]>) -> Config {
     }
 }
 
+/// How the user wants time and memory spent. Saving power means fewer passes
+/// and reports. It keeps the analyzer as long, since loading costs more.
+fn options(preferences: &Preferences) -> Options {
+    let delay = Duration::from_millis(preferences.analysis_delay_ms.into());
+    Options {
+        debounce: if preferences.power_saving {
+            delay.max(SAVING_DELAY)
+        } else {
+            delay
+        },
+        idle: match preferences.release {
+            Release::AtOnce => Some(Duration::ZERO),
+            Release::OneMinute => Some(Duration::from_secs(60)),
+            Release::FiveMinutes => Some(Duration::from_secs(300)),
+            Release::Never => None,
+        },
+        partial: !preferences.power_saving,
+    }
+}
+
 /// The checks and personal terms of the user, and what went wrong.
 pub fn config(dirs: &Dirs, preferences: &PreferencesStore) -> (Config, Option<String>) {
     // Starting with defaults writes nothing.
@@ -148,15 +170,16 @@ impl Worker {
     pub fn new(preferences: &Preferences, config: Config) -> Self {
         Self {
             scheduler: None,
-            delay: Duration::from_millis(preferences.analysis_delay_ms.into()),
+            options: options(preferences),
             config,
         }
     }
 
     /// Starts the worker. The task delivers its reports and waits otherwise.
-    pub fn start(&mut self) -> Task<Message> {
+    /// `program` runs the analyzer in a child process.
+    pub fn start(&mut self, program: Option<Program>) -> Task<Message> {
         let (sender, receiver) = mpsc::unbounded();
-        self.scheduler = Some(Scheduler::new(self.delay, move |report| {
+        self.scheduler = Some(Scheduler::with(program, self.options, move |report| {
             // Nothing to do if the window is gone.
             let _ = sender.unbounded_send(report);
         }));
@@ -172,10 +195,17 @@ impl Worker {
         self.config = config;
     }
 
-    pub fn set_delay(&mut self, milliseconds: u32) {
-        self.delay = Duration::from_millis(milliseconds.into());
+    pub fn set_options(&mut self, preferences: &Preferences) {
+        self.options = options(preferences);
         if let Some(scheduler) = &self.scheduler {
-            scheduler.set_debounce(self.delay);
+            scheduler.set_options(self.options);
+        }
+    }
+
+    /// Gives the analyzer back now, unless the user wants it kept.
+    pub fn release(&self) {
+        if let (Some(scheduler), Some(_)) = (&self.scheduler, self.options.idle) {
+            scheduler.release();
         }
     }
 

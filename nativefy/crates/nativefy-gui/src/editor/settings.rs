@@ -7,7 +7,7 @@ use iced::widget::{
 use iced::{Element, Fill, Task};
 use nativefy_core::Code;
 use nativefy_engine::Substitution;
-use nativefy_settings::{Dialect, Preferences, Rigor, Theme};
+use nativefy_settings::{Dialect, Preferences, Release, Rigor, Theme};
 
 use super::analysis::checks;
 use super::keys::{Command, Keymap, Press};
@@ -26,13 +26,20 @@ const RIGORS: [(Rigor, &str); 3] = [
     (Rigor::Balanced, "Balanced"),
     (Rigor::Strict, "Strict"),
 ];
-const LISTS: [(List, &str); 6] = [
+const RELEASES: [(Release, &str); 4] = [
+    (Release::AtOnce, "At once"),
+    (Release::OneMinute, "1 minute"),
+    (Release::FiveMinutes, "5 minutes"),
+    (Release::Never, "Never"),
+];
+const LISTS: [(List, &str); 7] = [
     (List::General, "General"),
     (List::View, "View"),
     (List::Words, "Dictionary"),
     (List::Substitutions, "Substitutions"),
     (List::Rules, "Rules"),
     (List::Keys, "Shortcuts"),
+    (List::Background, "Background"),
 ];
 const SETTINGS_ID: &str = "settings";
 const FROM_ID: &str = "from";
@@ -40,7 +47,7 @@ const TO_ID: &str = "to";
 /// Entries shown at once, around the selected one.
 const TERMS: usize = 100;
 
-/// The pages of the settings. All but the first hold a list.
+/// The pages of the settings. All but the first and the last hold a list.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum List {
     #[default]
@@ -50,6 +57,7 @@ pub enum List {
     Substitutions,
     Rules,
     Keys,
+    Background,
 }
 
 impl Editor {
@@ -78,6 +86,7 @@ impl Editor {
             Message::Dialect(dialect) => self.set_dialect(dialect),
             Message::Delay(analysis_delay_ms) => self.set_delay(analysis_delay_ms),
             Message::Rigor(rigor) => self.set_rigor(rigor),
+            Message::Release(release) => self.set_release(release),
             Message::List(list) => self.show_list(list),
             Message::RemoveTerm(Some(index)) => self.act_on_entry(index),
             Message::NewSubstitution => {
@@ -140,6 +149,23 @@ impl Editor {
             }
             Message::ToggleOffline => self.set_strict(!self.settings.strict_offline),
             Message::ToggleShortcut => self.toggle_shortcut(),
+            Message::ToggleKeepRunning => {
+                self.show_list(List::Background);
+                self.toggle_keep_running();
+            }
+            Message::TogglePowerSaving => {
+                self.show_list(List::Background);
+                self.store(Preferences {
+                    power_saving: !self.settings.power_saving,
+                    ..self.settings.clone()
+                });
+                self.worker.set_options(&self.settings);
+            }
+            Message::NextRelease => {
+                self.show_list(List::Background);
+                let at = RELEASES.iter().position(|r| r.0 == self.settings.release);
+                self.set_release(RELEASES[(at.unwrap_or(0) + 1) % RELEASES.len()].0);
+            }
             Message::ToggleDiagnostics => {
                 let diagnostics = !self.settings.diagnostics;
                 self.diagnostics.set_enabled(diagnostics);
@@ -285,7 +311,7 @@ impl Editor {
 
     fn entries(&self) -> usize {
         match self.list {
-            List::General => 0,
+            List::General | List::Background => 0,
             List::View => OPTIONS,
             List::Words => self.worker.config().terms.len(),
             List::Substitutions => self.settings.substitutions.len(),
@@ -298,7 +324,7 @@ impl Editor {
     /// Removes a word or substitution, or switches a rule.
     fn act_on_entry(&mut self, index: usize) {
         match self.list {
-            List::General => {}
+            List::General | List::Background => {}
             List::View => {
                 self.term = index;
                 self.next_option(index);
@@ -359,11 +385,19 @@ impl Editor {
     }
 
     fn set_delay(&mut self, analysis_delay_ms: u32) {
-        self.worker.set_delay(analysis_delay_ms);
         self.store(Preferences {
             analysis_delay_ms,
             ..self.settings.clone()
         });
+        self.worker.set_options(&self.settings);
+    }
+
+    fn set_release(&mut self, release: Release) {
+        self.store(Preferences {
+            release,
+            ..self.settings.clone()
+        });
+        self.worker.set_options(&self.settings);
     }
 
     fn remove_term(&mut self, index: usize) {
@@ -378,15 +412,6 @@ impl Editor {
     }
 
     pub(super) fn settings_view(&self) -> Element<'_, Message> {
-        let choice = |name: String, chosen: bool, message| {
-            button(text(name).size(14))
-                .style(if chosen {
-                    button::primary
-                } else {
-                    button::secondary
-                })
-                .on_press(message)
-        };
         let (now, keys) = (&self.settings, &self.keys);
         let title = row![
             text("Settings").size(18),
@@ -419,7 +444,6 @@ impl Editor {
             if now.reopen_last_file { "on" } else { "off" }
         );
 
-        let on = |on| if on { "on" } else { "off" };
         let offline = format!("Strict Offline Mode: {}", on(now.strict_offline));
         let enforced = if self.network.strict() {
             "Nativefy refuses network access in its own code."
@@ -474,6 +498,7 @@ impl Editor {
 
         let body: Element<_> = match self.list {
             List::General => body.into(),
+            List::Background => self.background_view(),
             list => self.list_view(list),
         };
         // Each page has its own scroll position.
@@ -497,6 +522,35 @@ impl Editor {
         .into()
     }
 
+    /// What the program does without its window or without work.
+    fn background_view(&self) -> Element<'_, Message> {
+        let (now, keys) = (&self.settings, &self.keys);
+        let keeping = format!("Keep running in the tray: {}", on(now.keep_running));
+        let saving = format!("Power saving: {}", on(now.power_saving));
+        let releases = RELEASES.map(|(release, name)| {
+            choice(
+                name.into(),
+                now.release == release,
+                Message::Release(release),
+            )
+            .into()
+        });
+        column![
+            text(keys.hint("When the window closes", Command::KeepRunning)),
+            choice(keeping, now.keep_running, Message::ToggleKeepRunning),
+            text(self.closing_line()).size(13),
+            choice(keys.hint("Quit", Command::Quit), false, Message::Quit),
+            text(keys.hint("Power", Command::PowerSaving)),
+            choice(saving, now.power_saving, Message::TogglePowerSaving),
+            text("Waits longer before each check. Counts wait too.").size(13),
+            text(keys.hint("Free the checker when idle", Command::Release)),
+            row(releases).spacing(6).wrap(),
+            text("It uses about 120 MB. Loading it again takes a second.").size(13),
+        ]
+        .spacing(8)
+        .into()
+    }
+
     /// The chosen list, with one page around the selected entry.
     fn list_view(&self, list: List) -> Element<'_, Message> {
         let small = |name: String, index| {
@@ -510,7 +564,9 @@ impl Editor {
         let first = self.term / TERMS * TERMS;
         let entries = (first..count.min(first + TERMS)).map(|index| {
             let (name, action) = match list {
-                List::General | List::Words => (words[index].clone(), "Remove".into()),
+                List::General | List::Background | List::Words => {
+                    (words[index].clone(), "Remove".into())
+                }
                 List::View => (options[index].0.into(), options[index].1.clone()),
                 List::Keys => match Command::ALL.get(index) {
                     Some(&command) if self.capturing == Some(command) => {
@@ -550,7 +606,7 @@ impl Editor {
                 "Shortcuts".into(),
                 format!("{moves} takes a new key. Backspace then restores the default."),
             ),
-            List::General | List::Words => (
+            List::General | List::Background | List::Words => (
                 format!("Personal dictionary: {}", plural(count, "word")),
                 if count == 0 {
                     format!(
@@ -639,4 +695,18 @@ impl Editor {
             .push(entries)
             .into()
     }
+}
+
+fn on(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+fn choice<'a>(name: String, chosen: bool, message: Message) -> button::Button<'a, Message> {
+    button(text(name).size(14))
+        .style(if chosen {
+            button::primary
+        } else {
+            button::secondary
+        })
+        .on_press(message)
 }

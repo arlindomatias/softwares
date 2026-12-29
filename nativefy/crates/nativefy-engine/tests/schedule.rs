@@ -230,7 +230,7 @@ fn incremental_findings_converge_to_a_full_pass() {
                     },
                     |_| {},
                 );
-                if let Some(found) = found {
+                if let Ok(found) = found {
                     let full = full_pass(reference, &request.snapshot, project);
                     compared.set(compared.get() + full.len());
                     prop_assert_eq!(found, full, "text {:?}", document.text());

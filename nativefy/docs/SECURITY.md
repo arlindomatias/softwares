@@ -32,6 +32,10 @@ Diagnostics are configurable, local, minimal and content-free. Record component 
 
 **Session bus requests (NAT-016).** The bus admits its own user only. The instance also compares each caller's user ID. Any process of that user may ask to open a path. Treat the path as untrusted. Requests carry no document text. Portal signals count only from the portal's own connection. Errors are fixed codes without paths or bus messages.
 
+**Analyzer process (NAT-016).** The checked text goes to a child of the same program over a private pipe. The child gets no environment, so it has no bus address. It opens no file. The text stays in the memory of these two processes.
+
+**Tray (NAT-016).** The item shows the program name and whether text is unsaved. It never shows a file name or text. Any process of the user may click its menu. Quit still asks about unsaved text.
+
 **Raising the window on Plasma.** Nativefy sends its own title to KWin. The answer may list similar windows. Only an exact title is used. The rest is dropped at once.
 
 **Output.** The panic hook prints a fixed code, file name and line. It prints no panic message, backtrace or folder. A failed start names only the failing part. No logger is linked, so `log` and `tracing` discard messages. Harper has rules that print the checked text. Those rules are not on the [allowlist](HARPER_AUDIT.md#adapter-nat-008). Check this before enabling a rule or upgrading Harper. Setting `WAYLAND_DEBUG` prints protocol messages, including the window title. The title holds the file name.

@@ -17,8 +17,8 @@ use nativefy_core::{
 use nativefy_documents::{
     DocumentFile, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
-use nativefy_platform::{Platform, ShortcutState};
-use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Rigor, Theme};
+use nativefy_platform::{Platform, ShortcutState, Tray, TrayState};
+use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Release, Rigor, Theme};
 
 mod analysis;
 mod annotate;
@@ -27,6 +27,7 @@ mod find;
 mod keys;
 mod look;
 mod quick;
+mod resident;
 mod review;
 mod settings;
 
@@ -36,7 +37,7 @@ use find::Find;
 use keys::{Command, Keymap, Listener, Press};
 use look::Clip;
 use nativefy_documents::Kind;
-use nativefy_engine::{Outcome, Report};
+use nativefy_engine::{Outcome, Program, Report};
 use quick::{Quick, Session, Source};
 use settings::List;
 
@@ -93,6 +94,22 @@ pub struct Editor {
     platform: Option<Platform>,
     /// The last answer of the desktop. `None` while it is awaited.
     shortcut: Option<ShortcutState>,
+    /// The keys are given back until the user resumes them.
+    shortcut_paused: bool,
+    tray: Option<Tray>,
+    /// A panel shows the icon.
+    tray_shown: bool,
+    /// What the tray was told last.
+    told: TrayState,
+    /// A new launch finds this process.
+    reachable: bool,
+    window: Option<window::Id>,
+    /// The program runs without a window.
+    hidden: bool,
+    /// Closing minimized the window, and it had no focus since.
+    minimized: bool,
+    /// What to do once the window is open.
+    next: Option<Message>,
 }
 
 /// What the right side shows.
@@ -117,7 +134,9 @@ struct Counts {
 pub enum Pending {
     New,
     Load(PathBuf),
+    /// Closes the window, which can leave the program running.
     Close,
+    Quit,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,7 +159,12 @@ pub enum Message {
     /// Ctrl+R in the conflict prompt.
     Reload,
     Cancel,
+    /// The window's close button or Ctrl+W.
     CloseRequested,
+    /// Ctrl+Q.
+    Quit,
+    WindowOpened,
+    WindowClosed,
     OpenPicked(Option<PathBuf>),
     SavePicked(Option<PathBuf>),
     Loaded(Result<(DocumentFile, String), OpenError>),
@@ -208,6 +232,13 @@ pub enum Message {
     /// Ctrl+Shift+G.
     ToggleShortcut,
     Desktop(nativefy_platform::Event),
+    /// Ctrl+Shift+W.
+    ToggleKeepRunning,
+    /// Ctrl+Shift+P.
+    TogglePowerSaving,
+    Release(Release),
+    /// Ctrl+Shift+M.
+    NextRelease,
     /// Ctrl+Shift+D.
     ToggleDiagnostics,
     /// Ctrl+Shift+R.
@@ -307,6 +338,15 @@ impl Editor {
             started: Instant::now(),
             platform: None,
             shortcut: None,
+            shortcut_paused: false,
+            tray: None,
+            tray_shown: false,
+            told: TrayState::default(),
+            reachable: false,
+            window: None,
+            hidden: false,
+            minimized: false,
+            next: None,
         };
         let mut reopen = None;
         match dirs {
@@ -350,8 +390,9 @@ impl Editor {
     }
 
     /// Starts checking. Without this call nothing is analyzed.
-    pub fn start_analysis(&mut self) -> Task<Message> {
-        let task = self.worker.start();
+    /// `program` runs the analyzer in a process of its own.
+    pub fn start_analysis(&mut self, program: Option<Program>) -> Task<Message> {
+        let task = self.worker.start(program);
         self.session.analysis.resume_view();
         self.follow();
         task
@@ -366,7 +407,11 @@ impl Editor {
 
     /// Hands a changed text to the analysis and counts it.
     fn follow(&mut self) {
+        if self.hidden {
+            return;
+        }
         let kind = self.kind();
+        let live = kind == Kind::Text && !self.settings.power_saving;
         let session = &mut self.session;
         let id = session.document.id();
         let content = &session.content;
@@ -379,9 +424,7 @@ impl Editor {
             .counts
             .of
             .is_none_or(|(old, _, was)| (old, was) != (id, kind));
-        if session.counts.of != of
-            && (kind == Kind::Text || replaced || !session.analysis.checking())
-        {
+        if session.counts.of != of && (live || replaced || !session.analysis.checking()) {
             let (words, characters) = review::count(session.document.text(), kind);
             session.counts = Counts {
                 of,
@@ -415,16 +458,29 @@ impl Editor {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        let task = self.apply(message);
+        let picked = matches!(
+            message,
+            Message::OpenPicked(_) | Message::SavePicked(_) | Message::DiagnosticsPicked(_)
+        );
+        let mut task = self.apply(message);
+        // Nobody can answer a question or read an answer without a window.
+        if self.hidden && (picked || self.asks()) {
+            task = Task::batch([self.show_window(), task]);
+        }
         self.follow();
         self.find.refresh(&self.session.document);
+        self.tell_tray();
         task
     }
 
     fn apply(&mut self, message: Message) -> Task<Message> {
         let background = matches!(
             message,
-            Message::Analyzed(_) | Message::Desktop(_) | Message::WindowFocus(_)
+            Message::Analyzed(_)
+                | Message::Desktop(_)
+                | Message::WindowFocus(_)
+                | Message::WindowOpened
+                | Message::WindowClosed
         );
         if !background {
             // Any action ends these two, and Escape does nothing else then.
@@ -464,7 +520,7 @@ impl Editor {
                 return operation::focus(EDITOR_ID);
             }
             Message::Desktop(event) => return self.desktop(event),
-            Message::QuickSelection => return self.check_selection(),
+            Message::QuickSelection => return self.check(Source::Selection),
             Message::AnalyzeClipboard => return self.analyze_clipboard(),
             Message::CopyQuick if self.quick.shown => return self.copy_quick(),
             Message::DiscardQuick if self.quick.shown => return self.discard_quick(),
@@ -539,6 +595,10 @@ impl Editor {
             Message::Discard => {
                 if let Some(Prompt::Unsaved(pending)) = self.prompt.clone() {
                     self.prompt = None;
+                    // After quitting there is nothing left to revert.
+                    if pending == Pending::Close {
+                        self.revert();
+                    }
                     return self.perform(pending);
                 }
             }
@@ -557,14 +617,11 @@ impl Editor {
                 }
                 return operation::focus(EDITOR_ID);
             }
-            Message::CloseRequested => {
-                if self.quick_dirty() {
-                    self.ask_to_close();
-                } else if !matches!(self.prompt, Some(Prompt::Unsaved(_))) {
-                    self.prompt = None;
-                    return self.guard(Pending::Close);
-                }
-            }
+            Message::CloseRequested => return self.leave(Pending::Close),
+            Message::Quit => return self.leave(Pending::Quit),
+            Message::WindowOpened => return self.window_opened(),
+            // The window and its fonts are gone by now.
+            Message::WindowClosed => nativefy_engine::trim_heap(),
             Message::CheckAll => {
                 self.parked.analysis.set_paused(false);
                 self.session.analysis.check_all();
@@ -664,6 +721,10 @@ impl Editor {
             | Message::RemoveTerm(_)
             | Message::ToggleOffline
             | Message::ToggleShortcut
+            | Message::ToggleKeepRunning
+            | Message::TogglePowerSaving
+            | Message::Release(_)
+            | Message::NextRelease
             | Message::ToggleDiagnostics
             | Message::SaveDiagnostics => return self.change_settings(message),
             Message::DiagnosticsPicked(path) => {
@@ -707,7 +768,7 @@ impl Editor {
     fn guard(&mut self, pending: Pending) -> Task<Message> {
         self.show_view(false);
         if self.saving.is_some() {
-            if pending == Pending::Close {
+            if matches!(pending, Pending::Close | Pending::Quit) {
                 self.after_save = Some(pending);
                 self.notice = Some("Finishing the save before closing.".into());
             } else {
@@ -732,11 +793,12 @@ impl Editor {
                 Task::none()
             }
             Pending::Load(path) => self.load(path),
-            Pending::Close if self.quick_dirty() => {
-                self.ask_to_close();
+            Pending::Close | Pending::Quit if self.quick_dirty() => {
+                self.ask_to_close(&pending);
                 Task::none()
             }
-            Pending::Close => iced::exit(),
+            Pending::Close => self.close(),
+            Pending::Quit => iced::exit(),
         }
     }
 
@@ -967,14 +1029,6 @@ impl Editor {
         }
     }
 
-    fn move_caret(&mut self, offset: usize) {
-        let position = position(&self.session.content, offset);
-        self.session.content.move_to(Cursor {
-            position,
-            selection: None,
-        });
-    }
-
     /// Brings the widget in step after undo or redo, with the caret at the
     /// change. Rebuilding reshapes the whole text, so it is the fallback.
     fn show(&mut self, done: Option<Transaction>) {
@@ -994,7 +1048,7 @@ impl Editor {
             }
             if !done.changes().is_empty() {
                 self.session.content = Buffer::with_text(new);
-                self.move_caret(at);
+                self.session.move_caret(at);
             }
             return;
         };
@@ -1018,13 +1072,14 @@ impl Editor {
         // Positions inside a two byte line ending cannot be expressed.
         if self.session.content.text() != new {
             self.session.content = Buffer::with_text(new);
-            self.move_caret(end);
+            self.session.move_caret(end);
         }
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             window::close_requests().map(|_| Message::CloseRequested),
+            window::close_events().map(|_| Message::WindowClosed),
             event::listen_with(|event, _status, _window| match event {
                 iced::Event::Window(window::Event::Focused) => Some(Message::WindowFocus(true)),
                 iced::Event::Window(window::Event::Unfocused) => Some(Message::WindowFocus(false)),
@@ -1124,11 +1179,12 @@ impl Editor {
         let none = || Element::from(Space::new());
         let prompt = match &self.prompt {
             _ if self.quick.shown => self.quick_prompt().unwrap_or_else(none),
-            Some(Prompt::Unsaved(_)) => column![
+            Some(Prompt::Unsaved(pending)) => column![
                 text(format!("Save changes to {}?", self.name())),
                 row![
                     button(text(keys.hint("Save", Command::Save))).on_press(Message::Save),
                     button(text(keys.hint("Discard", Command::Discard))).on_press(Message::Discard),
+                    self.keep_button(*pending == Pending::Close),
                     button("Cancel (Esc)").on_press(Message::Cancel),
                 ]
                 .spacing(6),

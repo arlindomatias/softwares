@@ -21,3 +21,8 @@ libc = "=0.2.192"
 # Real projection for the scheduler tests and measurements only.
 nativefy-documents = { path = "../nativefy-documents" }
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+
+# No harness, so that this program can be its own child.
+[[test]]
+name = "child"
+harness = false

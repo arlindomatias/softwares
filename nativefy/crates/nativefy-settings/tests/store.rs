@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use nativefy_settings::{
-    Dialect, Dirs, Error, Preferences, PreferencesStore, Rigor, Store, TermStore, Theme, View,
+    Dialect, Dirs, Error, Preferences, PreferencesStore, Release, Rigor, Store, TermStore, Theme,
+    View,
 };
 
 fn temp_dirs() -> (tempfile::TempDir, Dirs) {
@@ -24,6 +25,9 @@ fn opted_in() -> Preferences {
         strict_offline: false,
         diagnostics: false,
         global_shortcut: true,
+        keep_running: false,
+        power_saving: true,
+        release: Release::AtOnce,
         rigor: Rigor::Conservative,
         disabled_rules: vec!["Spaces".into()],
         substitutions: vec![("teh".into(), "the".into())],
@@ -62,6 +66,8 @@ fn first_run_gives_empty_defaults() {
     assert_eq!(found.theme, Theme::System);
     assert_eq!(found.analysis_delay_ms, 400);
     assert!(!found.reopen_last_file);
+    assert!(found.keep_running && !found.power_saving);
+    assert_eq!(found.release, Release::FiveMinutes);
     assert_eq!(preferences.file_to_reopen(), Ok(None));
     assert!(terms.list().unwrap().is_empty());
     assert!(!dirs.config.exists(), "reading preferences must not write");
@@ -458,6 +464,9 @@ fn only_a_changed_choice_adds_a_key() {
         strict_offline: false,
         diagnostics: false,
         global_shortcut: true,
+        keep_running: false,
+        power_saving: true,
+        release: Release::AtOnce,
         rigor: Rigor::Strict,
         disabled_rules: vec!["AnA".into()],
         substitutions: vec![("a \"b\"".into(), "ç\\d".into()), ("x".into(), "".into())],

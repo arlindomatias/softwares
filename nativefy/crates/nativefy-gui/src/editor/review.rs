@@ -351,7 +351,8 @@ impl Editor {
         };
         // A refusal leaves the text as typed. The finding still explains it.
         if self.replace_texts(std::slice::from_ref(&proposal)).is_ok() {
-            self.move_caret(at - proposal.expected.len() + proposal.replacement.len());
+            self.session
+                .move_caret(at - proposal.expected.len() + proposal.replacement.len());
         }
     }
 
