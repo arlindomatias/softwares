@@ -4,6 +4,7 @@ use iced::widget::operation::{self, AbsoluteOffset};
 use iced::widget::text_editor::{Action, Motion};
 use iced::widget::{Space, button, column, container, opaque, row, scrollable, text};
 use iced::{Element, Fill, Task};
+use nativefy_core::Code;
 use nativefy_core::{Category, Confidence, Finding};
 use nativefy_documents::{Kind, MAX_BYTES, keeps_structure, project};
 use nativefy_settings::TermStore;
@@ -284,6 +285,7 @@ impl Editor {
                 true
             }
             Err(error) => {
+                self.diagnostics.count(Code::DictionaryFailed);
                 self.notice = Some(error.to_string());
                 false
             }

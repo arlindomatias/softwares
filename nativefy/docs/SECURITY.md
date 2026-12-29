@@ -17,4 +17,22 @@ Use a bundled verification trust root with documented rotation and recovery. Kee
 
 Diagnostics are configurable, local, minimal and content-free. Record component codes, versions and aggregate timings. Exclude raw exception bodies, document paths, clipboard values, full memory dumps and authorization data. Generate inspectable failure reports locally. Sharing is manual only. Recheck dependency advisories periodically during maintenance, outside the application.
 
+## Local-only enforcement as implemented (NAT-012)
+
+**Network policy.** `NetworkPolicy` lives in `nativefy-core`. Every online action must ask it before DNS. It names a purpose: AI provider, catalog, download or update. It returns a permit or a refusal. Turning strict mode on refuses new requests. It also cancels every live permit, on any thread. Turning it off revives no permit. Cancellation is cooperative. A future transport must check its permit and abort.
+
+**Preference.** Strict Offline Mode is on by default. It stays on when the file is missing or damaged. Turning it on blocks at once, even if saving fails. Turning it off needs a successful save.
+
+**Limits.** The policy governs Nativefy's own code. It is not an operating system sandbox. It opens no connection and intercepts none. These stay outside it:
+
+- The file dialog runs in the desktop portal or zenity.
+- The theme and portal libraries use the session bus.
+- `DBUS_SESSION_BUS_ADDRESS` may name a TCP bus. The libraries would follow it.
+
+**Output.** The panic hook prints a fixed code, file name and line. It prints no panic message, backtrace or folder. A failed start names only the failing part. No logger is linked, so `log` and `tracing` discard messages. Harper has rules that print the checked text. Those rules are not on the [allowlist](HARPER_AUDIT.md#adapter-nat-008). Check this before enabling a rule or upgrading Harper. Setting `WAYLAND_DEBUG` prints protocol messages, including the window title. The title holds the file name.
+
+**Diagnostics.** `Diagnostics` accepts fixed codes, durations and version numbers. No text, path or error body can enter it. It lives in memory and ends with the process. No file is written automatically. The user may save the report to a chosen file. It never replaces the open document. Turning diagnostics off erases the counts.
+
+**Stored text.** The dictionary holds only words the user added. The settings hold the last path only after opt-in. Ignored words stay in memory.
+
 Memory-only design limits intentional retention. Explain that OS swap, clipboard history, user backups and provider retention are outside the app's direct control. No claims of regulatory compliance.

@@ -1,14 +1,19 @@
-//! Buffer, revision and edit contracts. See docs/ARCHITECTURE.md.
+//! Buffer, revision and edit contracts and application policies.
+//! See docs/ARCHITECTURE.md.
 
+mod diagnostics;
 mod document;
 mod finding;
+mod network;
 mod offsets;
 
+pub use diagnostics::{Code, Diagnostics, Version};
 pub use document::{
     Change, Document, DocumentId, EditError, Generation, Proposal, Protection, Revision, Snapshot,
     Transaction,
 };
 pub use finding::{Category, Confidence, Finding};
+pub use network::{NetworkPolicy, Permit, Purpose, Refused};
 pub use offsets::OffsetIndex;
 
 /// Names under which the application presents itself to the desktop.

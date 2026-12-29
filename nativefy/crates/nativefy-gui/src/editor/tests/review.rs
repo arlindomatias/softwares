@@ -166,7 +166,7 @@ fn caret_point(app: &App) -> Point {
 }
 
 /// A current report with one finding per entry: text, rule and replacements.
-fn report(app: &mut App, entries: &[(&str, &str, &[&str])]) {
+pub(super) fn report(app: &mut App, entries: &[(&str, &str, &[&str])]) {
     let document = &app.editor.document;
     let mut from = 0;
     let findings: Vec<Finding> = entries
@@ -225,7 +225,7 @@ fn found(app: &App) -> Vec<&str> {
 }
 
 /// Starts the real worker without debounce.
-fn checked(mut app: App) -> Checked {
+pub(super) fn checked(mut app: App) -> Checked {
     app.editor.analysis.set_delay(0);
     let mut checked = Checked::of(app);
     checked.settle();

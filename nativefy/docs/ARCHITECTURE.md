@@ -140,6 +140,21 @@ Implemented for NAT-011 in `crates/nativefy-gui/src/editor`.
 - The delay reaches the worker through `Scheduler::set_debounce`.
 - A launch with default settings writes nothing.
 
+## Local-only enforcement
+
+Implemented for NAT-012. [Controls and limits](SECURITY.md#local-only-enforcement-as-implemented-nat-012).
+
+- `nativefy-core` holds `NetworkPolicy` and `Diagnostics`. Neither does I/O.
+- The window owns one of each. Online features must use that policy.
+- The policy is one shared counter. Each change of mode advances it.
+- A permit is valid while the counter is unchanged.
+- The window writes the diagnostic report through the documents crate.
+- `panic.rs` in the GUI installs the hook before anything else.
+- `settings.toml` keeps schema 1. New keys are written only when off.
+- So 0.1.0 still reads a file with default choices.
+- After turning one off, 0.1.0 reports the file as damaged.
+- It then keeps the file unchanged.
+
 ## Lifetime
 
 One logical GUI instance per user. A lightweight resident may launch a separate on-demand editor process if profiling justifies it. Keep a single owner for documents, shortcut and budget writes. Use a user-scoped session bus name or access-controlled local IPC. Validate command kinds, path lengths and caller identity. Forward open requests and activation signals without text in process arguments. Serialize simultaneous requests.

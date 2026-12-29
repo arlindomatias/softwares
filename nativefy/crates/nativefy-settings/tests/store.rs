@@ -21,6 +21,8 @@ fn opted_in() -> Preferences {
         theme: Theme::Dark,
         analysis_delay_ms: 650,
         reopen_last_file: true,
+        strict_offline: false,
+        diagnostics: false,
     }
 }
 
@@ -392,4 +394,48 @@ mod unix {
         assert_eq!(added, Err(Error::Io(Store::Terms, denied)));
         assert_eq!(missing, Some(Error::Io(Store::Terms, denied)));
     }
+}
+
+#[test]
+fn strict_offline_is_on_unless_the_user_turned_it_off() {
+    let (_root, dirs) = temp_dirs();
+    let settings = dirs.config.join("settings.toml");
+    let open = || PreferencesStore::open(&dirs.config);
+    assert!(open().preferences().strict_offline, "no file");
+    fs::create_dir_all(&dirs.config).unwrap();
+    // As 0.1.0 wrote it.
+    let old = "schema_version = 1\ndialect = \"en-GB\"\ntheme = \"dark\"\n\
+               analysis_delay_ms = 800\nreopen_last_file = false\n";
+    fs::write(&settings, old).unwrap();
+    let store = open();
+    assert_eq!(store.problem(), None);
+    assert_eq!(store.preferences().dialect, Dialect::EnGb);
+    assert!(store.preferences().strict_offline && store.preferences().diagnostics);
+    for damaged in [
+        "schema_version = 1\nstrict_offline = \"false\"\n",
+        "schema_version = 1\nstrict_offline = false\nbroken",
+        "schema_version = 2\nstrict_offline = false\n",
+    ] {
+        fs::write(&settings, damaged).unwrap();
+        let store = open();
+        assert!(store.problem().is_some());
+        assert!(store.preferences().strict_offline, "{damaged}");
+    }
+}
+
+#[test]
+fn only_a_switched_off_choice_adds_a_key() {
+    let (_root, dirs) = temp_dirs();
+    let settings = dirs.config.join("settings.toml");
+    let mut store = PreferencesStore::open(&dirs.config);
+    store.save(Preferences::default()).unwrap();
+    let text = fs::read_to_string(&settings).unwrap();
+    assert!(!text.contains("strict_offline") && !text.contains("diagnostics"));
+    let off = Preferences {
+        strict_offline: false,
+        diagnostics: false,
+        ..Preferences::default()
+    };
+    store.save(off.clone()).unwrap();
+    assert_eq!(PreferencesStore::open(&dirs.config).preferences(), &off);
 }
