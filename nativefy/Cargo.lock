@@ -2014,6 +2014,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativefy-platform"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-lite",
+ "nativefy-core",
+ "rustix 1.1.7",
+ "tempfile",
+ "zbus",
+]
+
+[[package]]
 name = "nativefy-settings"
 version = "0.1.0"
 dependencies = [

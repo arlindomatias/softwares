@@ -20,6 +20,21 @@ Test selection, anchoring, tray, focus return and replacement independently. Inv
 
 The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma allow. It holds no real-session proof yet.
 
+### Shortcut as implemented
+
+`nativefy-platform` asks the portal for Ctrl+Alt+A only when told. It reads no selection. The window is not wired to it yet.
+
+| State | Meaning |
+|---|---|
+| Bound | The desktop's trigger text. Display only. |
+| NotBound | The desktop bound no key. |
+| Denied | The consent request was refused. |
+| Unavailable | A fixed reason code, such as `not-registered` or `backend-lost`. |
+
+- A lost portal or backend ends the session. The caller decides when to bind again.
+- Nothing retries a consent dialog.
+- The desktop entry is `packaging/nativefy.desktop`. See [packaging](../packaging/README.md).
+
 ## Replacement transaction
 
 1. At invocation only, retain the prior Nativefy state, source app, document/control identity, selection and available format metadata in memory. Do not assume foreground focus is preserved when the menu opens. Skip excluded apps and detected protected fields before reading. Unknown target safety blocks automated capture.

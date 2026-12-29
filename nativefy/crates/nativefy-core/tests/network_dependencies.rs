@@ -55,8 +55,9 @@ const CLIENTS: &[&str] = &[
 /// Crates that could open a socket, with every crate that uses them. A new
 /// user needs a review. See docs/DEPENDENCIES.md.
 const CAPABLE: &[(&str, &[&str])] = &[
-    // Session bus, for the color scheme and the file portal.
-    ("zbus", &["mundy"]),
+    // Session bus, for the color scheme, the single instance and the
+    // global shortcut.
+    ("zbus", &["mundy", "nativefy-platform"]),
     (
         "async-io",
         &["async-process", "async-signal", "mundy", "zbus"],

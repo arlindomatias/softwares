@@ -160,6 +160,30 @@ pulldown-cmark misreads a lone CR. See [ARCHITECTURE.md](ARCHITECTURE.md#documen
 
 Notices and advisories are not reviewed. The release binary grew from 14,556,720 to 15,549,184 bytes with NAT-009. That includes bundled SQLite from the settings crate.
 
+## Desktop platform
+
+Adopted on 2026-12-29 for part of NAT-016 and NAT-017. All were already locked. They are pinned in `crates/nativefy-platform/Cargo.toml`. Linux only.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `zbus` | 5.19.1 | MIT | Single instance and shortcut portal. Features match mundy. |
+| `async-channel` | 2.5.0 | Apache-2.0 or MIT | Event stream for the window. |
+| `futures-lite` | 2.7.0 | Apache-2.0 or MIT | Wait on several sources at once. |
+| `rustix` | 1.1.7 | Apache-2.0 with LLVM exception, Apache-2.0 or MIT | Own user ID, without unsafe code. |
+| `tempfile` | 3.27.0 | MIT or Apache-2.0 | Tests only. |
+
+Alternatives considered:
+
+- `ashpd`. It needs `zbus` 6 beside the locked `zbus` 5.
+- A lock file and a unix socket. It needs its own protocol and cleanup.
+- `global-hotkey`. It targets X11, not Wayland.
+
+Native requirements: none at build time. A session bus at run time. The shortcut needs the desktop portal. Tests need `dbus-daemon`.
+
+Cost: the stripped release example is 3,250,488 bytes. An empty program is 337,200 bytes. The window already links `zbus`, so its growth is smaller. That growth is not measured.
+
+The `blocking` crate keeps a pool thread after connecting. It wakes twice each second. mundy already connects through `zbus`, so expect it today.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.
@@ -176,7 +200,7 @@ A test reads `Cargo.lock` and refuses known network client crates. None is locke
 
 | Crate | Used by | Why it is present |
 |---|---|---|
-| zbus | mundy | Session bus for the system color scheme |
+| zbus | mundy, nativefy-platform | Session bus: color scheme, single instance, shortcut |
 | async-io | zbus, mundy, async-process, async-signal | Socket readiness for that bus |
 | async-process | zbus | Process transports of that bus |
 | tokio | js-sys | WebAssembly only. Not built for Linux. |
