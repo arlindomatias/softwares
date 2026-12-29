@@ -77,7 +77,7 @@ The separators U+001C to U+001E, U+0085 and U+2029 are also refused. The editor 
 
 **Text.** The buffer holds the file without its mark. Saving puts the mark back. Line endings are kept as they are. Enter and paste use the most frequent ending. A tie goes to the first one. New documents use LF.
 
-**Fingerprint.** Device, inode and the full bytes. A changed modification time alone is not a conflict.
+**Fingerprint.** Device, inode and the full bytes. A changed modification time alone is not a conflict. On FUSE only the bytes count, because rclone changes inodes by itself.
 
 **Links.** A symbolic link is followed when opening and in Save As. The link itself is never replaced. A link to nothing is refused. A link that appears at a bound location is a conflict. A file with several hard links opens but is never overwritten.
 
@@ -87,10 +87,12 @@ The separators U+001C to U+001E, U+0085 and U+2029 are also refused. The editor 
 
 **Temporary file.** `.NAME.nativefy-tmp-XXXXXX` beside the target, mode 600. NAME is cut at 40 characters. It is removed after any failure. A crash can leave it behind. It may then hold the unsaved text. Nativefy never reads or deletes it.
 
-**Backups.** `paper.md` is copied to `paper.backup-1.md`, then `-2` and so on. Every save that changes an existing file makes one. None is ever overwritten. After a confirmed save the ten newest are kept and older ones are deleted. The maintainer chose this limit on 2026-12-28. Each backup carries the attribute `user.nativefy.backup` with its modification time. Only an unedited file with that mark is deleted. Without attribute support no backup is deleted. A save with no change writes nothing. If the backup name is too long, the save stops.
+**Backups.** `paper.md` is copied to `paper.backup-1.md`, then `-2` and so on. Every save that changes an existing file makes one. None is ever overwritten. After a confirmed save the ten newest are kept and older ones are deleted. The maintainer chose this limit on 2026-12-28. Each backup carries the attribute `user.nativefy.backup` with its modification time. Only an unedited file with that mark is deleted. Without attribute support no backup is deleted. Google Drive through rclone is such a place, so backups pile up there. A save with no change writes nothing. If the backup name is too long, the save stops.
 
 **Conflicts.** A plain Save offers reload, Save As or cancel. Save As onto the changed file is still refused. A removed file can be saved again in its old place.
 
 **Failures.** The buffer stays marked unsaved. The message names the backup, if one exists.
 
-**Limits.** Another program can still write between the last check and the rename. The window is very short. The backup then holds the older content. Programs that keep the file open write to the replaced file. Network and FUSE file systems were not tried. A power cut was not simulated.
+**Limits.** Another program can still write between the last check and the rename. The window is very short. The backup then holds the older content. Programs that keep the file open write to the replaced file. A power cut was not simulated.
+
+**rclone.** Tried with version 1.60.1 over a local folder, with `--vfs-cache-mode writes` and `full`. It answers with an input error when asked for attributes. On FUSE that now means no attributes. It has no exclusive rename. A new file then takes its name with an empty file first. A crash in between leaves that empty file. A real cloud account was not tried. rclone uploads after the save, so a save does not mean the file is in the cloud.
