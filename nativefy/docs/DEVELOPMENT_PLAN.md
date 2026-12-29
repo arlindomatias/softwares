@@ -140,7 +140,11 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Save rules](DOCUMENT
 - Fifteen deliberate faults in the save, projection and prompt code each failed a test.
 - The release binary ran in an isolated KWin session with its own D-Bus. It reopened a file after opt-in. `strace` showed only `AF_UNIX`. A temporary build reached the portal with `OpenFile` and `SaveFile`.
 - Release build, Ryzen 5 3400G, one run. A 286 KB file opened in 0.46 s. A 1 MiB file opened in 1.8 s and first drew in 0.7 s. The interface freezes meanwhile.
-- Open: T04 covers only the unsaved work prompts. Second activation and Quick Review do not exist yet. No real dialog was operated by hand. No input method, GNOME or X11 run. No real full disk or power cut.
+- Open: No real dialog was operated by hand. No input method, GNOME or X11 run. No power cut.
+- Update, 2026-12-29. T03 ran on 1,178 real Markdown files from the Cargo cache. Each ran as is, with CRLF, with mixed endings and with a byte order mark. All 20,349 suggestions were accepted and saved. Undo restored every byte. A separate script found code blocks, addresses and line endings unchanged. It listed eight differences in inline code and tags. All were its own misreadings of prose.
+- T05 ran on a really full disk and a read-only one. The original stayed intact and nothing was left behind. The program was killed over 1,000 times during saves, on disk and on rclone. No document broke. A kill can leave one torn newest backup or a temporary file.
+- Two defects appeared on rclone and are fixed. Every save failed, and later saves reported a false conflict.
+- T04 is covered by the tests of Quick Review and of a second launch.
 
 ### NAT-010 — Schedule incremental analysis
 

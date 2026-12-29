@@ -248,3 +248,21 @@ fn a_damaged_result_is_not_confirmed() {
     assert_eq!(read(error.backup.as_deref().unwrap()), OLD);
     assert_eq!(read(&path), "damaged");
 }
+
+#[test]
+fn a_new_file_never_replaces_another_without_an_exclusive_rename() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.txt");
+    let temporary = |text: &str| {
+        let mut file = NamedTempFile::new_in(folder.path()).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file
+    };
+    persist_over_empty(temporary("first"), &path).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"first");
+    let error = persist_over_empty(temporary("second"), &path).unwrap_err();
+    assert_eq!(error.error.kind(), io::ErrorKind::AlreadyExists);
+    drop(error);
+    assert_eq!(fs::read(&path).unwrap(), b"first");
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+}

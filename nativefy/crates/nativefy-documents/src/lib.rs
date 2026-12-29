@@ -174,8 +174,9 @@ pub struct DocumentFile {
 /// The fingerprint of a file: its identity and its bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Disk {
-    device: u64,
-    inode: u64,
+    /// Device and inode. `None` on FUSE, where rclone renumbers files that
+    /// nobody touched.
+    identity: Option<(u64, u64)>,
     bytes: std::sync::Arc<Vec<u8>>,
 }
 
@@ -223,17 +224,21 @@ pub fn open(path: &Path) -> Result<(DocumentFile, String), OpenError> {
     if let Some(c) = text.chars().find(|&c| is_separator(c)) {
         return Err(OpenError::Separator(c));
     }
-    let disk = disk(&metadata, bytes);
+    let disk = disk(&file, &metadata, bytes);
     Ok((DocumentFile { path, bom, disk }, text))
 }
 
-fn disk(metadata: &Metadata, bytes: Vec<u8>) -> Disk {
+fn disk(file: &File, metadata: &Metadata, bytes: Vec<u8>) -> Disk {
     use std::os::unix::fs::MetadataExt;
     Disk {
-        device: metadata.dev(),
-        inode: metadata.ino(),
+        identity: (!is_fuse(file)).then(|| (metadata.dev(), metadata.ino())),
         bytes: bytes.into(),
     }
+}
+
+fn is_fuse(file: &File) -> bool {
+    const FUSE_SUPER_MAGIC: u32 = 0x6573_5546;
+    rustix::fs::fstatfs(file).is_ok_and(|system| system.f_type as u32 == FUSE_SUPER_MAGIC)
 }
 
 /// Never follows a final link and never blocks on a pipe.

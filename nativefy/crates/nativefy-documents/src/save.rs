@@ -9,8 +9,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{Access, Gid, XattrFlags};
+use tempfile::{NamedTempFile, PersistError};
 
-use crate::{BOM, Disk, DocumentFile, MAX_BYTES, disk, open_regular, read_limited};
+use crate::{BOM, Disk, DocumentFile, MAX_BYTES, disk, is_fuse, open_regular, read_limited};
 
 const TEMPORARY_MARK: &str = ".nativefy-tmp-";
 
@@ -215,7 +216,7 @@ fn inspect(path: &Path) -> Result<Option<Existing>, SaveError> {
     if bytes.len() > MAX_BYTES {
         return Err(SaveFailure::TooLarge.into());
     }
-    let disk = disk(&metadata, bytes);
+    let disk = disk(&file, &metadata, bytes);
     Ok(Some(Existing {
         file,
         metadata,
@@ -290,7 +291,7 @@ fn write(
     temporary.write_all(&bytes).map_err(temporary_error)?;
     temporary.as_file().sync_all().map_err(temporary_error)?;
     hook(Step::Written).map_err(temporary_error)?;
-    let written = verify(temporary.path(), &bytes).map_err(temporary_error)?;
+    let (_, written) = verify(temporary.path(), &bytes).map_err(temporary_error)?;
     if let Some(existing) = &found {
         if written.uid() != existing.metadata.uid() {
             return Err(SaveFailure::OtherOwner.into());
@@ -329,7 +330,7 @@ fn write(
     let renamed = match &found {
         Some(_) => temporary.persist(path),
         // Fails if anything is there.
-        None => temporary.persist_noclobber(path),
+        None => persist_new(temporary, path),
     };
     renamed.map_err(|error| {
         fail(match error.error.kind() {
@@ -342,20 +343,45 @@ fn write(
     hook(Step::Renamed).map_err(unconfirmed)?;
     sync_folder(folder).map_err(unconfirmed)?;
     hook(Step::Flushed).map_err(unconfirmed)?;
-    let metadata = verify(path, &bytes).map_err(unconfirmed)?;
+    let (file, metadata) = verify(path, &bytes).map_err(unconfirmed)?;
     if backup.is_some() {
         remove_old_backups(path);
     }
-    Ok(saved(disk(&metadata, bytes), backup, true))
+    Ok(saved(disk(&file, &metadata, bytes), backup, true))
+}
+
+/// Fails if anything is at the path.
+fn persist_new(temporary: NamedTempFile, path: &Path) -> Result<File, PersistError> {
+    match temporary.persist_noclobber(path) {
+        Err(failed) if failed.error.kind() != io::ErrorKind::AlreadyExists => {
+            persist_over_empty(failed.file, path)
+        }
+        done => done,
+    }
+}
+
+/// For file systems with neither an exclusive rename nor links. An empty file
+/// takes the name first. Creating it is exclusive.
+fn persist_over_empty(temporary: NamedTempFile, path: &Path) -> Result<File, PersistError> {
+    if let Err(error) = OpenOptions::new().write(true).create_new(true).open(path) {
+        return Err(PersistError {
+            error,
+            file: temporary,
+        });
+    }
+    temporary.persist(path).inspect_err(|_| {
+        // Still the empty file made above.
+        let _ = fs::remove_file(path);
+    })
 }
 
 /// Reopens and compares.
-fn verify(path: &Path, bytes: &[u8]) -> io::Result<Metadata> {
+fn verify(path: &Path, bytes: &[u8]) -> io::Result<(File, Metadata)> {
     let (mut file, metadata) = open_regular(path)?;
     if read_limited_to(&mut file, bytes.len())? != bytes {
         return Err(io::Error::other("the content differs after writing"));
     }
-    Ok(metadata)
+    Ok((file, metadata))
 }
 
 fn read_limited_to(file: &mut File, len: usize) -> io::Result<Vec<u8>> {
@@ -402,6 +428,8 @@ fn copy_attributes(from: &File, to: &File) -> io::Result<()> {
     let length = match rustix::fs::flistxattr(from, &mut names[..]) {
         Ok(length) => length,
         Err(Errno::NOTSUP) => return Ok(()),
+        // rclone answers so for every file, because it has no attributes.
+        Err(Errno::IO | Errno::NOSYS) if is_fuse(from) => return Ok(()),
         Err(error) => return Err(error.into()),
     };
     let mut value = vec![0u8; 64 * 1024];
