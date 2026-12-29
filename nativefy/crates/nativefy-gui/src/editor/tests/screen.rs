@@ -5,7 +5,7 @@ use iced::advanced::widget::Operation as _;
 use iced::advanced::{clipboard, mouse, renderer, widget};
 use iced::futures::executor::block_on;
 use iced::{Event, Point, Rectangle, Size};
-use iced_test::Selector as _;
+use iced_test::Selector;
 use iced_test::runtime::UserInterface;
 use iced_test::runtime::user_interface::Cache;
 
@@ -50,6 +50,27 @@ impl Screen {
         iced_test::selector::Bounded::bounds(&target)
     }
 
+    /// The middle of the first target, popups included.
+    pub fn find(&mut self, editor: &Editor, wanted: &str) -> Point {
+        let cache = std::mem::take(&mut self.cache);
+        let mut ui = UserInterface::build(editor.view(), self.size, cache, &mut self.renderer);
+        // Popups exist once an event went through.
+        let _ = ui.update(
+            &[],
+            mouse::Cursor::Unavailable,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut Vec::new(),
+        );
+        let mut find = Selector::find(wanted);
+        ui.operate(&self.renderer, &mut widget::operation::black_box(&mut find));
+        self.cache = ui.into_cache();
+        let widget::operation::Outcome::Some(Some(target)) = find.finish() else {
+            panic!("nothing found");
+        };
+        target.bounds().center()
+    }
+
     /// One frame. Events go to the widgets and the operations run on them.
     pub fn frame(
         &mut self,
@@ -65,26 +86,13 @@ impl Screen {
         }
         let cursor = at.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
         let mut messages = Vec::new();
-        let (_, statuses) = ui.update(
+        let _ = ui.update(
             events,
             cursor,
             &mut self.renderer,
             &mut clipboard::Null,
             &mut messages,
         );
-        // Keys nothing took reach the window, as in the subscription.
-        for (event, status) in events.iter().zip(statuses) {
-            if let Event::Keyboard(iced::keyboard::Event::KeyPressed {
-                key,
-                physical_key,
-                modifiers,
-                ..
-            }) = event
-                && status == iced::event::Status::Ignored
-            {
-                messages.extend(crate::editor::shortcut(key, *physical_key, *modifiers));
-            }
-        }
         ui.draw(
             &mut self.renderer,
             &editor.theme().unwrap_or(iced::Theme::Light),

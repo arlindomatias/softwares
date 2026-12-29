@@ -10,6 +10,8 @@ use nativefy_engine::Substitution;
 use nativefy_settings::{Dialect, Preferences, Rigor, Theme};
 
 use super::analysis::checks;
+use super::keys::{Command, Keymap, Press};
+use super::look::OPTIONS;
 use super::review::{PANEL_WIDTH, plural};
 use super::{EDITOR_ID, Editor, Message, Side, pick_save};
 
@@ -24,11 +26,13 @@ const RIGORS: [(Rigor, &str); 3] = [
     (Rigor::Balanced, "Balanced"),
     (Rigor::Strict, "Strict"),
 ];
-const LISTS: [(List, &str); 4] = [
+const LISTS: [(List, &str); 6] = [
     (List::General, "General"),
+    (List::View, "View"),
     (List::Words, "Dictionary"),
     (List::Substitutions, "Substitutions"),
     (List::Rules, "Rules"),
+    (List::Keys, "Shortcuts"),
 ];
 const SETTINGS_ID: &str = "settings";
 const FROM_ID: &str = "from";
@@ -41,9 +45,11 @@ const TERMS: usize = 100;
 pub enum List {
     #[default]
     General,
+    View,
     Words,
     Substitutions,
     Rules,
+    Keys,
 }
 
 impl Editor {
@@ -280,9 +286,12 @@ impl Editor {
     fn entries(&self) -> usize {
         match self.list {
             List::General => 0,
+            List::View => OPTIONS,
             List::Words => self.worker.config().terms.len(),
             List::Substitutions => self.settings.substitutions.len(),
             List::Rules => nativefy_engine::rules().len(),
+            // The last one resets all.
+            List::Keys => Command::ALL.len() + 1,
         }
     }
 
@@ -290,6 +299,19 @@ impl Editor {
     fn act_on_entry(&mut self, index: usize) {
         match self.list {
             List::General => {}
+            List::View => {
+                self.term = index;
+                self.next_option(index);
+            }
+            List::Keys => {
+                self.term = index;
+                self.capturing = Command::ALL.get(index).copied();
+                self.notice = None;
+                if self.capturing.is_none() {
+                    self.set_keys(Keymap::default());
+                    self.notice = Some("All shortcuts are the default ones.".into());
+                }
+            }
             List::Words => self.remove_term(index),
             List::Substitutions if index < self.settings.substitutions.len() => {
                 let mut substitutions = self.settings.substitutions.clone();
@@ -311,6 +333,29 @@ impl Editor {
                 }
             }
         }
+    }
+
+    /// Takes the key pressed for a command. A refused key asks again.
+    pub(super) fn capture(&mut self, command: Command, press: &Press) {
+        let mut keys = self.keys.clone();
+        match keys.assign(command, press) {
+            Ok(()) => {
+                self.notice = Some(keys.hint(command.name(), command));
+                self.set_keys(keys);
+            }
+            Err(problem) => {
+                self.notice = Some(format!("Not changed. {problem}"));
+                self.capturing = Some(command);
+            }
+        }
+    }
+
+    fn set_keys(&mut self, keys: Keymap) {
+        self.keys = keys;
+        self.store(Preferences {
+            keys: self.keys.stored(),
+            ..self.settings.clone()
+        });
     }
 
     fn set_delay(&mut self, analysis_delay_ms: u32) {
@@ -342,7 +387,7 @@ impl Editor {
                 })
                 .on_press(message)
         };
-        let now = &self.settings;
+        let (now, keys) = (&self.settings, &self.keys);
         let title = row![
             text("Settings").size(18),
             Space::new().width(Fill),
@@ -399,31 +444,31 @@ impl Editor {
             .map(|(list, name)| choice(name.into(), self.list == list, Message::List(list)).into());
 
         let body = column![
-            text("Theme (Ctrl+T)"),
+            text(keys.hint("Theme", Command::Theme)),
             row(themes).spacing(6),
-            text("English (Ctrl+E)"),
+            text(keys.hint("English", Command::English)),
             row(dialects).spacing(6),
-            text("Quick Review from anywhere (Ctrl+Shift+G)"),
+            text(keys.hint("Quick Review from anywhere", Command::Shortcut)),
             choice(global, now.global_shortcut, Message::ToggleShortcut),
             text(self.shortcut_line()).size(13),
-            text("Check after a pause, ms (Ctrl+L)"),
+            text(keys.hint("Check after a pause, ms", Command::Delay)),
             row(delays).spacing(6).wrap(),
             choice(reopen, now.reopen_last_file, Message::ToggleReopen),
-            text("(Ctrl+Shift+O)").size(13),
-            text("Rigor (Ctrl+G)"),
+            text(format!("({})", keys.of(Command::Reopen))).size(13),
+            text(keys.hint("Rigor", Command::Rigor)),
             row(rigors).spacing(6).wrap(),
             text(shown).size(13),
-            text("Network (Ctrl+Shift+N)"),
+            text(keys.hint("Network", Command::Offline)),
             choice(offline, now.strict_offline, Message::ToggleOffline),
             text("Analysis always runs on this computer.").size(13),
             text(enforced).size(13),
             text("This version has no online features.").size(13),
             text("This is not an operating system sandbox.").size(13),
-            text("Diagnostics (Ctrl+Shift+D)"),
+            text(keys.hint("Diagnostics", Command::Diagnostics)),
             choice(recording, now.diagnostics, Message::ToggleDiagnostics),
             text("Counts and times only. Never sent.").size(13),
             report,
-            text("(Ctrl+Shift+R)").size(13),
+            text(format!("({})", keys.of(Command::DiagnosticReport))).size(13),
         ]
         .spacing(8);
 
@@ -443,7 +488,7 @@ impl Editor {
         .height(Fill);
         column![
             title,
-            text("Pages (F4)").size(13),
+            text(keys.hint("Pages", Command::NextPage)).size(13),
             row(lists).spacing(6).wrap(),
             page
         ]
@@ -454,26 +499,35 @@ impl Editor {
 
     /// The chosen list, with one page around the selected entry.
     fn list_view(&self, list: List) -> Element<'_, Message> {
-        let small = |name: &'static str, index| {
+        let small = |name: String, index| {
             button(text(name).size(14))
                 .style(button::secondary)
                 .on_press(Message::RemoveTerm(Some(index)))
         };
+        let options = self.view_options();
         let count = self.entries();
         let words = &self.worker.config().terms;
         let first = self.term / TERMS * TERMS;
         let entries = (first..count.min(first + TERMS)).map(|index| {
             let (name, action) = match list {
-                List::General | List::Words => (words[index].clone(), "Remove"),
+                List::General | List::Words => (words[index].clone(), "Remove".into()),
+                List::View => (options[index].0.into(), options[index].1.clone()),
+                List::Keys => match Command::ALL.get(index) {
+                    Some(&command) if self.capturing == Some(command) => {
+                        (command.name().into(), "Press a key…".into())
+                    }
+                    Some(&command) => (command.name().into(), self.keys.of(command).to_string()),
+                    None => ("All shortcuts".into(), "Reset".into()),
+                },
                 List::Substitutions => {
                     let (from, to) = &self.settings.substitutions[index];
-                    (format!("{from} → {to}"), "Remove")
+                    (format!("{from} → {to}"), "Remove".into())
                 }
                 List::Rules => {
                     let rule = &nativefy_engine::rules()[index];
                     let off = self.settings.disabled_rules.iter().any(|r| r == rule.name);
                     let name = format!("{}: {}", rule.capability, rule.explanation);
-                    (name, if off { "Off" } else { "On" })
+                    (name, if off { "Off" } else { "On" }.into())
                 }
             };
             let mark = if index == self.term { "▸ " } else { "" };
@@ -484,21 +538,35 @@ impl Editor {
                 .into()
         });
         let entries = column(entries).spacing(4);
+        let moves = format!(
+            "{} and {} select. {}",
+            self.keys.of(Command::NextEntry),
+            self.keys.of(Command::PreviousEntry),
+            self.keys.of(Command::ActOnEntry)
+        );
         let (title, hint) = match list {
+            List::View => ("Window and text".into(), format!("{moves} changes.")),
+            List::Keys => (
+                "Shortcuts".into(),
+                format!("{moves} takes a new key. Backspace then restores the default."),
+            ),
             List::General | List::Words => (
                 format!("Personal dictionary: {}", plural(count, "word")),
                 if count == 0 {
-                    "Empty. Add a word from a spelling issue with Ctrl+K."
+                    format!(
+                        "Empty. Add a word from a spelling issue with {}.",
+                        self.keys.of(Command::AddWord)
+                    )
                 } else {
-                    "F2 and Shift+F2 select. Ctrl+Shift+K removes."
+                    format!("{moves} removes.")
                 },
             ),
             List::Substitutions => (
                 plural(count, "substitution"),
                 if count == 0 {
-                    "Empty. Upper and lower case count."
+                    "Empty. Upper and lower case count.".into()
                 } else {
-                    "F2 and Shift+F2 select. Ctrl+Shift+K removes."
+                    format!("{moves} removes.")
                 },
             ),
             List::Rules => (
@@ -506,10 +574,27 @@ impl Editor {
                     "{} turned off",
                     plural(self.settings.disabled_rules.len(), "rule")
                 ),
-                "F2 and Shift+F2 select. Ctrl+Shift+K switches.",
+                format!("{moves} switches."),
             ),
         };
         let page = column![text(title), text(hint).size(13)].spacing(8);
+        if list == List::View {
+            let mode = |name, command, message| {
+                button(text(self.keys.hint(name, command)).size(14))
+                    .style(button::secondary)
+                    .on_press(message)
+            };
+            let full = mode(
+                "Full screen",
+                Command::Fullscreen,
+                Message::ToggleFullscreen,
+            );
+            let focus = mode("Focus mode", Command::Focus, Message::ToggleFocus);
+            return page
+                .push(entries)
+                .push(row![full, focus].spacing(6).wrap())
+                .into();
+        }
         if list != List::Substitutions {
             return page.push(entries).into();
         }
@@ -524,8 +609,14 @@ impl Editor {
                 })
                 .on_press(Message::ToggleAutocorrect);
         page.push(autocorrect)
-            .push(text("(Ctrl+Shift+Y) Applies them to finished words as you type.").size(13))
-            .push(text("New (Ctrl+Shift+L)").size(13))
+            .push(
+                text(format!(
+                    "({}) Applies them to finished words as you type.",
+                    self.keys.of(Command::Autocorrect)
+                ))
+                .size(13),
+            )
+            .push(text(self.keys.hint("New", Command::NewSubstitution)).size(13))
             .push(
                 text_input("Replace this", from)
                     .id(FROM_ID)

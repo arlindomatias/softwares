@@ -48,7 +48,7 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - The panel shows 40 cards around the selection.
 - The popup stays left of the panel. It may cover text.
 - Buttons take no keyboard focus. Each one shows its key.
-- Keys are listed in the [README](../README.md#review-keys). They cannot be remapped.
+- Keys are listed in the [README](../README.md#review-keys). Settings can change them.
 - Markdown counts update when the check reports, not per keystroke.
 
 ### Network and diagnostics (NAT-012)
@@ -89,13 +89,30 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - The preview groups equal changes. The same key applies them.
 - Any edit or setting change closes the preview.
 - A finding can be ignored once, ignored in the document or have its rule turned off.
-- Settings have four pages. F4 moves between them.
+- Settings have pages. F4 moves between them.
 
 ## Editor and preferences
 
 Support Find and Replace (Ctrl+F and Ctrl+H), bounded regular expressions with preview, zoom, font family and size, line spacing, wrapping, optional line numbers, focus and fullscreen modes, keyboard remapping and editor context menu. Support undo and redo for editing and bulk changes. Provide pause, configurable delay and full recheck. Keep inactive future features out of the MVP interface.
 
 Settings group appearance, editor, profile, English variant, rules, resources, personal dictionary, keyboard, desktop exclusions, power, privacy, AI, usage and updates. Disable network actions with an explanation in Strict Offline Mode. Distinguish local analysis from an enforced network block.
+
+### Editor controls as implemented for NAT-015
+
+- Ctrl+F and Ctrl+H open a bar above the text.
+- Every match is shaded. The current one also has a frame.
+- Replace all lists its changes first. The same key applies them.
+- Empty matches are skipped, and the bar says so.
+- The view page sets zoom, font, size, spacing, line breaks and line numbers.
+- Lines always break at the edge. The editor cannot scroll sideways.
+- The choice is to break between words or anywhere.
+- Three font families are offered, not every installed font.
+- Focus mode leaves the text and one button.
+- Zoom, fonts and shortcuts are kept. The two modes are not.
+- The edit menu opens at the pointer or the caret.
+- Arrow keys do not move inside it. Each item shows its key.
+- Buttons show the current key after a change.
+- A key that another command has is refused, with its owner.
 
 ## Statistics and reports
 

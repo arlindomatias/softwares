@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use iced::advanced::clipboard::Kind as Target;
 use iced::futures::StreamExt;
 use iced::futures::executor::block_on;
-use iced::keyboard::key::{Code, Named};
+use iced::keyboard::key::{Code, Named, Physical};
+use iced::keyboard::{self, Key, Modifiers};
 use iced_test::runtime::{Action as Runtime, clipboard, task};
 use iced_test::simulator;
 use nativefy_settings::Preferences;
@@ -629,6 +630,14 @@ fn keys_reach_the_focused_editor() {
     assert_eq!(editor.session.document.text(), "so");
 }
 
+fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Message> {
+    Keymap::default().message(&Press {
+        key: key.clone(),
+        physical,
+        modifiers,
+    })
+}
+
 #[test]
 fn shortcuts() {
     let map = |key: &str, modifiers| {
@@ -974,10 +983,12 @@ fn keystroke_cost() {
 
 mod controls;
 mod desktop;
+mod find;
 mod offline;
 mod quick;
 mod review;
 mod screen;
+mod view;
 
 /// Run in release with `--ignored --nocapture`. One keystroke is the update,
 /// the new view, its layout and the draw calls. Pixels are not rasterized.

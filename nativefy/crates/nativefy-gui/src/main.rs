@@ -57,6 +57,7 @@ fn run() -> iced::Result {
     .title(Editor::title)
     // `None` follows the system light or dark preference.
     .theme(Editor::theme)
+    .scale_factor(Editor::scale)
     .subscription(Editor::subscription)
     .window(window_settings())
     .run()

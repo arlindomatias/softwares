@@ -11,6 +11,8 @@ use nativefy_core::{Category, Confidence, Document, Finding};
 use nativefy_engine::Outcome;
 use nativefy_settings::{Dialect, Theme};
 
+use nativefy_settings::{FontFamily, View};
+
 use super::super::annotate::{Label, PADDING, rects};
 use super::super::review::{PAGE, count, label};
 use super::screen::Screen;
@@ -136,10 +138,12 @@ impl Window {
         // Lays the mirror out for this window size first.
         let origin = self.origin();
         let mirror = self.app.editor.session.content.mirror();
-        rects(mirror.buffer(), &self.app.editor.marks())
+        rects(mirror.buffer(), &self.app.editor.marks(), |m| &m.range)
             .into_iter()
             .map(|(i, r)| {
-                let offset = iced::Vector::new(origin.x + PADDING, origin.y + PADDING);
+                let gutter = self.app.editor.look().gutter;
+                let left = origin.x + PADDING + gutter;
+                let offset = iced::Vector::new(left, origin.y + PADDING);
                 (i, r + offset)
             })
             .filter(|(_, r)| origin.contains(r.center()))
@@ -492,6 +496,7 @@ fn a_word_is_added_listed_and_removed() {
     window.press(ctrl_shift("K", Code::KeyK));
     assert_eq!(window.app.editor.worker.config().terms.len(), 1);
     window.press(f(Named::F4, Code::F4));
+    window.press(f(Named::F4, Code::F4));
     window.press(f(Named::F2, Code::F2));
     window.press(ctrl_shift("K", Code::KeyK));
     assert!(window.app.editor.worker.config().terms.is_empty());
@@ -587,6 +592,7 @@ fn clicks_and_keys_reach_the_same_finding() {
             let lines = rects(
                 window.app.editor.session.content.mirror().buffer(),
                 &window.app.editor.marks(),
+                |m| &m.range,
             );
             wrapped += usize::from(lines.iter().filter(|&&(i, _)| i == index).count() > 1);
             for rect in own {
@@ -617,7 +623,36 @@ fn clicks_and_keys_reach_the_same_finding() {
 /// Clicks a grid in the stock editor and asks the mirror about each point.
 #[test]
 fn the_mirror_has_the_layout_and_scroll_of_the_editor() {
+    let plain = View::default();
+    let looks = [
+        plain,
+        View {
+            font: FontFamily::Serif,
+            font_size: 24,
+            line_spacing: 200,
+            ..plain
+        },
+        View {
+            font: FontFamily::Mono,
+            font_size: 12,
+            line_spacing: 100,
+            break_words: true,
+            line_numbers: true,
+            ..plain
+        },
+        View {
+            line_numbers: true,
+            ..plain
+        },
+    ];
+    for look in looks {
+        mirrored(look);
+    }
+}
+
+fn mirrored(look: View) {
     let mut window = mixed(700.0, 400.0, 4);
+    window.app.editor.settings.view = look;
     let same = |window: &mut Window, when: &str| {
         window.draw();
         let area = window.origin().size();
@@ -646,7 +681,7 @@ fn the_mirror_has_the_layout_and_scroll_of_the_editor() {
         let mut y = 1.0;
         while y < area.height - 2.0 * PADDING {
             let mut x = 0.0;
-            while x < area.width - 2.0 * PADDING {
+            while x < area.width - 2.0 * PADDING - window.app.editor.look().gutter {
                 let hit = window
                     .app
                     .editor
@@ -678,6 +713,8 @@ fn the_mirror_has_the_layout_and_scroll_of_the_editor() {
     same(&mut window, "scrolled");
     window.app.act(Action::Move(Motion::DocumentEnd));
     same(&mut window, "end");
+    window.app.paste(&format!("\n{}\n", "longword".repeat(60)));
+    same(&mut window, "long word");
     window.app.paste("\nMore text.\r\n\r\nAnd more.");
     same(&mut window, "pasted");
     window.app.act(Action::Move(Motion::DocumentStart));
@@ -773,7 +810,7 @@ fn typing_focus_and_caret_survive_reports_notices_and_panels() {
     window.draw();
     assert_eq!(
         window.app.editor.session.analysis.status(),
-        "Checking failed. Press F7 to try again."
+        "Checking failed. Check all tries again."
     );
     window.app.editor.notice = Some("A notice.".into());
     window.keys("y");
@@ -875,6 +912,7 @@ fn every_review_action_has_a_key_that_works_with_or_without_focus() {
         assert_eq!(settings.dialect, Dialect::EnGb);
         assert_eq!(settings.analysis_delay_ms, 800);
         assert!(settings.reopen_last_file);
+        window.press(f(Named::F4, Code::F4));
         window.press(f(Named::F4, Code::F4));
         window.press(f(Named::F2, Code::F2));
         window.press(shift(Named::F2, Code::F2));

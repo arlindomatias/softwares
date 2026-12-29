@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,56 @@ pub enum Theme {
     System,
     Light,
     Dark,
+}
+
+/// The letters of the document.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FontFamily {
+    #[default]
+    Sans,
+    Serif,
+    Mono,
+}
+
+/// How the window and the document look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct View {
+    /// Of the whole window, in percent.
+    pub zoom: u32,
+    pub font: FontFamily,
+    pub font_size: u32,
+    /// In percent of the font size.
+    pub line_spacing: u32,
+    /// Lines may also break inside a word.
+    pub break_words: bool,
+    pub line_numbers: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            zoom: 100,
+            font: FontFamily::default(),
+            font_size: 16,
+            line_spacing: 130,
+            break_words: false,
+            line_numbers: false,
+        }
+    }
+}
+
+impl View {
+    /// A file edited by hand must not make the window unusable.
+    fn bounded(self) -> Self {
+        Self {
+            zoom: self.zoom.clamp(50, 300),
+            font_size: self.font_size.clamp(8, 48),
+            line_spacing: self.line_spacing.clamp(100, 300),
+            ..self
+        }
+    }
 }
 
 /// Which findings are shown.
@@ -56,6 +107,9 @@ pub struct Preferences {
     pub substitutions: Vec<(String, String)>,
     /// Applies the substitutions while the user types.
     pub autocorrect: bool,
+    pub view: View,
+    /// Command IDs with the keys the user chose.
+    pub keys: BTreeMap<String, String>,
 }
 
 impl Default for Preferences {
@@ -72,6 +126,8 @@ impl Default for Preferences {
             disabled_rules: Vec::new(),
             substitutions: Vec::new(),
             autocorrect: false,
+            view: View::default(),
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -106,6 +162,15 @@ struct FileFormat {
     #[serde(default, skip_serializing_if = "is_off")]
     autocorrect: bool,
     last_file: Option<String>,
+    // Tables come last in TOML.
+    #[serde(default, skip_serializing_if = "is_plain")]
+    view: View,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    keys: BTreeMap<String, String>,
+}
+
+fn is_plain(view: &View) -> bool {
+    *view == View::default()
 }
 
 fn on() -> bool {
@@ -158,6 +223,8 @@ impl PreferencesStore {
                     disabled_rules: file.disabled_rules,
                     substitutions: file.substitutions,
                     autocorrect: file.autocorrect,
+                    view: file.view.bounded(),
+                    keys: file.keys,
                 };
                 store.last_file = file.last_file.filter(|_| file.reopen_last_file);
             }
@@ -228,6 +295,8 @@ impl PreferencesStore {
             substitutions: preferences.substitutions.clone(),
             autocorrect: preferences.autocorrect,
             last_file: last_file.clone(),
+            view: preferences.view,
+            keys: preferences.keys.clone(),
         };
         let text = toml::to_string(&file).expect("preferences always serialize");
         replace(&self.path, text.as_bytes())

@@ -1,7 +1,5 @@
 //! The review loop: findings, their cards, the popup and the actions on them.
 
-use std::collections::HashMap;
-
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::widget::text_editor::{Action, Motion};
 use iced::widget::{Space, button, column, container, opaque, row, scrollable, text};
@@ -13,6 +11,8 @@ use nativefy_engine::{SUBSTITUTION, substitution_before};
 use nativefy_settings::TermStore;
 
 use super::annotate::{Label, Mark, POPUP_WIDTH};
+use super::find::{grouped, preview};
+use super::keys::Command;
 use super::{EDITOR_ID, Editor, Message, Side, caret, position, too_large_notice};
 
 const PANEL_ID: &str = "review";
@@ -83,7 +83,7 @@ fn visible(source: &str) -> String {
     line
 }
 
-fn change(expected: &str, replacement: &str) -> String {
+pub fn change(expected: &str, replacement: &str) -> String {
     if replacement.is_empty() {
         format!("Remove “{}”", visible(expected))
     } else {
@@ -123,10 +123,14 @@ impl Editor {
     }
 
     pub(super) fn escape(&mut self) {
-        if self.session.previewing() {
+        if self.find.previewing() {
+            self.find.close_preview();
+        } else if self.session.previewing() {
             self.session.preview = None;
         } else if self.session.popup && self.session.analysis.active().is_some() {
             self.session.popup = false;
+        } else if self.find.open {
+            self.close_find();
         } else if self.side == Side::Settings {
             self.side = Side::Review;
         } else {
@@ -204,13 +208,16 @@ impl Editor {
             return Task::none();
         }
         let Some(finding) = self.session.analysis.active_finding() else {
-            self.notice = Some("Select an issue first. F8 selects the next one.".into());
+            self.notice = Some(format!(
+                "Select an issue first. {} selects the next one.",
+                self.keys.of(Command::NextIssue)
+            ));
             return Task::none();
         };
         // An edit elsewhere can change what is right here.
         if !self.session.analysis.current() {
             self.notice = Some(if self.session.analysis.paused() {
-                "Not applied. Resume checking first (Shift+F7).".into()
+                format!("Not applied. {}", self.resume_first())
             } else {
                 "Not applied. The text is still being checked.".into()
             });
@@ -227,6 +234,10 @@ impl Editor {
             Err(problem) => self.notice = Some(problem),
         }
         operation::focus(EDITOR_ID)
+    }
+
+    fn resume_first(&self) -> String {
+        format!("Resume checking first ({}).", self.keys.of(Command::Pause))
     }
 
     /// Applies all of them as one undo step, or none and says why not.
@@ -274,7 +285,7 @@ impl Editor {
         let safe = analysis.safe();
         if !(analysis.done() && analysis.current()) {
             self.notice = Some(if analysis.paused() {
-                "Nothing fixed. Resume checking first (Shift+F7).".into()
+                format!("Nothing fixed. {}", self.resume_first())
             } else {
                 "Nothing fixed. The text is still being checked.".into()
             });
@@ -287,12 +298,16 @@ impl Editor {
                 Ok(()) => {
                     self.session.analysis.select(None);
                     let fixed = plural(proposals.len(), "issue");
-                    format!("Fixed {fixed}. One undo (Ctrl+Z) restores the text.")
+                    format!(
+                        "Fixed {fixed}. One undo ({}) restores the text.",
+                        self.keys.of(Command::Undo)
+                    )
                 }
                 Err(problem) => problem,
             });
         } else {
             self.session.preview = Some(self.session.version());
+            self.find.close_preview();
             self.session.popup = false;
             self.side = Side::Review;
             self.notice = None;
@@ -489,21 +504,25 @@ impl Editor {
         if finding.replacements.is_empty() {
             details = details.push(text("No replacement is offered.").size(14));
         }
-        let small = |name, message| {
-            button(text(name).size(14))
+        let small = |name, command, message| {
+            button(text(self.keys.hint(name, command)).size(14))
                 .style(button::secondary)
                 .on_press(message)
         };
         let mut actions = row![
-            small("Ignore (Ctrl+I)", Message::Ignore),
-            small("Ignore all here (Ctrl+Shift+I)", Message::IgnoreAll),
+            small("Ignore", Command::Ignore, Message::Ignore),
+            small("Ignore all here", Command::IgnoreAll, Message::IgnoreAll),
         ]
         .spacing(6);
         if finding.rule == SPELLING {
-            actions = actions.push(small("Add word (Ctrl+K)", Message::AddWord));
+            actions = actions.push(small("Add word", Command::AddWord, Message::AddWord));
         }
         if finding.rule != SUBSTITUTION {
-            actions = actions.push(small("Turn off rule (Ctrl+Shift+T)", Message::TurnOffRule));
+            actions = actions.push(small(
+                "Turn off rule",
+                Command::TurnOffRule,
+                Message::TurnOffRule,
+            ));
         }
         details.push(actions.wrap())
     }
@@ -525,43 +544,15 @@ impl Editor {
     /// What Fix all would change, equal changes together.
     fn preview_view(&self) -> Element<'_, Message> {
         let safe = self.session.analysis.safe();
-        let mut changes: Vec<(String, usize)> = Vec::new();
-        let mut index = HashMap::new();
-        for finding in &safe {
-            let line = change(&finding.expected, &finding.replacements[0]);
-            let at = *index.entry(line.clone()).or_insert(changes.len());
-            if at == changes.len() {
-                changes.push((line, 0));
-            }
-            changes[at].1 += 1;
-        }
-        let lines = changes.into_iter().map(|(line, times)| {
-            let line = if times > 1 {
-                format!("{line}  ×{times}")
-            } else {
-                line
-            };
-            text(line).size(14).into()
-        });
-        let apply = format!("Fix {} (Ctrl+Shift+A)", plural(safe.len(), "issue"));
-        column![
-            text("Fix all").size(18),
-            text("One undo restores the text.").size(14),
-            row![
-                button(text(apply).size(14)).on_press(Message::FixAll),
-                button(text("Cancel (Esc)").size(14))
-                    .style(button::secondary)
-                    .on_press(Message::Cancel),
-            ]
-            .spacing(6)
-            .wrap(),
-            scrollable(column(lines).spacing(SPACING).width(Fill))
-                .height(Fill)
-                .spacing(2),
-        ]
-        .spacing(6)
-        .width(PANEL_WIDTH)
-        .into()
+        let changes = grouped(
+            safe.iter()
+                .map(|finding| (change(&finding.expected, &finding.replacements[0]), 1)),
+        );
+        let apply = self.keys.hint(
+            &format!("Fix {}", plural(safe.len(), "issue")),
+            Command::FixAll,
+        );
+        preview("Fix all", apply, Message::FixAll, &changes)
     }
 
     pub(super) fn review_view(&self) -> Element<'_, Message> {
@@ -573,7 +564,7 @@ impl Editor {
         let title = row![
             text("Review").size(18),
             Space::new().width(Fill),
-            button(text("Hide (F9)").size(14))
+            button(text(self.keys.hint("Hide", Command::Review)).size(14))
                 .style(button::secondary)
                 .on_press(Message::TogglePanel),
         ]
@@ -581,7 +572,12 @@ impl Editor {
         let summary = if findings.is_empty() {
             self.session.analysis.status()
         } else {
-            format!("{}. F8 and Shift+F8 move.", plural(findings.len(), "issue"))
+            format!(
+                "{}. {} and {} move.",
+                plural(findings.len(), "issue"),
+                self.keys.of(Command::NextIssue),
+                self.keys.of(Command::PreviousIssue)
+            )
         };
 
         let page = active.unwrap_or(0) / PAGE;
@@ -629,7 +625,7 @@ impl Editor {
 
         let safe = self.session.analysis.safe().len();
         let fix: Element<_> = if safe > 0 {
-            button(text(format!("Fix all: {safe} (Ctrl+Shift+A)")).size(14))
+            button(text(self.keys.hint(&format!("Fix all: {safe}"), Command::FixAll)).size(14))
                 .on_press(Message::FixAll)
                 .into()
         } else {

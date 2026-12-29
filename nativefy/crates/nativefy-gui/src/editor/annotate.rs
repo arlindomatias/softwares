@@ -8,16 +8,20 @@ use std::cell::RefCell;
 use std::ops::{Deref, Range};
 
 use iced::advanced::graphics::text::Editor as Mirror;
+use iced::advanced::graphics::text::Paragraph;
 use iced::advanced::graphics::text::cosmic_text;
 use iced::advanced::text::editor::Editor as _;
 use iced::advanced::text::highlighter::{Highlighter as _, PlainText};
-use iced::advanced::text::{LineHeight, Renderer as _, Wrapping};
+use iced::advanced::text::{self, LineHeight, Paragraph as _, Renderer as _, Wrapping};
 use iced::advanced::widget::{Operation, Tree, Widget, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, layout, mouse, overlay, renderer};
 use iced::widget::text_editor::{self, Action, Cursor, Edit, Position, Selection, Status};
 use iced::{
     Color, Element, Event, Font, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector,
+    alignment,
 };
+
+use super::look::Look;
 
 /// Space between the editor border and its text.
 pub const PADDING: f32 = 8.0;
@@ -163,7 +167,11 @@ pub struct Mark {
 
 /// Rectangles of the visible parts of the marks, relative to the text origin.
 /// A glyph cluster is never split.
-pub fn rects(buffer: &cosmic_text::Buffer, marks: &[Mark]) -> Vec<(usize, Rectangle)> {
+pub fn rects<T>(
+    buffer: &cosmic_text::Buffer,
+    marks: &[T],
+    range: impl Fn(&T) -> &Range<usize>,
+) -> Vec<(usize, Rectangle)> {
     let runs: Vec<_> = buffer.layout_runs().collect();
     let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
         return Vec::new();
@@ -177,21 +185,22 @@ pub fn rects(buffer: &cosmic_text::Buffer, marks: &[Mark]) -> Vec<(usize, Rectan
         starts.push(start);
         start += width(line);
     }
-    let visible: Vec<(usize, &Mark)> = marks
-        [..marks.partition_point(|mark| mark.range.start < start)]
+    let visible: Vec<(usize, &Range<usize>)> = marks
+        [..marks.partition_point(|mark| range(mark).start < start)]
         .iter()
+        .map(&range)
         .enumerate()
-        .filter(|(_, mark)| mark.range.end >= starts[0])
+        .filter(|(_, mark)| mark.end >= starts[0])
         .collect();
     let mut found = Vec::new();
     for run in &runs {
         let base = starts[run.line_i - first.line_i];
         for &(index, mark) in &visible {
-            let end = mark.range.end.max(mark.range.start + 1);
+            let end = mark.end.max(mark.start + 1);
             let (left, right) = run
                 .glyphs
                 .iter()
-                .filter(|g| base + g.start < end && base + g.end > mark.range.start)
+                .filter(|g| base + g.start < end && base + g.end > mark.start)
                 .fold((f32::MAX, f32::MIN), |(left, right), g| {
                     (left.min(g.x), right.max(g.x + g.w))
                 });
@@ -207,6 +216,38 @@ pub fn rects(buffer: &cosmic_text::Buffer, marks: &[Mark]) -> Vec<(usize, Rectan
     found
 }
 
+/// A line number in one row.
+pub fn number(line: usize, look: Look) -> Paragraph {
+    Paragraph::with_text(text::Text {
+        content: &line.to_string(),
+        bounds: Size::INFINITE,
+        size: Pixels(look.size),
+        line_height: look.spacing,
+        font: look.font,
+        align_x: text::Alignment::Default,
+        align_y: alignment::Vertical::Top,
+        shaping: text::Shaping::Basic,
+        wrapping: Wrapping::None,
+    })
+}
+
+/// Number and top of each line whose first row is visible.
+fn numbers(buffer: &cosmic_text::Buffer, look: Look) -> Vec<(Paragraph, f32)> {
+    buffer
+        .layout_runs()
+        .filter(|run| run.glyphs.iter().map(|g| g.start).min().unwrap_or(0) == 0)
+        .map(|run| (number(run.line_i + 1, look), run.line_top))
+        .collect()
+}
+
+/// Where the edit menu opens.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    Caret,
+    /// Relative to the widget.
+    At(Point),
+}
+
 pub struct Annotated<'a, Message> {
     buffer: &'a Buffer,
     /// The editor, then the popup.
@@ -216,12 +257,20 @@ pub struct Annotated<'a, Message> {
     popup_open: bool,
     on_show: fn(usize) -> Message,
     on_dismiss: Message,
+    look: Look,
+    /// Search results, sorted, and the current one.
+    matches: &'a [Range<usize>],
+    current: Option<usize>,
+    menu: Option<Place>,
+    on_menu: Option<fn(Point) -> Message>,
 }
 
 #[derive(Default)]
 struct State {
     /// Relative to the widget origin.
     rects: Vec<(usize, Rectangle)>,
+    matches: Vec<(usize, Rectangle)>,
+    numbers: Vec<(Paragraph, f32)>,
     /// Where the popup belongs, if that place is visible.
     anchor: Option<Rectangle>,
 }
@@ -248,6 +297,33 @@ impl<'a, Message: 'a> Annotated<'a, Message> {
             popup_open,
             on_show,
             on_dismiss,
+            look: Look::new(&Default::default(), 0),
+            matches: &[],
+            current: None,
+            menu: None,
+            on_menu: None,
+        }
+    }
+
+    /// The same as the editor inside has.
+    pub fn look(self, look: Look) -> Self {
+        Self { look, ..self }
+    }
+
+    pub fn matches(self, matches: &'a [Range<usize>], current: Option<usize>) -> Self {
+        Self {
+            matches,
+            current,
+            ..self
+        }
+    }
+
+    /// The popup is the edit menu if `menu` is a place.
+    pub fn menu(self, menu: Option<Place>, on_menu: fn(Point) -> Message) -> Self {
+        Self {
+            menu,
+            on_menu: Some(on_menu),
+            ..self
         }
     }
 
@@ -261,11 +337,11 @@ impl<'a, Message: 'a> Annotated<'a, Message> {
 }
 
 /// The part of the widget that shows text.
-fn text_bounds(size: Size) -> Rectangle {
+fn text_bounds(size: Size, gutter: f32) -> Rectangle {
     Rectangle::new(
-        Point::new(PADDING, PADDING),
+        Point::new(PADDING + gutter, PADDING),
         Size::new(
-            (size.width - 2.0 * PADDING).max(0.0),
+            (size.width - 2.0 * PADDING - gutter).max(0.0),
             (size.height - 2.0 * PADDING).max(0.0),
         ),
     )
@@ -303,26 +379,52 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Annotated<'a,
                 .as_widget_mut()
                 .layout(&mut tree.children[0], renderer, limits);
         let size = child.size();
-        let text = text_bounds(size);
+        let text = text_bounds(size, self.look.gutter);
 
         // As the editor does in its own layout.
         let mut mirror = self.buffer.mirror.borrow_mut();
         mirror.update(
             text.size(),
-            renderer.default_font(),
-            renderer.default_size(),
-            LineHeight::default(),
-            Wrapping::default(),
+            self.look.font,
+            Pixels(self.look.size),
+            self.look.spacing,
+            self.look.wrapping,
             &mut PlainText::new(&()),
         );
         let offset = Vector::new(text.x, text.y);
         let state = tree.state.downcast_mut::<State>();
-        state.rects = rects(mirror.buffer(), &self.marks)
-            .into_iter()
-            .map(|(index, rect)| (index, rect + offset))
-            .filter(|(_, rect)| rect.intersects(&text))
-            .collect();
-        state.anchor = self.active.and_then(|active| {
+        let shown = |found: Vec<(usize, Rectangle)>| {
+            found
+                .into_iter()
+                .map(|(index, rect)| (index, rect + offset))
+                .filter(|(_, rect)| rect.intersects(&text))
+                .collect()
+        };
+        state.rects = shown(rects(mirror.buffer(), &self.marks, |mark| &mark.range));
+        state.matches = shown(rects(mirror.buffer(), self.matches, |found| found));
+        state.numbers = if self.look.gutter > 0.0 {
+            numbers(mirror.buffer(), self.look)
+        } else {
+            Vec::new()
+        };
+        let row: f32 = self.look.spacing.to_absolute(Pixels(self.look.size)).into();
+        let menu = self.menu.map(|menu| match menu {
+            Place::At(at) => Rectangle::new(at, Size::new(1.0, 1.0)),
+            Place::Caret => {
+                let caret = match mirror.selection() {
+                    Selection::Caret(caret) => Rectangle::new(caret, Size::new(1.0, row)),
+                    Selection::Range(parts) => parts.last().copied().unwrap_or_default(),
+                };
+                let caret = caret + offset;
+                if caret.intersects(&text) {
+                    caret
+                } else {
+                    Rectangle::new(text.position(), Size::new(1.0, 1.0))
+                }
+            }
+        });
+        state.anchor = menu.or_else(|| {
+            let active = self.active?;
             state
                 .rects
                 .iter()
@@ -333,7 +435,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Annotated<'a,
                     let Selection::Caret(caret) = mirror.selection() else {
                         return None;
                     };
-                    let line = Rectangle::new(caret + offset, Size::new(1.0, 20.0));
+                    let line = Rectangle::new(caret + offset, Size::new(1.0, row));
                     line.intersects(&text).then_some(line)
                 })
         });
@@ -362,6 +464,13 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Annotated<'a,
             shell,
             viewport,
         );
+
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
+            && let Some(point) = cursor.position_in(layout.bounds())
+            && let Some(on_menu) = self.on_menu
+        {
+            shell.publish(on_menu(point));
+        }
 
         // The editor also gets the click, so the caret lands where aimed.
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
@@ -409,7 +518,8 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Annotated<'a,
             },
             look.background,
         );
-        if let Some(inside) = (text_bounds(bounds.size()) + (bounds.position() - Point::ORIGIN))
+        if let Some(inside) = (text_bounds(bounds.size(), self.look.gutter)
+            + (bounds.position() - Point::ORIGIN))
             .shrink(0.5)
             .intersection(viewport)
         {
@@ -437,10 +547,30 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Annotated<'a,
         let state = tree.state.downcast_ref::<State>();
         let origin = layout.position() - Point::ORIGIN;
         let dark = theme.extended_palette().is_dark;
-        let Some(clip) = (text_bounds(layout.bounds().size()) + origin).intersection(viewport)
+        let Some(clip) =
+            (text_bounds(layout.bounds().size(), self.look.gutter) + origin).intersection(viewport)
         else {
             return;
         };
+
+        // Quieter than the text, but still easy to read.
+        let quiet = Color {
+            a: 0.7,
+            ..theme.palette().text
+        };
+        let edge = clip.x - PADDING;
+        for (number, top) in &state.numbers {
+            renderer.fill_paragraph(
+                number,
+                Point::new(edge - number.min_width(), clip.y + top),
+                quiet,
+                Rectangle {
+                    x: edge - self.look.gutter,
+                    width: self.look.gutter,
+                    ..clip
+                },
+            );
+        }
 
         // A new layer keeps the quads above the text.
         renderer.with_layer(clip, |renderer| {
@@ -453,6 +583,29 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, Renderer> for Annotated<'a,
                     color,
                 );
             };
+            // The current match also has a frame, so color is not the only cue.
+            let accent = theme.extended_palette().primary.base.color;
+            for &(index, rect) in &state.matches {
+                let rect = rect + origin;
+                quad(rect, Color { a: 0.25, ..accent });
+                if self.current == Some(index) {
+                    let (w, h) = (rect.width, rect.height);
+                    for (x, y, width, height) in [
+                        (0.0, 0.0, w, 2.0),
+                        (0.0, h - 2.0, w, 2.0),
+                        (0.0, 0.0, 2.0, h),
+                        (w - 2.0, 0.0, 2.0, h),
+                    ] {
+                        let side = Rectangle {
+                            x: rect.x + x,
+                            y: rect.y + y,
+                            width,
+                            height,
+                        };
+                        quad(side, accent);
+                    }
+                }
+            }
             for &(index, rect) in &state.rects {
                 let label = self.marks[index].label;
                 let color = label.color(dark);
