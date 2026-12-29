@@ -768,7 +768,14 @@ impl Editor {
         ]
         .spacing(8);
 
-        container(page).padding(12).into()
+        // The software renderer swaps two buffers. After a theme change it
+        // repaints only one of them unless a widget covers the window.
+        container(page)
+            .padding(12)
+            .width(Fill)
+            .height(Fill)
+            .style(|theme: &iced::Theme| theme.palette().background.into())
+            .into()
     }
 
     pub fn theme(&self) -> Option<iced::Theme> {
