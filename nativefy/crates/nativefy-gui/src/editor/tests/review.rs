@@ -998,10 +998,34 @@ fn a_theme_change_repaints_the_whole_window() {
         window.app.send(Message::Theme(theme));
         let editor = &window.app.editor;
         window.screen.frame(editor, None, &[], &mut Vec::new());
-        let (area, color) = window.screen.backdrop();
-        assert_eq!(area, iced::Rectangle::with_size(window.screen.size));
+        let (page, color) = window.screen.backdrop();
+        assert_eq!(page.bounds, Rectangle::with_size(window.screen.size));
         assert_eq!(color, shown.palette().background.into());
     }
+}
+
+/// Iced repaints a text without its soft edge, which then stays behind.
+#[test]
+fn a_changed_text_repaints_the_whole_window() {
+    let mut window = Window::new(App::new());
+    let page = |window: &mut Window| {
+        window.draw();
+        let (page, _) = window.screen.backdrop();
+        assert_eq!(page.bounds, Rectangle::with_size(window.screen.size));
+        assert_eq!(page.border.width, 0.0);
+        page
+    };
+    let empty = page(&mut window);
+    assert_eq!(page(&mut window), empty);
+    window.app.editor.notice = Some("Saved.".into());
+    let saved = page(&mut window);
+    assert_ne!(saved, empty);
+    window.app.editor.notice = Some("Already up to date.".into());
+    assert_ne!(page(&mut window), saved);
+    window.app.editor.notice = None;
+    assert_eq!(page(&mut window), empty);
+    window.app.type_in("x");
+    assert_ne!(page(&mut window), empty);
 }
 
 /// Many random rounds of accept, undo, redo, typing, ignore, save and reopen.

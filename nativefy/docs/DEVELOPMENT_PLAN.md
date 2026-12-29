@@ -49,7 +49,11 @@ Evidence, 2026-12-28, see [EDITOR_LAYOUT.md](EDITOR_LAYOUT.md):
 
 - A wrapper widget around the stock editor draws underlines. Headless tests and synthetic input in isolated KWin and GNOME Shell compositors found the same ranges at scales 1 to 2.
 - tiny-skia was compared with a wgpu build. tiny-skia is recommended.
-- Open: T02 with a real input method and rapid edits, T15, and full desktop sessions. Iced 0.14 has no screen-reader support.
+- Update, 2026-12-29. `scaling.sh` finds the drawn underlines on the screen and clicks each one. It accepts the first suggestion and compares the saved file.
+- It ran on isolated GNOME and Plasma at scales 1, 1.25, 1.5 and 2, and in a narrow window at 1.5. All 60 clicks corrected the right word. The text wrapped and held emoji and combining accents.
+- It found one defect, now fixed. A few gray pixels stayed behind when a long notice went away.
+- Rapid typing passed in NAT-011.
+- Open: full desktop sessions and X11. T15 stays open because Iced 0.14 has no screen-reader support.
 
 ### NAT-004 — Probe desktop capabilities
 

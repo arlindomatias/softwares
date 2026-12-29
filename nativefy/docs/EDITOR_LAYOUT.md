@@ -172,10 +172,17 @@ Accessibility:
 - Both buffers were read in isolated KWin, before and after the fix.
 - The maintainer confirmed the fix in the real Plasma session that day.
 
+## Leftover pixels
+
+- Iced repaints a text by its measured size. The soft edge of the last letter can lie outside.
+- `iced_tiny_skia` 0.14.1 then leaves one column of gray pixels behind.
+- The page border now changes with the notice, status, counts and selection. It has no width.
+- A changed border repaints the whole window.
+- Typing 300 letters cost the same processor time before and after.
+
 ## Open checks
 
-- T02 with a real input method, and rapid edits against late analysis results.
-- T15 with a screen reader, color vision and both themes.
+- T15 with a screen reader.
 - Full GNOME and Plasma sessions.
 - X11.
 - Large document memory, scrolling and typing latency on the reference hardware.

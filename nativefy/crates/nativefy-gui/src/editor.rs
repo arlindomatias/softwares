@@ -1,6 +1,7 @@
 //! The single document editor. The core `Document` owns the text and its
 //! history. The widget holds a copy that is rebuilt after undo and redo.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -976,11 +977,21 @@ impl Editor {
 
         // The software renderer swaps two buffers. After a theme change it
         // repaints only one of them unless a widget covers the window.
+        // It also forgets the soft edge of a text that goes away. So a changed
+        // text gives the page another border, which has no width.
+        let mut texts = DefaultHasher::new();
+        let status = self.session.analysis.status();
+        (&self.notice, status, self.counts_line()).hash(&mut texts);
+        self.session.analysis.active().hash(&mut texts);
+        let [r, g, b, ..] = texts.finish().to_le_bytes();
         container(page)
             .padding(12)
             .width(Fill)
             .height(Fill)
-            .style(|theme: &iced::Theme| theme.palette().background.into())
+            .style(move |theme: &iced::Theme| {
+                container::Style::from(theme.palette().background)
+                    .border(iced::border::color(iced::Color::from_rgb8(r, g, b)))
+            })
             .into()
     }
 
