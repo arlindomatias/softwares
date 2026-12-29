@@ -1,6 +1,8 @@
 //! NAT-011: the review loop, through the widgets where it matters. Reports
 //! are built by hand, or come from the real worker without any sleeping.
 
+use std::ops::Range;
+
 use iced::advanced::text::editor::Editor as _;
 use iced::keyboard::key::{Code, Named};
 use iced::widget::text_editor::Selection;
@@ -1000,4 +1002,129 @@ fn a_theme_change_repaints_the_whole_window() {
         assert_eq!(area, iced::Rectangle::with_size(window.screen.size));
         assert_eq!(color, shown.palette().background.into());
     }
+}
+
+/// Many random rounds of accept, undo, redo, typing, ignore, save and reopen.
+#[test]
+fn long_review_cycles_lose_nothing() {
+    let parts = [
+        "We saw teh cell. ",
+        "It is an protein, and e\u{301}lan 🧬 recieve it. ",
+        "A “quoted” wrod here.",
+        "\n",
+        "\r\n",
+        "\r\n\r\n",
+        "`teh` and [log](http://teh.example) teh ",
+        "# Teh title\n",
+    ];
+    let rounds = |seed: u64| {
+        let mut state = seed;
+        let mut random = move |below: usize| {
+            // SplitMix64.
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let z = (state ^ (state >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) % below as u64) as usize
+        };
+        let mark = ["", "\u{FEFF}"][random(2)];
+        let source: String = (0..12).map(|_| parts[random(parts.len())]).collect();
+        let mut app = App::new();
+        let path = app.file(["a.txt", "a.md"][random(2)], &format!("{mark}{source}"));
+        app.send(Message::Delay(0));
+        app.open(&path);
+        let mut checked = checked(app);
+        let mut opened = source;
+        let (mut accepted, mut ignored) = (0, false);
+        for _ in 0..40 {
+            checked.settle();
+            checked.found();
+            let before = checked.app.text().to_owned();
+            let count = checked.app.editor.session.analysis.findings.len();
+            match random(10) {
+                0..=4 if count > 0 => {
+                    let index = random(count);
+                    let finding = checked.app.editor.session.analysis.findings[index].clone();
+                    checked.app.send(Message::Show(index));
+                    checked.app.send(Message::Accept(0));
+                    let Some(new) = finding.replacements.first() else {
+                        assert_eq!(checked.app.text(), before);
+                        continue;
+                    };
+                    if checked.app.text() == before {
+                        assert!(notice(&checked.app).starts_with("Not applied"));
+                        continue;
+                    }
+                    let mut after = before.clone();
+                    after.replace_range(finding.range, new);
+                    assert_eq!(checked.app.text(), after, "seed {seed}");
+                    checked.app.send(Message::Undo);
+                    assert_eq!(checked.app.text(), before, "seed {seed}");
+                    checked.app.send(Message::Redo);
+                    assert_eq!(checked.app.text(), after, "seed {seed}");
+                    accepted += 1;
+                }
+                5 => {
+                    checked.app.act(Action::Move(
+                        [
+                            Motion::DocumentStart,
+                            Motion::DocumentEnd,
+                            Motion::WordRight,
+                        ][random(3)],
+                    ));
+                    checked.app.paste(parts[random(parts.len())]);
+                }
+                6 => checked.app.send(Message::Undo),
+                7 => checked.app.send(Message::Redo),
+                8 if count > 0 && random(3) == 0 => {
+                    checked.app.send(Message::Show(random(count)));
+                    checked.app.send(Message::Ignore);
+                    ignored = true;
+                }
+                _ => {
+                    checked.app.send(Message::Save);
+                    assert!(!checked.app.editor.dirty(), "{}", notice(&checked.app));
+                    assert_eq!(read(&path), format!("{mark}{before}"), "seed {seed}");
+                    if random(2) == 0 {
+                        continue;
+                    }
+                    let known = findings(&checked);
+                    let (editor, _) = Editor::boot(Ok(dirs(&checked.app.folder)));
+                    checked.app.editor = editor;
+                    checked = Checked::of(checked.app);
+                    checked.app.open(&path);
+                    checked.settle();
+                    assert_eq!(checked.app.text(), before, "seed {seed}");
+                    if !ignored {
+                        assert_eq!(findings(&checked), known, "seed {seed}");
+                    }
+                    (opened, ignored) = (before, false);
+                }
+            }
+        }
+        loop {
+            let revision = checked.app.editor.session.document.revision();
+            checked.app.send(Message::Undo);
+            if checked.app.editor.session.document.revision() == revision {
+                break;
+            }
+        }
+        assert_eq!(checked.app.text(), opened, "seed {seed}");
+        accepted
+    };
+    let accepted: usize = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..4)
+            .map(|t| scope.spawn(move || (0..3).map(|i| rounds(t * 100 + i)).sum::<usize>()))
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert!(accepted > 50, "{accepted}");
+}
+
+/// What a check found, without the numbers of one session.
+fn findings(checked: &Checked) -> Vec<(Range<usize>, String, Vec<String>)> {
+    let findings = &checked.app.editor.session.analysis.findings;
+    findings
+        .iter()
+        .map(|f| (f.range.clone(), f.rule.clone(), f.replacements.clone()))
+        .collect()
 }
