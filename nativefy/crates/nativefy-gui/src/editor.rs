@@ -252,15 +252,15 @@ impl Editor {
                 if problem.is_some() {
                     editor.diagnostics.count(Code::DictionaryFailed);
                 }
-                if let Some(problem) = store.problem().map(|p| p.to_string()).or(problem) {
-                    editor.notice = Some(problem);
-                }
+                let mut problems = Vec::from_iter(store.problem().map(|p| p.to_string()));
+                problems.extend(problem);
                 if store.preferences().reopen_last_file {
                     match store.file_to_reopen() {
                         Ok(path) => reopen = path,
-                        Err(error) => editor.notice = Some(error.to_string()),
+                        Err(error) => problems.push(error.to_string()),
                     }
                 }
+                editor.notice = (!problems.is_empty()).then(|| problems.join("\n"));
                 editor.preferences = Some(store);
                 editor.dirs = Some(dirs);
             }

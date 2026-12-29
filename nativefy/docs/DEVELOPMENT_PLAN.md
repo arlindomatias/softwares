@@ -106,6 +106,13 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1:
 - A draft marker did not appear in the persisted files.
 - Open: T01 needs the finished app with both dialects, on GNOME and Plasma. Acceptance stays open until then.
 - Update, 2026-12-28. NAT-009 wired the opt-in reopening of the last saved file. The window shows store problems and a missing last file. No setting changes the opt-in until NAT-011. NAT-011 added that setting.
+- Update, 2026-12-29. `examples/stores.rs` drives both stores for fault tests.
+- Writers were killed over 2,600 times. All 13,592 stored terms survived. Both files always opened. A kill can leave a small hidden temporary file.
+- Over 60,000 damaged copies of both files were opened. No crash or hang. Refused files stayed byte-identical.
+- A really full disk gave an error and kept both files. The next start with free space worked.
+- The release app started on isolated GNOME and Plasma sessions with eight store states. They were missing, valid, damaged, newer, unreadable, folders, blocked folders and a missing last file. It kept running each time.
+- Two defects are fixed. Saving replaced a linked `settings.toml` with a plain file. Two problems at startup showed only one message.
+- Still open: T01 needs a fresh installation, so it waits for the package of NAT-013.
 
 ### NAT-008 — Implement the offline adapter
 

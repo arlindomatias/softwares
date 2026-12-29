@@ -225,13 +225,16 @@ fn read(path: &Path) -> Result<Option<FileFormat>, Error> {
 }
 
 /// Atomic replacement through a sibling temporary file, readable by the user only.
+/// A link to a file stays, and the file behind it is replaced.
 fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().expect("the file name was joined to a folder");
     create_private_dir(dir)?;
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+    let dir = real.parent().expect("a file has a folder");
     let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
     temporary.write_all(bytes)?;
     temporary.as_file().sync_all()?;
-    temporary.persist(path)?;
+    temporary.persist(&real)?;
     // The rename is done. A failed folder sync must not report a failed save.
     let _ = File::open(dir).and_then(|dir| dir.sync_all());
     Ok(())
