@@ -10,6 +10,7 @@ use iced::{Element, Task, clipboard, window};
 use nativefy_core::{Document, DocumentId, Generation, Revision, Snapshot};
 use nativefy_documents::{LineEnding, MAX_BYTES, is_separator};
 
+use super::actions::{Target, Trip};
 use super::analysis::Analysis;
 use super::annotate::{Buffer, Label};
 use super::keys::Command;
@@ -122,7 +123,7 @@ impl Source {
 /// What would lose the edits of Quick Review.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
-    Replace(Source, String),
+    Replace(Source, String, Option<Box<Target>>),
     Close,
     Quit,
 }
@@ -131,12 +132,18 @@ pub struct Quick {
     /// Quick Review is the visible view.
     pub shown: bool,
     /// The text as it arrived or was last copied. Other text is unsaved.
-    clean: Snapshot,
+    pub clean: Snapshot,
     pub ask: Option<Ask>,
     source: Option<Source>,
     /// The request that waits for the focus, and what it reads.
-    awaiting: Option<(u64, Source)>,
-    requests: u64,
+    pub awaiting: Option<(u64, Source)>,
+    pub requests: u64,
+    /// Where the text can be written back to.
+    pub target: Option<Box<Target>>,
+    /// The text on its way back.
+    pub writing: Option<Snapshot>,
+    /// The last use of the global shortcut.
+    pub trip: Option<Trip>,
     /// Text whose first issue opens once it is checked, unless edited.
     opens: Option<(DocumentId, Revision)>,
 }
@@ -150,6 +157,9 @@ impl Quick {
             source: None,
             awaiting: None,
             requests: 0,
+            target: None,
+            writing: None,
+            trip: None,
             opens: None,
         }
     }
@@ -247,6 +257,14 @@ impl Editor {
 
     /// Brings the window forward and reads the text once, when it has focus.
     pub(super) fn check(&mut self, source: Source) -> Task<Message> {
+        if let Source::Selection(_) = source
+            && let Some(reason) = self.barred()
+        {
+            self.notice = Some(format!(
+                "{reason} Copy the text, then press Analyze clipboard."
+            ));
+            return operation::focus(EDITOR_ID);
+        }
         let before = self.title();
         self.show_view(true);
         let raise = self.raise(before);
@@ -300,6 +318,7 @@ impl Editor {
     pub(super) fn analyze_clipboard(&mut self) -> Task<Message> {
         self.show_view(true);
         self.quick.awaiting = None;
+        self.quick.requests += 1;
         Task::batch([
             operation::focus(EDITOR_ID),
             clipboard::read().map(|found| Message::Received(Source::Clipboard, found)),
@@ -307,7 +326,12 @@ impl Editor {
     }
 
     /// New text for Quick Review, with the limits of paste.
-    pub(super) fn received(&mut self, source: Source, found: Option<String>) -> Task<Message> {
+    pub(super) fn received(
+        &mut self,
+        source: Source,
+        found: Option<String>,
+        target: Option<Box<Target>>,
+    ) -> Task<Message> {
         self.show_view(true);
         let Some(new) = found.filter(|new| !new.trim().is_empty()) else {
             self.quick.source = None;
@@ -321,9 +345,10 @@ impl Editor {
         } else if self.quick_dirty() {
             self.session.popup = false;
             self.notice = None;
-            self.quick.ask = Some(Ask::Replace(source, new));
+            self.quick.ask = Some(Ask::Replace(source, new, target));
         } else {
             self.fill(Some(source), &new);
+            self.quick.target = target;
         }
         operation::focus(EDITOR_ID)
     }
@@ -333,6 +358,7 @@ impl Editor {
         self.session.load(new);
         self.quick.clean = self.session.document.snapshot();
         self.quick.source = source;
+        self.quick.target = None;
         self.quick.ask = None;
         self.notice = None;
         self.quick.opens = None;
@@ -384,7 +410,10 @@ impl Editor {
         }
         self.quick.clean = self.session.document.snapshot();
         match self.quick.ask.take() {
-            Some(Ask::Replace(source, new)) => self.fill(Some(source), &new),
+            Some(Ask::Replace(source, new, target)) => {
+                self.fill(Some(source), &new);
+                self.quick.target = target;
+            }
             // On Wayland the clipboard can empty when its owner exits.
             _ => self.notice = Some("Copied. Paste it before closing Nativefy.".into()),
         }
@@ -394,8 +423,9 @@ impl Editor {
     /// The user chose to lose the edits that a prompt asked about.
     pub(super) fn discard_asked(&mut self) -> Task<Message> {
         match self.quick.ask.take() {
-            Some(Ask::Replace(source, new)) => {
+            Some(Ask::Replace(source, new, target)) => {
                 self.fill(Some(source), &new);
+                self.quick.target = target;
                 operation::focus(EDITOR_ID)
             }
             // The editor may have unsaved work of its own.
@@ -431,6 +461,12 @@ impl Editor {
                 self.keys.hint("Copy corrected text", Command::QuickCopy)
             ))
             .on_press_maybe(filled.then_some(Message::CopyQuick)),
+            button(text(
+                self.keys.hint("Replace original", Command::QuickReplace)
+            ))
+            .on_press_maybe(
+                (filled && free && self.quick.target.is_some()).then_some(Message::ReplaceOriginal)
+            ),
             button(text(
                 self.keys.hint("Analyze clipboard", Command::QuickClipboard)
             ))
@@ -476,6 +512,12 @@ impl Editor {
     }
 
     pub(super) fn quick_location(&self) -> String {
+        if let Some(target) = &self.quick.target {
+            return format!(
+                "Selected in {} · Temporary text, never saved here.",
+                target.app
+            );
+        }
         let source = match self.quick.source {
             Some(Source::Selection(_)) => "Current selection · ",
             Some(Source::Clipboard) => "Clipboard · ",

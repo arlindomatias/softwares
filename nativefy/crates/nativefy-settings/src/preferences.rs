@@ -120,6 +120,8 @@ pub struct Preferences {
     pub rigor: Rigor,
     /// IDs of the rules the user turned off.
     pub disabled_rules: Vec<String>,
+    /// Programs whose selection is never read.
+    pub excluded_apps: Vec<String>,
     /// Pairs of a literal text and what replaces it.
     pub substitutions: Vec<(String, String)>,
     /// Applies the substitutions while the user types.
@@ -144,6 +146,7 @@ impl Default for Preferences {
             release: Release::default(),
             rigor: Rigor::default(),
             disabled_rules: Vec::new(),
+            excluded_apps: Vec::new(),
             substitutions: Vec::new(),
             autocorrect: false,
             view: View::default(),
@@ -183,6 +186,8 @@ struct FileFormat {
     rigor: Rigor,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     disabled_rules: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    excluded_apps: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     substitutions: Vec<(String, String)>,
     #[serde(default, skip_serializing_if = "is_off")]
@@ -246,6 +251,7 @@ impl PreferencesStore {
                     release: file.release,
                     rigor: file.rigor,
                     disabled_rules: file.disabled_rules,
+                    excluded_apps: file.excluded_apps,
                     substitutions: file.substitutions,
                     autocorrect: file.autocorrect,
                     view: file.view.bounded(),
@@ -320,6 +326,7 @@ impl PreferencesStore {
             release: preferences.release,
             rigor: preferences.rigor,
             disabled_rules: preferences.disabled_rules.clone(),
+            excluded_apps: preferences.excluded_apps.clone(),
             substitutions: preferences.substitutions.clone(),
             autocorrect: preferences.autocorrect,
             last_file: last_file.clone(),

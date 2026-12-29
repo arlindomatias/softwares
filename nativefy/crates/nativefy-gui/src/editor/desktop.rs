@@ -29,7 +29,7 @@ impl Editor {
         }
         match event {
             Event::Activated { .. } if self.settings.global_shortcut && !self.shortcut_paused => {
-                self.open_actions()
+                self.find_origin()
             }
             Event::Activated { .. } => Task::none(),
             Event::ShowRequested { .. } => self.raise(self.title()),

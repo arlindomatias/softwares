@@ -217,6 +217,10 @@ NAT-017 adds three direct dependencies for raising the window on GNOME. winit al
 - Changing winit or iced was considered. A patched copy costs more upkeep.
 - A new window for each press was considered. GNOME may refuse its focus too.
 
+NAT-018 adds no dependency. The accessibility bus is read with `zbus`.
+
+- `atspi` was considered. Nine calls are needed here, so it would add more code than it saves.
+
 NAT-016 adds no dependency. The tray uses `zbus`.
 
 - `ksni` was considered for the tray. The protocol took about 500 lines here.

@@ -374,7 +374,22 @@ Depends on NAT-017.
 
 - [ ] Implement capability-gated capture, exclusions, rich replacement and return to previous state. Assess optional GNOME extension.
 - [ ] Run T08 across priority editors including changed selections and clipboard ownership.
-- [ ] **Acceptance** — Only verified controls receive a single write. Publish partial and basic modes per editor.
+- [x] **Acceptance** — Only verified controls receive a single write. Publish partial and basic modes per editor.
+
+Evidence, 2026-12-29. [Design](PLATFORM_INTEGRATION.md#replacement-as-implemented) and [matrix](PLATFORM_INTEGRATION.md#tested-matrix).
+
+- Built: capture, exclusions, Replace original and the return to the previous state.
+- The GNOME extension was assessed and is not built.
+- `replace.sh` passed on isolated GNOME and Plasma with three editors. It covers replace, undo, the tray, a changed text and an exclusion.
+- `editors.sh` checks the field layer alone, also with accents and an emoji.
+- `tests/access.rs` uses a mock editor that lies, hangs, garbles, is read-only or has a password field.
+- `editor/tests/actions.rs` covers the window. Twenty deliberate faults each failed a test.
+- Only GNOME Text Editor, Kate and KWrite are written to.
+- Clipboard ownership is not at stake, since the clipboard is not used for writing.
+- Decision: with any exclusion, an unknown program is not read. Without one it is, since the user asked.
+- Open: rich replacement. No rich editor could be verified. Those installed here are snaps.
+- Open: VS Code, LibreOffice, OnlyOffice, browsers and online editors, in a real session.
+- Open: Replace original by hand in a real session of either desktop.
 
 ## v0.3 · Language resources and research
 

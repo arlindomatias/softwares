@@ -29,7 +29,7 @@ The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma al
 - It is a row in the window, not a popup at the pointer.
 - Remote entries wait for AI delivery. They are not shown.
 - If no selection can be read, a hint names the clipboard way.
-- The way back is Copy corrected text and paste.
+- The way back is Replace original where it works. Otherwise it is Copy corrected text and paste.
 
 ### Shortcut as implemented
 
@@ -53,6 +53,28 @@ The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma al
 3. Prefer a targeted edit preserving available rich formats. Warn and request confirmation before plain-text replacement when formatting may be lost. If clipboard transfer is necessary, preserve supported formats temporarily and restore only after consumer completion and only if Nativefy still owns that clipboard generation. Never overwrite a newer user copy.
 4. Confirm one write. Never retry an uncertain write. On success restore the previous visibility and editor context, including caret and dirty buffer. On failure keep the corrected text available. Explicit Copy leaves the new clipboard intact.
 
+### Replacement as implemented
+
+NAT-018 built this in `crates/nativefy-platform/src/access.rs`. It uses the accessibility bus, not the clipboard.
+
+1. The shortcut finds the active window and its focused field. It reads no text. It takes 300 ms at most for a program that hangs, 700 ms in all.
+2. After the choice it reads the selection and the text around it, once.
+3. Replace original reads all of it again. Any difference stops it.
+4. It inserts the new text, looks at the result, then deletes the old text and looks again.
+5. It never tries twice. An unclear result is reported as unclear.
+6. On success the window returns to the tray or to the view it had.
+
+- The new text goes in first. So a failure between both steps loses nothing.
+- Undo in the other editor therefore takes two steps.
+- Focus cannot be checked before the write, because Nativefy has it. The object, the whole text and the selection must be equal instead.
+- Only listed programs are written to. All of them hold plain text, so no format can be lost.
+- Rich text editors are not listed. They keep the copy way.
+- Nothing turns accessibility on. Qt programs show nothing while it is off.
+- No clipboard content is replaced, so none needs restoring.
+- An optional GNOME extension was assessed. It adds nothing here. See [the assessment](DESKTOP_CAPABILITIES.md#would-a-gnome-extension-help).
+
+**Exclusions.** Password fields and password managers are never read. The sixth menu entry adds the program at hand. If a program cannot be identified and the user excluded any, nothing is read. The clipboard entry always works, since the user copied that text.
+
 ## Tray and system surfaces
 
 No automatic startup at login. Close hides to tray by default once a visible recovery path exists. Users can choose Quit on close. If a desktop lacks tray support, keep a reachable minimized window. Offer Open Nativefy, Analyze clipboard, Open file…, Writing profile, English variant, Pause shortcuts, Settings, About and Quit. Suspend registrations when paused and clean up on exit.
@@ -75,3 +97,18 @@ Integrate Open with Nativefy, Analyze with Nativefy and Quick Import with Native
 ## Compatibility evidence
 
 Prioritize editors including VS Code, VSCodium, Cursor, LibreOffice Writer, OnlyOffice and Word, online editors Google Docs, Overleaf and Word Online, and simple editors GNOME Text Editor, Kate and Notepad. Use the relevant OS and browser. Record app version, compositor, shortcut, placement, capture, rich copy, replacement and fallback separately. Publish the tested matrix with limitations. A successful shortcut alone does not establish full integration.
+
+### Tested matrix
+
+2026-12-29, isolated GNOME 50.1 and KWin 6.6.7 sessions, `editors.sh` and `replace.sh`.
+
+| Editor | Mode | Evidence |
+|---|---|---|
+| GNOME Text Editor 50.1 | Full | Read, replace, undo and changed text, with accents and an emoji |
+| Kate 25.12.3 | Full, with accessibility on. Partial otherwise | Same |
+| KWrite 25.12.3 | Full, with accessibility on. Partial otherwise | Same |
+| Cursor 3.35.11 | Partial | It shows no field. Only the copy way is offered |
+| VS Code, LibreOffice, OnlyOffice, Firefox | Not tested | Snap packages. They do not run in the isolated session |
+| VSCodium, Word, Google Docs, Overleaf, Word Online, Notepad | Not tested | Not installed, online or on Windows |
+
+Partial and untested editors use the system selection and Copy corrected text. No editor needs more than that to work.

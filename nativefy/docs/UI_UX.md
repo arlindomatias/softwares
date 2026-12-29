@@ -83,6 +83,13 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - A prompt offers Copy, Discard or Cancel.
 - Keys are listed in the [README](../README.md#quick-review-keys).
 
+#### Replace original
+
+- The button is active only when the text can go back.
+- The bottom line names the program then.
+- A notice says why nothing was replaced, or that the result is unclear.
+- Settings, Exclusions lists the programs that are not read.
+
 #### One kind of issue
 
 - Fix spelling and Fix grammar open the first issue of that kind.

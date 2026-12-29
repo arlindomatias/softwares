@@ -30,6 +30,7 @@ fn opted_in() -> Preferences {
         release: Release::AtOnce,
         rigor: Rigor::Conservative,
         disabled_rules: vec!["Spaces".into()],
+        excluded_apps: vec!["kate".into()],
         substitutions: vec![("teh".into(), "the".into())],
         autocorrect: true,
         view: View {
@@ -453,6 +454,7 @@ fn only_a_changed_choice_adds_a_key() {
         "global_shortcut",
         "rigor",
         "disabled_rules",
+        "excluded_apps",
         "substitutions",
         "autocorrect",
         "view",
@@ -469,6 +471,7 @@ fn only_a_changed_choice_adds_a_key() {
         release: Release::AtOnce,
         rigor: Rigor::Strict,
         disabled_rules: vec!["AnA".into()],
+        excluded_apps: vec!["kate".into()],
         substitutions: vec![("a \"b\"".into(), "ç\\d".into()), ("x".into(), "".into())],
         autocorrect: true,
         ..Preferences::default()

@@ -1,9 +1,10 @@
 //! NAT-017: the action menu of the global shortcut, and reviews of one kind.
 
 use iced::Point;
-use nativefy_platform::Event;
+use nativefy_platform::{AccessError, Event, Field, Origin, Selected};
 
-use super::super::quick::Ask;
+use super::super::annotate::Label;
+use super::super::quick::{Ask, Source};
 use super::review::{Window, checked, ctrl, ctrl_shift, escape, f, found, key, report};
 use super::*;
 
@@ -235,4 +236,238 @@ fn the_real_checker_sorts_both_kinds() {
         checked.app.send(Message::ShowAll);
         assert!(found(&checked.app).len() > shown.len());
     }
+}
+
+/// The menu opened over that program, with a field that can be written to.
+fn over(app: &mut App, name: &str) {
+    app.send(Message::WindowFocus(false));
+    let origin = Origin {
+        app: Some(name.into()),
+        protected: false,
+        field: Some(Field::synthetic()),
+    };
+    app.send(Message::Located(origin));
+    app.send(Message::WindowFocus(true));
+}
+
+/// Chooses an entry and answers as the program would.
+fn answer(app: &mut App, choice: usize, found: Result<Selected, AccessError>) {
+    // The real read of the synthetic field would fail.
+    let _ = app.editor.update(Message::Choose(choice));
+    let request = app.editor.quick.requests;
+    let source = Source::Selection([None, Some(Label::Spelling)][choice]);
+    app.send(Message::Read(request, source, found));
+}
+
+/// Starts the write without running it, then reports `result`.
+fn write_back(app: &mut App, result: Result<(), AccessError>) {
+    let _ = app.editor.update(Message::ReplaceOriginal);
+    assert!(app.editor.quick.writing.is_some());
+    assert!(app.editor.quick.target.is_none(), "one write only");
+    app.send(Message::Replaced("kate".into(), result));
+}
+
+#[test]
+fn a_verified_field_is_read_and_written_back_once() {
+    let mut app = ready();
+    over(&mut app, "kate");
+    answer(&mut app, 1, Ok(Selected::synthetic("teh end")));
+    // The system selection is another text and is not asked for.
+    assert_eq!((app.text(), app.reads), ("teh end", 0));
+    report(&mut app, &[("teh", "SpellCheck", &["the"])]);
+    assert_eq!(app.editor.session.analysis.only(), Some(Label::Spelling));
+    app.send(Message::ReplaceOriginal);
+    assert!(notice(&app).contains("the same"));
+    app.send(Message::Accept(0));
+
+    let mut window = Window::new(app);
+    // The synthetic field does not answer, so nothing is written.
+    window.press(ctrl_shift("E", Code::KeyE));
+    let mut app = window.app;
+    assert!(notice(&app).contains("does not answer"), "{}", notice(&app));
+    assert_eq!(app.text(), "the end");
+    assert!(app.editor.quick_dirty());
+    app.send(Message::ReplaceOriginal);
+    assert!(notice(&app).contains("cannot be written back"));
+
+    // After a success the editor is back, with its draft.
+    app.send(Message::DiscardQuick);
+    over(&mut app, "kate");
+    answer(&mut app, 0, Ok(Selected::synthetic("teh end")));
+    app.type_in("x");
+    app.send(Message::ToggleQuick);
+    app.send(Message::ToggleQuick);
+    write_back(&mut app, Ok(()));
+    assert!(!app.editor.quick_dirty() && notice(&app).contains("two steps"));
+}
+
+#[test]
+fn success_goes_back_to_how_it_was() {
+    let mut app = ready();
+    over(&mut app, "kate");
+    answer(&mut app, 0, Ok(Selected::synthetic("teh")));
+    app.type_in("x");
+    write_back(&mut app, Ok(()));
+    assert!(!app.editor.quick.shown);
+    assert_eq!(app.text(), "my draft");
+    assert!(app.editor.dirty());
+
+    // From the tray, also when the shortcut is pressed twice.
+    for choice in [Some(()), None] {
+        let mut app = ready();
+        app.editor.reachable = true;
+        app.editor.tray_shown = true;
+        app.send(Message::CloseRequested);
+        app.send(Message::CloseRequested);
+        assert!(app.editor.hidden);
+        over(&mut app, "kate");
+        over(&mut app, "kate");
+        assert!(!app.editor.hidden);
+        if choice.is_none() {
+            app.send(Message::Cancel);
+            assert!(app.editor.hidden, "Escape goes back too");
+            continue;
+        }
+        answer(&mut app, 0, Ok(Selected::synthetic("teh")));
+        app.type_in("x");
+        write_back(&mut app, Ok(()));
+        assert!(app.editor.hidden && !app.editor.quick_dirty());
+        assert_eq!(app.editor.main().document.text(), "my draft");
+    }
+
+    // An edit made meanwhile keeps the window and stays unsaved.
+    let mut app = ready();
+    over(&mut app, "kate");
+    answer(&mut app, 0, Ok(Selected::synthetic("teh")));
+    app.type_in("x");
+    let _ = app.editor.update(Message::ReplaceOriginal);
+    app.type_in("y");
+    app.send(Message::Replaced("kate".into(), Ok(())));
+    assert!(app.editor.quick.shown && app.editor.quick_dirty());
+}
+
+#[test]
+fn a_failed_write_keeps_the_text_and_says_why() {
+    let cases = [
+        (AccessError::Changed, "changed there"),
+        (AccessError::ReadOnly, "read-only"),
+        (AccessError::Refused, "refused"),
+        (AccessError::Uncertain, "Look there first"),
+    ];
+    for (error, reason) in cases {
+        let mut app = ready();
+        over(&mut app, "kate");
+        answer(&mut app, 0, Ok(Selected::synthetic("teh")));
+        app.type_in("x");
+        write_back(&mut app, Err(error));
+        assert!(notice(&app).contains(reason), "{}", notice(&app));
+        assert_eq!(app.text(), "xteh");
+        assert!(app.editor.quick.shown && app.editor.quick_dirty());
+    }
+}
+
+#[test]
+fn a_target_never_belongs_to_another_text() {
+    // While a prompt waits, the target waits with its text.
+    let mut app = ready();
+    over(&mut app, "kate");
+    answer(&mut app, 0, Ok(Selected::synthetic("first")));
+    app.type_in("my ");
+    over(&mut app, "kwrite");
+    answer(&mut app, 0, Ok(Selected::synthetic("second")));
+    let target = |app: &App| app.editor.quick.target.as_ref().map(|t| t.app.clone());
+    assert_eq!(target(&app).as_deref(), Some("kate"));
+    // Unusable text changes neither.
+    over(&mut app, "other");
+    answer(&mut app, 0, Ok(Selected::synthetic("bad\0")));
+    assert_eq!(target(&app).as_deref(), Some("kate"));
+    app.send(Message::Discard);
+    assert_eq!(app.text(), "second");
+    assert_eq!(target(&app).as_deref(), Some("kwrite"));
+    // The clipboard has no field.
+    app.send(Message::AnalyzeClipboard);
+    assert_eq!((app.text(), target(&app)), ("copied text", None));
+
+    // Text typed after a discard was never there.
+    over(&mut app, "kate");
+    answer(&mut app, 0, Ok(Selected::synthetic("teh")));
+    app.send(Message::DiscardQuick);
+    app.type_in("mine");
+    assert_eq!(target(&app), None);
+    app.send(Message::DiscardQuick);
+    app.send(Message::AnalyzeClipboard);
+
+    // An answer that comes after another request is dropped.
+    over(&mut app, "kate");
+    let _ = app.editor.update(Message::Choose(0));
+    let old = app.editor.quick.requests;
+    over(&mut app, "kwrite");
+    let source = Source::Selection(None);
+    app.send(Message::Read(old, source, Ok(Selected::synthetic("late"))));
+    assert_eq!((app.text(), target(&app)), ("copied text", None));
+}
+
+#[test]
+fn an_empty_field_selection_is_not_replaced_by_an_old_one() {
+    let mut app = ready();
+    over(&mut app, "kate");
+    answer(&mut app, 0, Err(AccessError::NothingSelected));
+    assert_eq!((app.reads, app.text()), (0, ""));
+    assert!(notice(&app).contains("Nothing is selected in kate"));
+    // Any other failure falls back to the system selection.
+    over(&mut app, "kate");
+    answer(&mut app, 0, Err(AccessError::Unsupported));
+    assert_eq!((app.reads, app.text()), (1, "teh selected text"));
+    assert!(app.editor.quick.target.is_none());
+}
+
+#[test]
+fn excluded_programs_and_password_fields_are_never_read() {
+    let located = |app: &mut App, name: Option<&str>, protected| {
+        let origin = Origin {
+            app: name.map(str::to_owned),
+            protected,
+            field: None,
+        };
+        app.send(Message::Located(origin));
+    };
+    let refused = |app: &mut App| {
+        app.send(Message::Choose(0));
+        assert_eq!((app.reads, app.text()), (0, "my draft"));
+        assert!(notice(app).contains("nothing is read"), "{}", notice(app));
+    };
+    let mut app = ready();
+    located(&mut app, Some("keepassxc"), false);
+    refused(&mut app);
+    located(&mut app, Some("kate"), true);
+    refused(&mut app);
+
+    // The sixth entry excludes the program at hand.
+    located(&mut app, Some("kate"), false);
+    let mut window = Window::new(app);
+    window.press(digit("6", Code::Digit6));
+    let mut app = window.app;
+    assert_eq!(app.editor.settings.excluded_apps, ["kate"]);
+    assert_eq!(app.reads, 0);
+    let (again, _) = Editor::boot(Ok(dirs(&app.folder)));
+    assert_eq!(again.settings.excluded_apps, ["kate"]);
+    located(&mut app, Some("kate"), false);
+    refused(&mut app);
+    // An unknown program could be that one.
+    located(&mut app, None, false);
+    refused(&mut app);
+    app.send(Message::QuickSelection);
+    assert_eq!(app.reads, 0);
+    located(&mut app, Some("other"), false);
+    app.send(Message::Choose(0));
+    assert_eq!((app.reads, app.text()), (1, "teh selected text"));
+
+    // The user can still ask for the clipboard, and take the choice back.
+    located(&mut app, Some("kate"), false);
+    app.send(Message::Choose(3));
+    assert_eq!(app.text(), "copied text");
+    app.send(Message::ToggleSettings);
+    app.send(Message::List(List::Apps));
+    app.send(Message::RemoveTerm(None));
+    assert!(app.editor.settings.excluded_apps.is_empty());
 }

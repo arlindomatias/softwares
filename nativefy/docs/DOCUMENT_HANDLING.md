@@ -16,7 +16,7 @@ Start empty by default. Opt-in restoration reopens the last saved path from disk
 
 ## Quick Review as implemented
 
-NAT-017 built this part. Replace original and Save As are not built.
+NAT-017 built this part. [Replace original](PLATFORM_INTEGRATION.md#replacement-as-implemented) came with NAT-018. Save As is not built.
 
 - It is plain text in memory only.
 - Nothing writes it to disk, settings or diagnostics.
