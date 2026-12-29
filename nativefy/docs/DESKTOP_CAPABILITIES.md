@@ -71,6 +71,27 @@ Live: `isGlobalShortcutAvailable` reported Ctrl+Alt+A as free in the user's Plas
 
 Source: [GlobalShortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html).
 
+### Nativefy implementation
+
+Observed on 2026-12-29 in the isolated harness. The client was the `desktop` example of `nativefy-platform`. Versions match the table above.
+
+| Case | GNOME | Plasma |
+|---|---|---|
+| App ID `nativefy`, without a dot | Accepted and bound | Accepted and bound |
+| No desktop file, or missing `Exec` program | `not-registered` | `not-registered` |
+| Accept, then press keys | Activated, with a token | Activated, without a token |
+| Deny | Denied | Denied, then NotBound |
+| Second launch, with and without file | Forwarded | Forwarded |
+| App restarts and binds again | Bound, keys work | Bound, keys work |
+| Backend dies | `backend-lost`, rebinding works | `backend-lost`, rebinding works |
+| Portal frontend dies | `portal-lost` | `portal-lost` |
+| Bind again after frontend death | Bound, **keys stay silent** | Bound, keys work |
+
+- GNOME sometimes asked for consent again after an app restart. Other runs did not. The cause is unknown.
+- GNOME likely keeps the dead session's key grab. That is not confirmed.
+- No activation token arrived on Plasma. A real session may refuse to raise the window.
+- The dot is needed for the bus name only.
+
 ## Menu position
 
 All observations are isolated. Fixtures asked for position 500,300 with the pointer near 640,420.

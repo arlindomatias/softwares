@@ -159,6 +159,15 @@ Implemented for NAT-012. [Controls and limits](SECURITY.md#local-only-enforcemen
 
 One logical GUI instance per user. A lightweight resident may launch a separate on-demand editor process if profiling justifies it. Keep a single owner for documents, shortcut and budget writes. Use a user-scoped session bus name or access-controlled local IPC. Validate command kinds, path lengths and caller identity. Forward open requests and activation signals without text in process arguments. Serialize simultaneous requests.
 
+`crates/nativefy-platform` implements forwarding and the shortcut on Linux. The window does not use it yet.
+
+- The first process owns `nativefy.Instance` on the session bus. A bus name needs a dot. The app ID stays `nativefy`.
+- A later launch calls `Activate` or `Open`, then exits. `Open` carries the path as bytes. Paths are absolute and at most 4096 bytes.
+- The owner checks that the caller is its own user.
+- Without a usable bus, the app runs alone. So does a launch that gets no answer.
+- The answer means the request is queued, not handled.
+- One thread serves the portal. It waits for events only.
+
 Default to lazy loading. Drop inactive analyzers, indexes and disposable rendering resources after a configurable idle interval. Offer immediate release and keep-warm options. Never evict dirty buffers. Pause workers on idle. Wake on events only. Select worker count using measured scaling and user limit. Power saving reduces concurrency and defers nonessential metrics.
 
 ## Persistence

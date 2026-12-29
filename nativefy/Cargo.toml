@@ -5,6 +5,7 @@ members = [
     "crates/nativefy-documents-probe",
     "crates/nativefy-engine",
     "crates/nativefy-gui",
+    "crates/nativefy-platform",
     "crates/nativefy-settings",
 ]
 exclude = ["third_party"]

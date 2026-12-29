@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Nativefy
+GenericName=English proofreader
+Comment=Proofread English offline
+Exec=nativefy %f
+Terminal=false
+Categories=Utility;TextTools;
+StartupWMClass=nativefy
