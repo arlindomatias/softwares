@@ -83,6 +83,14 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - A prompt offers Copy, Discard or Cancel.
 - Keys are listed in the [README](../README.md#quick-review-keys).
 
+### Review controls as implemented for NAT-014
+
+- The review panel offers Fix all with the number of safe changes.
+- The preview groups equal changes. The same key applies them.
+- Any edit or setting change closes the preview.
+- A finding can be ignored once, ignored in the document or have its rule turned off.
+- Settings have four pages. F4 moves between them.
+
 ## Editor and preferences
 
 Support Find and Replace (Ctrl+F and Ctrl+H), bounded regular expressions with preview, zoom, font family and size, line spacing, wrapping, optional line numbers, focus and fullscreen modes, keyboard remapping and editor context menu. Support undo and redo for editing and bulk changes. Provide pause, configurable delay and full recheck. Keep inactive future features out of the MVP interface.

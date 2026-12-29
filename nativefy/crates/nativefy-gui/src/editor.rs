@@ -21,7 +21,7 @@ use nativefy_documents::{
     DocumentFile, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
 use nativefy_platform::{Platform, ShortcutState};
-use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Theme};
+use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Rigor, Theme};
 
 mod analysis;
 mod annotate;
@@ -35,6 +35,7 @@ use annotate::{Annotated, Buffer, PADDING};
 use nativefy_documents::Kind;
 use nativefy_engine::{Outcome, Report};
 use quick::{Quick, Session, Source};
+use settings::List;
 
 const EDITOR_ID: &str = "editor";
 
@@ -68,8 +69,11 @@ pub struct Editor {
     /// What this session uses, saved or not.
     settings: Preferences,
     side: Side,
-    /// The selected term of the personal dictionary.
+    /// The list shown in the settings, and its selected entry.
+    list: List,
     term: usize,
+    /// A substitution being entered.
+    draft: (String, String),
     /// Every online feature must ask it first.
     network: NetworkPolicy,
     diagnostics: Diagnostics,
@@ -146,6 +150,12 @@ pub enum Message {
     Accept(usize),
     /// Ctrl+I.
     Ignore,
+    /// Ctrl+Shift+I. Every issue like it in this document.
+    IgnoreAll,
+    /// Ctrl+Shift+T.
+    TurnOffRule,
+    /// Ctrl+Shift+A. Opens the preview, then applies it.
+    FixAll,
     /// Ctrl+K.
     AddWord,
     /// F9.
@@ -158,6 +168,21 @@ pub enum Message {
     Dialect(Dialect),
     /// Ctrl+E.
     NextDialect,
+    Rigor(Rigor),
+    /// Ctrl+G.
+    NextRigor,
+    /// Ctrl+Shift+Y.
+    ToggleAutocorrect,
+    List(List),
+    /// F4.
+    NextList,
+    /// Ctrl+Shift+L.
+    NewSubstitution,
+    DraftFrom(String),
+    DraftTo(String),
+    /// Enter in the first field.
+    DraftNext,
+    AddSubstitution,
     Delay(u32),
     /// Ctrl+L.
     NextDelay,
@@ -231,7 +256,9 @@ impl Editor {
             dirs: None,
             settings: Preferences::default(),
             side: Side::default(),
+            list: List::default(),
             term: 0,
+            draft: Default::default(),
             network: NetworkPolicy::default(),
             diagnostics: diagnostics(true),
             started: Instant::now(),
@@ -429,7 +456,8 @@ impl Editor {
             Message::Loaded(result) => self.loaded(result),
             Message::Undo if self.editable() => {
                 let done = self.session.document.undo();
-                self.show(done);
+                self.show(done.clone());
+                self.keep_undone(done.as_ref());
             }
             Message::Redo if self.editable() => {
                 let done = self.session.document.redo();
@@ -507,6 +535,9 @@ impl Editor {
             }
             Message::Accept(rank) => return self.accept(rank),
             Message::Ignore => return self.ignore(),
+            Message::IgnoreAll => return self.ignore_all(),
+            Message::TurnOffRule => return self.turn_off_rule(),
+            Message::FixAll => return self.fix_all(),
             Message::AddWord => return self.add_word(),
             Message::TogglePanel
             | Message::ToggleSettings
@@ -514,6 +545,16 @@ impl Editor {
             | Message::NextTheme
             | Message::Dialect(_)
             | Message::NextDialect
+            | Message::Rigor(_)
+            | Message::NextRigor
+            | Message::ToggleAutocorrect
+            | Message::List(_)
+            | Message::NextList
+            | Message::NewSubstitution
+            | Message::DraftFrom(_)
+            | Message::DraftTo(_)
+            | Message::DraftNext
+            | Message::AddSubstitution
             | Message::Delay(_)
             | Message::NextDelay
             | Message::ToggleReopen
@@ -765,6 +806,10 @@ impl Editor {
             return;
         }
         let typed = matches!(edit, Edit::Insert(_));
+        let completes = match &edit {
+            Edit::Insert(c) => c.is_whitespace(),
+            edit => matches!(edit, Edit::Enter),
+        };
         self.session.popup = false;
         let unsupported = match &edit {
             Edit::Insert(c) => is_separator(*c),
@@ -813,6 +858,17 @@ impl Editor {
                 .analysis
                 .rebase(&done, self.session.document.text());
         }
+        if completes {
+            self.autocorrect();
+        }
+    }
+
+    fn move_caret(&mut self, offset: usize) {
+        let position = position(&self.session.content, offset);
+        self.session.content.move_to(Cursor {
+            position,
+            selection: None,
+        });
     }
 
     /// Brings the widget in step after undo or redo, with the caret at the
@@ -823,7 +879,19 @@ impl Editor {
         self.session.analysis.rebase(&done, new);
         self.session.popup = false;
         let [change] = done.changes() else {
-            self.session.content = Buffer::with_text(new);
+            // The caret stays with its text.
+            let mut at = caret(&self.session.content);
+            for change in done.changes().iter().rev() {
+                if change.range.end <= at {
+                    at = at - change.removed.len() + change.inserted.len();
+                } else if change.range.start < at {
+                    at = change.range.start + change.inserted.len();
+                }
+            }
+            if !done.changes().is_empty() {
+                self.session.content = Buffer::with_text(new);
+                self.move_caret(at);
+            }
             return;
         };
         let start = change.range.start;
@@ -846,11 +914,7 @@ impl Editor {
         // Positions inside a two byte line ending cannot be expressed.
         if self.session.content.text() != new {
             self.session.content = Buffer::with_text(new);
-            let position = position(&self.session.content, end);
-            self.session.content.move_to(Cursor {
-                position,
-                selection: None,
-            });
+            self.move_caret(end);
         }
     }
 
@@ -1027,6 +1091,7 @@ fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Messa
     match key {
         Key::Named(Named::Escape) => return Some(Message::Cancel),
         Key::Named(Named::F2) if plain => return Some(Message::StepTerm(!modifiers.shift())),
+        Key::Named(Named::F4) if plain => return Some(Message::NextList),
         Key::Named(Named::F7) if plain => {
             return Some(if modifiers.shift() {
                 Message::TogglePause
@@ -1070,6 +1135,12 @@ fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Messa
         ('d', false) => Message::Discard,
         ('r', false) => Message::Reload,
         ('i', false) => Message::Ignore,
+        ('i', true) => Message::IgnoreAll,
+        ('t', true) => Message::TurnOffRule,
+        ('a', true) => Message::FixAll,
+        ('g', false) => Message::NextRigor,
+        ('y', true) => Message::ToggleAutocorrect,
+        ('l', true) => Message::NewSubstitution,
         ('k', false) => Message::AddWord,
         ('k', true) => Message::RemoveTerm(None),
         ('n', true) => Message::ToggleOffline,

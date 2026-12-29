@@ -17,8 +17,10 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 - Strict Offline Mode is on by default.
 - This version has no online features.
 - Theme, English variant, delay and reopening are settings.
-- Every finding is labelled Probable. There is no Fix all.
-- Ignore lasts for the session. Dictionary words persist.
+- Most findings are labelled Probable. You decide on each.
+- Fix all covers four proven rules and your own substitutions. It shows a preview first.
+- Autocorrect is off by default. It applies only your substitutions.
+- An ignore lasts until the document closes. Words, rules and substitutions persist.
 - No screen-reader support. Iced 0.14 has none.
 - Unsaved text lives in memory only. There is no autosave. Logging out or killing the program loses it.
 
@@ -31,6 +33,10 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 | F8, Shift+F8 | Next or previous issue |
 | Ctrl+1 to Ctrl+5 | Accept that replacement |
 | Ctrl+I | Ignore the issue |
+| Ctrl+Shift+I | Ignore every issue like it in this document |
+| Ctrl+Shift+T | Turn off its rule |
+| Ctrl+Shift+A | Preview Fix all, then apply it |
+| Ctrl+Shift+L | Add a substitution |
 | Ctrl+K | Add the word to your dictionary |
 | Esc | Close the popup, then settings, then the selection |
 | F9 | Show or hide the review panel |
@@ -68,8 +74,11 @@ These work while settings are shown.
 | Ctrl+E | Other English variant |
 | Ctrl+L | Next delay |
 | Ctrl+Shift+O | Reopen the last saved file, on or off |
-| F2, Shift+F2 | Next or previous dictionary word |
-| Ctrl+Shift+K | Remove the selected word |
+| Ctrl+G | Next rigor level |
+| Ctrl+Shift+Y | Autocorrect, on or off |
+| F4 | Next page: general, dictionary, substitutions, rules |
+| F2, Shift+F2 | Next or previous entry of the page |
+| Ctrl+Shift+K | Remove the selected entry, or switch the rule |
 | Ctrl+Shift+G | Global shortcut, on or off |
 | Ctrl+Shift+N | Strict Offline Mode, on or off |
 | Ctrl+Shift+D | Diagnostics, on or off |

@@ -972,6 +972,7 @@ fn keystroke_cost() {
     }
 }
 
+mod controls;
 mod desktop;
 mod offline;
 mod quick;

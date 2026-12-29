@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use iced::widget::operation;
 use iced::widget::{button, column, row, text};
 use iced::{Element, Task, clipboard, window};
-use nativefy_core::{Document, Snapshot};
+use nativefy_core::{Document, Generation, Revision, Snapshot};
 use nativefy_documents::{LineEnding, MAX_BYTES, is_separator};
 
 use super::analysis::Analysis;
@@ -21,6 +21,9 @@ const SETTLE: Duration = Duration::from_millis(100);
 const NO_SELECTION: &str =
     "No selection could be read. Copy the text, then press Analyze clipboard (Ctrl+Shift+V).";
 
+/// A text and the settings it was checked with.
+pub type Version = (Revision, Generation);
+
 /// One text with its history, caret and findings.
 pub struct Session {
     pub document: Document,
@@ -30,6 +33,8 @@ pub struct Session {
     pub last_typed: Option<Instant>,
     /// The popup of the selected finding is open.
     pub popup: bool,
+    /// The text whose Fix all preview is open.
+    pub preview: Option<Version>,
     pub counts: Counts,
     pub analysis: Analysis,
 }
@@ -42,6 +47,7 @@ impl Default for Session {
             line_ending: LineEnding::default(),
             last_typed: None,
             popup: false,
+            preview: None,
             counts: Counts::default(),
             analysis: Analysis::default(),
         }
@@ -56,6 +62,16 @@ impl Session {
         self.line_ending = LineEnding::dominant(text);
         self.last_typed = None;
         self.popup = false;
+        self.preview = None;
+    }
+
+    pub fn version(&self) -> Version {
+        (self.document.revision(), self.document.generation())
+    }
+
+    /// The preview shows exactly what Fix all would apply now.
+    pub fn previewing(&self) -> bool {
+        self.preview == Some(self.version()) && self.analysis.done() && self.analysis.current()
     }
 }
 

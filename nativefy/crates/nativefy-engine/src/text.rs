@@ -86,6 +86,42 @@ pub(crate) fn code(text: &str) -> Vec<Range<usize>> {
     spans
 }
 
+/// The part of a token that `skipped` judges.
+fn core(text: &str, token: &Range<usize>) -> Range<usize> {
+    let core = text[token.clone()]
+        .trim_matches(WRAPPERS)
+        .trim_end_matches('.');
+    let start = core.as_ptr() as usize - text.as_ptr() as usize;
+    start..start + core.len()
+}
+
+/// Whether a range cuts into machine text instead of covering all of it.
+pub(crate) fn splits_token(text: &str, skipped: &[Range<usize>], range: &Range<usize>) -> bool {
+    skipped
+        .iter()
+        .filter(|token| range.start < token.end && token.start < range.end)
+        .map(|token| core(text, token))
+        .any(|core| core.start < range.start || range.end < core.end)
+}
+
+/// Every place where `word` stands alone, from left to right.
+pub(crate) fn whole_words<'a>(
+    text: &'a str,
+    word: &'a str,
+) -> impl Iterator<Item = Range<usize>> + 'a {
+    let joined = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let (first, last) = (
+        joined(word.chars().next()),
+        joined(word.chars().next_back()),
+    );
+    text.match_indices(word)
+        .map(|(start, found)| start..start + found.len())
+        .filter(move |range| {
+            !(first && joined(text[..range.start].chars().next_back()))
+                && !(last && joined(text[range.end..].chars().next()))
+        })
+}
+
 /// The text given to Harper: same byte length, hidden parts blanked out.
 pub(crate) struct Masked {
     pub text: String,

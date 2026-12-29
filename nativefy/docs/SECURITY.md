@@ -38,6 +38,6 @@ Diagnostics are configurable, local, minimal and content-free. Record component 
 
 **Diagnostics.** `Diagnostics` accepts fixed codes, durations and version numbers. No text, path or error body can enter it. It lives in memory and ends with the process. No file is written automatically. The user may save the report to a chosen file. It never replaces the open document. Turning diagnostics off erases the counts.
 
-**Stored text.** The dictionary holds only words the user added. The settings hold the last path only after opt-in. Ignored words stay in memory.
+**Stored text.** The dictionary holds only words the user added. The settings also hold the substitutions the user typed. The settings hold the last path only after opt-in. Ignored words stay in memory.
 
 Memory-only design limits intentional retention. Explain that OS swap, clipboard history, user backups and provider retention are outside the app's direct control. No claims of regulatory compliance.

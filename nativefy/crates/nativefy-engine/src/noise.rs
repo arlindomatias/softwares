@@ -33,6 +33,54 @@ const MAX_DISTANCE: usize = 2;
 /// A capitalized word this long and one edit from a known one is a typo.
 const MIN_NAME: usize = 7;
 
+/// Whether a High rule fired outside the plain cases its evidence covers.
+/// Then a person decides. See docs/SAFE_RULES_REPORT.md.
+pub(crate) fn is_unproven(rule: &str, flagged: &str, before: &str, after: &str) -> bool {
+    let letters = |c: Option<char>| c.is_some_and(char::is_alphabetic);
+    // A blank line ends the context, as in `is_noise`.
+    let before = before.rsplit("\n\n").next().unwrap_or(before);
+    match rule {
+        // Longer runs may align columns. Single blanks may come before ".5".
+        "Spaces" => {
+            flagged != "  "
+                || before.is_empty()
+                || before.ends_with(char::is_whitespace)
+                || after.is_empty()
+                || after.starts_with(char::is_whitespace)
+        }
+        // "Duran Duran" and "Vulpes vulpes" are names, "P. p." is short for
+        // one, and "in in-depth interviews" is right.
+        "RepeatedWords" => {
+            let mut words = flagged.split(' ');
+            let first = words.next().unwrap_or("");
+            let second = words.next().unwrap_or("");
+            words.next().is_some()
+                || first.to_lowercase() != second
+                || !second.chars().all(char::is_alphabetic)
+                || (first != second && !starts_sentence(before))
+                || after.starts_with('-')
+        }
+        // How an acronym or a letter is read is unknown.
+        "AnA" => {
+            let next = after.strip_prefix(' ').unwrap_or("");
+            let word = next.split(|c: char| !c.is_ascii_lowercase()).next();
+            // "arm A and arm B" holds a letter.
+            (flagged == "A" && !starts_sentence(before))
+                || word.is_none_or(|word| word.len() < 3)
+                || next[word.unwrap_or("").len()..].starts_with(char::is_alphanumeric)
+        }
+        // Only a blank before the comma. "f(x,y)" needs none after it.
+        "CommaFixes" => {
+            let mut left = before.chars().rev();
+            let next = after
+                .strip_prefix(", ")
+                .and_then(|next| next.chars().next());
+            flagged != " " || !(letters(left.next()) && letters(left.next()) && letters(next))
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn is_noise(
     rule: &str,
     flagged: &str,

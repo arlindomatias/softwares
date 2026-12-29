@@ -19,13 +19,14 @@ fn main() {
         let whole = 0..text.len();
         for f in analyzer.analyze(&document.snapshot(), std::slice::from_ref(&whole)) {
             println!(
-                "{id}\t{}\t{}\t{}\t{}\t{}\t{:?}",
+                "{id}\t{}\t{}\t{}\t{}\t{}\t{:?}\t{:?}",
                 f.rule,
                 f.range.start,
                 f.range.end,
                 f.expected,
                 f.replacements.join("|"),
-                f.category
+                f.category,
+                f.confidence
             );
         }
     }

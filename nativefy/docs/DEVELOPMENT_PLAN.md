@@ -263,9 +263,19 @@ Evidence, 2026-12-29. [Release notes](RELEASE_NOTES.md), [packaging](../packagin
 
 Depends on NAT-013.
 
-- [ ] Add rigor levels, rule toggles, document ignores, custom substitutions, safe Fix all and opt-in autocorrect.
-- [ ] Run T02 and T03 with conflicting edits and revoked personal entries.
-- [ ] **Acceptance** — One undo restores a batch. Disabled rules stay disabled. No protected edits.
+- [x] Add rigor levels, rule toggles, document ignores, custom substitutions, safe Fix all and opt-in autocorrect.
+- [x] Run T02 and T03 with conflicting edits and revoked personal entries.
+- [x] **Acceptance** — One undo restores a batch. Disabled rules stay disabled. No protected edits.
+
+Evidence, 2026-12-29. [Design](ARCHITECTURE.md#review-controls) and [safe rules](SAFE_RULES_REPORT.md).
+
+- `editor/tests/controls.rs` covers Fix all, conflicts, revoked entries, Markdown, CRLF and keys.
+- The random review sessions now include Fix all, autocorrect and Ignore all.
+- `controls.sh` passed by keyboard on isolated GNOME and Plasma sessions.
+- Settings with a new choice are refused by 0.1.0. It then uses defaults and says so.
+- 267 tests passed, 0 failed. Clippy and fmt are clean.
+- Not tried: the new controls with an input method. Text committed by one may skip autocorrect.
+- Open: the maintainer has not tried it by hand.
 
 ### NAT-015 — Finish editor controls
 

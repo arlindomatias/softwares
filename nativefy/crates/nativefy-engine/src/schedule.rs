@@ -11,9 +11,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use nativefy_core::{DocumentId, Finding, Generation, Revision, Snapshot};
+use nativefy_core::{DocumentId, Finding, Generation, Proposal, Revision, Snapshot};
 
-use crate::{Analyzer, Dialect};
+use crate::text::Normalized;
+use crate::{Analyzer, Dialect, Rigor, Substitution};
 
 /// Time between partial reports of a long pass.
 const PROGRESS: Duration = Duration::from_millis(200);
@@ -26,6 +27,10 @@ pub type Project = fn(&str) -> Vec<Range<usize>>;
 pub struct Config {
     pub dialect: Dialect,
     pub terms: Arc<[String]>,
+    pub rigor: Rigor,
+    /// Rule IDs that report nothing.
+    pub disabled: Arc<[String]>,
+    pub substitutions: Arc<[Substitution]>,
 }
 
 #[derive(Clone)]
@@ -133,6 +138,32 @@ fn key(text: &str, prose: &[Range<usize>]) -> Key {
     )
 }
 
+/// The substitution whose text ends at `end`, the longest if there are several.
+/// It loads nothing, so it may run while the user types.
+pub fn substitution_before(
+    snapshot: &Snapshot,
+    prose: &[Range<usize>],
+    end: usize,
+    substitutions: &[Substitution],
+) -> Option<Proposal> {
+    let text = snapshot.text();
+    let unit = units(text, prose)
+        .into_iter()
+        .find(|unit| unit[0].start < end && end <= unit[unit.len() - 1].end)?;
+    let base = unit[0].start;
+    let source = &text[base..unit[unit.len() - 1].end];
+    let (_, masked) = crate::mask(source, &unit);
+    let normalized = Normalized::new(&masked.text);
+    let (range, lint) =
+        crate::substitute(source, &masked, &normalized, &crate::usable(substitutions))
+            .into_iter()
+            .filter(|(range, _)| base + range.end == end)
+            .min_by_key(|(range, _)| range.start)?;
+    snapshot
+        .propose(base + range.start..end, lint.replacements[0].as_str())
+        .ok()
+}
+
 /// An analyzer with its block cache. The worker of a `Scheduler` runs one.
 pub struct Incremental {
     analyzer: Analyzer,
@@ -222,6 +253,10 @@ impl Incremental {
         self.cache.clear();
         self.analyzer.set_dialect(config.dialect);
         self.analyzer.set_personal_terms(config.terms.iter());
+        self.analyzer.set_rigor(config.rigor);
+        self.analyzer
+            .set_disabled_rules(config.disabled.iter().cloned());
+        self.analyzer.set_substitutions(&config.substitutions);
         self.applied = Some((generation, config.clone()));
     }
 
