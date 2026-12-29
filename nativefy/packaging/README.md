@@ -2,7 +2,15 @@
 
 `nativefy.desktop` names the application to the desktop. The file name must equal the app ID, `nativefy`. The shortcut portal refuses an app without it.
 
-The `.deb` is not built yet. It will install the binary as `nativefy`.
+## Ubuntu package
+
+`scripts/build-deb.sh` writes `target/package/deb/nativefy_VERSION_amd64.deb`.
+
+- `licenses.py` collects the license texts of the linked crates. It stops if one is missing.
+- `notices/dictionary.txt` holds the notices of the word list.
+- `demo.md` is the offline demo.
+- The program holds no path of the building computer. The script checks it.
+- A user-local desktop file hides the installed one. Remove it after installing the package.
 
 ## Logo
 

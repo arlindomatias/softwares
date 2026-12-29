@@ -48,7 +48,7 @@ Native requirements, observed on Ubuntu 26.04.1:
 - Text uses system fonts. None are bundled.
 - Theme detection needs the XDG desktop portal on the session bus.
 
-The Linux dependency tree has no HTTP or TLS client crate. License expressions of locked Linux crates are permissive or offer a permissive choice. Notices, attribution and advisories are not yet reviewed.
+The Linux dependency tree has no HTTP or TLS client crate. License expressions of locked Linux crates are permissive or offer a permissive choice. See [notices and advisories](#notices-and-advisories).
 
 Development only, added for the NAT-003 prototype: the `advanced` feature for a custom widget, and `iced_test` `=0.14.0` for headless tests. `iced_test` is MIT. Neither is built into the shipped binary. Licenses of its transitive crates are not yet reviewed.
 
@@ -74,9 +74,20 @@ Alternatives considered:
 
 Native requirements: a C compiler at build time. `build-essential` already provides one. No new runtime library is expected.
 
-No HTTP or TLS client crate is in the Linux tree. Notices and advisories are not yet reviewed.
+No HTTP or TLS client crate is in the Linux tree. See [notices and advisories](#notices-and-advisories).
 
 Cost: a stripped release program calling the whole API was 2,802,976 bytes. An empty program was 337,200 bytes. The difference is about 2.5 MB, mostly SQLite. No speed or memory benchmark was run.
+
+## Notices and advisories
+
+Reviewed on 2026-12-29 for NAT-013. 298 crates are linked into the Linux program.
+
+- Each one has a license text in the package. No GPL, LGPL or AGPL text applies.
+- `cssparser` and `dtoa-short` are MPL-2.0 and unchanged. The package says where their source is.
+- The versions were compared with the RustSec database of that day.
+- `zip` 8.6.0 has eight open advisories. Only the Weirpack files of Harper use it. Nativefy never opens them. No trace of it was found in the program.
+- `paste`, `ttf-parser`, `zbus_names`, `zvariant` and `zvariant_derive` are listed as unmaintained.
+- No other linked version is affected.
 
 ## Harper
 
@@ -110,7 +121,7 @@ Alternatives considered:
 - `quickcheck`. `proptest` shrinks text and edit sequences without custom code.
 - Hand written grapheme rules. They would drift from Unicode.
 
-Native requirements: none. Notices are not reviewed.
+Native requirements: none. See [notices and advisories](#notices-and-advisories).
 
 NAT-010 links the engine into the window. The release binary grew from 15,559,912 to 25,153,304 bytes. No external dependency was added. The Harper notices must ship with any distributed binary.
 
@@ -137,7 +148,7 @@ Risks:
 - `roxmltree` cannot write. Edits are byte splices and must be parsed again.
 - `zlib-rs` 0.6.10 does the decompression in Rust. It uses the Zlib license.
 
-Native requirements: none added at build or run time. No HTTP or TLS client crate is in the Linux tree. Notices and advisories are not reviewed. Size and speed were not measured, because nothing ships.
+Native requirements: none added at build or run time. No HTTP or TLS client crate is in the Linux tree. See [notices and advisories](#notices-and-advisories). Size and speed were not measured, because nothing ships.
 
 ## Documents and file dialogs
 
@@ -161,7 +172,7 @@ Alternatives considered:
 
 pulldown-cmark misreads a lone CR. See [ARCHITECTURE.md](ARCHITECTURE.md#documents-and-source-projection).
 
-Notices and advisories are not reviewed. The release binary grew from 14,556,720 to 15,549,184 bytes with NAT-009. That includes bundled SQLite from the settings crate.
+See [notices and advisories](#notices-and-advisories). The release binary grew from 14,556,720 to 15,549,184 bytes with NAT-009. That includes bundled SQLite from the settings crate.
 
 ## Desktop platform
 

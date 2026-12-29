@@ -242,9 +242,20 @@ Evidence, 2026-12-29, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](SECURITY.md#
 
 Depends on NAT-004, NAT-005, NAT-012.
 
-- [ ] Assemble the x86_64 .deb, notices, fixtures, compatibility notes and benchmark report.
+- [x] Assemble the x86_64 .deb, notices, fixtures, compatibility notes and benchmark report.
 - [ ] Install, upgrade and remove on clean Ubuntu GNOME and Plasma. Run T01–T05 and T11–T15 where applicable.
-- [ ] **Acceptance** — Document the offline demo, measured misses, known gaps and tested builds. Deferred integrations are absent from release claims.
+- [x] **Acceptance** — Document the offline demo, measured misses, known gaps and tested builds. Deferred integrations are absent from release claims.
+
+Evidence, 2026-12-29. [Release notes](RELEASE_NOTES.md), [packaging](../packaging/README.md) and [advisories](DEPENDENCIES.md#notices-and-advisories).
+
+- `scripts/build-deb.sh` built the package on Ubuntu 26.04.1. `lintian` reported only the missing manual page.
+- A minimal Ubuntu 26.04.1 installed it with its dependencies. An upgrade from a relabelled 0.0.9, removal and purge worked. User settings stayed.
+- The installed program ran there without a network. It showed on isolated GNOME and Plasma sessions.
+- `review-cycle.sh` passed on both and on X11 through XWayland.
+- `demo.sh` passed on both. American and British checks worked. The dialect survived a restart. This covers T01 in isolated sessions.
+- No Rust code changed. The last full test run was NAT-003.
+- Open: a clean full installation of GNOME and Plasma. T14 with power saving on the reference machine. T15 with a screen reader.
+- Nothing is published.
 
 ## v0.2 · Editing and desktop workflows
 

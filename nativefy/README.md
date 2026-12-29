@@ -94,6 +94,14 @@ cargo build --workspace --release --locked
 ./target/release/nativefy
 ```
 
+## Package
+
+```sh
+scripts/build-deb.sh
+```
+
+It writes `target/package/deb/nativefy_0.1.0_amd64.deb`. See the [release notes](docs/RELEASE_NOTES.md).
+
 ## Check
 
 ```sh
@@ -110,10 +118,10 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 | Crate | Role |
 |---|---|
 | `crates/nativefy-core` | Shared types. No GUI, file format or network code. |
-| `crates/nativefy-engine` | Harper adapter and incremental scheduler. [Not cleared to ship](docs/HARPER_AUDIT.md). |
+| `crates/nativefy-engine` | Harper adapter and incremental scheduler. [License audit](docs/HARPER_AUDIT.md). |
 | `crates/nativefy-documents` | TXT and Markdown reading, safe saving and source projection. |
 | `crates/nativefy-documents-probe` | NAT-005 experiment on DOCX, ODT and TeX. Not shipped. |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
 | `crates/nativefy-settings` | Preferences and personal terms. The window reads and changes them. |
 
-Original code is MIT licensed. See the repository [LICENSE](../LICENSE). Third-party notices are still required before distributing a binary.
+Original code is MIT licensed. See the repository [LICENSE](../LICENSE). The package carries the third-party notices. Do not distribute the binary without them.
