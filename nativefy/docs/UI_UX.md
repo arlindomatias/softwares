@@ -51,6 +51,16 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - Keys are listed in the [README](../README.md#review-keys). They cannot be remapped.
 - Markdown counts update when the check reports, not per keystroke.
 
+### Network and diagnostics (NAT-012)
+
+- Both switches are in the settings panel.
+- Ctrl+Shift+N switches Strict Offline Mode.
+- Ctrl+Shift+D switches diagnostics. Ctrl+Shift+R saves the report.
+- The panel says analysis always runs on this computer.
+- A separate line says whether the block is enforced.
+- It says this version has no online features.
+- It says this is not an operating system sandbox.
+
 ## Editor and preferences
 
 Support Find and Replace (Ctrl+F and Ctrl+H), bounded regular expressions with preview, zoom, font family and size, line spacing, wrapping, optional line numbers, focus and fullscreen modes, keyboard remapping and editor context menu. Support undo and redo for editing and bulk changes. Provide pause, configurable delay and full recheck. Keep inactive future features out of the MVP interface.

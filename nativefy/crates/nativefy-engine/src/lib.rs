@@ -95,6 +95,11 @@ struct Lint {
     replacements: Vec<String>,
 }
 
+/// The version of the analysis engine.
+pub fn analyzer_version() -> &'static str {
+    harper_core::core_version()
+}
+
 /// Loads Harper on the first text and keeps it until `release`.
 ///
 /// It is not `Send`. Create it on the worker thread that uses it, send

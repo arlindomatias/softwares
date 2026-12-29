@@ -33,6 +33,10 @@ pub struct Preferences {
     pub theme: Theme,
     pub analysis_delay_ms: u32,
     pub reopen_last_file: bool,
+    /// Blocks all network access.
+    pub strict_offline: bool,
+    /// Keeps content-free counts in memory.
+    pub diagnostics: bool,
 }
 
 impl Default for Preferences {
@@ -42,6 +46,8 @@ impl Default for Preferences {
             theme: Theme::default(),
             analysis_delay_ms: 400,
             reopen_last_file: false,
+            strict_offline: true,
+            diagnostics: true,
         }
     }
 }
@@ -58,7 +64,20 @@ struct FileFormat {
     analysis_delay_ms: u32,
     #[serde(default)]
     reopen_last_file: bool,
+    // Written only when off, so that 0.1.0 still reads an untouched choice.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    strict_offline: bool,
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    diagnostics: bool,
     last_file: Option<String>,
+}
+
+fn on() -> bool {
+    true
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
 }
 
 fn default_delay() -> u32 {
@@ -88,6 +107,8 @@ impl PreferencesStore {
                     theme: file.theme,
                     analysis_delay_ms: file.analysis_delay_ms,
                     reopen_last_file: file.reopen_last_file,
+                    strict_offline: file.strict_offline,
+                    diagnostics: file.diagnostics,
                 };
                 store.last_file = file.last_file.filter(|_| file.reopen_last_file);
             }
@@ -150,6 +171,8 @@ impl PreferencesStore {
             theme: preferences.theme,
             analysis_delay_ms: preferences.analysis_delay_ms,
             reopen_last_file: preferences.reopen_last_file,
+            strict_offline: preferences.strict_offline,
+            diagnostics: preferences.diagnostics,
             last_file: last_file.clone(),
         };
         let text = toml::to_string(&file).expect("preferences always serialize");

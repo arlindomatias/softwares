@@ -12,6 +12,8 @@ The current build is a plain editor for one TXT or Markdown file. It checks the 
 - Check all F7, pause or resume Shift+F7.
 - Review and settings keys are listed below.
 - Checking is local. It starts 400 ms after you stop typing.
+- Strict Offline Mode is on by default.
+- This version has no online features.
 - Theme, English variant, delay and reopening are settings.
 - Every finding is labelled Probable. There is no Fix all.
 - Ignore lasts for the session. Dictionary words persist.
@@ -42,6 +44,9 @@ These work while settings are shown.
 | Ctrl+Shift+O | Reopen the last saved file, on or off |
 | F2, Shift+F2 | Next or previous dictionary word |
 | Ctrl+Shift+K | Remove the selected word |
+| Ctrl+Shift+N | Strict Offline Mode, on or off |
+| Ctrl+Shift+D | Diagnostics, on or off |
+| Ctrl+Shift+R | Save the diagnostic report |
 
 ## Prerequisites
 

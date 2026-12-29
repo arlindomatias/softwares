@@ -23,3 +23,8 @@ rfd = { version = "=0.18.0", default-features = false, features = ["wayland", "x
 iced_test = "=0.14.0"
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 tempfile = "=3.27.0"
+
+# No harness, so that a child can panic on its main thread.
+[[test]]
+name = "panic"
+harness = false

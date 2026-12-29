@@ -169,3 +169,16 @@ Notices and advisories are not reviewed. The release binary grew from 14,556,720
 5. Candidate vocabulary sources include [MeSH](https://www.nlm.nih.gov/mesh/) and [Gene Ontology](https://geneontology.org/). Review each dataset and release separately. PubMed describes subject coverage. Indexing there conveys no license to redistribute articles or train models.
 
 Reference specifications for implementation include [XDG directories](https://specifications.freedesktop.org/basedir/latest/), [Secret Service](https://specifications.freedesktop.org/secret-service/latest/), [Windows credentials](https://learn.microsoft.com/en-us/windows/win32/api/wincred/) and [Windows shortcut registration](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerhotkey).
+
+## Network capability (NAT-012)
+
+A test reads `Cargo.lock` and refuses known network client crates. None is locked. Some locked crates can open sockets. The test fixes who uses them.
+
+| Crate | Used by | Why it is present |
+|---|---|---|
+| zbus | mundy | Session bus for the system color scheme |
+| async-io | zbus, mundy, async-process, async-signal | Socket readiness for that bus |
+| async-process | zbus | Process transports of that bus |
+| tokio | js-sys | WebAssembly only. Not built for Linux. |
+
+NAT-012 adds no dependency.

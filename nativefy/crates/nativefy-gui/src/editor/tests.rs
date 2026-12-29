@@ -926,6 +926,7 @@ fn keystroke_cost() {
     }
 }
 
+mod offline;
 mod review;
 mod screen;
 

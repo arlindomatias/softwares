@@ -187,9 +187,34 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](ARCHITECTURE
 
 Depends on NAT-007, NAT-011.
 
-- [ ] Create the central network policy and content-free diagnostics. Implement strict mode before online features.
-- [ ] Exercise T11 and T12 with offline startup, local actions and restart.
-- [ ] **Acceptance** — No background requests, secrets or manuscript markers appear.
+- [x] Create the central network policy and content-free diagnostics. Implement strict mode before online features.
+- [x] Exercise T11 and T12 with offline startup, local actions and restart.
+- [x] **Acceptance** — No background requests, secrets or manuscript markers appear.
+
+Evidence, 2026-12-29, Ubuntu 26.04.1 x86_64, Rust 1.100.1. [Design](SECURITY.md#local-only-enforcement-as-implemented-nat-012).
+
+- Format, lint, workspace tests and release build passed with `--locked`.
+- Policy tests cover refusal, cancellation across threads and no revival.
+- Settings tests cover a 0.1.0 file and damaged files.
+- A synthetic marker stayed out of settings, database and report.
+- It also stayed out of a child process's stdout and stderr.
+- Child processes panicked on the main and worker threads. No marker appeared.
+- The release binary without a display printed only the fixed line.
+- Cargo.lock holds no known network client.
+- Fifteen deliberate faults each failed a test.
+- The release binary ran in isolated KWin with its own D-Bus.
+- Idle, accept, undo, save, ignore and full check ran there.
+- Strict mode off and on, dialect change and restart ran there.
+- `strace -f -e trace=network` showed only `AF_UNIX`.
+- Startup also ran in a network namespace without interfaces.
+- Open: no online feature exists. No transfer was ever cancelled.
+- Open: T11 corrupt packs and locked credential store do not exist yet.
+- Open: T12 during downloads, AI, updates and helpers.
+- Open: the policy is not a sandbox. A TCP session bus would pass.
+- Open: the report dialog was not operated in a real session.
+- Open: `WAYLAND_DEBUG` would print the window title with the file name.
+- Open: F8 and F9 from `xdotool` under Xwayland had no effect.
+- Open: no GNOME run. No key was pressed by hand.
 
 ### NAT-013 — Package and qualify the MVP
 

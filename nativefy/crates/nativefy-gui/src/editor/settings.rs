@@ -3,11 +3,12 @@
 use iced::widget::operation;
 use iced::widget::{Space, button, column, container, row, scrollable, text};
 use iced::{Element, Fill, Task};
+use nativefy_core::Code;
 use nativefy_engine::Dialect as Checked;
 use nativefy_settings::{Dialect, Preferences, Theme};
 
 use super::review::{PANEL_WIDTH, plural};
-use super::{EDITOR_ID, Editor, Message, Side};
+use super::{EDITOR_ID, Editor, Message, Side, pick_save};
 
 const DELAYS: [u32; 4] = [200, 400, 800, 1500];
 const THEMES: [(Theme, &str); 3] = [
@@ -35,10 +36,12 @@ impl Editor {
                 };
                 self.popup = false;
             }
-            Message::Theme(theme) => self.store(Preferences {
-                theme,
-                ..self.settings.clone()
-            }),
+            Message::Theme(theme) => {
+                self.store(Preferences {
+                    theme,
+                    ..self.settings.clone()
+                });
+            }
             Message::Dialect(dialect) => self.set_dialect(dialect),
             Message::Delay(analysis_delay_ms) => self.set_delay(analysis_delay_ms),
             Message::RemoveTerm(Some(index)) => self.remove_term(index),
@@ -62,10 +65,26 @@ impl Editor {
                     .find(|&&d| d > self.settings.analysis_delay_ms);
                 self.set_delay(*next.unwrap_or(&DELAYS[0]));
             }
-            Message::ToggleReopen => self.store(Preferences {
-                reopen_last_file: !self.settings.reopen_last_file,
-                ..self.settings.clone()
-            }),
+            Message::ToggleReopen => {
+                self.store(Preferences {
+                    reopen_last_file: !self.settings.reopen_last_file,
+                    ..self.settings.clone()
+                });
+            }
+            Message::ToggleOffline => self.set_strict(!self.settings.strict_offline),
+            Message::ToggleDiagnostics => {
+                let diagnostics = !self.settings.diagnostics;
+                self.diagnostics.set_enabled(diagnostics);
+                self.store(Preferences {
+                    diagnostics,
+                    ..self.settings.clone()
+                });
+            }
+            Message::SaveDiagnostics if self.diagnostics.enabled() && !self.picking => {
+                self.picking = true;
+                return pick_save(None, "nativefy-diagnostics.txt".into())
+                    .map(Message::DiagnosticsPicked);
+            }
             Message::StepTerm(forward) => {
                 let count = self.analysis.config().terms.len();
                 if count > 0 {
@@ -79,13 +98,35 @@ impl Editor {
         operation::focus(EDITOR_ID)
     }
 
-    /// Uses the settings and tries to save them.
-    fn store(&mut self, preferences: Preferences) {
+    /// Uses the settings and tries to save them. True if they were saved.
+    fn store(&mut self, preferences: Preferences) -> bool {
         self.settings = preferences.clone();
-        if let Some(store) = &mut self.preferences
-            && let Err(error) = store.save(preferences)
-        {
+        let Some(store) = &mut self.preferences else {
+            return false;
+        };
+        if let Err(error) = store.save(preferences) {
+            self.diagnostics.count(Code::PreferencesFailed);
             self.notice = Some(format!("Not saved for the next start. {error}"));
+            return false;
+        }
+        true
+    }
+
+    /// Blocking takes effect at once. Unblocking only once it is saved.
+    fn set_strict(&mut self, strict_offline: bool) {
+        if strict_offline {
+            self.network.set_strict(true);
+        }
+        let previous = self.settings.clone();
+        if self.store(Preferences {
+            strict_offline,
+            ..previous.clone()
+        }) {
+            self.network.set_strict(strict_offline);
+        } else if !strict_offline {
+            self.settings = previous;
+            self.notice =
+                Some("Strict Offline Mode stays on. The change could not be saved.".into());
         }
     }
 
@@ -166,6 +207,18 @@ impl Editor {
             if now.reopen_last_file { "on" } else { "off" }
         );
 
+        let on = |on| if on { "on" } else { "off" };
+        let offline = format!("Strict Offline Mode: {}", on(now.strict_offline));
+        let enforced = if self.network.strict() {
+            "Nativefy refuses network access in its own code."
+        } else {
+            "The network block is not enforced."
+        };
+        let recording = format!("Diagnostics: {}", on(now.diagnostics));
+        let report = button(text("Save report").size(14))
+            .style(button::secondary)
+            .on_press_maybe(now.diagnostics.then_some(Message::SaveDiagnostics));
+
         let terms = &self.analysis.config().terms;
         let mut list = column![].spacing(4);
         let first = self.term / TERMS * TERMS;
@@ -203,6 +256,17 @@ impl Editor {
             )),
             text(hint).size(13),
             list,
+            text("Network (Ctrl+Shift+N)"),
+            choice(offline, now.strict_offline, Message::ToggleOffline),
+            text("Analysis always runs on this computer.").size(13),
+            text(enforced).size(13),
+            text("This version has no online features.").size(13),
+            text("This is not an operating system sandbox.").size(13),
+            text("Diagnostics (Ctrl+Shift+D)"),
+            choice(recording, now.diagnostics, Message::ToggleDiagnostics),
+            text("Counts and times only. Never sent.").size(13),
+            report,
+            text("(Ctrl+Shift+R)").size(13),
         ]
         .spacing(8);
 

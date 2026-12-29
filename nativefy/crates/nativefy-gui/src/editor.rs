@@ -12,7 +12,10 @@ use iced::widget::text_editor::{
 };
 use iced::widget::{Space, button, column, container, operation, row, text};
 use iced::{Element, Fill, Subscription, Task, event, window};
-use nativefy_core::{Document, DocumentId, IDENTITY, Revision, Snapshot, Transaction};
+use nativefy_core::{
+    Code, Diagnostics, Document, DocumentId, IDENTITY, NetworkPolicy, Revision, Snapshot,
+    Transaction, Version,
+};
 use nativefy_documents::{
     DocumentFile, LineEnding, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
@@ -26,7 +29,7 @@ mod settings;
 use analysis::Analysis;
 use annotate::{Annotated, Buffer, PADDING};
 use nativefy_documents::Kind;
-use nativefy_engine::Report;
+use nativefy_engine::{Outcome, Report};
 
 const EDITOR_ID: &str = "editor";
 
@@ -64,6 +67,11 @@ pub struct Editor {
     /// The selected term of the personal dictionary.
     term: usize,
     counts: Counts,
+    /// Every online feature must ask it first.
+    network: NetworkPolicy,
+    diagnostics: Diagnostics,
+    /// When the running open or save began.
+    started: Instant,
 }
 
 /// What the right side shows.
@@ -153,6 +161,13 @@ pub enum Message {
     StepTerm(bool),
     /// Ctrl+Shift+K removes the selected one.
     RemoveTerm(Option<usize>),
+    /// Ctrl+Shift+N. Strict Offline Mode.
+    ToggleOffline,
+    /// Ctrl+Shift+D.
+    ToggleDiagnostics,
+    /// Ctrl+Shift+R.
+    SaveDiagnostics,
+    DiagnosticsPicked(Option<PathBuf>),
 }
 
 impl Editor {
@@ -182,6 +197,9 @@ impl Editor {
             popup: false,
             term: 0,
             counts: Counts::default(),
+            network: NetworkPolicy::default(),
+            diagnostics: diagnostics(true),
+            started: Instant::now(),
         };
         let mut reopen = None;
         match dirs {
@@ -190,6 +208,14 @@ impl Editor {
                 let (config, problem) = analysis::config(&dirs, &store);
                 editor.analysis = Analysis::new(store.preferences(), config);
                 editor.settings = store.preferences().clone();
+                editor.network.set_strict(editor.settings.strict_offline);
+                editor.diagnostics = diagnostics(editor.settings.diagnostics);
+                if store.problem().is_some() {
+                    editor.diagnostics.count(Code::PreferencesFailed);
+                }
+                if problem.is_some() {
+                    editor.diagnostics.count(Code::DictionaryFailed);
+                }
                 if let Some(problem) = store.problem().map(|p| p.to_string()).or(problem) {
                     editor.notice = Some(problem);
                 }
@@ -204,6 +230,7 @@ impl Editor {
             }
             Err(error) => editor.notice = Some(error.to_string()),
         }
+        editor.diagnostics.count(Code::Startup);
         let load = reopen.map_or_else(Task::none, |path| editor.load(path));
         (editor, Task::batch([operation::focus(EDITOR_ID), load]))
     }
@@ -351,7 +378,14 @@ impl Editor {
             }
             Message::CheckAll => self.analysis.check_all(),
             Message::TogglePause => self.analysis.toggle_pause(),
-            Message::Analyzed(report) => self.analysis.report(report),
+            Message::Analyzed(report) => {
+                match report.outcome {
+                    Outcome::Partial(_) => {}
+                    Outcome::Complete(_) => self.diagnostics.count(Code::AnalysisComplete),
+                    Outcome::Failed => self.diagnostics.count(Code::AnalysisFailed),
+                }
+                self.analysis.report(report);
+            }
             Message::Show(index) => {
                 self.analysis.select(Some(index));
                 self.popup = true;
@@ -384,7 +418,17 @@ impl Editor {
             | Message::NextDelay
             | Message::ToggleReopen
             | Message::StepTerm(_)
-            | Message::RemoveTerm(_) => return self.change_settings(message),
+            | Message::RemoveTerm(_)
+            | Message::ToggleOffline
+            | Message::ToggleDiagnostics
+            | Message::SaveDiagnostics => return self.change_settings(message),
+            Message::DiagnosticsPicked(path) => {
+                self.picking = false;
+                match path {
+                    Some(path) => self.write_diagnostics(&path),
+                    None => self.notice = Some(no_dialog_notice()),
+                }
+            }
             Message::New
             | Message::Open
             | Message::SaveAs
@@ -453,6 +497,7 @@ impl Editor {
 
     fn load(&mut self, path: PathBuf) -> Task<Message> {
         self.loading = true;
+        self.started = Instant::now();
         self.notice = Some("Opening…".into());
         Task::perform(
             async move { nativefy_documents::open(&path) },
@@ -464,13 +509,18 @@ impl Editor {
         self.loading = false;
         match result {
             Ok((file, new)) => {
+                self.diagnostics
+                    .time(Code::DocumentOpened, self.started.elapsed());
                 self.replace(&new);
                 self.bom = file.has_bom();
                 self.file = Some(file);
                 self.notice = None;
             }
             // The current document stays.
-            Err(error) => self.notice = Some(error.to_string()),
+            Err(error) => {
+                self.diagnostics.count(Code::DocumentOpenFailed);
+                self.notice = Some(error.to_string());
+            }
         }
     }
 
@@ -498,7 +548,7 @@ impl Editor {
         } else {
             "Untitled.txt".into()
         };
-        pick_save(self.folder(), name)
+        pick_save(self.folder(), name).map(Message::SavePicked)
     }
 
     /// Saves to the file of the document, or to `target`.
@@ -514,6 +564,7 @@ impl Editor {
         self.document.break_undo_group();
         let snapshot = self.document.snapshot();
         self.saving = Some((snapshot.clone(), target.is_some()));
+        self.started = Instant::now();
         self.notice = Some("Saving…".into());
         let (file, bom) = (self.file.clone(), self.bom);
         Task::perform(
@@ -536,6 +587,8 @@ impl Editor {
         };
         match result {
             Ok(saved) => {
+                self.diagnostics
+                    .time(Code::DocumentSaved, self.started.elapsed());
                 let mut notice = if saved.written {
                     "Saved.".to_owned()
                 } else {
@@ -547,6 +600,7 @@ impl Editor {
                 if let Some(store) = &mut self.preferences
                     && let Err(error) = store.record_saved_path(saved.file.path())
                 {
+                    self.diagnostics.count(Code::PreferencesFailed);
                     notice.push_str(&format!(" {error}"));
                 }
                 self.notice = Some(notice);
@@ -557,6 +611,7 @@ impl Editor {
                 }
             }
             Err(error) => {
+                self.diagnostics.count(Code::DocumentSaveFailed);
                 self.saved = None;
                 self.after_save = None;
                 self.notice = Some(error.to_string());
@@ -566,6 +621,27 @@ impl Editor {
             }
         }
         Task::none()
+    }
+
+    /// Writes the report where the user chose, but never over the document.
+    fn write_diagnostics(&mut self, target: &Path) {
+        let resolved = target.canonicalize().unwrap_or_else(|_| target.to_owned());
+        if self.file.as_ref().is_some_and(|f| f.path() == resolved) {
+            self.notice = Some("Report not saved. Choose another file.".into());
+            return;
+        }
+        let report = self.diagnostics.report(self.network.strict());
+        self.notice = Some(
+            match nativefy_documents::save_as(target, &report, false, None) {
+                Ok(saved) => match saved.backup {
+                    Some(backup) => {
+                        format!("Report saved. Previous version: {}", backup.display())
+                    }
+                    None => "Report saved.".into(),
+                },
+                Err(error) => format!("Report: {error}"),
+            },
+        );
     }
 
     fn edit(&mut self, action: Action) {
@@ -780,6 +856,10 @@ impl Editor {
     }
 }
 
+fn diagnostics(enabled: bool) -> Diagnostics {
+    Diagnostics::new(enabled, Version::parse(nativefy_engine::analyzer_version()))
+}
+
 fn too_large_notice() -> String {
     format!(
         "Not added. A document can hold {} MiB at most.",
@@ -844,6 +924,9 @@ fn shortcut(key: &Key, physical: Physical, modifiers: Modifiers) -> Option<Messa
         ('i', false) => Message::Ignore,
         ('k', false) => Message::AddWord,
         ('k', true) => Message::RemoveTerm(None),
+        ('n', true) => Message::ToggleOffline,
+        ('d', true) => Message::ToggleDiagnostics,
+        ('r', true) => Message::SaveDiagnostics,
         (',', _) => Message::ToggleSettings,
         ('t', false) => Message::NextTheme,
         ('e', false) => Message::NextDialect,
@@ -915,7 +998,7 @@ fn pick_open(folder: Option<PathBuf>) -> Task<Message> {
     .map(Message::OpenPicked)
 }
 
-fn pick_save(folder: Option<PathBuf>, name: String) -> Task<Message> {
+fn pick_save(folder: Option<PathBuf>, name: String) -> Task<Option<PathBuf>> {
     pick(move |window| {
         let mut dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
@@ -926,7 +1009,6 @@ fn pick_save(folder: Option<PathBuf>, name: String) -> Task<Message> {
         }
         dialog.save_file()
     })
-    .map(Message::SavePicked)
 }
 
 /// Runs a dialog attached to the window, off the event loop.
