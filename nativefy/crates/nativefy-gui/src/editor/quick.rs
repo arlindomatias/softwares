@@ -1,0 +1,346 @@
+//! Quick Review: a temporary buffer for text from another program. It lives in
+//! memory only. No code here writes to disk.
+
+use std::time::{Duration, Instant};
+
+use iced::widget::operation;
+use iced::widget::{button, column, row, text};
+use iced::{Element, Task, clipboard, window};
+use nativefy_core::{Document, Snapshot};
+use nativefy_documents::{LineEnding, MAX_BYTES, is_separator};
+
+use super::analysis::Analysis;
+use super::annotate::Buffer;
+use super::{Counts, EDITOR_ID, Editor, Message, too_large_notice};
+
+/// How long a window brought forward may take to get the focus.
+const FOCUS_WAIT: Duration = Duration::from_secs(2);
+/// The clipboard connection learns of the focus on its own thread.
+const SETTLE: Duration = Duration::from_millis(100);
+
+const NO_SELECTION: &str =
+    "No selection could be read. Copy the text, then press Analyze clipboard (Ctrl+Shift+V).";
+
+/// One text with its history, caret and findings.
+pub struct Session {
+    pub document: Document,
+    pub content: Buffer,
+    /// Used by Enter and paste.
+    pub line_ending: LineEnding,
+    pub last_typed: Option<Instant>,
+    /// The popup of the selected finding is open.
+    pub popup: bool,
+    pub counts: Counts,
+    pub analysis: Analysis,
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            document: Document::new(""),
+            content: Buffer::with_text(""),
+            line_ending: LineEnding::default(),
+            last_typed: None,
+            popup: false,
+            counts: Counts::default(),
+            analysis: Analysis::default(),
+        }
+    }
+}
+
+impl Session {
+    /// Starts over with `text`. The analysis sees a new document.
+    pub fn load(&mut self, text: &str) {
+        self.document = Document::new(text);
+        self.content = Buffer::with_text(text);
+        self.line_ending = LineEnding::dominant(text);
+        self.last_typed = None;
+        self.popup = false;
+    }
+}
+
+/// Where the text came from. The program that held it is unknown.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    Selection,
+    Clipboard,
+}
+
+/// What would lose the edits of Quick Review.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    Replace(Source, String),
+    Close,
+}
+
+pub struct Quick {
+    /// Quick Review is the visible view.
+    pub shown: bool,
+    /// The text as it arrived or was last copied. Other text is unsaved.
+    clean: Snapshot,
+    pub ask: Option<Ask>,
+    source: Option<Source>,
+    /// The selection request that waits for the focus.
+    awaiting: Option<u64>,
+    requests: u64,
+}
+
+impl Quick {
+    pub fn new(clean: Snapshot) -> Self {
+        Self {
+            shown: false,
+            clean,
+            ask: None,
+            source: None,
+            awaiting: None,
+            requests: 0,
+        }
+    }
+}
+
+/// Sends `message` once after `wait`.
+fn after(wait: Duration, message: Message) -> Task<Message> {
+    let (sender, receiver) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        let _ = sender.send(());
+    });
+    Task::perform(receiver, move |_| message.clone())
+}
+
+impl Editor {
+    /// The editor document, visible or not.
+    pub(super) fn main(&self) -> &Session {
+        if self.quick.shown {
+            &self.parked
+        } else {
+            &self.session
+        }
+    }
+
+    pub(super) fn main_mut(&mut self) -> &mut Session {
+        if self.quick.shown {
+            &mut self.parked
+        } else {
+            &mut self.session
+        }
+    }
+
+    pub(super) fn quick_dirty(&self) -> bool {
+        let session = if self.quick.shown {
+            &self.session
+        } else {
+            &self.parked
+        };
+        session.document.text() != self.quick.clean.text()
+    }
+
+    /// Switches views. Each keeps its own text, caret and history.
+    pub(super) fn show_view(&mut self, quick: bool) {
+        if self.quick.shown == quick {
+            return;
+        }
+        std::mem::swap(&mut self.session, &mut self.parked);
+        self.quick.shown = quick;
+        self.quick.awaiting = None;
+        self.session.document.break_undo_group();
+        self.session.analysis.resume_view();
+    }
+
+    /// Brings the window forward, as far as the desktop allows. The desktop
+    /// may know the current title or `other`.
+    pub(super) fn raise(&self, other: String) -> Task<Message> {
+        let focused = self.focused;
+        if !focused && let Some(platform) = &self.platform {
+            platform.raise(vec![self.title(), other]);
+        }
+        // Wayland ignores the first two. The last one asks the compositor.
+        window::oldest().and_then(move |id| {
+            let attention = (!focused).then_some(window::UserAttention::Informational);
+            Task::batch([
+                window::minimize(id, false),
+                window::gain_focus(id),
+                window::request_user_attention(id, attention),
+            ])
+        })
+    }
+
+    /// Brings the window forward and reads PRIMARY once, when it has focus.
+    pub(super) fn check_selection(&mut self) -> Task<Message> {
+        let before = self.title();
+        self.show_view(true);
+        let raise = self.raise(before);
+        self.quick.requests += 1;
+        self.quick.awaiting = Some(self.quick.requests);
+        let next = if self.focused {
+            self.read_selection(self.quick.requests)
+        } else {
+            self.notice = Some("Waiting for the window to get the focus…".into());
+            after(FOCUS_WAIT, Message::FocusTimeout(self.quick.requests))
+        };
+        Task::batch([raise, operation::focus(EDITOR_ID), next])
+    }
+
+    pub(super) fn window_focus(&mut self, focused: bool) -> Task<Message> {
+        self.focused = focused;
+        match self.quick.awaiting {
+            Some(request) if focused => after(SETTLE, Message::ReadSelection(request)),
+            _ => Task::none(),
+        }
+    }
+
+    pub(super) fn focus_timeout(&mut self, request: u64) {
+        if self.quick.awaiting == Some(request) && !self.focused {
+            self.quick.awaiting = None;
+            self.quick.source = None;
+            self.notice = Some(NO_SELECTION.into());
+        }
+    }
+
+    pub(super) fn read_selection(&mut self, request: u64) -> Task<Message> {
+        if self.quick.awaiting != Some(request) {
+            return Task::none();
+        }
+        self.quick.awaiting = None;
+        clipboard::read_primary().map(|found| Message::Received(Source::Selection, found))
+    }
+
+    pub(super) fn analyze_clipboard(&mut self) -> Task<Message> {
+        self.show_view(true);
+        self.quick.awaiting = None;
+        Task::batch([
+            operation::focus(EDITOR_ID),
+            clipboard::read().map(|found| Message::Received(Source::Clipboard, found)),
+        ])
+    }
+
+    /// New text for Quick Review, with the limits of paste.
+    pub(super) fn received(&mut self, source: Source, found: Option<String>) -> Task<Message> {
+        self.show_view(true);
+        let Some(new) = found.filter(|new| !new.trim().is_empty()) else {
+            self.quick.source = None;
+            self.notice = Some(match source {
+                Source::Selection => NO_SELECTION.into(),
+                Source::Clipboard => "The clipboard holds no text that can be read.".into(),
+            });
+            return operation::focus(EDITOR_ID);
+        };
+        if new.contains(|c| c == '\0' || is_separator(c)) {
+            self.notice = Some("Not added. The text contains NUL or a paragraph separator.".into());
+        } else if new.len() > MAX_BYTES - 3 {
+            self.notice = Some(too_large_notice());
+        } else if self.quick_dirty() {
+            self.session.popup = false;
+            self.notice = None;
+            self.quick.ask = Some(Ask::Replace(source, new));
+        } else {
+            self.fill(Some(source), &new);
+        }
+        operation::focus(EDITOR_ID)
+    }
+
+    /// Replaces the visible Quick Review text.
+    fn fill(&mut self, source: Option<Source>, new: &str) {
+        self.session.load(new);
+        self.quick.clean = self.session.document.snapshot();
+        self.quick.source = source;
+        self.quick.ask = None;
+        self.notice = None;
+    }
+
+    pub(super) fn ask_to_close(&mut self) {
+        self.show_view(true);
+        self.session.popup = false;
+        self.notice = None;
+        self.quick.ask = Some(Ask::Close);
+    }
+
+    pub(super) fn copy_quick(&mut self) -> Task<Message> {
+        let all = self.session.document.text().to_owned();
+        if all.is_empty() {
+            self.notice = Some("Nothing to copy.".into());
+            return Task::none();
+        }
+        self.quick.clean = self.session.document.snapshot();
+        match self.quick.ask.take() {
+            Some(Ask::Replace(source, new)) => self.fill(Some(source), &new),
+            // On Wayland the clipboard can empty when its owner exits.
+            _ => self.notice = Some("Copied. Paste it before closing Nativefy.".into()),
+        }
+        Task::batch([clipboard::write(all), operation::focus(EDITOR_ID)])
+    }
+
+    /// The user chose to lose the edits that a prompt asked about.
+    pub(super) fn discard_asked(&mut self) -> Task<Message> {
+        match self.quick.ask.take() {
+            Some(Ask::Replace(source, new)) => {
+                self.fill(Some(source), &new);
+                operation::focus(EDITOR_ID)
+            }
+            // The editor may have unsaved work of its own.
+            Some(Ask::Close) => {
+                self.fill(None, "");
+                self.show_view(false);
+                self.apply(Message::CloseRequested)
+            }
+            None => Task::none(),
+        }
+    }
+
+    pub(super) fn discard_quick(&mut self) -> Task<Message> {
+        if self.quick.ask.is_some() {
+            return self.discard_asked();
+        }
+        self.quick.awaiting = None;
+        self.fill(None, "");
+        operation::focus(EDITOR_ID)
+    }
+
+    pub(super) fn quick_toolbar(&self) -> iced::widget::Row<'_, Message> {
+        let free = self.editable();
+        let filled = !self.session.document.text().is_empty();
+        row![
+            text("Quick Review").size(18),
+            button("Editor (Ctrl+B)").on_press(Message::ToggleQuick),
+            button("Copy corrected text (Ctrl+Shift+C)")
+                .on_press_maybe(filled.then_some(Message::CopyQuick)),
+            button("Analyze clipboard (Ctrl+Shift+V)").on_press(Message::AnalyzeClipboard),
+            button("Check selection (Ctrl+Shift+B)").on_press(Message::QuickSelection),
+            button("Discard (Ctrl+Shift+X)")
+                .on_press_maybe(filled.then_some(Message::DiscardQuick)),
+            button("Undo").on_press_maybe(free.then_some(Message::Undo)),
+            button("Redo").on_press_maybe(free.then_some(Message::Redo)),
+            button("Review (F9)").on_press(Message::TogglePanel),
+            button("Settings (Ctrl+,)").on_press(Message::ToggleSettings),
+        ]
+    }
+
+    pub(super) fn quick_prompt(&self) -> Option<Element<'_, Message>> {
+        let question = match self.quick.ask.as_ref()? {
+            Ask::Replace(..) => "Replace the edited Quick Review text with the new text?",
+            Ask::Close => "Close and lose the edited Quick Review text?",
+        };
+        Some(
+            column![
+                text(question),
+                row![
+                    button("Copy (Ctrl+Shift+C)").on_press(Message::CopyQuick),
+                    button("Discard (Ctrl+D)").on_press(Message::Discard),
+                    button("Cancel (Esc)").on_press(Message::Cancel),
+                ]
+                .spacing(6),
+            ]
+            .spacing(8)
+            .into(),
+        )
+    }
+
+    pub(super) fn quick_location(&self) -> String {
+        let source = match self.quick.source {
+            Some(Source::Selection) => "Current selection · ",
+            Some(Source::Clipboard) => "Clipboard · ",
+            None => "",
+        };
+        format!("{source}Temporary text, never saved. It stays on this computer.")
+    }
+}

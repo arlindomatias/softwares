@@ -2007,6 +2007,7 @@ dependencies = [
  "nativefy-core",
  "nativefy-documents",
  "nativefy-engine",
+ "nativefy-platform",
  "nativefy-settings",
  "proptest",
  "rfd",

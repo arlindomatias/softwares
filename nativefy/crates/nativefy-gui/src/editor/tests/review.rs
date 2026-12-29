@@ -5,7 +5,7 @@ use iced::advanced::text::editor::Editor as _;
 use iced::keyboard::key::{Code, Named};
 use iced::widget::text_editor::Selection;
 use iced::{Event, Point, Rectangle, mouse};
-use nativefy_core::{Category, Confidence, Finding};
+use nativefy_core::{Category, Confidence, Document, Finding};
 use nativefy_engine::Outcome;
 use nativefy_settings::{Dialect, Theme};
 
@@ -15,7 +15,7 @@ use super::screen::Screen;
 use super::*;
 
 /// A key as the window system reports it.
-fn key(key: Key, code: Code, modifiers: Modifiers) -> Event {
+pub(super) fn key(key: Key, code: Code, modifiers: Modifiers) -> Event {
     let text = match &key {
         Key::Character(c) if !modifiers.command() => Some(c.clone()),
         _ => None,
@@ -31,19 +31,19 @@ fn key(key: Key, code: Code, modifiers: Modifiers) -> Event {
     })
 }
 
-fn f(named: Named, code: Code) -> Event {
+pub(super) fn f(named: Named, code: Code) -> Event {
     key(Key::Named(named), code, Modifiers::empty())
 }
 
-fn shift(named: Named, code: Code) -> Event {
+pub(super) fn shift(named: Named, code: Code) -> Event {
     key(Key::Named(named), code, Modifiers::SHIFT)
 }
 
-fn ctrl(c: &str, code: Code) -> Event {
+pub(super) fn ctrl(c: &str, code: Code) -> Event {
     key(Key::Character(c.into()), code, Modifiers::CTRL)
 }
 
-fn ctrl_shift(c: &str, code: Code) -> Event {
+pub(super) fn ctrl_shift(c: &str, code: Code) -> Event {
     key(
         Key::Character(c.into()),
         code,
@@ -51,26 +51,26 @@ fn ctrl_shift(c: &str, code: Code) -> Event {
     )
 }
 
-fn f8() -> Event {
+pub(super) fn f8() -> Event {
     f(Named::F8, Code::F8)
 }
 
-fn escape() -> Event {
+pub(super) fn escape() -> Event {
     f(Named::Escape, Code::Escape)
 }
 
 /// A window on an app. Each call is one event and the frames it causes.
-struct Window {
-    app: App,
-    screen: Screen,
+pub(super) struct Window {
+    pub(super) app: App,
+    pub(super) screen: Screen,
 }
 
 impl Window {
-    fn new(app: App) -> Self {
+    pub(super) fn new(app: App) -> Self {
         Self::sized(app, 1100.0, 700.0)
     }
 
-    fn sized(app: App, width: f32, height: f32) -> Self {
+    pub(super) fn sized(app: App, width: f32, height: f32) -> Self {
         let mut window = Self {
             app,
             screen: Screen::new(width, height),
@@ -79,7 +79,7 @@ impl Window {
         window
     }
 
-    fn event(&mut self, at: Option<Point>, event: Event) {
+    pub(super) fn event(&mut self, at: Option<Point>, event: Event) {
         let messages = self
             .screen
             .frame(&self.app.editor, at, &[event], &mut self.app.operations);
@@ -90,18 +90,18 @@ impl Window {
     }
 
     /// Runs waiting operations and lays everything out.
-    fn draw(&mut self) {
+    pub(super) fn draw(&mut self) {
         let messages = self
             .screen
             .frame(&self.app.editor, None, &[], &mut self.app.operations);
         assert!(messages.is_empty());
     }
 
-    fn press(&mut self, event: Event) {
+    pub(super) fn press(&mut self, event: Event) {
         self.event(None, event);
     }
 
-    fn click(&mut self, at: Point) {
+    pub(super) fn click(&mut self, at: Point) {
         self.event(
             Some(at),
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
@@ -113,7 +113,7 @@ impl Window {
     }
 
     /// Typed on the keyboard, into whatever has the focus.
-    fn keys(&mut self, typed: &str) {
+    pub(super) fn keys(&mut self, typed: &str) {
         for c in typed.chars() {
             let c = c.to_string();
             self.press(key(
@@ -125,15 +125,15 @@ impl Window {
     }
 
     /// The bounds of the editor in the window.
-    fn origin(&mut self) -> Rectangle {
+    pub(super) fn origin(&mut self) -> Rectangle {
         self.screen.bounds(&self.app.editor, EDITOR_ID)
     }
 
     /// The visible underlines, in window coordinates.
-    fn underlines(&mut self) -> Vec<(usize, Rectangle)> {
+    pub(super) fn underlines(&mut self) -> Vec<(usize, Rectangle)> {
         // Lays the mirror out for this window size first.
         let origin = self.origin();
-        let mirror = self.app.editor.content.mirror();
+        let mirror = self.app.editor.session.content.mirror();
         rects(mirror.buffer(), &self.app.editor.marks())
             .into_iter()
             .map(|(i, r)| {
@@ -144,22 +144,22 @@ impl Window {
             .collect()
     }
 
-    fn active(&self) -> Option<usize> {
-        self.app.editor.analysis.active()
+    pub(super) fn active(&self) -> Option<usize> {
+        self.app.editor.session.analysis.active()
     }
 
-    fn text(&self) -> &str {
+    pub(super) fn text(&self) -> &str {
         self.app.text()
     }
 
-    fn caret(&self) -> usize {
-        caret(&self.app.editor.content)
+    pub(super) fn caret(&self) -> usize {
+        caret(&self.app.editor.session.content)
     }
 }
 
 /// The caret as drawn, relative to the text.
 fn caret_point(app: &App) -> Point {
-    match app.editor.content.mirror().selection() {
+    match app.editor.session.content.mirror().selection() {
         Selection::Caret(point) => point,
         Selection::Range(_) => panic!("a selection"),
     }
@@ -167,7 +167,7 @@ fn caret_point(app: &App) -> Point {
 
 /// A current report with one finding per entry: text, rule and replacements.
 pub(super) fn report(app: &mut App, entries: &[(&str, &str, &[&str])]) {
-    let document = &app.editor.document;
+    let document = &app.editor.session.document;
     let mut from = 0;
     let findings: Vec<Finding> = entries
         .iter()
@@ -198,14 +198,14 @@ pub(super) fn report(app: &mut App, entries: &[(&str, &str, &[&str])]) {
 }
 
 /// A card click selects, a second one collapses.
-fn select(app: &mut App, index: usize) {
-    if app.editor.analysis.active() != Some(index) {
+pub(super) fn select(app: &mut App, index: usize) {
+    if app.editor.session.analysis.active() != Some(index) {
         app.send(Message::Card(index));
     }
 }
 
-fn deliver(app: &mut App, outcome: Outcome) {
-    let document = &app.editor.document;
+pub(super) fn deliver(app: &mut App, outcome: Outcome) {
+    let document = &app.editor.session.document;
     let report = Report {
         document: document.id(),
         revision: document.revision(),
@@ -215,8 +215,9 @@ fn deliver(app: &mut App, outcome: Outcome) {
     app.send(Message::Analyzed(report));
 }
 
-fn found(app: &App) -> Vec<&str> {
+pub(super) fn found(app: &App) -> Vec<&str> {
     app.editor
+        .session
         .analysis
         .findings
         .iter()
@@ -226,7 +227,7 @@ fn found(app: &App) -> Vec<&str> {
 
 /// Starts the real worker without debounce.
 pub(super) fn checked(mut app: App) -> Checked {
-    app.editor.analysis.set_delay(0);
+    app.editor.worker.set_delay(0);
     let mut checked = Checked::of(app);
     checked.settle();
     checked
@@ -256,10 +257,10 @@ fn a_document_is_corrected_by_keyboard_saved_and_reopened() {
         let mut window = Window::new(checked.app);
         window.press(f8());
         assert_eq!(window.active(), Some(0));
-        assert!(window.app.editor.popup);
-        let at = window.app.editor.analysis.findings[0].range.start;
+        assert!(window.app.editor.session.popup);
+        let at = window.app.editor.session.analysis.findings[0].range.start;
         assert_eq!(window.caret(), at);
-        let rank = window.app.editor.analysis.findings[0]
+        let rank = window.app.editor.session.analysis.findings[0]
             .replacements
             .iter()
             .position(|r| r == "the")
@@ -275,7 +276,7 @@ fn a_document_is_corrected_by_keyboard_saved_and_reopened() {
         let corrected = fixed.trim_start_matches('\u{FEFF}');
         let original = source.trim_start_matches('\u{FEFF}');
         assert_eq!(window.text(), corrected, "{name}");
-        assert!(!window.app.editor.popup && window.app.editor.dirty());
+        assert!(!window.app.editor.session.popup && window.app.editor.dirty());
 
         // One step each way, and the focus stayed in the editor.
         window.press(ctrl("z", Code::KeyZ));
@@ -325,14 +326,14 @@ fn a_stale_protected_or_breaking_replacement_changes_nothing() {
     // Forged findings for an older revision, or other text.
     report(&mut app, &entry);
     select(&mut app, 0);
-    app.editor.analysis.findings[0].revision = Document::new("").revision();
+    app.editor.session.analysis.findings[0].revision = Document::new("").revision();
     refused(&mut app, "revision");
-    app.editor.analysis.findings[0].revision = app.editor.document.revision();
-    app.editor.analysis.findings[0].expected = "ten".into();
+    app.editor.session.analysis.findings[0].revision = app.editor.session.document.revision();
+    app.editor.session.analysis.findings[0].expected = "ten".into();
     refused(&mut app, "text");
     report(&mut app, &entry);
     select(&mut app, 0);
-    app.editor.document.advance_generation();
+    app.editor.session.document.advance_generation();
     refused(&mut app, "generation");
 
     // Code is protected, and a replacement must not add markup.
@@ -389,7 +390,7 @@ fn an_ignored_finding_stays_ignored_and_hides_nothing_else() {
     // The caret was at the end, so the first one came first.
     assert_eq!(found(&app), ["wrod"]);
     assert_eq!(
-        app.editor.analysis.status(),
+        app.editor.session.analysis.status(),
         "1 possible issue found. 1 ignored."
     );
 
@@ -426,8 +427,8 @@ fn an_ignored_finding_stays_ignored_and_hides_nothing_else() {
             ("teh", "SpellCheck", &["the"]),
         ],
     );
-    assert_eq!(app.editor.analysis.findings.len(), 1);
-    assert!(app.editor.analysis.findings[0].range.start > 10);
+    assert_eq!(app.editor.session.analysis.findings.len(), 1);
+    assert!(app.editor.session.analysis.findings[0].range.start > 10);
 
     // Changing the ignored word forgets the ignore.
     let mut app = App::new();
@@ -460,7 +461,7 @@ fn a_word_is_added_listed_and_removed() {
     app.paste("The zorbex gene and the Qrfl assay.");
     let mut checked = checked(app);
     assert_eq!(checked.found(), ["zorbex", "Qrfl"]);
-    let generation = checked.app.editor.document.generation();
+    let generation = checked.app.editor.session.document.generation();
     let mut window = Window::new(checked.app);
     window.press(ctrl("k", Code::KeyK));
     assert!(notice(&window.app).contains("Only a spelling issue"));
@@ -470,25 +471,25 @@ fn a_word_is_added_listed_and_removed() {
     window.press(f8());
     window.press(ctrl("k", Code::KeyK));
     // Old findings vanish at once and the text is checked again.
-    assert!(window.app.editor.document.generation() > generation);
+    assert!(window.app.editor.session.document.generation() > generation);
     assert!(found(&window.app).is_empty());
-    assert_eq!(window.app.editor.analysis.status(), "Checking…");
+    assert_eq!(window.app.editor.session.analysis.status(), "Checking…");
     checked.app = window.app;
     checked.settle();
     assert_eq!(checked.found(), ["Qrfl"]);
 
     // It survives a restart.
     let (editor, _) = Editor::boot(Ok(dirs(&checked.app.folder)));
-    assert_eq!(*editor.analysis.config().terms, ["zorbex".to_owned()]);
+    assert_eq!(*editor.worker.config().terms, ["zorbex".to_owned()]);
 
     let mut window = Window::new(checked.app);
     // Term keys do nothing while the dictionary is hidden.
     window.press(ctrl_shift("K", Code::KeyK));
-    assert_eq!(window.app.editor.analysis.config().terms.len(), 1);
+    assert_eq!(window.app.editor.worker.config().terms.len(), 1);
     window.press(ctrl(",", Code::Comma));
     window.press(f(Named::F2, Code::F2));
     window.press(ctrl_shift("K", Code::KeyK));
-    assert!(window.app.editor.analysis.config().terms.is_empty());
+    assert!(window.app.editor.worker.config().terms.is_empty());
     checked.app = window.app;
     checked.settle();
     assert_eq!(checked.found(), ["zorbex", "Qrfl"]);
@@ -512,7 +513,7 @@ fn switching_the_dialect_drops_old_findings() {
     checked.settle();
     assert_eq!(checked.found(), ["colour"]);
     assert_eq!(
-        label(&checked.app.editor.analysis.findings[0]),
+        label(&checked.app.editor.session.analysis.findings[0]),
         Label::Consistency
     );
 }
@@ -558,16 +559,18 @@ fn clicks_and_keys_reach_the_same_finding() {
     for (width, height) in [(500.0, 900.0), (760.0, 420.0), (1280.0, 420.0)] {
         // Short enough that later findings need scrolling.
         let mut window = mixed(width, height, 2);
-        let count = window.app.editor.analysis.findings.len();
+        let count = window.app.editor.session.analysis.findings.len();
         window.app.act(Action::Move(Motion::DocumentStart));
         window.draw();
         for index in 0..count {
             window.press(f8());
             assert_eq!(window.active(), Some(index), "{width}");
-            let range = window.app.editor.analysis.findings[index].range.clone();
+            let range = window.app.editor.session.analysis.findings[index]
+                .range
+                .clone();
             assert_eq!(window.caret(), range.start);
             window.press(escape());
-            assert!(!window.app.editor.popup);
+            assert!(!window.app.editor.session.popup);
 
             let own: Vec<Rectangle> = window
                 .underlines()
@@ -577,7 +580,7 @@ fn clicks_and_keys_reach_the_same_finding() {
                 .collect();
             assert!(!own.is_empty(), "finding {index} hidden at {width}");
             let lines = rects(
-                window.app.editor.content.mirror().buffer(),
+                window.app.editor.session.content.mirror().buffer(),
                 &window.app.editor.marks(),
             );
             wrapped += usize::from(lines.iter().filter(|&&(i, _)| i == index).count() > 1);
@@ -588,7 +591,7 @@ fn clicks_and_keys_reach_the_same_finding() {
                     window.draw();
                     window.click(Point::new(x, rect.center_y()));
                     assert_eq!(window.active(), Some(index), "{width} {x} {rect:?}");
-                    assert!(window.app.editor.popup);
+                    assert!(window.app.editor.session.popup);
                     // The stock editor agrees with where the underline is.
                     let at = window.caret();
                     assert!(
@@ -622,6 +625,7 @@ fn the_mirror_has_the_layout_and_scroll_of_the_editor() {
         let mirrored: Vec<(String, String)> = window
             .app
             .editor
+            .session
             .content
             .mirror()
             .buffer()
@@ -629,7 +633,11 @@ fn the_mirror_has_the_layout_and_scroll_of_the_editor() {
             .iter()
             .map(|l| (l.text().to_owned(), l.ending().as_str().to_owned()))
             .collect();
-        assert_eq!(lines(&window.app.editor.content), mirrored, "{when}");
+        assert_eq!(
+            lines(&window.app.editor.session.content),
+            mirrored,
+            "{when}"
+        );
         let mut y = 1.0;
         while y < area.height - 2.0 * PADDING {
             let mut x = 0.0;
@@ -637,6 +645,7 @@ fn the_mirror_has_the_layout_and_scroll_of_the_editor() {
                 let hit = window
                     .app
                     .editor
+                    .session
                     .content
                     .mirror()
                     .buffer()
@@ -645,9 +654,10 @@ fn the_mirror_has_the_layout_and_scroll_of_the_editor() {
                 window
                     .app
                     .editor
+                    .session
                     .content
                     .perform(Action::Click(Point::new(x, y)));
-                let at = window.app.editor.content.cursor().position;
+                let at = window.app.editor.session.content.cursor().position;
                 assert_eq!(
                     (at.line, at.column),
                     (hit.line, hit.index),
@@ -683,7 +693,7 @@ fn the_mirror_shapes_only_what_it_shows() {
     let mut app = App::new();
     app.open(&path);
     let window = Window::new(app);
-    let mirror = window.app.editor.content.mirror();
+    let mirror = window.app.editor.session.content.mirror();
     let shaped = mirror
         .buffer()
         .lines
@@ -757,7 +767,7 @@ fn typing_focus_and_caret_survive_reports_notices_and_panels() {
     deliver(&mut window.app, Outcome::Failed);
     window.draw();
     assert_eq!(
-        window.app.editor.analysis.status(),
+        window.app.editor.session.analysis.status(),
         "Checking failed. Press F7 to try again."
     );
     window.app.editor.notice = Some("A notice.".into());
@@ -796,7 +806,7 @@ fn every_review_action_has_a_key_that_works_with_or_without_focus() {
         window.press(shift(Named::F8, Code::F8));
         assert_eq!(window.active(), Some(0), "{focused}");
         window.press(escape());
-        assert!(!window.app.editor.popup && window.active() == Some(0));
+        assert!(!window.app.editor.session.popup && window.active() == Some(0));
         window.press(escape());
         assert_eq!(window.active(), None);
         if focused {
@@ -830,7 +840,7 @@ fn every_review_action_has_a_key_that_works_with_or_without_focus() {
         window.press(f8());
         window.press(ctrl("k", Code::KeyK));
         assert_eq!(
-            *window.app.editor.analysis.config().terms,
+            *window.app.editor.worker.config().terms,
             ["agin".to_owned()]
         );
 
@@ -863,7 +873,7 @@ fn every_review_action_has_a_key_that_works_with_or_without_focus() {
         window.press(f(Named::F2, Code::F2));
         window.press(shift(Named::F2, Code::F2));
         window.press(ctrl_shift("K", Code::KeyK));
-        assert!(window.app.editor.analysis.config().terms.is_empty());
+        assert!(window.app.editor.worker.config().terms.is_empty());
         window.press(escape());
         assert_eq!(window.app.editor.side, Side::Review);
     }
@@ -893,7 +903,7 @@ fn themes_and_settings_persist() {
     assert_eq!(settings.dialect, Dialect::EnGb);
     assert_eq!(settings.analysis_delay_ms, 1500);
     assert_eq!(
-        app.editor.analysis.config().dialect,
+        app.editor.worker.config().dialect,
         nativefy_engine::Dialect::British
     );
     assert_eq!(app.text(), "x");

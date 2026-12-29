@@ -101,7 +101,12 @@ fn the_switches_work_by_mouse_and_keyboard_where_shown() {
     app.send(Message::ToggleSettings);
     for label in ["Strict Offline Mode: on", "Diagnostics: on"] {
         let messages: Vec<Message> = {
-            let mut ui = simulator(app.editor.view());
+            // Tall enough to show the whole panel.
+            let mut ui = iced_test::Simulator::with_size(
+                iced::Settings::default(),
+                iced::Size::new(1024.0, 1200.0),
+                app.editor.view(),
+            );
             ui.click(label).expect(label);
             ui.into_messages().collect()
         };
@@ -155,6 +160,8 @@ fn the_report_counts_and_is_written_only_on_request() {
 }
 
 const MARKER: &str = "Zqxmarkerzq";
+/// Only ever in Quick Review, so no file at all may hold it.
+const QUICK: &str = "Wvkquickmarkerwv";
 const CHILD: &str = "NATIVEFY_MARKER_CHILD";
 
 /// Local actions on a manuscript that holds the marker. The text, the ignored
@@ -166,7 +173,10 @@ fn local_actions() {
         "This {MARKER}one is teh {MARKER}two.\n\nplaceholder"
     ));
     let mut app = checked(app).app;
-    assert!(!app.editor.analysis.findings.is_empty(), "the worker ran");
+    assert!(
+        !app.editor.session.analysis.findings.is_empty(),
+        "the worker ran"
+    );
     report(&mut app, &[(&format!("{MARKER}one"), "SpellCheck", &[])]);
     app.send(Message::Card(0));
     app.send(Message::Ignore);
@@ -183,9 +193,16 @@ fn local_actions() {
     app.send(Message::Theme(Theme::Dark));
     app.open(&app.path(&format!("{MARKER}gone.txt")));
 
+    quick_actions(&mut app);
+
     let report = save_report(&mut app, "report.txt");
     assert!(report.contains("document.save count=1 "), "{report}");
     assert!(!report.contains(MARKER), "{report}");
+    assert!(!report.contains(QUICK), "{report}");
+    assert!(
+        !holds(app.folder.path(), QUICK),
+        "a file holds Quick Review"
+    );
     let marker = MARKER.as_bytes();
     let mut stored = 0;
     for folder in ["config", "data"] {
@@ -207,6 +224,50 @@ fn local_actions() {
     println!("local actions done");
 }
 
+/// Everything Quick Review does, with its own marker.
+fn quick_actions(app: &mut App) {
+    app.editor.focused = true;
+    app.primary = Some(format!("This {QUICK} is teh selection."));
+    app.send(Message::QuickSelection);
+    assert!(app.text().contains(QUICK));
+    report(app, &[("teh", "SpellCheck", &["the"])]);
+    app.send(Message::Card(0));
+    app.send(Message::Accept(0));
+    app.send(Message::Undo);
+    app.send(Message::Redo);
+    report(app, &[(QUICK, "SpellCheck", &[])]);
+    app.send(Message::Card(0));
+    app.send(Message::Ignore);
+    app.send(Message::Save);
+    app.send(Message::SaveAs);
+    app.clipboard = Some(format!("{QUICK} from the clipboard"));
+    app.send(Message::AnalyzeClipboard);
+    app.send(Message::CopyQuick);
+    assert!(app.clipboard.as_deref().unwrap().contains(QUICK));
+    app.type_in(" x");
+    app.send(Message::CloseRequested);
+    app.send(Message::Cancel);
+    app.send(Message::DiscardQuick);
+    app.paste(&format!("{QUICK}\u{2029}"));
+    app.send(Message::Received(
+        Source::Clipboard,
+        Some(format!("{QUICK}\0")),
+    ));
+    app.paste(QUICK);
+    app.send(Message::ToggleQuick);
+}
+
+fn holds(folder: &std::path::Path, marker: &str) -> bool {
+    fs::read_dir(folder).unwrap().any(|entry| {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            return holds(&path, marker);
+        }
+        let bytes = fs::read(path).unwrap();
+        bytes.windows(marker.len()).any(|w| w == marker.as_bytes())
+    })
+}
+
 #[test]
 fn markers_stay_out_of_stores_report_and_output() {
     if std::env::var_os(CHILD).is_some() {
@@ -224,4 +285,5 @@ fn markers_stay_out_of_stores_report_and_output() {
     assert!(output.status.success(), "{all}");
     assert!(all.contains("local actions done"), "{all}");
     assert!(!all.contains(MARKER), "{all}");
+    assert!(!all.contains(QUICK), "{all}");
 }

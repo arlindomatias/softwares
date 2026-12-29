@@ -34,7 +34,7 @@ impl Editor {
                     Side::Settings => Side::Review,
                     Side::Review | Side::Hidden => Side::Settings,
                 };
-                self.popup = false;
+                self.session.popup = false;
             }
             Message::Theme(theme) => {
                 self.store(Preferences {
@@ -72,6 +72,7 @@ impl Editor {
                 });
             }
             Message::ToggleOffline => self.set_strict(!self.settings.strict_offline),
+            Message::ToggleShortcut => self.toggle_shortcut(),
             Message::ToggleDiagnostics => {
                 let diagnostics = !self.settings.diagnostics;
                 self.diagnostics.set_enabled(diagnostics);
@@ -86,7 +87,7 @@ impl Editor {
                     .map(Message::DiagnosticsPicked);
             }
             Message::StepTerm(forward) => {
-                let count = self.analysis.config().terms.len();
+                let count = self.worker.config().terms.len();
                 if count > 0 {
                     let step = if forward { 1 } else { count - 1 };
                     self.term = (self.term.min(count - 1) + step) % count;
@@ -99,7 +100,7 @@ impl Editor {
     }
 
     /// Uses the settings and tries to save them. True if they were saved.
-    fn store(&mut self, preferences: Preferences) -> bool {
+    pub(super) fn store(&mut self, preferences: Preferences) -> bool {
         self.settings = preferences.clone();
         let Some(store) = &mut self.preferences else {
             return false;
@@ -138,7 +139,7 @@ impl Editor {
             dialect,
             ..self.settings.clone()
         });
-        let mut config = self.analysis.config().clone();
+        let mut config = self.worker.config().clone();
         config.dialect = match dialect {
             Dialect::EnUs => Checked::American,
             Dialect::EnGb => Checked::British,
@@ -147,7 +148,7 @@ impl Editor {
     }
 
     fn set_delay(&mut self, analysis_delay_ms: u32) {
-        self.analysis.set_delay(analysis_delay_ms);
+        self.worker.set_delay(analysis_delay_ms);
         self.store(Preferences {
             analysis_delay_ms,
             ..self.settings.clone()
@@ -155,12 +156,12 @@ impl Editor {
     }
 
     fn remove_term(&mut self, index: usize) {
-        let Some(term) = self.analysis.config().terms.get(index).cloned() else {
+        let Some(term) = self.worker.config().terms.get(index).cloned() else {
             return;
         };
         if self.change_terms(|store| store.remove(&term)) {
             self.notice = Some(format!("Removed “{term}” from your dictionary."));
-            let left = self.analysis.config().terms.len();
+            let left = self.worker.config().terms.len();
             self.term = self.term.min(left.saturating_sub(1));
         }
     }
@@ -214,12 +215,13 @@ impl Editor {
         } else {
             "The network block is not enforced."
         };
+        let global = format!("Global shortcut: {}", on(now.global_shortcut));
         let recording = format!("Diagnostics: {}", on(now.diagnostics));
         let report = button(text("Save report").size(14))
             .style(button::secondary)
             .on_press_maybe(now.diagnostics.then_some(Message::SaveDiagnostics));
 
-        let terms = &self.analysis.config().terms;
+        let terms = &self.worker.config().terms;
         let mut list = column![].spacing(4);
         let first = self.term / TERMS * TERMS;
         for (index, term) in terms.iter().enumerate().skip(first).take(TERMS) {
@@ -256,6 +258,9 @@ impl Editor {
             )),
             text(hint).size(13),
             list,
+            text("Quick Review from anywhere (Ctrl+Shift+G)"),
+            choice(global, now.global_shortcut, Message::ToggleShortcut),
+            text(self.shortcut_line()).size(13),
             text("Network (Ctrl+Shift+N)"),
             choice(offline, now.strict_offline, Message::ToggleOffline),
             text("Analysis always runs on this computer.").size(13),

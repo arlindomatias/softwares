@@ -2,13 +2,15 @@ mod editor;
 mod panic;
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use iced::window;
 use nativefy_core::IDENTITY;
+use nativefy_platform::{Launch, Start};
 use nativefy_settings::Dirs;
 
-use editor::Editor;
+use editor::{Editor, Message};
 
 fn main() -> ExitCode {
     // First, so that no panic can print text.
@@ -27,11 +29,26 @@ fn main() -> ExitCode {
 }
 
 fn run() -> iced::Result {
+    let open = std::env::args_os()
+        .nth(1)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
+    let launch = Launch {
+        open: open.clone(),
+        activation_token: std::env::var("XDG_ACTIVATION_TOKEN").ok(),
+        bus_address: None,
+    };
+    let Start::Run(platform, events) = nativefy_platform::start(launch) else {
+        // The running window took the request.
+        return Ok(());
+    };
     iced::application(
-        || {
-            let (mut editor, task) = Editor::boot(Dirs::from_env());
+        move || {
+            let (mut editor, task) = Editor::launch(Dirs::from_env(), open.clone());
             let reports = editor.start_analysis();
-            (editor, iced::Task::batch([task, reports]))
+            editor.connect(platform.clone());
+            let desktop = iced::Task::stream(events.clone()).map(Message::Desktop);
+            (editor, iced::Task::batch([task, reports, desktop]))
         },
         Editor::update,
         Editor::view,

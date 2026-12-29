@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 
 mod instance;
+mod kwin;
 mod portal;
 
 use std::fmt;
@@ -112,11 +113,17 @@ impl fmt::Display for Reason {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Command {
+    Bind,
+    Release,
+}
+
 #[derive(Clone)]
 pub struct Platform {
     // Owns the instance name until the last clone is dropped.
-    _connection: Option<Connection>,
-    binds: Option<Sender<()>>,
+    connection: Option<Connection>,
+    commands: Option<Sender<Command>>,
     events: Sender<Event>,
     alone: Option<Reason>,
 }
@@ -131,13 +138,31 @@ impl Platform {
     /// it only after a user decision. The answer arrives as
     /// `Event::Shortcut`. A call made while one is pending is ignored.
     pub fn bind_shortcut(&self) {
-        match &self.binds {
-            Some(binds) => _ = binds.try_send(()),
+        match &self.commands {
+            Some(commands) => _ = commands.try_send(Command::Bind),
             None => {
                 let reason = self.alone.unwrap_or(Reason::NoSessionBus);
                 let state = ShortcutState::Unavailable(reason);
                 _ = self.events.try_send(Event::Shortcut(state));
             }
+        }
+    }
+
+    /// Brings this application's window forward on Plasma. `titles` are the
+    /// titles it may have right now. Does not wait.
+    pub fn raise(&self, titles: Vec<String>) {
+        if let Some(connection) = self.connection.clone() {
+            std::thread::spawn(move || {
+                _ = zbus::block_on(kwin::raise(&connection, &titles));
+            });
+        }
+    }
+
+    /// Gives the shortcut back. Later presses are not reported. An open
+    /// consent dialog stays, but its answer is ignored.
+    pub fn release_shortcut(&self) {
+        if let Some(commands) = &self.commands {
+            _ = commands.try_send(Command::Release);
         }
     }
 }
@@ -148,8 +173,8 @@ impl Platform {
 pub fn start(launch: Launch) -> Start {
     let (events, received) = async_channel::bounded(QUEUE);
     let alone = |reason, connection: Option<Connection>, events: Sender<Event>| Platform {
-        binds: connection.clone().map(|c| portal::spawn(c, events.clone())),
-        _connection: connection,
+        commands: connection.clone().map(|c| portal::spawn(c, events.clone())),
+        connection,
         events,
         alone: Some(reason),
     };
@@ -160,8 +185,8 @@ pub fn start(launch: Launch) -> Start {
         };
         match instance::claim(&connection, &events, &launch).await {
             Ok(true) => Some(Platform {
-                binds: Some(portal::spawn(connection.clone(), events.clone())),
-                _connection: Some(connection),
+                commands: Some(portal::spawn(connection.clone(), events.clone())),
+                connection: Some(connection),
                 events,
                 alone: None,
             }),

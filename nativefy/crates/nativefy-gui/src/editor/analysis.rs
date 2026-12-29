@@ -19,12 +19,18 @@ enum State {
     Failed,
 }
 
+/// The one analysis thread, shared by both views.
 #[derive(Default)]
-pub struct Analysis {
+pub struct Worker {
     scheduler: Option<Scheduler>,
     /// Quiet time after an edit before it is checked.
     delay: Duration,
     config: Config,
+}
+
+/// What is known about one document.
+#[derive(Default)]
+pub struct Analysis {
     submitted: Option<(DocumentId, Revision, Generation, Kind)>,
     /// Of the current revision, in text order. While checking they are what
     /// is left of the last result, or the blocks done so far.
@@ -37,6 +43,8 @@ pub struct Analysis {
     active: Option<usize>,
     /// Ignored for this session, moved along with every edit.
     ignored: Vec<Finding>,
+    /// Submit again: the worker may have moved on to the other view.
+    resend: bool,
 }
 
 /// The same alert at the same place.
@@ -89,12 +97,12 @@ fn markdown(text: &str) -> Vec<std::ops::Range<usize>> {
     nativefy_documents::project(text, Kind::Markdown).prose
 }
 
-impl Analysis {
+impl Worker {
     pub fn new(preferences: &Preferences, config: Config) -> Self {
         Self {
+            scheduler: None,
             delay: Duration::from_millis(preferences.analysis_delay_ms.into()),
             config,
-            ..Self::default()
         }
     }
 
@@ -105,21 +113,65 @@ impl Analysis {
             // Nothing to do if the window is gone.
             let _ = sender.unbounded_send(report);
         }));
-        // A text followed before the start was never submitted.
-        self.submitted = None;
         Task::run(receiver, Message::Analyzed)
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// The caller must advance the generation of every document.
+    pub fn set_config(&mut self, config: Config) {
+        self.config = config;
+    }
+
+    pub fn set_delay(&mut self, milliseconds: u32) {
+        self.delay = Duration::from_millis(milliseconds.into());
+        if let Some(scheduler) = &self.scheduler {
+            scheduler.set_debounce(self.delay);
+        }
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        if let Some(scheduler) = &self.scheduler {
+            if paused {
+                scheduler.pause();
+            } else {
+                scheduler.resume();
+            }
+        }
+    }
+
+    /// Checks the last submitted text again, without cache. Ends a pause.
+    pub fn full_scan(&self) {
+        if let Some(scheduler) = &self.scheduler {
+            scheduler.full_scan();
+        }
+    }
+}
+
+impl Analysis {
+    /// Submit on the next call of `follow`, unless the result is complete.
+    pub fn resume_view(&mut self) {
+        self.resend = self.state != State::Done;
     }
 
     /// Call after every update. Submits only when something changed.
     /// `focus` is asked only then.
-    pub fn follow(&mut self, document: &Document, kind: Kind, focus: impl FnOnce() -> usize) {
+    pub fn follow(
+        &mut self,
+        worker: &Worker,
+        document: &Document,
+        kind: Kind,
+        focus: impl FnOnce() -> usize,
+    ) {
         let key = (
             document.id(),
             document.revision(),
             document.generation(),
             kind,
         );
-        if self.submitted == Some(key) {
+        if !std::mem::take(&mut self.resend) && self.submitted == Some(key) {
             return;
         }
         if self
@@ -135,7 +187,7 @@ impl Analysis {
         self.submitted = Some(key);
         self.state = State::Checking;
         self.current = false;
-        if let Some(scheduler) = &self.scheduler {
+        if let Some(scheduler) = &worker.scheduler {
             let project: Project = match kind {
                 Kind::Text => plain,
                 Kind::Markdown => markdown,
@@ -144,7 +196,7 @@ impl Analysis {
                 snapshot: document.snapshot(),
                 project,
                 focus: focus(),
-                config: self.config.clone(),
+                config: worker.config.clone(),
             });
         }
     }
@@ -246,22 +298,6 @@ impl Analysis {
         }
     }
 
-    pub fn config(&self) -> &Config {
-        &self.config
-    }
-
-    /// The caller must advance the generation of the document.
-    pub fn set_config(&mut self, config: Config) {
-        self.config = config;
-    }
-
-    pub fn set_delay(&mut self, milliseconds: u32) {
-        self.delay = Duration::from_millis(milliseconds.into());
-        if let Some(scheduler) = &self.scheduler {
-            scheduler.set_debounce(self.delay);
-        }
-    }
-
     pub fn done(&self) -> bool {
         !self.paused && self.state == State::Done
     }
@@ -275,24 +311,15 @@ impl Analysis {
         self.paused
     }
 
-    pub fn toggle_pause(&mut self) {
-        self.paused = !self.paused;
-        if let Some(scheduler) = &self.scheduler {
-            if self.paused {
-                scheduler.pause();
-            } else {
-                scheduler.resume();
-            }
-        }
+    pub fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
     }
 
-    /// Also ends a pause.
+    /// The whole text is about to be checked again.
     pub fn check_all(&mut self) {
         self.paused = false;
         self.state = State::Checking;
-        if let Some(scheduler) = &self.scheduler {
-            scheduler.full_scan();
-        }
+        self.resend = true;
     }
 
     pub fn status(&self) -> String {

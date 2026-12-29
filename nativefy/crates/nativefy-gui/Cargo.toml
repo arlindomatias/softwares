@@ -15,6 +15,7 @@ iced = { workspace = true, features = ["advanced"] }
 nativefy-core.workspace = true
 nativefy-documents = { path = "../nativefy-documents" }
 nativefy-engine = { path = "../nativefy-engine" }
+nativefy-platform = { path = "../nativefy-platform" }
 nativefy-settings = { path = "../nativefy-settings" }
 # File dialogs through the XDG desktop portal. See docs/DEPENDENCIES.md.
 rfd = { version = "=0.18.0", default-features = false, features = ["wayland", "xdg-portal"] }

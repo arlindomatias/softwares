@@ -22,7 +22,7 @@ The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma al
 
 ### Shortcut as implemented
 
-`nativefy-platform` asks the portal for Ctrl+Alt+A only when told. It reads no selection. The window is not wired to it yet.
+`nativefy-platform` asks the portal for Ctrl+Alt+A only when told. It reads no selection. The settings switch is off by default. Later starts bind again by themselves.
 
 | State | Meaning |
 |---|---|
@@ -32,7 +32,7 @@ The [capability probe](DESKTOP_CAPABILITIES.md) records what GNOME and Plasma al
 | Unavailable | A fixed reason code, such as `not-registered` or `backend-lost`. |
 
 - A lost portal or backend ends the session. The caller decides when to bind again.
-- Nothing retries a consent dialog.
+- Nothing retries a consent dialog. A denial turns the switch off.
 - The desktop entry is `packaging/nativefy.desktop`. See [packaging](../packaging/README.md).
 
 ## Replacement transaction

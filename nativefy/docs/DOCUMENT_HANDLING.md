@@ -14,6 +14,29 @@ Quick Import reads the source to extract prose without launching its associated 
 
 Start empty by default. Opt-in restoration reopens the last saved path from disk, with no draft persistence. Handle missing files without repeated prompts. No autosave, durable undo history or recent-file collection. A close-to-tray action may retain unsaved work in memory. Prompt before actual exit or replacement.
 
+## Quick Review as implemented
+
+NAT-017 built this part. Replace original and Save As are not built.
+
+- It is plain text in memory only.
+- Nothing writes it to disk, settings or diagnostics.
+- Add word stores only that word.
+- Save, Save As, New and Open do nothing there.
+- Copy corrected text copies the whole buffer.
+- The clipboard is read only on your request.
+- The selection is read once for each request.
+- New text replaces unedited or copied text at once.
+- Otherwise a prompt offers Copy, Discard or Cancel.
+- The new text waits for that answer.
+- Newer text replaces the waiting one.
+- Closing with edits asks the same question.
+- Copy then keeps the window open for pasting.
+- Discard removes the text and its history.
+- The limit is the paste limit of 1 MiB.
+- NUL and paragraph separators are refused.
+- Incoming line endings are kept. Enter uses the most frequent.
+- The Wayland clipboard library turns CRLF into LF. It does so for `text/plain` offers.
+
 ## Format release gates
 
 | Format | Read and analyze | Direct save |

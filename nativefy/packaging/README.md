@@ -15,7 +15,7 @@ sed "s|^Exec=nativefy|Exec=\"$PWD/target/release/nativefy\"|" packaging/nativefy
   > ~/.local/share/applications/nativefy.desktop
 ```
 
-The `Exec` program must exist. Otherwise the portal ignores the whole file. The window does not request the shortcut until it is wired.
+The `Exec` program must exist. Otherwise the portal ignores the whole file. Restart Nativefy, then turn on the global shortcut in settings.
 
 Remove the test entry with this command. The desktop may still remember the shortcut grant.
 
