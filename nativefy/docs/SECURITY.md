@@ -28,6 +28,9 @@ Diagnostics are configurable, local, minimal and content-free. Record component 
 - The file dialog runs in the desktop portal or zenity.
 - The theme and portal libraries use the session bus.
 - `DBUS_SESSION_BUS_ADDRESS` may name a TCP bus. The libraries would follow it.
+- `nativefy-platform` refuses any bus address that is not a unix socket. mundy does not.
+
+**Session bus requests (NAT-016).** The bus admits its own user only. The instance also compares each caller's user ID. Any process of that user may ask to open a path. Treat the path as untrusted. Requests carry no document text. Portal signals count only from the portal's own connection. Errors are fixed codes without paths or bus messages.
 
 **Output.** The panic hook prints a fixed code, file name and line. It prints no panic message, backtrace or folder. A failed start names only the failing part. No logger is linked, so `log` and `tracing` discard messages. Harper has rules that print the checked text. Those rules are not on the [allowlist](HARPER_AUDIT.md#adapter-nat-008). Check this before enabling a rule or upgrading Harper. Setting `WAYLAND_DEBUG` prints protocol messages, including the window title. The title holds the file name.
 
