@@ -255,7 +255,7 @@ Evidence, 2026-12-29. [Release notes](RELEASE_NOTES.md), [packaging](../packagin
 - `demo.sh` passed on both. American and British checks worked. The dialect survived a restart. This covers T01 in isolated sessions.
 - No Rust code changed. The last full test run was NAT-003.
 - Open: a clean full installation of GNOME and Plasma. T14 with power saving on the reference machine. T15 with a screen reader.
-- Nothing is published.
+- The maintainer installed the package on Plasma and it worked. Published on 2026-12-29 as [nativefy-v0.1.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.1.0).
 
 ## v0.2 · Editing and desktop workflows
 
