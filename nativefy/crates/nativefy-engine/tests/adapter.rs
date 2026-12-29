@@ -235,15 +235,15 @@ fn personal_terms_suppress_spelling_only() {
             .map(|f| f.expected)
             .collect::<Vec<_>>()
     };
-    let text = "Zorblat works. We like zorblat.";
-    assert_eq!(found(&[], text), ["Zorblat", "zorblat"]);
+    let text = "Kitchin works. We like kitchin.";
+    assert_eq!(found(&[], text), ["Kitchin", "kitchin"]);
     // A lowercase term covers its sentence-initial form.
-    assert!(found(&["zorblat"], text).is_empty());
+    assert!(found(&["kitchin"], text).is_empty());
     // A capitalized term covers only itself.
-    assert_eq!(found(&["Zorblat"], text), ["zorblat"]);
-    assert_eq!(found(&["zorblat"], "We like Zorblat."), ["Zorblat"]);
+    assert_eq!(found(&["Kitchin"], text), ["kitchin"]);
+    assert_eq!(found(&["kitchin"], "We like Kitchin."), ["Kitchin"]);
     // Both sides are compared in NFC.
-    assert!(found(&["zorbl\u{e9}"], "We like zorble\u{301}.").is_empty());
+    assert!(found(&["kitch\u{e9}n"], "We like kitche\u{301}n.").is_empty());
     // Other rules still apply to a personal term.
     assert_eq!(found(&["go"], "She go home."), ["go"]);
 }
@@ -378,4 +378,54 @@ fn an_analyzer_runs_on_a_worker_thread() {
     assert_eq!(results.recv().unwrap().len(), 1);
     drop(jobs);
     worker.join().unwrap();
+}
+
+/// Each line was a false alarm on published prose, or has the same shape.
+#[test]
+fn published_prose_raises_no_false_alarm() {
+    for text in [
+        "The analyses of C. elegans were done in vivo and in vitro.",
+        "We kept Salmonella spp. isolates and Smith et al. agreed.",
+        "Treatment had large effects on growth. The rule is in effect now.",
+        "They used random effects models to affect the outcome.",
+        "We show that (i) the dose matters and (ii) the time matters.",
+        "In bacteria, polymerase I is thought to be central.",
+        "He appeared at a hearing after a shooting near the school.",
+        "An SUV hit a Ugandan truck.",
+        "The seroprevalence and the multimorbidity rose.",
+        "Yesterday Parubiy met Araghchi in Caloundra.",
+    ] {
+        assert_flagged(text, &[]);
+    }
+}
+
+#[test]
+fn filtered_rules_still_find_real_errors() {
+    assert_flagged("It is a increasingly common problem.", &["a"]);
+    assert_flagged("We compared two softwares.", &["softwares"]);
+    assert_flagged("we saw it. they left.", &["we", "they"]);
+    assert_flagged("The Austrailian team won.", &["Austrailian"]);
+    assert_flagged(
+        "The goverment recieved teh letter.",
+        &["goverment", "recieved", "teh"],
+    );
+}
+
+#[test]
+fn a_capital_article_keeps_its_shape() {
+    let findings = analyze(
+        &mut Analyzer::new(Dialect::American),
+        "A MRI scan was done.",
+    );
+    assert_eq!(findings[0].replacements, ["An"]);
+}
+
+/// Known cost of the filters. See docs/PROSE_REPORT.md.
+#[test]
+fn a_word_far_from_any_known_word_is_not_reported() {
+    assert_flagged("We like zorblat.", &[]);
+    assert_flagged(
+        "The presense of the drug may effect sleep.",
+        &["presense", "effect"],
+    );
 }

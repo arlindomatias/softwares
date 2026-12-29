@@ -458,9 +458,9 @@ fn an_ignored_finding_stays_ignored_and_hides_nothing_else() {
 #[test]
 fn a_word_is_added_listed_and_removed() {
     let mut app = App::new();
-    app.paste("The zorbex gene and the Qrfl assay.");
+    app.paste("The zorbex gene and the plasmid assay.");
     let mut checked = checked(app);
-    assert_eq!(checked.found(), ["zorbex", "Qrfl"]);
+    assert_eq!(checked.found(), ["zorbex", "plasmid"]);
     let generation = checked.app.editor.session.document.generation();
     let mut window = Window::new(checked.app);
     window.press(ctrl("k", Code::KeyK));
@@ -476,7 +476,7 @@ fn a_word_is_added_listed_and_removed() {
     assert_eq!(window.app.editor.session.analysis.status(), "Checking…");
     checked.app = window.app;
     checked.settle();
-    assert_eq!(checked.found(), ["Qrfl"]);
+    assert_eq!(checked.found(), ["plasmid"]);
 
     // It survives a restart.
     let (editor, _) = Editor::boot(Ok(dirs(&checked.app.folder)));
@@ -492,7 +492,7 @@ fn a_word_is_added_listed_and_removed() {
     assert!(window.app.editor.worker.config().terms.is_empty());
     checked.app = window.app;
     checked.settle();
-    assert_eq!(checked.found(), ["zorbex", "Qrfl"]);
+    assert_eq!(checked.found(), ["zorbex", "plasmid"]);
 }
 
 #[test]

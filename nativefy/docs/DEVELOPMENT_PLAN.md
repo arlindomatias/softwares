@@ -121,6 +121,7 @@ Evidence, 2026-12-28, Ubuntu 26.04.1 x86_64. [Report](LANGUAGE_REPORT.md) and [a
 - 27 rules are on. `capabilities` lists only their groups. No rule is High.
 - The first held-out run and dialect switching are done. An AI agent wrote the set.
 - Open: T01 needs the finished app on GNOME and Plasma. No interface uses the engine yet.
+- Update, 2026-12-29. A [real prose run](PROSE_REPORT.md) found many false alarms. New filters cut them by about two thirds. Typos found fell from 99.2% to 98.8%.
 - The maintainer raised the 1,000 word memory ceiling to 150 MB. Probable findings are shown in the MVP.
 
 ### NAT-009 — Build safe TXT and Markdown editing

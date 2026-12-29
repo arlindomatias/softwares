@@ -347,7 +347,8 @@ const INTRO: &str = "# Language report (NAT-008)
 
 [Plan](../PLANNING.md) \u{b7} [Method](TESTING.md) \u{b7} [Engine](LINGUISTIC_ENGINE.md)
 
-First evaluation of the adapter, 2026-12-28. Generated, do not edit by hand.
+First run on 2026-12-28. Rerun on 2026-12-29 with the noise filters.
+Generated, do not edit by hand. Real prose is in [PROSE_REPORT.md](PROSE_REPORT.md).
 
 ```sh
 cargo run --release -p nativefy-engine --example evaluate -- heldout > docs/LANGUAGE_REPORT.md
@@ -359,7 +360,8 @@ cargo run --release -p nativefy-engine --example evaluate -- heldout > docs/LANG
 - The held-out set is not independent. The same agent built the adapter.
 - The agent had read the Harper audit probes before writing it.
 - It was written before any engine run on it. Nothing was tuned on it.
-- The allowlist and filters came from `eval/tuning.tsv` alone.
+- The allowlist came from `eval/tuning.tsv` alone.
+- The noise filters came from real prose. This set was already seen then.
 - Units are single short sentences. Real documents differ.
 - Support is very small. Read the intervals, not the percentages.
 - Each dialect is scored apart. Shared sentences are not extra evidence.
@@ -380,7 +382,7 @@ No rule here comes near that.
 
 Read after the run, with no change to rules or fixtures:
 
-- Every false alarm is from spelling: names, accented loanwords, scientific terms.
+- Every false alarm is from spelling.
 - Biomedical text fares worst. No specialist dictionary is loaded yet.
 - `favorite` in H091 is a fixture mistake. It is American spelling.
 - It still counts as a false alarm in en-GB.

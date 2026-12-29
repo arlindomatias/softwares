@@ -1,6 +1,7 @@
 //! Offline analysis with an allowlist of Harper rules.
 //! See docs/LINGUISTIC_ENGINE.md and docs/HARPER_AUDIT.md.
 
+mod noise;
 mod rules;
 mod schedule;
 mod text;
@@ -279,7 +280,7 @@ impl Analyzer {
                     continue;
                 }
                 let capital = flagged.starts_with(char::is_uppercase);
-                let replacements = lint
+                let replacements: Vec<String> = lint
                     .suggestions
                     .iter()
                     .map(|suggestion| {
@@ -290,9 +291,17 @@ impl Analyzer {
                             }
                             Suggestion::Remove => String::new(),
                         };
-                        if capital { capitalize(&new) } else { new }
+                        match new.as_str() {
+                            // Harper copies the case of a lone "A".
+                            "AN" => "An".to_owned(),
+                            _ if capital => capitalize(&new),
+                            _ => new,
+                        }
                     })
                     .collect();
+                if noise::is_noise(rule.name, flagged, before, after, &replacements) {
+                    continue;
+                }
                 kept.push((range, Lint { rule, replacements }));
             }
         }
