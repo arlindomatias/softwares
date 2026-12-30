@@ -141,7 +141,7 @@ NAT-010 links the engine into the window. The release binary grew from 15,559,91
 
 ## Structured documents probe
 
-Adopted on 2026-12-28 for the NAT-005 experiment. Since 2026-12-30 `crates/nativefy-documents` ships `zip` and `roxmltree` for Quick Import, NAT-023. It also uses `icu_normalizer` 2.4.0 for TeX accents, already linked through Harper. No crate was added to `Cargo.lock`. Each was the latest stable release on crates.io that day.
+Adopted on 2026-12-28 for the NAT-005 experiment. Since 2026-12-30 `crates/nativefy-documents` ships `zip` and `roxmltree` for Quick Import and Word files, NAT-023 and NAT-024. The window tests use `zip` too. It also uses `icu_normalizer` 2.4.0 for TeX accents, already linked through Harper. No crate was added to `Cargo.lock`. Each was the latest stable release on crates.io that day.
 
 | Crate | Version | License | Purpose |
 |---|---|---|---|

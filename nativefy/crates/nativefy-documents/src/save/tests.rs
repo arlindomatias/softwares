@@ -186,12 +186,19 @@ fn a_new_file_never_overwrites_a_late_one() {
     let (folder, _) = fixture();
     let target = folder.path().canonicalize().unwrap().join("new.md");
     for step in [Step::Checked, Step::BackedUp, Step::Rechecked] {
-        let error = failure(write(&target, None, false, NEW, &|at| {
-            if at == step {
-                fs::write(&target, "theirs").unwrap();
-            }
-            Ok(())
-        }));
+        let error = failure(write(
+            &target,
+            None,
+            false,
+            encoded(NEW, false).unwrap(),
+            MAX_BYTES,
+            &|at| {
+                if at == step {
+                    fs::write(&target, "theirs").unwrap();
+                }
+                Ok(())
+            },
+        ));
         assert_eq!(error.failure, SaveFailure::Appeared, "{step:?}");
         assert_eq!(read(&target), "theirs");
         fs::remove_file(&target).unwrap();

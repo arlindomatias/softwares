@@ -11,7 +11,7 @@ use super::{ImportError, LeftOut, Prose};
 const MAX_BLANKS: usize = 100;
 
 pub fn read(file: File, prose: &mut Prose) -> Result<(), ImportError> {
-    let mut package = Package::open(file)?;
+    let mut package = Package::open(std::io::BufReader::new(file))?;
     let manifest = package.part("META-INF/manifest.xml")?;
     let manifest = manifest.unwrap_or_default();
     if manifest.contains("encryption-data") {

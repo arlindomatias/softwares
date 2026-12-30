@@ -163,7 +163,13 @@ impl Editor {
             return;
         }
         match self.saved.clone() {
-            Some(saved) => self.replace(saved.text()),
+            Some(saved) => {
+                let (word, regions) = (self.word.take(), self.saved_regions.take());
+                self.replace(saved.text());
+                self.word = word;
+                self.main_mut().regions.clone_from(&regions);
+                self.saved_regions = regions;
+            }
             // After a failed save the text on disk is unknown.
             None => {
                 self.replace("");

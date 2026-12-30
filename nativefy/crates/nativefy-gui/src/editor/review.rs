@@ -268,10 +268,15 @@ impl Editor {
             }
             .into());
         }
+        if !proposals.iter().all(|proposal| self.may_change(proposal)) {
+            return Err(super::fixed_notice());
+        }
+        let before = self.session.document.snapshot();
         let done = project(source, kind)
             .protection(&self.session.document.snapshot())
             .and_then(|protection| self.session.document.apply_all(proposals, &protection))
             .map_err(|error| format!("Not applied: {error}."))?;
+        self.session.track(&before, &done);
         self.show(Some(done));
         Ok(())
     }

@@ -7,8 +7,9 @@ use iced::widget::operation;
 use iced::widget::text_editor::Cursor;
 use iced::widget::{button, column, row, text};
 use iced::{Element, Task, clipboard, window};
-use nativefy_core::{Document, DocumentId, Generation, Revision, Snapshot};
-use nativefy_documents::{LineEnding, MAX_BYTES, is_separator};
+use nativefy_core::{Document, DocumentId, Generation, Revision, Snapshot, Transaction};
+use nativefy_documents::{LineEnding, MAX_BYTES, Regions, is_separator};
+use nativefy_engine::{Outcome, Report};
 
 use super::actions::{Target, Trip};
 use super::analysis::Analysis;
@@ -28,6 +29,8 @@ pub type Version = (Revision, Generation);
 pub struct Session {
     pub document: Document,
     pub content: Buffer,
+    /// What may change in the text of a Word file. `None` for other texts.
+    pub regions: Option<Regions>,
     /// Used by Enter and paste.
     pub line_ending: LineEnding,
     pub last_typed: Option<Instant>,
@@ -46,6 +49,7 @@ impl Default for Session {
         Self {
             document: Document::new(""),
             content: Buffer::with_text(""),
+            regions: None,
             line_ending: LineEnding::default(),
             last_typed: None,
             popup: false,
@@ -62,10 +66,31 @@ impl Session {
     pub fn load(&mut self, text: &str) {
         self.document = Document::new(text);
         self.content = Buffer::with_text(text);
+        self.regions = None;
         self.line_ending = LineEnding::dominant(text);
         self.last_typed = None;
         self.popup = false;
         self.preview = None;
+    }
+
+    /// Call after every change of the document. `before` is the text it had.
+    pub fn track(&mut self, before: &Snapshot, done: &Transaction) {
+        if let Some(regions) = &mut self.regions
+            && !regions.follow(before.text(), done.changes())
+        {
+            // Without regions a Word file is never written.
+            self.regions = None;
+        }
+    }
+
+    /// Nothing is said about text that cannot be changed here.
+    pub fn report(&mut self, mut report: Report) {
+        if let (Some(regions), Outcome::Partial(found) | Outcome::Complete(found)) =
+            (&self.regions, &mut report.outcome)
+        {
+            found.retain(|finding| regions.hold(&finding.range));
+        }
+        self.analysis.report(report);
     }
 
     pub fn move_caret(&mut self, offset: usize) {

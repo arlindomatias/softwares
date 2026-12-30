@@ -15,8 +15,8 @@ use nativefy_core::{
     Version,
 };
 use nativefy_documents::{
-    DocumentFile, Import, ImportError, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved,
-    is_separator,
+    DocumentFile, Import, ImportError, MAX_BYTES, OpenError, Opened, Regions, SaveError,
+    SaveFailure, Saved, Word, is_separator,
 };
 use nativefy_platform::{AccessError, Origin, Platform, Selected, ShortcutState, Tray, TrayState};
 use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Release, Rigor, Theme};
@@ -60,15 +60,19 @@ pub struct Editor {
     focused: bool,
     worker: Worker,
     file: Option<DocumentFile>,
+    /// The Word file being edited, as it was opened.
+    word: Option<Word>,
     /// Where imported text came from. It is never written there.
     source: Option<nativefy_documents::Origin>,
     bom: bool,
     /// The text last read or written. `None` after a failed save.
     saved: Option<Snapshot>,
+    /// What may change in that text, for a Word file.
+    saved_regions: Option<Regions>,
     prompt: Option<Prompt>,
     loading: bool,
     /// The text on its way to disk, and whether the location is new.
-    saving: Option<(Snapshot, bool)>,
+    saving: Option<(Snapshot, Option<Regions>, bool)>,
     picking: bool,
     /// The document a save dialog was opened for.
     save_target: Option<DocumentId>,
@@ -187,6 +191,8 @@ pub enum Message {
     ImportPicked(Option<PathBuf>),
     SavePicked(Option<PathBuf>),
     Loaded(Result<(DocumentFile, String), OpenError>),
+    /// A Word or OpenDocument file.
+    Opened(Result<Opened, ImportError>),
     Imported(Result<Import, ImportError>),
     Saved(Result<Saved, SaveError>),
     /// F7.
@@ -346,7 +352,9 @@ impl Editor {
             // As without any settings file.
             worker: Worker::new(&Preferences::default(), Default::default()),
             file: None,
+            word: None,
             source: None,
+            saved_regions: None,
             bom: false,
             prompt: None,
             loading: false,
@@ -543,6 +551,7 @@ impl Editor {
         let finished = matches!(
             message,
             Message::Loaded(_)
+                | Message::Opened(_)
                 | Message::Imported(_)
                 | Message::Saved(_)
                 | Message::OpenPicked(_)
@@ -682,14 +691,23 @@ impl Editor {
             }
             Message::Saved(result) => return self.saved(result),
             Message::Loaded(result) => self.loaded(result),
+            Message::Opened(result) => self.opened(result),
             Message::Imported(result) => self.imported(result),
             Message::Undo if self.editable() => {
+                let before = self.session.document.snapshot();
                 let done = self.session.document.undo();
+                if let Some(done) = &done {
+                    self.session.track(&before, done);
+                }
                 self.show(done.clone());
                 self.keep_undone(done.as_ref());
             }
             Message::Redo if self.editable() => {
+                let before = self.session.document.snapshot();
                 let done = self.session.document.redo();
+                if let Some(done) = &done {
+                    self.session.track(&before, done);
+                }
                 self.show(done);
             }
             Message::Discard => {
@@ -742,8 +760,8 @@ impl Editor {
                     Outcome::Failed => self.diagnostics.count(Code::AnalysisFailed),
                 }
                 // Each view takes only reports of its own document.
-                self.parked.analysis.report(report.clone());
-                self.session.analysis.report(report);
+                self.parked.report(report.clone());
+                self.session.report(report);
                 return self.start_review();
             }
             Message::Show(index) => {
@@ -930,15 +948,20 @@ impl Editor {
         let main = self.main_mut();
         main.load(new);
         self.saved = Some(main.document.snapshot());
+        self.saved_regions = None;
+        self.word = None;
     }
 
     fn load(&mut self, path: PathBuf) -> Task<Message> {
-        if nativefy_documents::is_import_only(&path) {
-            return self.import(path);
-        }
         self.loading = true;
         self.started = Instant::now();
         self.notice = Some("Opening…".into());
+        if nativefy_documents::is_package(&path) {
+            return Task::perform(
+                async move { nativefy_documents::open_word(&path) },
+                Message::Opened,
+            );
+        }
         Task::perform(
             async move { nativefy_documents::open(&path) },
             Message::Loaded,
@@ -973,6 +996,30 @@ impl Editor {
             async move { nativefy_documents::import(&path) },
             Message::Imported,
         )
+    }
+
+    fn opened(&mut self, result: Result<Opened, ImportError>) {
+        match result {
+            Ok(Opened::Word(file, word)) => {
+                self.loading = false;
+                self.diagnostics
+                    .time(Code::DocumentOpened, self.started.elapsed());
+                self.replace(word.text());
+                let regions = Some(word.regions());
+                self.main_mut().regions.clone_from(&regions);
+                self.saved_regions = regions;
+                self.notice = Some(word.summary());
+                self.word = Some(word);
+                self.bom = false;
+                self.file = Some(file);
+                self.source = None;
+            }
+            Ok(Opened::Text(import, why)) => {
+                self.imported(Ok(import));
+                self.notice = self.notice.take().map(|notice| format!("{why}\n{notice}"));
+            }
+            Err(error) => self.imported(Err(error)),
+        }
     }
 
     fn imported(&mut self, result: Result<Import, ImportError>) {
@@ -1037,12 +1084,24 @@ impl Editor {
         // Undo can then return to the saved text.
         self.main_mut().document.break_undo_group();
         let snapshot = self.main().document.snapshot();
-        self.saving = Some((snapshot.clone(), target.is_some()));
+        let regions = self.main().regions.clone();
+        self.saving = Some((snapshot.clone(), regions.clone(), target.is_some()));
         self.started = Instant::now();
         self.notice = Some("Saving…".into());
         let (file, bom, source) = (self.file.clone(), self.bom, self.source.clone());
+        let word = self.word.clone();
         Task::perform(
             async move {
+                if let (Some(word), Some(file)) = (word, &file) {
+                    let regions = regions.ok_or(SaveFailure::Unsafe)?;
+                    let text = snapshot.text();
+                    return match target {
+                        Some(target) => {
+                            nativefy_documents::save_word_as(&target, &word, text, &regions, file)
+                        }
+                        None => file.save_word(&word, text, &regions),
+                    };
+                }
                 match (target, file) {
                     (Some(target), file) => {
                         if let Some(source) = source {
@@ -1059,7 +1118,7 @@ impl Editor {
     }
 
     fn saved(&mut self, result: Result<Saved, SaveError>) -> Task<Message> {
-        let Some((snapshot, new_location)) = self.saving.take() else {
+        let Some((snapshot, regions, new_location)) = self.saving.take() else {
             return Task::none();
         };
         match result {
@@ -1083,6 +1142,7 @@ impl Editor {
                 self.notice = Some(notice);
                 self.file = Some(saved.file);
                 self.saved = Some(snapshot);
+                self.saved_regions = regions;
                 if let Some(pending) = self.after_save.take() {
                     return self.guard(pending);
                 }
@@ -1163,8 +1223,18 @@ impl Editor {
             Edit::Paste(pasted) => Edit::Paste(Arc::new(self.session.line_ending.convert(&pasted))),
             other => other,
         };
+        let at = caret(&self.session.content);
         self.session.content.perform(Action::Edit(edit));
         let new = self.session.content.text();
+        let before = self.session.document.snapshot();
+        if let Some(regions) = &self.session.regions
+            && !regions.allow_text(before.text(), &new)
+        {
+            self.session.content = Buffer::with_text(before.text());
+            self.session.move_caret(at);
+            self.notice = Some(fixed_notice());
+            return;
+        }
         // Room is left for a byte order mark.
         if new.len() > MAX_BYTES - 3 && new.len() > self.session.document.text().len() {
             // The caret returns to the start. Its old position may not exist
@@ -1182,11 +1252,13 @@ impl Editor {
             }
             self.session.last_typed = Some(now);
             let done = self.session.document.type_text(&new);
+            self.session.track(&before, &done);
             self.session
                 .analysis
                 .rebase(&done, self.session.document.text());
         } else {
             let done = self.session.document.replace_text(&new);
+            self.session.track(&before, &done);
             self.session
                 .analysis
                 .rebase(&done, self.session.document.text());
@@ -1454,6 +1526,12 @@ fn too_large_notice() -> String {
         "Not added. A document can hold {} MiB at most.",
         MAX_BYTES / (1024 * 1024)
     )
+}
+
+fn fixed_notice() -> String {
+    "Not changed. In a Word file only the words inside a paragraph can change here. \
+     Citations, fields, formulas, tracked changes and breaks stay as they are."
+        .into()
 }
 
 /// The dialog library reports a missing portal as a cancel.

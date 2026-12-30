@@ -7,10 +7,12 @@ use std::fs::{self, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rustix::fs::{Access, Gid, XattrFlags};
 use tempfile::{NamedTempFile, PersistError};
 
+use crate::word::{MAX_WORD, Regions, Word, is_word};
 use crate::{BOM, Disk, DocumentFile, MAX_BYTES, disk, is_fuse, open_regular, read_limited};
 
 const TEMPORARY_MARK: &str = ".nativefy-tmp-";
@@ -38,6 +40,10 @@ pub enum SaveFailure {
     Original,
     /// The name promises a format that plain text is not.
     Format,
+    /// The name promises a format other than Word.
+    NotWord,
+    /// The change cannot be written into the Word file and checked.
+    Unsafe,
     /// The file has more than one name.
     HardLinked,
     OtherOwner,
@@ -93,6 +99,13 @@ impl fmt::Display for SaveError {
             Format => f.write_str(
                 "Not saved. This is plain text. Choose a name that ends in .txt or .md.",
             ),
+            NotWord => {
+                f.write_str("Not saved. This is a Word document. Choose a name that ends in .docx.")
+            }
+            Unsafe => f.write_str(
+                "Not saved. The changes could not be written into the Word file safely. \
+                 The file is unchanged. Copy your text to keep it.",
+            ),
             HardLinked => f.write_str(
                 "Not saved. The file has several names (hard links). Replacing it would \
                  split them. Use Save As with a new name.",
@@ -103,8 +116,7 @@ impl fmt::Display for SaveError {
             ),
             TooLarge => write!(
                 f,
-                "Not saved. The existing file is larger than {} MiB. Choose another name.",
-                MAX_BYTES / (1024 * 1024)
+                "Not saved. The existing file is too large. Choose another name."
             ),
             Nul => f.write_str("Not saved. The text contains a NUL character."),
             Unconfirmed => f.write_str(
@@ -162,7 +174,33 @@ impl DocumentFile {
     }
 
     pub(crate) fn save_with(&self, text: &str, hook: Hook) -> Result<Saved, SaveError> {
-        write(&self.path, Some(&self.disk), self.bom, text, hook)
+        let bytes = encoded(text, self.bom)?;
+        write(
+            &self.path,
+            Some(&self.disk),
+            self.bom,
+            bytes,
+            MAX_BYTES,
+            hook,
+        )
+    }
+
+    /// Replaces a Word file with `word` and the edited `text`.
+    pub fn save_word(
+        &self,
+        word: &Word,
+        text: &str,
+        regions: &Regions,
+    ) -> Result<Saved, SaveError> {
+        let bytes = word.render(text, regions).ok_or(SaveFailure::Unsafe)?;
+        write(
+            &self.path,
+            Some(&self.disk),
+            false,
+            bytes,
+            MAX_WORD,
+            &|_| Ok(()),
+        )
     }
 }
 
@@ -175,7 +213,7 @@ pub fn save_as(
     current: Option<&DocumentFile>,
 ) -> Result<Saved, SaveError> {
     let target = resolve(target)?;
-    if crate::is_import_only(&target) {
+    if crate::is_package(&target) {
         return Err(SaveFailure::Format.into());
     }
     match current {
@@ -183,8 +221,42 @@ pub fn save_as(
         Some(current) if current.path == target && target.symlink_metadata().is_ok() => {
             current.save(text)
         }
-        _ => write(&target, None, bom, text, &|_| Ok(())),
+        _ => {
+            let bytes = encoded(text, bom)?;
+            write(&target, None, bom, bytes, MAX_BYTES, &|_| Ok(()))
+        }
     }
+}
+
+/// Like `save_as`, for a Word document.
+pub fn save_word_as(
+    target: &Path,
+    word: &Word,
+    text: &str,
+    regions: &Regions,
+    current: &DocumentFile,
+) -> Result<Saved, SaveError> {
+    let target = resolve(target)?;
+    if !is_word(&target) {
+        return Err(SaveFailure::NotWord.into());
+    }
+    if current.path == target && target.symlink_metadata().is_ok() {
+        return current.save_word(word, text, regions);
+    }
+    let bytes = word.render(text, regions).ok_or(SaveFailure::Unsafe)?;
+    write(&target, None, false, bytes, MAX_WORD, &|_| Ok(()))
+}
+
+fn encoded(text: &str, bom: bool) -> Result<Arc<Vec<u8>>, SaveError> {
+    if text.contains('\0') {
+        return Err(SaveFailure::Nul.into());
+    }
+    let mut bytes = Vec::with_capacity(BOM.len() + text.len());
+    if bom {
+        bytes.extend_from_slice(BOM);
+    }
+    bytes.extend_from_slice(text.as_bytes());
+    Ok(bytes.into())
 }
 
 /// Follows a link to the real file, so that the link itself survives.
@@ -211,7 +283,7 @@ struct Existing {
     disk: Disk,
 }
 
-fn inspect(path: &Path) -> Result<Option<Existing>, SaveError> {
+fn inspect(path: &Path, limit: usize) -> Result<Option<Existing>, SaveError> {
     let io = |error: io::Error| SaveError::from(SaveFailure::Io(error.kind()));
     let metadata = match path.symlink_metadata() {
         Ok(metadata) => metadata,
@@ -225,11 +297,11 @@ fn inspect(path: &Path) -> Result<Option<Existing>, SaveError> {
         return Err(SaveFailure::NotAFile.into());
     }
     let (mut file, metadata) = open_regular(path).map_err(io)?;
-    let bytes = read_limited(&mut file).map_err(io)?;
-    if bytes.len() > MAX_BYTES {
+    let bytes = read_limited(&mut file, limit).map_err(io)?;
+    if bytes.len() > limit {
         return Err(SaveFailure::TooLarge.into());
     }
-    let disk = disk(&file, &metadata, bytes);
+    let disk = disk(&file, &metadata, bytes.into());
     Ok(Some(Existing {
         file,
         metadata,
@@ -241,17 +313,10 @@ fn write(
     path: &Path,
     expected: Option<&Disk>,
     bom: bool,
-    text: &str,
+    bytes: Arc<Vec<u8>>,
+    limit: usize,
     hook: Hook,
 ) -> Result<Saved, SaveError> {
-    if text.contains('\0') {
-        return Err(SaveFailure::Nul.into());
-    }
-    let mut bytes = Vec::with_capacity(BOM.len() + text.len());
-    if bom {
-        bytes.extend_from_slice(BOM);
-    }
-    bytes.extend_from_slice(text.as_bytes());
     let folder = path.parent().ok_or(SaveFailure::NotAFile)?;
     let saved = |disk, backup, written| Saved {
         file: DocumentFile {
@@ -265,9 +330,9 @@ fn write(
     let io = |error: io::Error| SaveError::from(SaveFailure::Io(error.kind()));
     let temporary_error = |error: io::Error| SaveError::from(SaveFailure::Temporary(error.kind()));
 
-    let found = inspect(path)?;
+    let found = inspect(path, limit)?;
     if let Some(existing) = &found
-        && *existing.disk.bytes == bytes
+        && existing.disk.bytes == bytes
     {
         // Nothing to write. A previous save may have stopped before the flush.
         existing.file.sync_all().map_err(io)?;
@@ -328,7 +393,7 @@ fn write(
     };
     hook(Step::BackedUp).map_err(|e| fail(SaveFailure::Io(e.kind())))?;
 
-    let now = inspect(path).map_err(|e| fail(e.failure))?;
+    let now = inspect(path, limit).map_err(|e| fail(e.failure))?;
     match (&found, &now) {
         (None, None) => {}
         (None, Some(_)) => return Err(fail(SaveFailure::Appeared)),
