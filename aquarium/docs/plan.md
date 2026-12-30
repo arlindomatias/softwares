@@ -41,6 +41,8 @@ Art agents (corals, rock) use Opus 5.6 medium; others Sonnet.
       stone: bubbles would spread salt over the lid and the plants.
 - [x] Executable: broken corals fixed (numpy's OpenBLAS limited to one thread), both tanks tested in
       the build, artwork bundled (`prebuilt/`) so the first start does not paint for minutes.
+- [x] Anemone for the clownfish (`core/marine.py: ANEMONE`, `scenery/plants_marine_anemone.py`): swaying
+      tentacles in two layers, the fish between them; they hide and sleep in it (`behavior/reef.py`).
 - [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
       then clears the cave margins).
 

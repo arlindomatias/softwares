@@ -5,7 +5,8 @@ back_y, floor_y, rocks), so nothing here knows a wreck, a diver or the freshwate
 is no surface gulping: nobody leaves the water.
 
 Styles (``Tuning.style``):
-  clown        stays near a coral (its host), weaves around it, nuzzles it, short outings
+  clown        lives in the anemone: settles among its tentacles, hovers over it, short outings;
+               hides and sleeps in it
   gramma       holds a territory by a reef ledge or a cave mouth, darts home when scared
   firefish     hovers above the rockwork facing one way, twitches forward, bolts to a cave
   reef_school  banggai cardinals drift together around the reef mounds
@@ -36,7 +37,7 @@ V = pygame.Vector2
 STYLES = ("clown", "gramma", "firefish", "reef_school", "cleaner", "tang", "star")
 HOST_REFRESH = 4.0          # s between looks at how tall the corals are
 STAR_R = 0.34               # free rock a starfish needs round its centre, body lengths
-CLOWN_SWAP = (240.0, 600.0)  # s between a clown pair changing host coral
+NESTLE_DEPTH = 0.36         # behind the front row of tentacles (they are drawn at config.PROP_DEPTH)
 
 
 class Reef:
@@ -82,8 +83,6 @@ class Reef:
             self.perches.append(float(c.x))
         self.hosts: list[V] = []
         self._host_at = -1e9
-        self.clown_host = 0
-        self.clown_swap_at = 0.0
         self.refresh_hosts(world.time, force=True)
 
     # ---------------------------------------------------------------- corals
@@ -104,12 +103,10 @@ class Reef:
             hosts.append(V(item.x, y))
         self.hosts = sorted(hosts, key=lambda p: p.x) or [self.cover[len(self.cover) // 2]]
 
-    def host(self, now: float, rng) -> V:
-        """The coral the clownfish pair lives at (shared, changes rarely)."""
-        if now >= self.clown_swap_at:
-            self.clown_swap_at = now + rng.uniform(*CLOWN_SWAP)
-            self.clown_host = rng.randrange(len(self.hosts))
-        return self.hosts[self.clown_host % len(self.hosts)]
+    def anemone(self) -> V:
+        """The middle of the clownfish's anemone, at the height of its tentacle tips."""
+        x, y, _, h = self.world.terrain.anemone
+        return V(x, y - 0.80 * h)
 
 
 class ReefPath(senses.SchoolPath):
@@ -183,7 +180,7 @@ def _home(sys: "BehaviorSystem", f: Fish, m: Mind) -> V:
     """The place this animal belongs to now."""
     reef, style, rng = sys.reef, m.tune.style, sys.rng
     if style == "clown":
-        return reef.host(sys.now, rng)
+        return reef.anemone()
     if style == "gramma":
         if m.spot < 0:
             m.spot = (f.id * 5 + 1) % len(reef.shelters)
@@ -257,23 +254,65 @@ def _orbit(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, home: V, rx: floa
 
 
 # ------------------------------------------------------------------ clownfish
+def _bed(sys: "BehaviorSystem", f: Fish) -> V:
+    """This fish's own place among the tentacles: a pair lies side by side."""
+    mates = sorted(o.id for o in sys.fish if o.species.id == f.species.id)
+    i = mates.index(f.id) if f.id in mates else 0
+    x, y, w, h = sys.world.terrain.anemone
+    side, row = (-1 if i % 2 == 0 else 1), i // 2
+    return V(x + side * (0.33 + 0.10 * (row % 2)) * w, y - (0.57 + 0.10 * (i % 2) + 0.28 * row) * h)
+
+
+def _nestle(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, hurry: float = 1.0, calm: float = 1.0) -> None:
+    """Settle among the tentacles and wriggle there; `calm` 0 is asleep."""
+    now = sys.now
+    off = _bed(sys, f) - f.pos
+    dist = off.length()
+    m.depth_target = NESTLE_DEPTH
+    if dist > m.length * 0.45:
+        sys.swim(f, m, dt, off, min(m.cruise * hurry, dist * 1.6 + 4.0), "cruise", response=5.0, current=0.0,
+                 beat=0.9, pitch_limit=0.45)
+        return
+    if now >= m.gulp_at:                      # turns round now and then
+        m.gulp_at = now + sys.rng.uniform(5.0, 16.0) / max(0.15, calm)
+        m.direction = -m.direction
+    t = now * (0.9 + 0.8 * calm) + f.id * 2.3
+    sway = V(7.0 * math.sin(t), 3.0 * math.sin(t * 1.7)) * (0.25 + 0.75 * calm)
+    sys.swim(f, m, dt, off + sway, min(16.0, (off + sway).length() * 1.6), "cruise" if calm > 0.3 else "rest",
+             response=3.0, current=0.0, beat=0.35 + 0.55 * calm, face=m.direction,
+             pitch=(0.05 + 0.12 * calm) * math.sin(t * 0.8))
+
+
+def _clown_hide(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
+    _nestle(sys, f, m, dt, hurry=3.0, calm=0.4)
+
+
+def _clown_rest(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
+    _nestle(sys, f, m, dt, calm=0.0)
+
+
 def clown(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
-    if _common(sys, f, m, dt):
+    home = _home(sys, f, m)
+    _, _, w, h = sys.world.terrain.anemone
+    if abs(f.pos.x - home.x) < w * 0.7 + m.length * 0.6 and abs(f.pos.y - home.y) < h + m.half_h:
+        f.depth = min(f.depth, C.PROP_DEPTH - 0.04)       # never pops from one side of the tentacles to the other
+        m.depth_bias = min(m.depth_bias, 0.05)
+    if sys.fleeing(m):                        # a fright: straight into the tentacles
+        _nestle(sys, f, m, dt, hurry=6.0, calm=0.4)
+        return
+    if swimmers._common(sys, f, m, dt, hide=_clown_hide, rest=_clown_rest):
         return
     now = sys.now
-    home = _home(sys, f, m)
-    m.depth_target = 0.45 + 0.2 * math.sin(f.id * 2.1 + now * 0.02)
-    if now < m.dart_until:                    # nuzzling the host: a tight wriggling loop
-        t = now * 3.2 + f.id
-        want = V(math.sin(t), 0.6 * math.cos(t * 1.3)) + (home - f.pos) * 0.02
-        sys.swim(f, m, dt, want, m.cruise * 0.55, "cruise", response=5.0, beat=1.1,
-                 pitch=0.3 * math.sin(t * 1.7), current=0.0)
+    if now >= m.act_at:                       # in the tentacles, over them, or a turn round the neighbourhood
+        inside = m.kind != "in" and sys.rng.random() < 0.75
+        m.kind = "in" if inside else "out"
+        m.act_at = now + (sys.rng.uniform(25.0, 70.0) if inside else sys.rng.uniform(12.0, 35.0))
+        m.target = None
+    if m.kind == "in":
+        _nestle(sys, f, m, dt)
         return
-    if now >= m.act_at:
-        m.act_at = now + sys.rng.uniform(25.0, 70.0)
-        if f.pos.distance_to(home) < 90.0 and senses.activity(sys.world.light) > 0.6:
-            m.dart_until = now + sys.rng.uniform(2.0, 4.0)
-    _orbit(sys, f, m, dt, home, 75.0, 40.0, m.cruise * 0.9, (3.0, 9.0), outing=0.12, beat=0.8)
+    m.depth_target = 0.42
+    _orbit(sys, f, m, dt, home - V(0, 26.0), 85.0, 30.0, m.cruise * 0.9, (3.0, 8.0), outing=0.15, beat=0.8)
 
 
 # ---------------------------------------------------------------- royal gramma
@@ -368,6 +407,10 @@ def _star_free(sys: "BehaviorSystem", x: float, y: float, r: float) -> bool:
     world, terrain = sys.world, sys.world.terrain
     if not (r < x < C.WIDTH - r and terrain.water_top + r + 8.0 < y < terrain.substrate_y(x) - r - 6.0):
         return False
+    if terrain.anemone:                       # room for the clownfish round their anemone
+        ax, ay, aw, ah = terrain.anemone
+        if abs(x - ax) < aw * 0.95 + r and ay - 1.5 * ah - r < y < ay + r:
+            return False
     for pid, plant in world.flora.plants.items():
         item = world.layout.items.get(pid)
         if item is not None and abs(item.x - x) < 80.0 + r and y > terrain.substrate_y(item.x) - plant.height_now - r:

@@ -81,6 +81,9 @@ CAVES = [
     ("hole", (700, 240, 22, 16), 7.0),
     ("hole", (718, 594, 20, 15), 7.0),
 ]
+# The clownfish's home on a ledge of the centre pile: x and y of the foot, width of the body, height
+# (the tentacles spread to about 1.4 times the width).
+ANEMONE = (652, 546, 140, 88)
 PLANTS = [
     ("macroalgae_a", "macroalgae", 418, 50, 104),
     ("macroalgae_b", "macroalgae", 1208, 48, 94),
