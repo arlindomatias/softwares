@@ -11,6 +11,34 @@ Built by a team of AI agents (OpenCode) coordinated by an orchestrator; rules, o
 contracts are in [`AGENTS.md`](AGENTS.md), per-agent specifications in [`docs/tasks/`](docs/tasks/),
 progress in [`docs/plan.md`](docs/plan.md).
 
+## Saltwater aquarium
+
+Press `F2` to switch aquariums during play.
+The toolbar also provides a tank-switch button.
+Each tank keeps independent animals, water, coins, and layouts.
+Inactive tanks catch up when revisited.
+Frozen tanks keep their parameters unchanged.
+Switching stops an active live stream.
+
+The marine paludarium follows the supplied reference photographs.
+It combines pale sand, limestone, corals, and emersed mangroves.
+Marine animals include clownfish, grammas, firefish, and cardinalfish.
+Cleaner shrimp and trochus snails complete the stock.
+The shop lists species suitable for the active tank.
+Saltwater changes use matched seawater at 35 ppt.
+Existing feeding, cleaning, lighting, camera, and pruning controls apply.
+Coral pruning represents fragging.
+Cardinalfish can reproduce under suitable conditions.
+Other marine species require specialized breeding conditions.
+
+Freshwater saves remain at `save/tank.json`.
+Marine saves use `save/tank-saltwater.json`.
+Start directly with the marine aquarium:
+
+```bash
+conda run -n aquarium python run.py --tank saltwater
+```
+
 ## Run
 
 ```bash

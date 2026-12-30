@@ -59,6 +59,7 @@ HELP_COLUMNS: list[list[tuple[str, str] | str]] = [
         ("[  ]", "volume down / up"),
         "Screen",
         ("Tab", "expand or collapse the info panel"),
+        ("F2", "switch between the freshwater and saltwater tanks"),
         ("F11", "full screen (Esc leaves)"),
         ("H  ?", "this help"),
         ("R", "rest mode: hide all UI (R or Esc leaves)"),
@@ -68,6 +69,29 @@ HELP_COLUMNS: list[list[tuple[str, str] | str]] = [
     ],
 ]
 HELP_LINES: list[tuple[str, str] | str] = [line for col in HELP_COLUMNS for line in col]
+
+MARINE_HELP = {
+    "Change 25 % of the water": ("7", "Change 25 % of the water, matched seawater"),
+    "Prune: click": ("8", "Trim / frag: click algae or coral to cut it"),
+    "edit the layout": ("E", "edit the layout: drag rocks, corals; F flips"),
+}
+
+
+def help_columns(tank_id: str) -> list[list[tuple[str, str] | str]]:
+    """Help text of a tank: the saltwater tank words its water change, pruning and layout lines."""
+    if tank_id != "saltwater":
+        return HELP_COLUMNS
+    out = []
+    for col in HELP_COLUMNS:
+        lines = []
+        for line in col:
+            if not isinstance(line, str):
+                for start, new in MARINE_HELP.items():
+                    if line[1].startswith(start):
+                        line = new
+            lines.append(line)
+        out.append(lines)
+    return out
 
 
 class Toolbar:
@@ -81,6 +105,7 @@ class Toolbar:
     LIGHTS, FREEZE, REST, HEATER, SHOP, EDIT = "lights", "freeze", "rest", "heater", "shop", "edit"
     PHOTO = "photo"
     STREAM = "stream"
+    TANK = "tank"
     RIGHT = 1200  # right edge: clears the filter pipe at x ~1215-1260
     EXTRAS: list[tuple[str, str, str]] = [
         (LIGHTS, "L", "Lights"),
@@ -91,10 +116,12 @@ class Toolbar:
         (EDIT, "E", "Edit layout"),
         (PHOTO, "P", "Photo mode"),
         (STREAM, "V", "Go live"),
+        (TANK, "F2", "Switch aquarium"),
     ]
     LAMPS = {None: "lamp_auto", True: "lamp_on", False: "lamp_off"}
 
-    def __init__(self) -> None:
+    def __init__(self, tank_id: str = "freshwater") -> None:
+        self.tank_id = tank_id
         d = self.R * 2
         groups = [[t for t, _, _ in TOOLS], [t for t, _, _ in self.EXTRAS], [self.FS]]
         n = sum(len(g) for g in groups)
@@ -121,7 +148,7 @@ class Toolbar:
         }
         self.buttons: dict[str, dict[str, pygame.Surface]] = {}
         names = [t for t, _, _ in TOOLS] + list(self.LAMPS.values()) + \
-            ["freeze", "rest", "heater", "shop", "edit", "photo", "stream", "expand", "collapse"]
+            ["freeze", "rest", "heater", "shop", "edit", "photo", "stream", "tank_swap", "expand", "collapse"]
         icons = {name: art.icon(name) for name in names}
         for state, (fill, edge, icon_alpha) in styles.items():
             self.buttons[state] = {}
@@ -185,10 +212,15 @@ class Toolbar:
             cx, cy = self.pos[self.STREAM]
             pygame.draw.circle(screen, (232, 56, 50), (cx + 10, cy - 10), 4)
             pygame.draw.circle(screen, (255, 170, 150), (cx + 10, cy - 10), 4, 1)
+        self._blit(screen, self._state(self.TANK, hover), "tank_swap", self.TANK)
         self._blit(screen, self._state(self.FS, hover), "collapse" if fullscreen else "expand",
                    self.FS)
         if hover is not None:
             self._tooltip(screen, hover, change, fullscreen, lights, frozen, heater, stream)
+
+    @property
+    def other_tank(self) -> str:
+        return "freshwater" if self.tank_id == "saltwater" else "saltwater"
 
     @staticmethod
     def _state(button: str, hover: str | None) -> str:
@@ -222,14 +254,18 @@ class Toolbar:
         elif tool == self.STREAM:
             key = "V"
             name = {"live": "Stop the live stream", "unavailable": "Live stream unavailable"}.get(stream, "Go live")
+        elif tool == self.TANK:
+            key, name = "F2", f"Switch to {self.other_tank}"
         elif tool == self.HEATER:
             key = "T"
             name = f"Heater on · {heater[1]:.1f} °C (+/−)" if heater[0] else "Heater off"
         else:
             _, key, name = next(t for t in TOOLS if t[0] == tool)
             if tool == "water_change":
+                name = "Saltwater change" if self.tank_id == "saltwater" else name
                 name += " 25 %" + (" (running)" if change is not None else "")
             elif tool == "prune":
+                name = "Trim algae / frag coral" if self.tank_id == "saltwater" else name
                 name += " (click to cut)"
         center = self.pos[tool]
         label, hint = S.text(name), S.text(key, S.DIM, 13, bold=True)
@@ -282,17 +318,34 @@ def panel_rows(world) -> tuple:
 
     w = world.water
     algae = float(w.glass_algae.mean())
-    temp_ok = 22.0 <= w.temperature <= 28.0
-    ph_ok = 6.0 <= w.ph <= 7.8
-    water = [
-        ("Temperature", f"{w.temperature:.1f} °C", S.OK if temp_ok else S.WARN),
-        ("pH", f"{w.ph:.1f}", S.OK if ph_ok else S.WARN),
-        ("NH₃", f"{w.ammonia:.2f} ppm", S.level_color(w.ammonia, 0.25, 0.25)),
-        ("NO₂", f"{w.nitrite:.2f} ppm", S.level_color(w.nitrite, 0.25, 0.25)),
-        ("NO₃", f"{w.nitrate:.0f} ppm", S.level_color(w.nitrate, 40.0, 80.0)),
-        ("Turbidity", f"{w.turbidity * 100:.0f} %", S.level_color(w.turbidity, 0.3)),
-        ("Algae", f"{algae * 100:.0f} %", S.level_color(algae, 0.3)),
-    ]
+    marine = world.tank_id == "saltwater"
+    if marine:
+        head.insert(0, ("Aquarium", "Saltwater"))
+        temp_ok = 23.0 <= w.temperature <= 28.5
+        ph_ok = 7.9 <= w.ph <= 8.5
+        water = [
+            ("Temperature", f"{w.temperature:.1f} °C", S.OK if temp_ok else S.WARN),
+            ("Salinity", f"{w.salinity:.1f} ppt", S.OK if 33.0 <= w.salinity <= 36.5 else S.WARN),
+            ("pH", f"{w.ph:.2f}", S.OK if ph_ok else S.WARN),
+            ("NH₃", f"{w.ammonia:.2f} ppm", S.level_color(w.ammonia, 0.05, 0.25)),
+            ("NO₂", f"{w.nitrite:.2f} ppm", S.level_color(w.nitrite, 0.05, 0.25)),
+            ("NO₃", f"{w.nitrate:.0f} ppm", S.level_color(w.nitrate, 20.0, 50.0)),
+            ("Turbidity", f"{w.turbidity * 100:.0f} %", S.level_color(w.turbidity, 0.3)),
+            ("Algae", f"{algae * 100:.0f} %", S.level_color(algae, 0.3)),
+        ]
+    else:
+        head.insert(0, ("Aquarium", "Freshwater"))
+        temp_ok = 22.0 <= w.temperature <= 28.0
+        ph_ok = 6.0 <= w.ph <= 7.8
+        water = [
+            ("Temperature", f"{w.temperature:.1f} °C", S.OK if temp_ok else S.WARN),
+            ("pH", f"{w.ph:.1f}", S.OK if ph_ok else S.WARN),
+            ("NH₃", f"{w.ammonia:.2f} ppm", S.level_color(w.ammonia, 0.25, 0.25)),
+            ("NO₂", f"{w.nitrite:.2f} ppm", S.level_color(w.nitrite, 0.25, 0.25)),
+            ("NO₃", f"{w.nitrate:.0f} ppm", S.level_color(w.nitrate, 40.0, 80.0)),
+            ("Turbidity", f"{w.turbidity * 100:.0f} %", S.level_color(w.turbidity, 0.3)),
+            ("Algae", f"{algae * 100:.0f} %", S.level_color(algae, 0.3)),
+        ]
     alive = [f.hunger for f in world.fish if f.alive]
     hunger = sum(alive) / len(alive) if alive else 0.0
     fed = round(min(max(1.0 - hunger, 0.0), 1.0), 2)
@@ -304,7 +357,8 @@ def summary_colors(water: tuple, fed_color) -> tuple:
     """The three dots of the compact line: water chemistry, cleanliness, fish."""
     rank = [S.OK, S.WARN, S.BAD].index
     colors = [row[2] for row in water]
-    return max(colors[:5], key=rank), max(colors[5:], key=rank), fed_color
+    n = len(colors) - 2     # the last two rows (turbidity, algae) are cleanliness
+    return max(colors[:n], key=rank), max(colors[n:], key=rank), fed_color
 
 
 class InfoPanel:
@@ -351,7 +405,8 @@ class InfoPanel:
                         and surf.get_rect(topleft=self.POS).collidepoint(pos))
 
     def _render_compact(self, clock, head, water, fed) -> pygame.Surface:
-        text = S.text(clock, size=13)
+        name = next((v for l, v, *_ in head if l == "Aquarium"), "")
+        text = S.text(f"{name} \u00b7 {clock}" if name else clock, size=13)
         flake = self._flake() if any(r[0] == "Tank" for r in head) else None
         x0 = 12 + (flake.get_width() + 6 if flake else 0)
         w = x0 + text.get_width() + 12 + 3 * 11 + 6
@@ -467,17 +522,18 @@ class HelpOverlay:
 
     COL_W = 420
 
-    def __init__(self) -> None:
+    def __init__(self, tank_id: str = "freshwater") -> None:
         self.visible = False
+        columns = help_columns(tank_id)
         row, head = 20, 28
-        heights = [sum(head if isinstance(line, str) else row for line in col) for col in HELP_COLUMNS]
+        heights = [sum(head if isinstance(line, str) else row for line in col) for col in columns]
         h = 56 + max(heights) + 16
-        w = self.COL_W * len(HELP_COLUMNS)
+        w = self.COL_W * len(columns)
         surf = S.panel(w, h, radius=14, color=(10, 16, 20, 205))
         surf.blit(S.text("Controls", size=18, bold=True), (24, 16))
         hint = S.text("H to close", S.DIM, 12)
         surf.blit(hint, (w - 24 - hint.get_width(), 22))
-        for ci, col in enumerate(HELP_COLUMNS):
+        for ci, col in enumerate(columns):
             x0, y = ci * self.COL_W, 48
             for line in col:
                 if isinstance(line, str):
@@ -612,10 +668,10 @@ class ProgressPill:
         self.back = S.panel(self.W, self.H, radius=12, color=(12, 19, 23, 175))
         self.pos = ((C.WIDTH - self.W) // 2, C.HEIGHT - self.H - 16)
 
-    def draw(self, screen: pygame.Surface, value: float) -> None:
+    def draw(self, screen: pygame.Surface, value: float, label: str = "Changing water") -> None:
         x, y = self.pos
         screen.blit(self.back, (x, y))
-        screen.blit(S.text("Changing water", size=13), (x + 16, y + 7))
+        screen.blit(S.text(label, size=13), (x + 16, y + 7))
         pct = S.text(f"{int(value * 20) * 5} %", S.DIM, 13)
         screen.blit(pct, (x + self.W - 16 - pct.get_width(), y + 7))
         S.bar(screen, pygame.Rect(x + 16, y + 28, self.W - 32, 4), value, (140, 190, 200))

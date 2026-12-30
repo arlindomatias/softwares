@@ -26,6 +26,12 @@ if TYPE_CHECKING:
 CHANNELS = 24
 # Channels reserved for long sounds; the rest is the one-shot pool.
 RESERVED = ("filter", "waterfall", "airstone", "scrub", "siphon", "water_change")
+MARINE_NIGHT_GAIN = 0.55   # the marine tank is quieter at night still
+MARINE_GAIN = 0.8          # and a little calmer in the day
+MARINE_WAVE_GAP = (8.0, 20.0)
+MARINE_BUBBLE_GAP = (1.5, 5.0)
+# Decoded sounds are shared by the tanks of one mixer configuration.
+_BANKS: dict[tuple, dict[str, list[pygame.mixer.Sound]]] = {}
 
 NIGHT_LIGHT = 0.2       # world.light below this is night
 NIGHT_GAIN = 0.7        # loops and bubbles are 30 % quieter at night
@@ -104,20 +110,27 @@ class AudioSystem:
         self.next_call: dict[int, float] = {}     # fish id -> clock time of the next frog call / crab scuttle
         self.last_pos: dict[int, tuple[float, float]] = {}
         self.frog_voice: pygame.mixer.Channel | None = None
+        self.marine = world.tank_id == "saltwater"
+        self.active = True
+        self.next_wave = 0.0
 
     # ------------------------------------------------------------------ setup
     def build_sounds(self) -> None:
         freq, size, channels = pygame.mixer.get_init()
         self.stereo = channels > 1
-        for name, takes in synth.build_bank(freq, self.world.seed).items():
-            self.sounds[name] = [pygame.sndarray.make_sound(to_pcm(a, size, channels))
-                                 for a in takes]
+        key = (freq, size, channels, self.world.seed, self.marine)
+        if key not in _BANKS:
+            make = synth.build_marine_bank if self.marine else synth.build_bank
+            _BANKS[key] = {name: [pygame.sndarray.make_sound(to_pcm(a, size, channels))
+                                  for a in takes]
+                           for name, takes in make(freq, self.world.seed).items()}
+        self.sounds = _BANKS[key]
         pygame.mixer.set_num_channels(CHANNELS)
         pygame.mixer.set_reserved(len(RESERVED))
         self.channels = {n: pygame.mixer.Channel(i) for i, n in enumerate(RESERVED)}
 
     def register_events(self) -> None:
-        on = self.world.events.on
+        on = lambda name, fn: self.world.events.on(name, self._guard(fn))  # noqa: E731
         on(E.FEED, self._on_feed)
         on(E.TAP_GLASS, self._on_tap)
         on(E.SCRUB, self._on_scrub)
@@ -134,6 +147,37 @@ class AudioSystem:
         on(E.PHOTO, self._on_photo)
         on(E.PRUNED, self._on_pruned)
         # STARTLED makes no sound: fish are silent.
+
+    def _guard(self, fn: Callable) -> Callable:
+        """Events of a tank that is not on screen make no sound."""
+        def handler(*args, **kwargs):
+            if self.active:
+                fn(*args, **kwargs)
+        return handler
+
+    def set_active(self, world: "World", active: bool) -> None:
+        """Silence this tank's sounds when it is switched away; start clean when it returns."""
+        active = bool(active)
+        if active == self.active:
+            return
+        self.active = active
+        self.queue.clear()
+        self.delayed.clear()
+        self.pour_requested = False
+        for held in self.held.values():
+            held.level, held.last = 0.0, -math.inf
+        self.last_time = None
+        self.next_bubble = self.next_glug = self.next_wave = 0.0
+        self.master = 0.0
+        if not active and self.channels:
+            for channel in self.channels.values():
+                channel.stop()
+            for channel, _, _, _ in self.voices:
+                channel.stop()
+            if self.frog_voice is not None:
+                self.frog_voice.stop()
+        self.voices.clear()
+        self.frog_voice = None
 
     # ------------------------------------------------------------------ handlers
     def _on_feed(self, pos: pygame.Vector2, amount: int) -> None:
@@ -238,13 +282,16 @@ class AudioSystem:
 
     def _loop(self, name: str, left: float, right: float) -> None:
         channel = self.channels[name]
+        sound = self.sounds["circulation" if self.marine and name == "waterfall" else name][0]
         if channel.get_busy():
             self._pan_channel(channel, left, right)
         else:
-            self._start(channel, self.sounds[name][0], left, right, loops=-1)
+            self._start(channel, sound, left, right, loops=-1)
 
     # ------------------------------------------------------------------ frame
     def update(self, world: "World", dt: float) -> None:
+        if not self.active:
+            return
         now = self.clock()
         step = 0.0 if self.last_time is None else min(now - self.last_time, 0.1)
         self.last_time = now
@@ -260,27 +307,25 @@ class AudioSystem:
                 self._pan_channel(channel, left * master, right * master)
 
         # Ambient loops; the day/night change glides over about a second.
-        target = NIGHT_GAIN if world.light < NIGHT_LIGHT else 1.0
+        night_gain = MARINE_NIGHT_GAIN if self.marine else NIGHT_GAIN
+        target = night_gain if world.light < NIGHT_LIGHT else 1.0
         self.night += min(max(target - self.night, -0.3 * step), 0.3 * step)
-        ambient = master * self.night
-        for name, x in (("filter", 1000.0),
-                        ("waterfall", world.terrain.waterfall_top[0] + world.terrain.waterfall_width),
-                        ("airstone", world.terrain.air_outlet[0])):
+        ambient = master * self.night * (MARINE_GAIN if self.marine else 1.0)
+        if self.marine:
+            loops = (("filter", 1000.0), ("waterfall", 900.0),
+                     ("airstone", C.FILTER_OUTLET[0]))
+        else:
+            loops = (("filter", 1000.0),
+                     ("waterfall", world.terrain.waterfall_top[0] + world.terrain.waterfall_width),
+                     ("airstone", world.terrain.air_outlet[0]))
+        for name, x in loops:
             left, right = pan(x)
             self._loop(name, left * ambient, right * ambient)
 
-        # Larger bubbles of the diver's air stone, over the gurgle loop.
-        if now >= self.next_bubble:
-            if self.next_bubble > 0 and master > 0:
-                self._bubble("bubble", self.rng)
-            gap = self.rng.uniform(0.05, 0.12) if self.rng.random() < 0.3 else \
-                0.15 + self.rng.expovariate(1 / 0.35)
-            self.next_bubble = now + gap
-
-        if now >= self.next_glug:
-            if self.next_glug > 0 and master > 0:
-                self._bubble("glug", self.glug_rng)
-            self.next_glug = now + self.glug_rng.uniform(2.0, 4.0)
+        if self.marine:
+            self._marine_events(now, master)
+        else:
+            self._diver_bubbles(now, master)
 
         # Scrub and siphon: continuous while events keep coming.
         for name, held in self.held.items():
@@ -314,6 +359,42 @@ class AudioSystem:
             self.delayed = [d for d in self.delayed if d[0] > now]
             for _, name, x, gain in due:
                 self._one_shot(name, x, gain, now)
+
+    def _diver_bubbles(self, now: float, master: float) -> None:
+        # Larger bubbles of the diver's air stone, over the gurgle loop.
+        if now >= self.next_bubble:
+            if self.next_bubble > 0 and master > 0:
+                self._bubble("bubble", self.rng)
+            gap = self.rng.uniform(0.05, 0.12) if self.rng.random() < 0.3 else \
+                0.15 + self.rng.expovariate(1 / 0.35)
+            self.next_bubble = now + gap
+
+        if now >= self.next_glug:
+            if self.next_glug > 0 and master > 0:
+                self._bubble("glug", self.glug_rng)
+            self.next_glug = now + self.glug_rng.uniform(2.0, 4.0)
+
+    def _marine_events(self, now: float, master: float) -> None:
+        """Sparse small bubbles and a soft slosh now and then."""
+        if now >= self.next_bubble:
+            if self.next_bubble > 0 and master > 0:
+                self._marine_voice("bubble", self.rng.uniform(0.4, 1.0))
+            self.next_bubble = now + self.rng.uniform(*MARINE_BUBBLE_GAP)
+        if now >= self.next_wave:
+            if self.next_wave > 0 and master > 0:
+                self._marine_voice("wave", self.rng.uniform(0.6, 1.0))
+            self.next_wave = now + self.rng.uniform(*MARINE_WAVE_GAP)
+
+    def _marine_voice(self, name: str, gain: float) -> None:
+        channel = pygame.mixer.find_channel()
+        if channel is None:
+            return
+        sound = self.rng.choice(self.sounds[name])
+        left, right = pan(self.rng.uniform(0.15, 0.95) * C.WIDTH)
+        gain *= self.night * MARINE_GAIN
+        left, right = left * gain, right * gain
+        self._start(channel, sound, left * self.master, right * self.master)
+        self.voices.append((channel, sound, left, right))
 
     def _bubble(self, name: str, rng: random.Random) -> None:
         channel = pygame.mixer.find_channel()

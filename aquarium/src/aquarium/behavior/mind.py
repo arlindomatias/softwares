@@ -80,6 +80,11 @@ class Mind:
     mist_seen: float = -1.0       # frog: time stamp of the last mist it reacted to
     pause_state: str = "graze"    # snail: state shown during a pause
 
+    # saltwater (see reef.py)
+    home_x: float = -1.0          # cleaner shrimp: column of its perch
+    dart_until: float = 0.0       # reef fish: end of the current dart / nuzzle
+    perch_hop_at: float = 0.0     # cleaner shrimp: next hop toward the perch allowed
+
     # life stage and health (see vitals.py)
     vit_at: float = 0.0           # next refresh of length and speeds (they follow growth and health)
     shy: float = 0.0              # 0..1: newborn or sick animals keep low and hide

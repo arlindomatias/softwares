@@ -48,6 +48,10 @@ class Geometry:
         # the underwater slope of the land: from the water line down to the sand
         self.slope_x = (float(min(under)), float(max(under))) if under else (460.0, 680.0)
         self.shore_x = self.slope_x[0]
+        # saltwater: the painted rockwork (reef mounds, roots) under the water line, sand elsewhere
+        # (the lowest top within +-12 px: thin roots are not walked up)
+        back = [terrain.back_y(x) for x in range(width)]
+        self.reef = [max(max(back[max(0, x - 12):x + 13]), wt + 56.0) for x in range(width)]
         self.wood = list(terrain.driftwood)
         self.seg_len = [math.dist(a, b) for a, b, _ in self.wood]
         self.wood_len = sum(self.seg_len)
@@ -66,6 +70,10 @@ class Geometry:
         i = int(x)
         i = 0 if i < 0 else (len(self.land) - 1 if i >= len(self.land) else i)
         return float(self.land[i]) if x <= self.slope_x[1] else float(self.floor[i])
+
+    def reef_surface(self, x: float) -> float:
+        i = int(x)
+        return float(self.reef[0 if i < 0 else (len(self.reef) - 1 if i >= len(self.reef) else i)])
 
     def floor_surface(self, x: float) -> float:
         i = int(x)
@@ -105,6 +113,9 @@ def walk(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, speed: float, surf,
     x, cy = f.pos.x, f.pos.y
     d = m.direction
     sy, s0 = stand_y(surf, x, m.half_h)
+    # under water animals never stand above the waterline of their own tank (steep spikes lift the body)
+    cap = sys.world.terrain.water_top + m.half_h + 8.0 if f.species.habitat == "water" else -1e9
+    sy = max(sy, cap)
     climbing = 0
     nx, y = x, cy
     if speed > 0.0:
@@ -112,7 +123,7 @@ def walk(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, speed: float, surf,
         if nx < lo or nx > hi:
             m.direction = -d
             nx = x
-        ty, _ = stand_y(surf, nx, m.half_h)
+        ty = max(stand_y(surf, nx, m.half_h)[0], cap)
         if ty < cy - 4.0:                      # a wall ahead: climb it before going on
             nx, y, climbing = x, cy - speed * dt, -1
         elif ty > cy + 4.0:                    # a ledge: walk off it, then slide down the wall
@@ -123,6 +134,12 @@ def walk(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, speed: float, surf,
             y = cy + (ty - cy) * min(1.0, dt * 10.0)
     else:
         y = cy + (sy - cy) * min(1.0, dt * 10.0)
+    if climbing < 0 and cap > -1e8:              # on a wall: sit in front of it, never inside the stone
+        terrain = sys.world.terrain
+        for _ in range(6):
+            if not terrain.solid(nx, y):
+                break
+            nx -= d * 1.5                      # the wall is ahead, in the walking direction
     f.vel.update((nx - x) / dt, (y - cy) / dt)
     f.pos.update(nx, y)
     f.state = state
@@ -139,7 +156,7 @@ def walk(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, speed: float, surf,
 def _snap_depth(sys: "BehaviorSystem", f: Fish, m: Mind, depth: float) -> None:
     """Put a freshly placed animal at its depth (unless that would swap sides of the wreck)."""
     m.depth_target = depth
-    if not (m.half_h and over_wreck_box(sys.world.terrain.wreck_box, f, m)):
+    if not (m.half_h and sys.has_wreck and over_wreck_box(sys.world.terrain.wreck_box, f, m)):
         f.depth = depth
 
 
@@ -151,7 +168,8 @@ def over_wreck_box(box: tuple[int, int, int, int], f: Fish, m: Mind) -> bool:
 
 # ===================================================================== snail
 SNAIL_WEIGHTS = {"glass": 0.45, "floor": 0.25, "slope": 0.18, "wood": 0.12}
-SNAIL_DEPTH = {"glass": 1.0, "floor": 0.88, "slope": 0.7, "wood": 0.6}
+SNAIL_DEPTH = {"glass": 1.0, "floor": 0.88, "slope": 0.7, "wood": 0.6, "reef": 0.7}
+MARINE_SNAIL_WEIGHTS = {"glass": 0.35, "floor": 0.3, "reef": 0.35}      # no driftwood: roots stand above the water
 
 
 def _snail_speed(m: Mind) -> float:
@@ -191,12 +209,16 @@ def glass_point(sys: "BehaviorSystem", f: Fish, m: Mind, near: float = 0.0) -> V
 def _choose_destination(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
     """Pick the next surface and walk to it over the glass."""
     rng, geo, now = sys.rng, sys.geo, sys.now
-    kinds = [k for k in SNAIL_WEIGHTS if k != m.mode or k == "glass"]
-    kind = rng.choices(kinds, [SNAIL_WEIGHTS[k] for k in kinds])[0]
+    weights = MARINE_SNAIL_WEIGHTS if sys.marine else SNAIL_WEIGHTS
+    kinds = [k for k in weights if k != m.mode or k == "glass"]
+    kind = rng.choices(kinds, [weights[k] for k in kinds])[0]
     m.kind = kind
     if kind == "floor":
         x = motion.clamp(f.pos.x + rng.uniform(-450.0, 450.0), *senses.SAND_X)
         m.target = V(x, geo.floor_surface(x) - m.half_h * K)
+    elif kind == "reef":
+        x = motion.clamp(f.pos.x + rng.uniform(-450.0, 450.0), *senses.SAND_X)
+        m.target = V(x, stand_y(geo.reef_surface, x, m.half_h)[0])
     elif kind == "slope":
         x = rng.uniform(geo.slope_x[0] + 10.0, geo.slope_x[1] - 10.0)
         m.target = V(x, stand_y(geo.land_surface, x, m.half_h)[0])
@@ -284,6 +306,8 @@ def snail(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     m.depth_target = SNAIL_DEPTH[m.mode]
     if m.mode == "floor":
         walk(sys, f, m, dt, speed, geo.floor_surface, senses.SAND_X[0], senses.SAND_X[1], "graze")
+    elif m.mode == "reef":
+        walk(sys, f, m, dt, speed, geo.reef_surface, senses.SAND_X[0], senses.SAND_X[1], "graze")
     elif m.mode == "slope":
         walk(sys, f, m, dt, speed, geo.land_surface, geo.slope_x[0] + 6.0, geo.slope_x[1] - 6.0,
              "graze")

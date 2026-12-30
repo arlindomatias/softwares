@@ -16,6 +16,7 @@ from aquarium.core.protocols import Module
 from aquarium.core.world import World
 
 from .portrait import Portraits
+from .shadows import MarineShadows
 from .sprites import CAVE_STEPS, SpriteBook
 
 _MOUTH = (78, 46, 42)
@@ -32,12 +33,14 @@ class CreatureLayer:
         self.book = book
         self.z = z
         self.mode = mode
+        self.marine = MarineShadows()
 
     def _select(self, world: World) -> list:
+        tank = [f for f in world.fish if f.species.tank_id == world.tank_id]   # never mix habitats
         if self.mode == "cave":
-            return [f for f in world.fish if getattr(f, "shelter", -1) >= 0]
+            return [f for f in tank if getattr(f, "shelter", -1) >= 0]
         front = self.mode == "front"
-        return [f for f in world.fish
+        return [f for f in tank
                 if getattr(f, "shelter", -1) < 0 and (f.depth >= C.PROP_DEPTH) == front]
 
     @staticmethod
@@ -58,14 +61,16 @@ class CreatureLayer:
             x, y = f.pos.x, f.pos.y
             if not (0 <= x < C.WIDTH and 0 <= y < C.HEIGHT):
                 continue
-            if not cave:
+            placed = self.book.get(f, world.light, haze=not cave)
+            if not cave and world.tank_id == "saltwater":
+                self.marine.draw(screen, f, world, placed.surf.get_height() * 0.5)
+            elif not cave:
                 floor = world.terrain.floor_y(x)
                 gap = floor - y
                 if 0 < gap < 40:
                     shadow = self.book.shadow(f, gap)
                     screen.blit(shadow, (x - shadow.get_width() * 0.5,
                                          floor - shadow.get_height() * 0.5 + 2))
-            placed = self.book.get(f, world.light, haze=not cave)
             surf = placed.surf
             if cave:
                 bucket = self._dark_bucket(f, world)

@@ -220,3 +220,107 @@ def test_stock_action_parses():
     from aquarium.core.app import parse_actions
     assert parse_actions("0:stock:betta,2;1:feed:10,20") == [(0.0, "stock", ("betta", 2.0)),
                                                             (1.0, "feed", (10.0, 20.0))]
+
+
+def test_marine_world_has_independent_geometry_and_stock(world):
+    from aquarium.core.world import World
+    marine = World(seed=1, tank_id="saltwater")
+    assert marine.terrain.water_top == world.terrain.water_top == C.WATER_TOP == 180
+    assert marine.terrain.land_polygon != world.terrain.land_polygon
+    assert marine.terrain.reef_mounds and not world.terrain.reef_mounds
+    assert not marine.terrain.has_diver and not marine.terrain.has_waterfall
+    assert "diver" not in marine.layout.items and "wreck" not in marine.layout.items
+    assert marine.water.salinity == 35 and marine.water.ph == 8.2
+    assert marine.water.tannin == 0 and world.water.salinity == 0
+    assert len(marine.fish) == 12
+    assert all(f.species.tank_id == "saltwater" for f in marine.fish)
+    assert all(marine.terrain.in_water(*f.pos) for f in marine.fish)
+    marine.layout.move("stone_big", 850)
+    marine.terrain.rebuild(marine.layout)
+    assert world.layout.get("stone_big").x == 943
+    assert marine.flora.plants.keys() <= marine.layout.items.keys()
+    with pytest.raises(ValueError):
+        marine.add_animal("neon_tetra")
+    with pytest.raises(ValueError):
+        world.add_animal("ocellaris_clownfish")
+
+
+def test_tank_switch_retains_state_and_catches_up(tmp_path, monkeypatch):
+    from aquarium.core import app
+    from aquarium.core.protocols import Module
+
+    class Probe:
+        def __init__(self):
+            self.away = 0
+            self.active = []
+
+        def fast_forward(self, world, minutes):
+            self.away += minutes
+
+        def set_active(self, world, active):
+            self.active.append(active)
+
+    probes = {}
+
+    def build(world, strict):
+        probe = probes[world.tank_id] = Probe()
+        return {"ecosystem": Module(systems=[probe])}
+
+    monkeypatch.setattr(app, "load_modules", build)
+    tanks = app.Tanks(1, 12, True, True, False, tmp_path / "tank.json")
+    fresh, _ = tanks.open("freshwater")
+    fresh.coins = 17
+    fresh.water.nitrate = 23
+    fresh.camera.zoom = 2
+    fresh.events.emit(E.SWITCH_TANK, tank_id=None)
+    assert tanks.requested == "saltwater"
+    marine, _ = tanks.open(tanks.requested)
+    marine.coins = 48
+    marine.frozen = True
+    tanks.elapsed = 120
+    restored, _ = tanks.open("freshwater")
+    assert restored is fresh
+    assert fresh.coins == 17 and fresh.water.nitrate == 23
+    assert fresh.camera.zoom == 2
+    assert probes["freshwater"].away == 120
+    assert probes["freshwater"].active == [True, False, True]
+    tanks.elapsed = 240
+    restored, _ = tanks.open("saltwater")
+    assert restored is marine and marine.coins == 48
+    assert probes["saltwater"].away == 0
+
+
+def test_tank_saves_are_separate_and_legacy_compatible(tmp_path, monkeypatch):
+    from aquarium.core import app, save
+    from aquarium.core.world import World
+    monkeypatch.setattr(app, "load_modules", lambda world, strict: {})
+    path = tmp_path / "tank.json"
+    legacy = save.world_to_dict(World(seed=1))
+    legacy.pop("tank_id")
+    legacy["coins"] = 19
+    import json
+    path.write_text(json.dumps(legacy))
+    tanks = app.Tanks(1, 12, True, True, True, path)
+    fresh, _ = tanks.open("freshwater")
+    marine, _ = tanks.open("saltwater")
+    marine.coins = 37
+    tanks.save_all()
+    assert fresh.coins == 19
+    assert save.read(path)["tank_id"] == "freshwater"
+    marine_data = save.read(tmp_path / "tank-saltwater.json")
+    assert marine_data["tank_id"] == "saltwater"
+    assert marine_data["coins"] == 37
+    assert marine_data["water"]["salinity"] == 35
+    with pytest.raises(ValueError):
+        save.apply_core(fresh, marine_data)
+
+
+def test_tank_action_parses_and_requests():
+    from aquarium.core.app import parse_actions, fire_action
+    from aquarium.core.world import World
+    world = World()
+    requested = []
+    world.events.on(E.SWITCH_TANK, lambda tank_id: requested.append(tank_id))
+    for _, name, args in parse_actions("0:tank:saltwater;1:tank:freshwater;2:tank"):
+        fire_action(world, name, args)
+    assert requested == ["saltwater", "freshwater", None]

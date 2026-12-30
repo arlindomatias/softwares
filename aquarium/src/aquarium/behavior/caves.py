@@ -51,8 +51,18 @@ USE: dict[str, dict] = {
     "red_devil_crab": dict(per=(("burrow", "crevice"), "stay", 600.0, (30, 120)),
                            startle=(("burrow", "crevice"), 0.60)),
     "dart_frog": dict(per=(("burrow",), "stay", 500.0, (15, 45)), night=("burrow",)),
+    # saltwater: every marine cave is a "grotto" (see core/terrain.py)
+    "ocellaris_clownfish": dict(startle=(("grotto",), 0.35)),
+    "royal_gramma": dict(per=(("grotto",), "stay", 240.0, (20, 70)), night=("grotto",),
+                         startle=(("grotto",), 0.85)),
+    "firefish": dict(per=(("grotto",), "stay", 420.0, (10, 40)), night=("grotto",),
+                     startle=(("grotto",), 0.95)),
+    "banggai_cardinal": dict(per=(("grotto",), "stay", 600.0, (20, 60)), night=("grotto",),
+                             startle=(("grotto",), 0.5)),
+    "cleaner_shrimp": dict(),     # a reef crawler: it tail-flicks along the rock, never crosses open water
+    "trochus_snail": dict(startle=(("grotto",), 0.15)),
 }
-REACH = {"nerite_snail": 250.0, "dart_frog": 250.0, "cherry_shrimp": 450.0, "amano_shrimp": 450.0, "red_devil_crab": 400.0}
+REACH = {"trochus_snail": 250.0, "cleaner_shrimp": 450.0, "nerite_snail": 250.0, "dart_frog": 250.0, "cherry_shrimp": 450.0, "amano_shrimp": 450.0, "red_devil_crab": 400.0}
 CAPACITY = {"grotto": 6, "tunnel": 2, "hole": 1, "crevice": 2, "nest": 5, "burrow": 1}
 # places kept free for the species that own the cave (gourami/betta, ram pair)
 KEEP_FREE = {("harlequin_rasbora", "grotto"): 4, ("panda_cory", "nest"): 2}
@@ -128,10 +138,10 @@ def reset(f: Fish, m: Mind, terrain=None) -> None:
 def _release(f: Fish, m: Mind) -> None:
     """Hand the animal back to its style after a visit."""
     style = m.tune.style
-    if style in ("snail", "crab", "frog", "grazer", "burst_glide", "pencil"):
+    if style in ("snail", "crab", "frog", "grazer", "burst_glide", "pencil", "reef_school", "cleaner"):
         m.mode = ""
         m.target = None
-    elif style in ("betta", "hover", "ram", "cory"):
+    elif style in ("betta", "hover", "ram", "cory", "clown", "gramma", "firefish"):
         m.mode, m.target = "", None
     f.vel = V()
 
@@ -232,7 +242,7 @@ def startle(sys: "BehaviorSystem", f: Fish, m: Mind, now: float) -> None:
 
 def _speed_for(m: Mind, f: Fish, inside: bool) -> float:
     sid = f.species.id
-    if sid == "nerite_snail":
+    if sid in ("nerite_snail", "trochus_snail"):
         return 6.0
     if sid == "red_devil_crab":
         return 22.0
@@ -328,7 +338,7 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
         _release(f, m)
         return True
     still = m.cave_phase == "stay" and dist < 3.0
-    if sid in ("nerite_snail", "otocinclus"):
+    if sid in ("nerite_snail", "trochus_snail", "otocinclus"):
         f.state = "graze" if still or inside else "cruise"
     elif f.species.kind == "shrimp":
         f.state = "forage" if still else "cruise"

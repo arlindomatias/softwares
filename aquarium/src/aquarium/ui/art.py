@@ -188,6 +188,12 @@ def icon(name: str) -> pygame.Surface:
             for a0 in (-40, 140):
                 pygame.draw.arc(s, c, ((12 - r) * SS, (12 - r) * SS, 2 * r * SS, 2 * r * SS),
                                 math.radians(a0), math.radians(a0 + 80), int(1.7 * SS))
+    elif name == "tank_swap":  # a tank outline with two opposing arrows
+        pygame.draw.rect(s, c, (2.5 * SS, 3 * SS, 19 * SS, 18 * SS), int(1.7 * SS), border_radius=3 * SS)
+        for y, d in ((9, 1), (15, -1)):          # top arrow points right, bottom arrow points left
+            x0, x1 = (6.5, 17.5) if d == 1 else (17.5, 6.5)
+            _line(s, c, (x0, y), (x1, y), 1.9)
+            pygame.draw.polygon(s, c, _s((x1, y), (x1 - 3.6 * d, y - 3.0), (x1 - 3.6 * d, y + 3.0)))
     elif name in ("expand", "collapse"):
         for sx in (1, -1):
             for sy in (1, -1):

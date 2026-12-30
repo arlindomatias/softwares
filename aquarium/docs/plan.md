@@ -1,5 +1,24 @@
 # Plan
 
+## Milestone 3: saltwater paludarium
+
+Specification: [`tasks/saltwater.md`](tasks/saltwater.md).
+
+- [x] Branch and isolated worktree.
+- [x] User choices and visual references.
+- [x] Tank contracts, marine geometry, species, and lifecycle.
+- [x] Independent state, saves, and switching infrastructure.
+- [x] Hardscape, corals, mangroves, and animal sprites.
+- [x] Marine rendering, behavior, and ecosystem.
+- [x] Switching controls, shop, and marine sound.
+- [x] Regression tests and strict interaction scenarios.
+- [x] Visual comparison and performance review.
+- [x] User follow-up: same waterline as freshwater (180 px), dense rear reef
+      filling the dark background, sponges, shells, and larger plants/branches.
+- [x] User follow-up: planted driftwood trunk, mangrove saplings, visible lamps,
+      depth in the rear reef, cast shadows, clearer fish, fewer and larger corals.
+- [ ] Polish the new large corals (tube sponge base, vase sponge, leather coral, mats).
+
 Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
 Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).
 

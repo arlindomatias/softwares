@@ -16,11 +16,13 @@ from aquarium.core.flora import GROWTH_MAX, GROWTH_MIN, Flora
 MIN_PER_DAY = 1440.0
 
 GROWTH_CAP = 1.40            # asymptote of the saturating curve (GROWTH_MAX clips the visible range)
-GROW_DAYS = {"rotala": 14.0, "vallisneria": 18.0, "crypt": 40.0}   # 0.35 -> 1.0, good conditions
+GROW_DAYS = {"rotala": 14.0, "vallisneria": 18.0, "crypt": 40.0,
+              "macroalgae": 9.0, "coral": 45.0}   # 0.35 -> 1.0, good conditions
 NITRATE_HALF = 3.0           # ppm at which the Monod factor is 0.5
 NITRATE_FLOOR = 0.05         # the substrate and fish waste always give plants a little
 NITRATE_REF = 12.0          # "good conditions": a typical mid-life tank
 TEMP_OPTIMUM = (22.0, 28.0)  # full speed inside, linear drop to zero 8 C below / 6 C above
+KIND_WEIGHT = {"coral": 0.25}   # corals take far less nitrate than leaves or macroalgae
 PRUNE_NITROGEN = 0.4         # ppm of nitrate equivalent in ALL the leaves; rots when cut off
 
 
@@ -72,10 +74,11 @@ RATES = {kind: _rate_per_day(kind) for kind in GROW_DAYS}
 
 def leaf_mass(flora: Flora) -> float:
     """Total leaf mass relative to the tank at growth 1.0 (1.0 for a default tank)."""
-    total = sum(p.height for p in flora.plants.values())
+    total = sum(p.height * KIND_WEIGHT.get(p.kind, 1.0) for p in flora.plants.values())
     if total <= 0.0:
         return 0.0
-    return sum(p.height * p.growth for p in flora.plants.values()) / total
+    return sum(p.height * p.growth * KIND_WEIGHT.get(p.kind, 1.0)
+               for p in flora.plants.values()) / total
 
 
 def grow(flora: Flora, dt_min: float, light: float, nitrate: float, temperature: float) -> None:

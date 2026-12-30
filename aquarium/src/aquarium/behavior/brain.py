@@ -9,12 +9,13 @@ from __future__ import annotations
 import math
 import random
 
+import numpy as np
 import pygame
 
 from ..core import config as C
 from ..core import events as E
 from ..core.world import Fish, Food, World
-from . import bodies, bottom, caves, crawl, fishnew, grazer, motion, senses, swimmers, vitals
+from . import bodies, bottom, caves, crawl, fishnew, grazer, motion, reef, senses, swimmers, vitals
 from .flock import Flock
 from .mind import Mind, mind_of
 from .rush import Rush
@@ -37,6 +38,9 @@ TAP_RADIUS = 350.0
 TAP_WINDOW = 6.0            # s, taps counted for hiding
 SIPHON_RADIUS = 60.0        # animals keep this far from the tube
 SIPHON_LIFE = 0.35          # s an emitted SIPHON keeps pushing animals
+MARINE_TOP = 14.0           # px: marine fish keep their centre at least this far under the waterline
+SPACE_GAP = 20.0            # px of clear water kept between two marine swimmers (silhouette edges)
+SPACE_SPEED = 90.0          # px/s, how fast overlapping marine swimmers ease apart
 PROP_MARGIN = 0.03          # depth gap kept from the wreck plane while overlapping it
 YIELD_SPEED = 140.0         # px/s, how fast feeding fish that fully overlap move apart
 TURN_YIELD = 0.35           # share of it for the fish whose turn it is
@@ -53,9 +57,14 @@ STYLES = {
     "betta": fishnew.betta,
     "ram": fishnew.ram,
     "pencil": fishnew.pencil,
+    "clown": reef.clown,
+    "gramma": reef.gramma,
+    "firefish": reef.firefish,
+    "reef_school": reef.cardinal,
+    "cleaner": reef.cleaner,
 }
 CRAWLERS = ("snail", "crab", "frog")
-SCHOOL_STYLES = ("burst_glide", "pencil")     # follow a shared school path
+SCHOOL_STYLES = ("burst_glide", "pencil", "reef_school")     # follow a shared school path
 SELF_FEEDING = ("frog", "crab")               # find their own tiny prey (not fed from the tank)
 
 
@@ -74,6 +83,10 @@ class BehaviorSystem:
 
     def __init__(self, world: World) -> None:
         self.world = world
+        self.marine = world.tank_id == "saltwater"
+        # The wreck is a freshwater ornament: marine layouts have none (no depth rule around it).
+        self.has_wreck = "wreck" in world.layout.items
+        self.reef = reef.Reef(world) if self.marine else None
         self.rng = random.Random(world.seed * 7919 + 17)
         self.now = world.time
         self.bottom_share = BOTTOM_SHARE
@@ -144,7 +157,9 @@ class BehaviorSystem:
             if len(m.taps) >= 3 or (len(m.taps) == 2 and self.rng.random() < 0.6):
                 m.hide_until = now + self.rng.uniform(8.0, 16.0)
                 m.hide_spot = None
-            if m.tune.style == "shrimp":
+            if m.tune.style == "cleaner":
+                reef.cleaner_flick(f, m, pos, now)
+            elif m.tune.style == "shrimp":
                 bottom.start_flick(f, m, pos, self.rng, now)
             elif m.tune.style == "grazer":
                 grazer.disturb(m)
@@ -166,6 +181,8 @@ class BehaviorSystem:
         self.columns = senses.Columns(terrain)
         self.spots = senses.cling_spots(terrain, world.seed)
         self.geo = crawl.Geometry(terrain)
+        if self.marine:
+            self.reef = reef.Reef(world)
         for f in world.fish:
             if not f.alive:
                 bodies.forget(f)                   # the floor under a body may have moved
@@ -199,9 +216,12 @@ class BehaviorSystem:
         self.minds = [mind_of(f, self.rng, now) for f in self.fish]
         for f, m in zip(self.fish, self.minds):       # animals can appear at any frame
             if m.tune.style in SCHOOL_STYLES and f.species.id not in self.paths:
-                self.paths[f.species.id] = senses.SchoolPath(world, f.species, self.rng)
+                make = reef.ReefPath if m.tune.style == "reef_school" else senses.SchoolPath
+                self.paths[f.species.id] = make(world, f.species, self.rng)
         for path in self.paths.values():
             path.update(world, now)
+        if self.marine:
+            self.reef.refresh_hosts(now)
         self.cave_use = caves.occupancy(self)
         # Crawlers (snail, crab, frog) have no neighbours to school with or avoid in depth.
         # In a crowded tank the neighbour sums (n x n) are reused for one frame, unless the animals changed.
@@ -244,6 +264,8 @@ class BehaviorSystem:
                 f.hunger -= grazed
                 f.gut += grazed
         self._make_room(move_dt)
+        if self.marine:
+            self._personal_space(move_dt)
         for f in dead:
             bodies.sink(self, f, move_dt)
         if timelapse and (self.food_water or self.food_settled):
@@ -323,7 +345,7 @@ class BehaviorSystem:
                 continue
             step = YIELD_SPEED * dt * (TURN_YIELD if f.id in self.rush.turns else 1.0)
             x, y = f.pos.x + push[0] * step, f.pos.y + push[1] * step
-            top = min(f.pos.y, terrain.water_top + m.half_h + 1.5)
+            top = min(f.pos.y, terrain.water_top + self.top_margin(m))
             if motion.free(terrain, x, y, top):
                 f.pos.update(x, y)
 
@@ -339,7 +361,7 @@ class BehaviorSystem:
                 mb.depth_bias = motion.clamp(mb.depth_bias - push * sign, -0.25, 0.25)
         keep = math.exp(-dt * 0.08)
         ease = min(1.0, dt * 0.7)
-        box = self.world.terrain.wreck_box
+        box = self.world.terrain.wreck_box if self.has_wreck else None
         for f, m in zip(self.fish, self.minds):
             m.depth_bias *= keep
             if m.depth_target >= 0.99:      # stuck on the front glass
@@ -349,11 +371,56 @@ class BehaviorSystem:
             front = f.depth >= C.PROP_DEPTH     # side of the wreck it was drawn on
             f.depth += (goal - f.depth) * ease
             # The wreck has no collision, so never swap sides while overlapping it.
-            if over_wreck(box, f.pos.x, f.pos.y, m.length * 0.5, m.half_h):
+            if box is not None and over_wreck(box, f.pos.x, f.pos.y, m.length * 0.5, m.half_h):
                 if front:
                     f.depth = max(f.depth, C.PROP_DEPTH + PROP_MARGIN)
                 else:
                     f.depth = min(f.depth, C.PROP_DEPTH - PROP_MARGIN)
+
+    def top_margin(self, m: Mind) -> float:
+        """Depth under the waterline (px) above which the body centre may not go."""
+        return max(m.half_h + 1.5, MARINE_TOP) if self.marine else m.half_h + 1.5
+
+    def _personal_space(self, dt: float) -> None:
+        """Marine swimmers never sit on each other: overlapping silhouettes (plus a gap) ease apart."""
+        idx = [i for i, (f, m) in enumerate(zip(self.fish, self.minds))
+               if m.tune.style not in CRAWLERS and m.tune.style != "cleaner"
+               and f.species.kind == "fish" and f.shelter < 0 and not m.cave_phase]
+        n = len(idx)
+        if n < 2:
+            return
+        terrain = self.world.terrain
+        x = np.array([self.fish[i].pos.x for i in idx])
+        y = np.array([self.fish[i].pos.y for i in idx])
+        hl = np.array([self.minds[i].length * 0.5 for i in idx]) * 0.8
+        hh = np.array([self.minds[i].half_h for i in idx])
+        dx = x[:, None] - x[None, :]
+        dy = y[:, None] - y[None, :]
+        ux = dx / (hl[:, None] + hl[None, :] + SPACE_GAP)
+        uy = dy / (hh[:, None] + hh[None, :] + SPACE_GAP)
+        q = np.hypot(ux, uy)
+        np.fill_diagonal(q, 9.0)
+        hit = q < 1.0
+        if not hit.any():
+            return
+        w = np.where(hit, (1.0 - q) / np.maximum(q, 0.05), 0.0)
+        # exactly stacked: split along x by id
+        order = np.sign(np.arange(n)[:, None] - np.arange(n)[None, :])
+        px = (ux * w).sum(axis=1) + np.where(hit & (q < 0.05), order, 0.0).sum(axis=1)
+        py = (uy * w).sum(axis=1)
+        norm = np.maximum(np.hypot(px, py), 1.0)
+        px, py = (px / norm).tolist(), (py / norm).tolist()
+        mag = np.minimum(1.0, w.sum(axis=1)).tolist()
+        for k, i in enumerate(idx):
+            if not mag[k]:
+                continue
+            f, m = self.fish[i], self.minds[i]
+            step = SPACE_SPEED * dt * min(1.0, mag[k] * 2.0)
+            nx, ny = f.pos.x + px[k] * step, f.pos.y + py[k] * step * 0.6
+            if motion.free(terrain, nx, ny, terrain.water_top + self.top_margin(m)):
+                f.pos.update(nx, ny)
+                if terrain.clearance(nx, ny) < m.half_h:
+                    f.pos.update(nx - px[k] * step, ny - py[k] * step * 0.6)
 
     # ----------------------------------------------------------- shared drives
     def fleeing(self, m: Mind) -> bool:
@@ -487,7 +554,7 @@ class BehaviorSystem:
             desired += world.current(f.pos.x, f.pos.y) * current
         rate = m.tune.response if response is None else response
         f.vel += (desired - f.vel) * min(1.0, rate * dt)
-        top = terrain.water_top + (1.0 if surface_ok else m.half_h + 1.5)
+        top = terrain.water_top + (1.0 if surface_ok else self.top_margin(m))
         motion.move_safe(terrain, f, dt, top)
         f.state = state
         motion.animate(f, dt, m.burst, beat, face, pitch, pitch_limit)

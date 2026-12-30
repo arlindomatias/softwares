@@ -33,6 +33,9 @@ class System(Protocol):
 class OptionalSystem(Protocol):
     """Methods a System MAY add. Core calls each one only on systems that define it."""
 
+    def set_active(self, world: "World", active: bool) -> None:
+        """Activate or silence resources when switching aquariums."""
+
     def fast_forward(self, world: "World", minutes: float) -> None:
         """Real mode, on start: the game was closed for `minutes` simulated minutes (up to
         config.CATCH_UP_MAX_DAYS). Apply the slow processes analytically or in coarse steps

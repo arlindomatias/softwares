@@ -8,8 +8,11 @@ import numpy as np
 import pygame
 
 from aquarium.core import config as C
+from aquarium.core import events as E
 from aquarium.core import layers as Z
 
+from . import marine as M
+from .profile import FRESH, Profile
 from .state import BASE_PARTICLES, FALL_HIT_X, N_PARTICLES, POP_SECONDS, RenderState
 from .util import smoothstep, soft_dot, surface_rgb, surface_rgba, value_noise
 
@@ -29,7 +32,7 @@ class Rays:
             (915, 62, 420, 0.17, 0.85), (1060, 30, 380, 0.21, 1.0)]
 
     @classmethod
-    def make(cls, seed: int) -> dict[str, pygame.Surface]:
+    def make(cls, seed: int, tint: tuple = (30.0, 44, 36)) -> dict[str, pygame.Surface]:
         """The full-strength image of every shaft (the dimmer levels are derived from it)."""
         rng = np.random.default_rng(seed)
         out = {}
@@ -47,12 +50,13 @@ class Rays:
             prof *= 0.55 + 0.9 * streak
             fade = (1 - v) ** 1.5 * smoothstep(v, 0.0, 0.06)
             a = prof * fade * strength
-            rgb = a[:, :, None] * np.array([30.0, 44, 36])
+            rgb = a[:, :, None] * np.array(tint)
             rgb += rng.uniform(0, 0.9, a.shape)[:, :, None] * (rgb > 0.4)
             out[f"ray{n}"] = surface_rgb(rgb)
         return out
 
-    def __init__(self, seed: int, assets: dict[str, pygame.Surface]) -> None:
+    def __init__(self, seed: int, assets: dict[str, pygame.Surface], top: int = C.WATER_TOP) -> None:
+        self.top = top
         rng = np.random.default_rng(seed + 1)
         self.rays = []
         for n, (x, width, length, slant, strength) in enumerate(self.SPEC):
@@ -74,18 +78,22 @@ class Rays:
                               float(rng.uniform(0.11, 0.23))))
 
     def draw(self, screen, t: float, light: float, clarity: float) -> None:
+        for _, ox, oy, slices in self.shafts(t, light, clarity):
+            screen.blits([(surf, (ox + dx, oy + dy), None, ADD) for surf, (dx, dy) in slices], False)
+
+    def shafts(self, t: float, light: float, clarity: float):
+        """Per lit shaft: (index, x, y, slices) of the current level."""
         k = light * clarity
         if k < 0.05:
             return
-        for x, levels, phase, speed in self.rays:
+        for n, (x, levels, phase, speed) in enumerate(self.rays):
             pulse = 0.66 + 0.24 * math.sin(t * speed * 3.1 + phase) + 0.10 * math.sin(t * 0.9 + phase * 3)
             i = int(pulse * k * RAY_LEVELS) - 1
             if i < 0:
                 continue
             ox = int(x + 14.0 * math.sin(t * speed + phase))
-            oy = TOP + 2
-            screen.blits([(surf, (ox + dx, oy + dy), None, ADD) for surf, (dx, dy) in levels[min(i, RAY_LEVELS - 1)]],
-                         False)
+            oy = self.top + 2
+            yield n, ox, oy, levels[min(i, RAY_LEVELS - 1)]
 
 
 def bubble_sprite(radius: float) -> pygame.Surface:
@@ -273,25 +281,63 @@ class Waterfall:
 class WaterFront:
     z = Z.WATER_FRONT
 
-    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
+    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface],
+                 prof: Profile = FRESH) -> None:
         self.state = state
-        self.rays = Rays(world.seed + 13, assets)
-        self.fall = Waterfall(state, world, assets)
+        self.top = prof.top
+        self.shaft = None
+        if prof.marine:
+            x0 = min(x - (w * 0.95 + 4) for x, w, _, _, _ in Rays.SPEC) - 16
+            x1 = max(x - (w * 0.95 + 4) + 2 * w + sl * ln + 8 for x, w, ln, sl, _ in Rays.SPEC) + 16
+            self.rect = pygame.Rect(int(x0), prof.top, int(x1 - x0), max(ln for _, _, ln, _, _ in Rays.SPEC) + 6)
+            self._mask(world)
+            world.events.on(E.LAYOUT_CHANGED, lambda item_id: self._mask(world))
+        self.rays = Rays(world.seed + 13, assets, prof.top)
+        self.fall = Waterfall(state, world, assets) if world.terrain.has_waterfall else None
         # Particle sprites: 0..2 far / blurred, 3..5 in focus.
-        self.dots = [soft_dot(2.6, (150, 176, 150), 30, 1.0), soft_dot(3.6, (160, 180, 150), 22, 1.0),
-                     soft_dot(1.6, (150, 170, 146), 55, 0.9), soft_dot(1.0, (196, 204, 170), 110, 0.5),
-                     soft_dot(0.8, (214, 220, 196), 140, 0.5), soft_dot(1.3, (170, 150, 110), 105, 0.6)]
+        pc = prof.particles
+        self.dots = [soft_dot(2.6, pc[0], 30, 1.0), soft_dot(3.6, pc[1], 22, 1.0),
+                     soft_dot(1.6, pc[2], 55, 0.9), soft_dot(1.0, pc[3], 110, 0.5),
+                     soft_dot(0.8, pc[4], 140, 0.5), soft_dot(1.3, pc[5], 105, 0.6)]
         self.offs = np.array([d.get_width() / 2 for d in self.dots], np.float32)
         self.radii = [0.9 + 0.35 * i for i in range(14)]
         self.bubbles = [bubble_sprite(r) for r in self.radii]
         self.pop = pop_frames()
+
+    def _mask(self, world) -> None:
+        self.shaft = M.shaft_mask(world.terrain, self.rect)
+        self.cache = {}
+
+    def _masked(self, slices, x: int, y: int) -> list:
+        """The slices of a shaft multiplied by the shaft mask where they fall."""
+        out = []
+        rx, ry = self.rect.topleft
+        for surf, (dx, dy) in slices:
+            area = pygame.Rect(x + dx - rx, y + dy - ry, *surf.get_size())
+            masked = surf.copy()
+            masked.blit(self.shaft, (0, 0), area, pygame.BLEND_MULT)
+            out.append((masked, (x + dx, y + dy), None, ADD))
+        return out
 
     def draw(self, screen, world) -> None:
         st = self.state
         t = st.t
         turb = world.water.turbidity
 
-        self.rays.draw(screen, t, world.light, max(0.25, 1.0 - 0.9 * turb))
+        if self.shaft is None:
+            self.rays.draw(screen, t, world.light, max(0.25, 1.0 - 0.9 * turb))
+        else:
+            # Shafts are dimmed and softened where they fall on rock and sand.
+            # Shaft slices with the terrain mask baked in, cached per (shaft, 4 px step, level).
+            for n, ox, oy, slices in self.rays.shafts(t, world.light, max(0.25, 1.0 - 0.9 * turb)):
+                qx = ox // 4 * 4
+                key = (n, qx, id(slices))
+                blits = self.cache.get(key)
+                if blits is None:
+                    if len(self.cache) > 800:
+                        self.cache.clear()
+                    blits = self.cache[key] = self._masked(slices, qx, oy)
+                screen.blits(blits, False)
 
         # Suspended particles.
         extra = max(st.stir, min(1.0, turb * 1.6))
@@ -311,7 +357,8 @@ class WaterFront:
                 half = s.get_width() / 2
                 blits.append((s, (x - half, y - half)))
             screen.fblits(blits)
-        screen.fblits([(self.pop[min(5, int((t - t0) / POP_SECONDS * 6))], (x - 14, TOP - 10))
+        screen.fblits([(self.pop[min(5, int((t - t0) / POP_SECONDS * 6))], (x - 14, self.top - 10))
                        for x, t0, _ in st.pops])
 
-        self.fall.draw(screen, t)
+        if self.fall is not None:
+            self.fall.draw(screen, t)

@@ -541,6 +541,9 @@ def _unpack(surf: pygame.Surface) -> dict:
 
 
 def build(world) -> Module:
+    if world.tank_id == "saltwater":
+        from . import plants_marine
+        return plants_marine.build(world)
     surfs = cached_surfaces("plants", world.seed, lambda: _paint_all(world))
     meta = _unpack(surfs["meta"])
     layers: list = []

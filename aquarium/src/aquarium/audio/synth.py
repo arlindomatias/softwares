@@ -42,6 +42,12 @@ LEVELS: dict[str, float] = {
     "crab_click": 0.03,
     "shutter": 0.17,
     "snip": 0.14,
+    # marine ambience (quieter than the freshwater loops)
+    "marine_filter": 0.05,
+    "circulation": 0.05,
+    "marine_airstone": 0.02,
+    "marine_bubble": 0.03,
+    "wave": 0.04,
 }
 
 LOOPS = ("filter", "waterfall", "airstone", "scrub", "siphon")
@@ -399,6 +405,56 @@ def _snip(sr: int, rng: np.random.Generator) -> np.ndarray:
     ring = (np.sin(2 * np.pi * 1100 * t) + 0.5 * np.sin(2 * np.pi * 1750 * t)) * np.exp(-60 * t)
     ring *= np.clip((t - 0.035) / 0.004, 0, 1)   # the ring sounds when the blades close
     return _edges(slide + 0.16 * ring, sr, 0.004, 0.05)
+
+
+def marine_filter(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """Marine room tone: a lower, softer pump hum and a little brown noise."""
+    t = _times(6.0, sr)
+    hum = np.sin(2 * np.pi * 50 * t) + 0.25 * np.sin(2 * np.pi * 100 * t)
+    brown = _noise(len(t), sr, rng,
+                   lambda f: 1.0 / np.maximum(f, 40.0) / (1.0 + (f / 450.0) ** 2))
+    return _level(0.3 * _unit(hum) + 0.8 * brown, "marine_filter")
+
+
+def circulation(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """Powerhead circulation: a low, slowly swelling flow without droplets."""
+    n = int(8.0 * sr)
+    body = _noise(n, sr, rng, _band(120.0, 700.0))
+    swell = 1.0 + 0.35 * _noise(n, sr, rng, lambda f: ((f > 0.1) & (f < 0.8)).astype(float))
+    return _level(body * swell, "circulation")
+
+
+def marine_airstone(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """A few tiny, sparse bubbles."""
+    n = int(6.0 * sr)
+    out = np.zeros(n)
+    for _ in range(14):
+        f0 = rng.uniform(500, 1100)
+        b = _chirp(sr, f0, f0 * rng.uniform(1.3, 1.8), rng.uniform(0.02, 0.05), 60.0, 0.005)
+        _add_wrapped(out, b * rng.uniform(0.2, 0.8), int(rng.integers(n)))
+    return _level(out, "marine_airstone")
+
+
+def _wave(sr: int, rng: np.random.Generator) -> np.ndarray:
+    """A soft slosh of water moved by the current."""
+    n = int(2.0 * sr)
+    t = np.linspace(0.0, np.pi, n)
+    return _edges(_noise(n, sr, rng, _band(200.0, 1400.0)) * np.sin(t) ** 2, sr, 0.05, 0.3)
+
+
+def build_marine_bank(sr: int, seed: int) -> dict[str, list[np.ndarray]]:
+    """The shared one-shots plus the marine ambience: no waterfall, quieter bubbles."""
+    bank = build_bank(sr, seed)
+    rng = np.random.default_rng([seed, 0x5A17])
+    del bank["waterfall"], bank["glug"]
+    bank["filter"] = [marine_filter(sr, rng)]
+    bank["circulation"] = [circulation(sr, rng)]
+    bank["airstone"] = [marine_airstone(sr, rng)]
+    bank["bubble"] = [_level(_chirp(sr, f, f * rng.uniform(1.4, 1.9), rng.uniform(0.03, 0.07),
+                                    45.0, 0.008), "marine_bubble")
+                      for f in np.linspace(420, 900, 6)]
+    bank["wave"] = _variants("wave", lambda: _wave(sr, rng), 3)
+    return bank
 
 
 def build_bank(sr: int, seed: int) -> dict[str, list[np.ndarray]]:

@@ -75,6 +75,12 @@ LIFE: dict[str, LifeSpec] = {
     "java_loach": LifeSpec(2400, 160),
     "glass_catfish": LifeSpec(2500, 170),
     "goldstripe_rasbora": LifeSpec(1600, 130, (1, 3), 150, 6, 14),
+    "ocellaris_clownfish": LifeSpec(3650, 365),
+    "royal_gramma": LifeSpec(2200, 240),
+    "firefish": LifeSpec(1800, 240),
+    "banggai_cardinal": LifeSpec(1800, 300, (1, 2), 150, 25, 6),
+    "cleaner_shrimp": LifeSpec(1000, 150),
+    "trochus_snail": LifeSpec(1500, 180),
 }
 DEFAULT = LifeSpec(1500, 130)
 

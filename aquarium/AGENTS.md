@@ -4,6 +4,15 @@ A realistic freshwater paludarium (planted tank with a land section, waterfall a
 **pygame-ce**, built by a team of AI agents. The goal is **visual realism first**, plus
 interaction: feed the fish, clean the tank, tap the glass, mist the land, switch the lights.
 
+## Saltwater milestone
+
+Read `docs/tasks/saltwater.md` alongside your role specification.
+Both tanks retain independent worlds and module instances.
+Use `world.tank_id` and `world.terrain.water_top`.
+Never change global geometry when switching tanks.
+Cache marine artwork separately from freshwater artwork.
+Reference photographs guide procedural artwork only.
+
 Read this file, then your task file in `docs/tasks/`. Never assume anything that is not written in
 these files or in `src/aquarium/core/`.
 

@@ -71,8 +71,8 @@ def _finish(rgb, alpha, rect: pygame.Rect) -> tuple[pygame.Surface, tuple[int, i
     return small, rect.topleft
 
 
-def _outlet() -> tuple[pygame.Surface, tuple[int, int]]:
-    ox, oy = C.FILTER_OUTLET
+def _outlet(outlet: tuple[int, int] = C.FILTER_OUTLET) -> tuple[pygame.Surface, tuple[int, int]]:
+    ox, oy = outlet
     top_x = ox + 40
     rect = pygame.Rect(ox - 4, 0, 56, oy + 16)
     xx, yy = _canvas(rect)
@@ -122,8 +122,8 @@ class FilterPipes:
 
     z = Z.CAUSTICS
 
-    def __init__(self) -> None:
-        self.pipes = [_outlet(), _intake()]
+    def __init__(self, outlet: tuple[int, int] = C.FILTER_OUTLET) -> None:
+        self.pipes = [_outlet(outlet), _intake()]
 
     def draw(self, screen, world) -> None:
         screen.blits(self.pipes, False)

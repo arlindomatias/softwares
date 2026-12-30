@@ -18,12 +18,17 @@ from . import style as S
 
 NAMES = {"stone_big": "Big stone", "stone_small": "Small stone", "diver": "Diver",
          "wreck": "Shipwreck"}
-PLANTS = {"val": "Vallisneria", "rotala": "Rotala", "crypt": "Cryptocoryne"}
+PLANTS = {"val": "Vallisneria", "rotala": "Rotala", "crypt": "Cryptocoryne",
+          "macroalgae": "Macroalgae", "coral": "Coral"}
+MARINE_NAMES = {"stone_big": "Big rock", "stone_small": "Small rock", "coral_branch": "Branching coral",
+                "coral_plate": "Plate coral", "coral_soft": "Soft coral", "coral_garden": "Coral garden"}
 HEIGHTS = {"stone": 90.0, "ornament": 110.0, "wreck": 340.0, "plant": 260.0}  # as layout.item_at
 GOOD, BAD = (110, 214, 140), (232, 92, 84)
 
 
-def name_of(item_id: str) -> str:
+def name_of(item_id: str, tank_id: str = "freshwater") -> str:
+    if tank_id == "saltwater" and item_id in MARINE_NAMES:
+        return MARINE_NAMES[item_id]
     return NAMES.get(item_id) or PLANTS.get(item_id.split("_")[0], item_id.replace("_", " ").title())
 
 
@@ -64,7 +69,8 @@ class Editor:
 
     BANNER_H = 30
 
-    def __init__(self) -> None:
+    def __init__(self, tank_id: str = "freshwater") -> None:
+        self.tank_id = tank_id
         self.active = False
         self.hover: str | None = None
         self.drag: str | None = None
@@ -248,9 +254,9 @@ class Editor:
         if bad:
             label = _label(f"Can't place here: {reason}", "", BAD)
         elif self.drag is not None:
-            label = _label(name_of(item_id), "release to drop \u00b7 F flip", GOOD)
+            label = _label(name_of(item_id, self.tank_id), "release to drop \u00b7 F flip", GOOD)
         else:
-            label = _label(name_of(item_id), "drag to move \u00b7 F flip", GOOD)
+            label = _label(name_of(item_id, self.tank_id), "drag to move \u00b7 F flip", GOOD)
         lx = min(max(sx - label.get_width() / 2, 8), C.WIDTH - label.get_width() - 8)
         screen.blit(label, (lx, min(top, C.HEIGHT - 40)))
 

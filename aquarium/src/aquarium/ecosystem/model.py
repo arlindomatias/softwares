@@ -42,6 +42,9 @@ NITROGEN_PER_FLAKE = 0.004   # ppm per flake in ~150 L: a pinch (16) gives ~0.06
 FISH_BIOMASS_REF = 45.0   # fish_biomass() of the starting stock
 FISH_AMMONIA_PER_DAY = 0.55
 PLANT_NITRATE_PER_DAY = 0.35
+MARINE_NITRATE_PER_DAY = 0.30   # macroalgae take most of it, corals little
+MARINE_SALINITY = 35.0
+MARINE_PH = (8.12, 8.28)        # night .. end of the lit day
 
 # --- other water values ---
 TURBIDITY_BASE = 0.025     # a filtered tank is never perfectly clear
@@ -90,7 +93,7 @@ def _value_noise(rng: np.random.Generator, rows: int, cols: int, cell: int) -> n
     return top * (1 - ty) + low * ty
 
 
-def build_algae_maps(seed: int) -> np.ndarray:
+def build_algae_maps(seed: int, water_top: int = C.WATER_TOP) -> np.ndarray:
     """Fixed growth-rate map (row, col), zero above the water.
 
     Algae colonises the glass in patches: a thresholded noise field gives clear
@@ -110,15 +113,18 @@ def build_algae_maps(seed: int) -> np.ndarray:
 
     y = (np.arange(rows, dtype=np.float32) + 0.5) * C.ALGAE_CELL
     x = (np.arange(cols, dtype=np.float32) + 0.5) * C.ALGAE_CELL
-    depth = np.clip((y - C.WATER_TOP) / (C.HEIGHT - C.WATER_TOP), 0.0, 1.0)
+    depth = np.clip((y - water_top) / (C.HEIGHT - water_top), 0.0, 1.0)
     row_factor = 2.0 - 1.5 * depth          # 2 at the surface .. 0.5 at the bottom
     lamp = np.exp(-(((x - 700.0) / 380.0) ** 2))       # light-facing side
     edge = np.clip(np.abs(x - C.WIDTH / 2) / (C.WIDTH / 2), 0.0, 1.0) ** 3
     col_factor = 0.75 + 0.5 * lamp + 0.9 * edge
     corner = 1.0 + 0.7 * np.exp(-(C.HEIGHT - y)[:, None] / 60.0) * edge[None, :]
     out = patch * row_factor[:, None] * col_factor[None, :] * corner
-    out[y <= C.WATER_TOP] = 0.0             # no algae on the dry glass
-    out *= 0.9 / float(out.mean())
+    out[y <= water_top] = 0.0               # no algae on the dry glass
+    # The mean over the wet glass is the same in every tank (0.9 over the whole freshwater grid).
+    fresh_rows = int((y > C.WATER_TOP).sum())
+    wet = out[y > water_top]
+    out *= 0.9 * rows / fresh_rows / float(wet.mean()) if wet.size else 1.0
     return out.astype(np.float32)
 
 
@@ -164,14 +170,20 @@ class WaterModel:
     heater_on: bool = True     # set by the ecosystem module from world.heater_on
     plant_mass: float = 1.0    # leaf mass relative to growth 1.0 (scales the nitrate uptake)
     setpoint: float = C.HEATER_DEFAULT_C
+    marine: bool = False       # saltwater: 35 ppt, pH 8.2, no tannin
+    biomass_ref: float = FISH_BIOMASS_REF   # fish_biomass() of the starting stock of this tank
     _buf: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))
 
     def __post_init__(self) -> None:
         self._buf = np.zeros_like(self.algae_map)
 
     @classmethod
-    def build(cls, seed: int) -> "WaterModel":
-        return cls(algae_map=build_algae_maps(seed))
+    def build(cls, seed: int, tank_id: str = "freshwater", water_top: int | None = None,
+              biomass_ref: float | None = None) -> "WaterModel":
+        marine = tank_id == "saltwater"
+        top = C.WATER_TOP if water_top is None else int(water_top)
+        return cls(algae_map=build_algae_maps(seed, top), marine=marine,
+                   biomass_ref=FISH_BIOMASS_REF if biomass_ref is None else max(1.0, biomass_ref))
 
     # ------------------------------------------------------------------ inputs
     def add_eaten_food(self, nitrogen: float) -> None:
@@ -211,20 +223,25 @@ class WaterModel:
         self.mulm -= mineralised
         produced = digested + mineralised
         produced += (FISH_AMMONIA_PER_DAY / MIN_PER_DAY
-                     * (fish_biomass / FISH_BIOMASS_REF) * dt_min)
+                     * (fish_biomass / self.biomass_ref) * dt_min)
 
         # Nitrification: ammonia -> nitrite -> nitrate.
         to_nitrite = water.ammonia * (1.0 - exp(-dt_min / TAU_AMMONIA))
         to_nitrate = water.nitrite * (1.0 - exp(-dt_min / TAU_NITRITE))
         water.ammonia = max(0.0, water.ammonia + produced - to_nitrite)
         water.nitrite = max(0.0, water.nitrite + to_nitrite - to_nitrate)
-        uptake = PLANT_NITRATE_PER_DAY / MIN_PER_DAY * light * dt_min * self.plant_mass
+        uptake = (MARINE_NITRATE_PER_DAY if self.marine else PLANT_NITRATE_PER_DAY) / MIN_PER_DAY * light * dt_min * self.plant_mass
         water.nitrate = max(0.0, water.nitrate + to_nitrate - uptake)
 
         # Tannin stains the water from the driftwood, up to its maximum.
-        water.tannin += (TANNIN_PER_DAY / MIN_PER_DAY) * dt_min * max(
-            0.0, 1.0 - water.tannin / TANNIN_MAX)
-        water.tannin = min(water.tannin, 1.0)
+        if self.marine:
+            water.tannin = 0.0
+            water.salinity = MARINE_SALINITY
+        else:
+            water.tannin += (TANNIN_PER_DAY / MIN_PER_DAY) * dt_min * max(
+                0.0, 1.0 - water.tannin / TANNIN_MAX)
+            water.tannin = min(water.tannin, 1.0)
+            water.salinity = 0.0
 
         # Protein film: grows slowly, broken by the waterfall mixing.
         film = water.surface_film
@@ -243,7 +260,8 @@ class WaterModel:
             self.lit_minutes = min(self.lit_minutes + dt_min, 240.0)
         else:
             self.lit_minutes = max(0.0, self.lit_minutes - 2.0 * dt_min)
-        target_ph = 6.8 + 0.15 * min(1.0, self.lit_minutes / 240.0)
+        lit = min(1.0, self.lit_minutes / 240.0)
+        target_ph = MARINE_PH[0] + (MARINE_PH[1] - MARINE_PH[0]) * lit if self.marine else 6.8 + 0.15 * lit
         water.ph += (target_ph - water.ph) * (1.0 - exp(-dt_min / TAU_PH))
 
     def _temperature(self, water: "WaterState", dt_min: float, light: float, hour: float) -> None:
@@ -350,7 +368,8 @@ def decompose(fish, dt_min: float) -> float:
     return released
 
 
-def water_change(water: "WaterState", fraction: float, room_temp: float | None = None) -> None:
+def water_change(water: "WaterState", fraction: float, room_temp: float | None = None,
+                 marine: bool = False) -> None:
     """Dilute the dissolved compounds and shock the water (briefly).
 
     New water is at room temperature: the tank mixes toward it in proportion to the fraction.
@@ -360,7 +379,11 @@ def water_change(water: "WaterState", fraction: float, room_temp: float | None =
     water.ammonia *= keep
     water.nitrite *= keep
     water.nitrate *= keep
-    water.tannin *= keep
+    if marine:   # matched saltwater: salinity unchanged, never any tannin
+        water.tannin = 0.0
+        water.salinity = MARINE_SALINITY
+    else:
+        water.tannin *= keep
     water.surface_film *= keep
     water.turbidity = min(1.0, water.turbidity + 0.2 * fraction)
     room = C.ROOM_TEMP_C if room_temp is None else room_temp
