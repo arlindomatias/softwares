@@ -475,6 +475,18 @@ fn layout_controls_change_only_the_target() {
 }
 
 #[test]
+fn a_shortcut_switches_between_hand_and_select_text() {
+    let (mut desk, viewer) = Desk::open("/a.pdf");
+    let tool = |desk: &Desk| desk.state(|state| state.workspace.view(viewer).unwrap().0.tool);
+    for window in [PANEL, viewport_id(viewer)] {
+        desk.command_key(window, Key::M);
+        assert_eq!(tool(&desk), Tool::SelectText);
+        desk.command_key(window, Key::M);
+        assert_eq!(tool(&desk), Tool::Hand);
+    }
+}
+
+#[test]
 fn a_shortcut_switches_between_day_and_night() {
     let (mut desk, viewer) = Desk::open("/a.pdf");
     let night = |desk: &Desk| desk.state(|state| state.workspace.night);

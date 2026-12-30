@@ -86,6 +86,7 @@ Windows can warn about an unknown publisher, because the program is not signed.
 | `Ctrl+0`, `Ctrl+1`, `Ctrl+2` | Fit page, 100%, fit width |
 | `Ctrl+R` | Rotate |
 | `Ctrl+I` | Switch between day and night |
+| `Ctrl+M` | Switch between Hand and Select Text |
 | `Ctrl+Z`, `Ctrl+Shift+Z` | Undo, redo |
 | `Ctrl+Q` | Quit |
 

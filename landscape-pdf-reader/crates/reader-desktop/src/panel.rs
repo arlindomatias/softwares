@@ -870,14 +870,8 @@ impl Panel {
             self.find.text = search.map_or_else(String::new, |(_, s)| s.query.clone());
         }
         ui.horizontal(|ui| {
-            if tool_button(ui, tool).clicked()
-                && let (Some(viewer), Some(tool)) = (viewer, tool)
-            {
-                let tool = match tool {
-                    Tool::Hand => Tool::SelectText,
-                    Tool::SelectText => Tool::Hand,
-                };
-                cx.run(Command::SetTool { viewer, tool });
+            if tool_button(ui, tool).clicked() {
+                cx.act(Action::SwitchTool);
             }
             ui.separator();
             let width = ui.available_width() - 8.0;
@@ -1027,7 +1021,8 @@ fn tool_button(ui: &mut egui::Ui, tool: Option<Tool>) -> Response {
     let button = Button::new(symbol).min_size(vec2(28.0, 0.0));
     let response = ui.add_enabled(tool.is_some(), button);
     set_name(&response, name);
-    response.on_hover_text(format!("{name}. Click for {other}."))
+    let keys = keys(ui.ctx(), Action::SwitchTool);
+    response.on_hover_text(format!("{name}. Click or press {keys} for {other}."))
 }
 
 fn view_menu(ui: &mut egui::Ui, cx: &mut Cx) {

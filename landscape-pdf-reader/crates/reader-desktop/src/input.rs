@@ -7,7 +7,7 @@ use eframe::egui::{
     Pos2, RawInput, ViewportCommand, ViewportId,
 };
 use reader_core::layout::Anchor;
-use reader_core::workspace::{Command, MAX_ZOOM, MIN_ZOOM, Zoom};
+use reader_core::workspace::{Command, MAX_ZOOM, MIN_ZOOM, Tool, Zoom};
 use reader_core::{Destination, SubtabId, ViewerId};
 
 use crate::state::{Field, Shared, Side, State, viewport_id};
@@ -47,6 +47,8 @@ pub enum Action {
     Rotate,
     /// Between day and night.
     SwitchNight,
+    /// Between Hand and Select Text.
+    SwitchTool,
     Back,
     Forward,
     SwitchSubtab {
@@ -75,7 +77,7 @@ const CTRL: Modifiers = Modifiers::CTRL;
 const CTRL_SHIFT: Modifiers = Modifiers::CTRL.plus(Modifiers::SHIFT);
 
 /// Shortcuts of both windows. Menus and tooltips show the first of an action.
-const SHORTCUTS: [(Modifiers, Key, Action); 36] = [
+const SHORTCUTS: [(Modifiers, Key, Action); 37] = [
     (NONE, Key::F11, Action::FullScreen),
     (CTRL, Key::H, Action::TogglePanel),
     (CTRL, Key::O, Action::Open),
@@ -105,6 +107,7 @@ const SHORTCUTS: [(Modifiers, Key, Action); 36] = [
     ),
     (CTRL, Key::R, Action::Rotate),
     (CTRL, Key::I, Action::SwitchNight),
+    (CTRL, Key::M, Action::SwitchTool),
     (CTRL, Key::Num0, Action::Zoom(Zoom::FitPage)),
     (CTRL, Key::Num1, Action::Zoom(Zoom::Factor(1.0))),
     (CTRL, Key::Num2, Action::Zoom(Zoom::FitWidth)),
@@ -227,6 +230,7 @@ impl Action {
             Self::Zoom(Zoom::Factor(_)) => "Zoom to 100%",
             Self::Rotate => "Rotate",
             Self::SwitchNight => "Switch between day and night",
+            Self::SwitchTool => "Switch between Hand and Select Text",
             Self::Back => "Back",
             Self::Forward => "Forward",
             Self::SwitchSubtab { forward: true } => "Next subtab",
@@ -414,6 +418,13 @@ fn commands(state: &State, viewer: ViewerId, action: Action) -> Vec<Command> {
                 }];
             }
             Action::CloseSubtab => return vec![Command::CloseSubtab(id)],
+            Action::SwitchTool => {
+                let tool = match subtab.tool {
+                    Tool::Hand => Tool::SelectText,
+                    Tool::SelectText => Tool::Hand,
+                };
+                return vec![Command::SetTool { viewer, tool }];
+            }
             Action::SwitchSubtab { forward } => {
                 let next = neighbor(state, id, forward);
                 return next
