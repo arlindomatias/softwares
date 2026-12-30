@@ -15,7 +15,8 @@ use nativefy_core::{
     Version,
 };
 use nativefy_documents::{
-    DocumentFile, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
+    DocumentFile, Import, ImportError, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved,
+    is_separator,
 };
 use nativefy_platform::{AccessError, Origin, Platform, Selected, ShortcutState, Tray, TrayState};
 use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Release, Rigor, Theme};
@@ -59,6 +60,8 @@ pub struct Editor {
     focused: bool,
     worker: Worker,
     file: Option<DocumentFile>,
+    /// Where imported text came from. It is never written there.
+    source: Option<nativefy_documents::Origin>,
     bom: bool,
     /// The text last read or written. `None` after a failed save.
     saved: Option<Snapshot>,
@@ -145,6 +148,8 @@ struct Counts {
 pub enum Pending {
     New,
     Load(PathBuf),
+    /// Quick Import.
+    Import(PathBuf),
     /// Closes the window, which can leave the program running.
     Close,
     Quit,
@@ -161,6 +166,8 @@ pub enum Message {
     Edit(Action),
     New,
     Open,
+    /// Ctrl+U. Quick Import, the text of a file as a new document.
+    Import,
     Save,
     SaveAs,
     Undo,
@@ -177,8 +184,10 @@ pub enum Message {
     WindowOpened,
     WindowClosed,
     OpenPicked(Option<PathBuf>),
+    ImportPicked(Option<PathBuf>),
     SavePicked(Option<PathBuf>),
     Loaded(Result<(DocumentFile, String), OpenError>),
+    Imported(Result<Import, ImportError>),
     Saved(Result<Saved, SaveError>),
     /// F7.
     CheckAll,
@@ -337,6 +346,7 @@ impl Editor {
             // As without any settings file.
             worker: Worker::new(&Preferences::default(), Default::default()),
             file: None,
+            source: None,
             bom: false,
             prompt: None,
             loading: false,
@@ -472,10 +482,20 @@ impl Editor {
     }
 
     fn name(&self) -> String {
-        self.file
-            .as_ref()
-            .and_then(|file| file.path().file_name())
-            .map_or_else(|| "Untitled".into(), |n| n.to_string_lossy().into_owned())
+        let name = self
+            .path()
+            .and_then(Path::file_name)
+            .map_or_else(|| "Untitled".into(), |n| n.to_string_lossy().into_owned());
+        if self.detached() {
+            format!("Text of {name}")
+        } else {
+            name
+        }
+    }
+
+    /// Imported and not saved anywhere yet.
+    fn detached(&self) -> bool {
+        self.file.is_none() && self.source.is_some()
     }
 
     pub fn title(&self) -> String {
@@ -491,7 +511,10 @@ impl Editor {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let picked = matches!(
             message,
-            Message::OpenPicked(_) | Message::SavePicked(_) | Message::DiagnosticsPicked(_)
+            Message::OpenPicked(_)
+                | Message::ImportPicked(_)
+                | Message::SavePicked(_)
+                | Message::DiagnosticsPicked(_)
         );
         let mut task = self.apply(message);
         // Nobody can answer a question or read an answer without a window.
@@ -520,8 +543,10 @@ impl Editor {
         let finished = matches!(
             message,
             Message::Loaded(_)
+                | Message::Imported(_)
                 | Message::Saved(_)
                 | Message::OpenPicked(_)
+                | Message::ImportPicked(_)
                 | Message::SavePicked(_)
                 | Message::DiagnosticsPicked(_)
                 | Message::Pasted(_)
@@ -563,7 +588,12 @@ impl Editor {
             }
         }
         match message {
-            Message::New | Message::Open | Message::Save | Message::SaveAs | Message::Reload
+            Message::New
+            | Message::Open
+            | Message::Import
+            | Message::Save
+            | Message::SaveAs
+            | Message::Reload
                 if self.quick.shown =>
             {
                 self.notice = Some(format!(
@@ -614,19 +644,14 @@ impl Editor {
             Message::New if self.ready() => return self.guard(Pending::New),
             Message::Open if self.ready() => {
                 self.picking = true;
-                return pick_open(self.folder());
+                return pick_open(self.folder()).map(Message::OpenPicked);
             }
-            Message::OpenPicked(path) => {
-                self.picking = false;
-                match path {
-                    // A prompt that appeared meanwhile comes first.
-                    Some(path) if self.prompt.is_none() => {
-                        return self.guard(Pending::Load(path));
-                    }
-                    Some(_) => {}
-                    None => self.notice = Some(no_dialog_notice()),
-                }
+            Message::Import if self.ready() => {
+                self.picking = true;
+                return pick_import(self.folder()).map(Message::ImportPicked);
             }
+            Message::OpenPicked(path) => return self.picked(path.map(Pending::Load)),
+            Message::ImportPicked(path) => return self.picked(path.map(Pending::Import)),
             Message::Save => match &self.prompt {
                 Some(Prompt::Unsaved(pending)) => {
                     self.after_save = Some(pending.clone());
@@ -657,6 +682,7 @@ impl Editor {
             }
             Message::Saved(result) => return self.saved(result),
             Message::Loaded(result) => self.loaded(result),
+            Message::Imported(result) => self.imported(result),
             Message::Undo if self.editable() => {
                 let done = self.session.document.undo();
                 self.show(done.clone());
@@ -815,6 +841,7 @@ impl Editor {
             }
             Message::New
             | Message::Open
+            | Message::Import
             | Message::SaveAs
             | Message::Undo
             | Message::Redo
@@ -839,10 +866,25 @@ impl Editor {
     }
 
     fn folder(&self) -> Option<PathBuf> {
-        self.file
-            .as_ref()
-            .and_then(|file| file.path().parent())
-            .map(Path::to_owned)
+        self.path().and_then(Path::parent).map(Path::to_owned)
+    }
+
+    /// The file of the document, or the one its text came from.
+    fn path(&self) -> Option<&Path> {
+        let source = self.source.as_ref().map(|source| source.path());
+        self.file.as_ref().map(DocumentFile::path).or(source)
+    }
+
+    /// The answer of a dialog that chooses the next document.
+    fn picked(&mut self, pending: Option<Pending>) -> Task<Message> {
+        self.picking = false;
+        match pending {
+            // A prompt that appeared meanwhile comes first.
+            Some(pending) if self.prompt.is_none() => return self.guard(pending),
+            Some(_) => {}
+            None => self.notice = Some(no_dialog_notice()),
+        }
+        Task::none()
     }
 
     fn guard(&mut self, pending: Pending) -> Task<Message> {
@@ -868,11 +910,13 @@ impl Editor {
             Pending::New => {
                 self.replace("");
                 self.file = None;
+                self.source = None;
                 self.bom = false;
                 self.notice = None;
                 Task::none()
             }
             Pending::Load(path) => self.load(path),
+            Pending::Import(path) => self.import(path),
             Pending::Close | Pending::Quit if self.quick_dirty() => {
                 self.ask_to_close(&pending);
                 Task::none()
@@ -889,6 +933,9 @@ impl Editor {
     }
 
     fn load(&mut self, path: PathBuf) -> Task<Message> {
+        if nativefy_documents::is_import_only(&path) {
+            return self.import(path);
+        }
         self.loading = true;
         self.started = Instant::now();
         self.notice = Some("Opening…".into());
@@ -907,7 +954,38 @@ impl Editor {
                 self.replace(&new);
                 self.bom = file.has_bom();
                 self.file = Some(file);
+                self.source = None;
                 self.notice = None;
+            }
+            // The current document stays.
+            Err(error) => {
+                self.diagnostics.count(Code::DocumentOpenFailed);
+                self.notice = Some(error.to_string());
+            }
+        }
+    }
+
+    fn import(&mut self, path: PathBuf) -> Task<Message> {
+        self.loading = true;
+        self.started = Instant::now();
+        self.notice = Some("Importing…".into());
+        Task::perform(
+            async move { nativefy_documents::import(&path) },
+            Message::Imported,
+        )
+    }
+
+    fn imported(&mut self, result: Result<Import, ImportError>) {
+        self.loading = false;
+        match result {
+            Ok(import) => {
+                self.diagnostics
+                    .time(Code::DocumentOpened, self.started.elapsed());
+                self.notice = Some(import.summary());
+                self.replace(&import.text);
+                self.bom = false;
+                self.file = None;
+                self.source = Some(import.origin);
             }
             // The current document stays.
             Err(error) => {
@@ -936,10 +1014,13 @@ impl Editor {
         }
         self.picking = true;
         self.save_target = Some(self.main().document.id());
-        let name = if self.file.is_some() {
-            self.name()
-        } else {
-            "Untitled.txt".into()
+        let name = match &self.source {
+            _ if self.file.is_some() => self.name(),
+            Some(source) => {
+                let stem = source.path().file_stem().unwrap_or_default();
+                format!("{}-text.txt", stem.to_string_lossy())
+            }
+            None => "Untitled.txt".into(),
         };
         pick_save(self.folder(), name).map(Message::SavePicked)
     }
@@ -959,11 +1040,14 @@ impl Editor {
         self.saving = Some((snapshot.clone(), target.is_some()));
         self.started = Instant::now();
         self.notice = Some("Saving…".into());
-        let (file, bom) = (self.file.clone(), self.bom);
+        let (file, bom, source) = (self.file.clone(), self.bom, self.source.clone());
         Task::perform(
             async move {
                 match (target, file) {
                     (Some(target), file) => {
+                        if let Some(source) = source {
+                            source.protect(&target)?;
+                        }
                         nativefy_documents::save_as(&target, snapshot.text(), bom, file.as_ref())
                     }
                     (None, Some(file)) => file.save(snapshot.text()),
@@ -1020,7 +1104,10 @@ impl Editor {
     /// Writes the report where the user chose, but never over the document.
     fn write_diagnostics(&mut self, target: &Path) {
         let resolved = target.canonicalize().unwrap_or_else(|_| target.to_owned());
-        if self.file.as_ref().is_some_and(|f| f.path() == resolved) {
+        let source = self.source.as_ref();
+        if self.file.as_ref().is_some_and(|f| f.path() == resolved)
+            || source.is_some_and(|source| source.protect(target).is_err())
+        {
             self.notice = Some("Report not saved. Choose another file.".into());
             return;
         }
@@ -1176,6 +1263,8 @@ impl Editor {
             row![
                 button("New").on_press_maybe(self.ready().then_some(Message::New)),
                 button("Open").on_press_maybe(self.ready().then_some(Message::Open)),
+                button(text(keys.hint("Import", Command::Import)))
+                    .on_press_maybe(self.ready().then_some(Message::Import)),
                 button("Save").on_press_maybe(self.ready().then_some(Message::Save)),
                 button("Save As").on_press_maybe(self.ready().then_some(Message::SaveAs)),
                 button("Undo").on_press_maybe(self.editable().then_some(Message::Undo)),
@@ -1237,7 +1326,13 @@ impl Editor {
         let location = match &self.file {
             _ if self.quick.shown => self.quick_location(),
             Some(file) => file.path().display().to_string(),
-            None => "Untitled".to_owned(),
+            None => match &self.source {
+                Some(source) => format!(
+                    "Imported text of {}. Not saved, and never written there.",
+                    source.path().display()
+                ),
+                None => "Untitled".to_owned(),
+            },
         };
 
         let pause = if self.session.analysis.paused() {
@@ -1405,19 +1500,38 @@ fn caret(content: &text_editor::Content) -> usize {
     before + caret.column
 }
 
-fn pick_open(folder: Option<PathBuf>) -> Task<Message> {
+fn pick_open(folder: Option<PathBuf>) -> Task<Option<PathBuf>> {
     pick(move |window| {
         let mut dialog = rfd::AsyncFileDialog::new()
             .set_parent(window)
             .set_title("Open")
-            .add_filter("Text and Markdown", &["txt", "md", "markdown"])
+            .add_filter(
+                "Text, Markdown, Word and OpenDocument",
+                &["txt", "md", "markdown", "docx", "odt"],
+            )
             .add_filter("All files", &["*"]);
         if let Some(folder) = folder {
             dialog = dialog.set_directory(folder);
         }
         dialog.pick_file()
     })
-    .map(Message::OpenPicked)
+}
+
+fn pick_import(folder: Option<PathBuf>) -> Task<Option<PathBuf>> {
+    pick(move |window| {
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_parent(window)
+            .set_title("Import text")
+            .add_filter(
+                "Documents",
+                &["docx", "odt", "tex", "md", "markdown", "txt"],
+            )
+            .add_filter("All files", &["*"]);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        dialog.pick_file()
+    })
 }
 
 fn pick_save(folder: Option<PathBuf>, name: String) -> Task<Option<PathBuf>> {

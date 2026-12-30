@@ -34,6 +34,10 @@ pub enum SaveFailure {
     BrokenLink,
     NotAFile,
     ReadOnly,
+    /// The file that the text was imported from.
+    Original,
+    /// The name promises a format that plain text is not.
+    Format,
     /// The file has more than one name.
     HardLinked,
     OtherOwner,
@@ -83,6 +87,12 @@ impl fmt::Display for SaveError {
             BrokenLink => f.write_str("Not saved. That link points to nothing."),
             NotAFile => f.write_str("Not saved. That location is not a regular file."),
             ReadOnly => f.write_str("Not saved. The file is read-only. Use Save As."),
+            Original => f.write_str(
+                "Not saved. This is the original of the imported text. Choose another name.",
+            ),
+            Format => f.write_str(
+                "Not saved. This is plain text. Choose a name that ends in .txt or .md.",
+            ),
             HardLinked => f.write_str(
                 "Not saved. The file has several names (hard links). Replacing it would \
                  split them. Use Save As with a new name.",
@@ -165,6 +175,9 @@ pub fn save_as(
     current: Option<&DocumentFile>,
 ) -> Result<Saved, SaveError> {
     let target = resolve(target)?;
+    if crate::is_import_only(&target) {
+        return Err(SaveFailure::Format.into());
+    }
     match current {
         // A removed file may be saved again where it was.
         Some(current) if current.path == target && target.symlink_metadata().is_ok() => {
@@ -175,7 +188,7 @@ pub fn save_as(
 }
 
 /// Follows a link to the real file, so that the link itself survives.
-fn resolve(target: &Path) -> Result<PathBuf, SaveError> {
+pub(crate) fn resolve(target: &Path) -> Result<PathBuf, SaveError> {
     let io = |error: io::Error| SaveError::from(SaveFailure::Io(error.kind()));
     match target.symlink_metadata() {
         Ok(metadata) if metadata.is_symlink() => target

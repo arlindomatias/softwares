@@ -161,6 +161,7 @@ macro_rules! commands {
 commands! {
     New "new" "New" "Ctrl+N" Message::New;
     Open "open" "Open" "Ctrl+O" Message::Open;
+    Import "import" "Import text" "Ctrl+U" Message::Import;
     Save "save" "Save" "Ctrl+S" Message::Save;
     SaveAs "save-as" "Save As" "Ctrl+Shift+S" Message::SaveAs;
     Close "close" "Close the window" "Ctrl+W" Message::CloseRequested;

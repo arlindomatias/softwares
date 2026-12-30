@@ -459,9 +459,21 @@ Depends on NAT-021.
 
 Depends on NAT-013.
 
-- [ ] Extract plain text from all five planned formats with detached write authority.
-- [ ] Test T03–T07 and T11. Hash each original before and after import.
-- [ ] **Acceptance** — Original remains unchanged even through alias attempts. Unsupported features are reported.
+- [x] Extract plain text from all five planned formats with detached write authority.
+- [x] Test T03–T07 and T11. Hash each original before and after import.
+- [x] **Acceptance** — Original remains unchanged even through alias attempts. Unsupported features are reported.
+
+Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md#quick-import-as-implemented).
+
+- `tests/import.rs` runs 12 tests on synthetic files of all five formats. Bytes, inode, times and mode of each source stayed equal.
+- Direct paths, links, hard links and folder links to the original were refused as targets. So was every included TeX file.
+- Encrypted, cut, duplicated, deeply nested and inflated packages were refused. An entity bomb never expanded.
+- Eighteen hostile TeX files of 500 KB each ended in about a second at most, in a debug build.
+- Three window tests cover unsaved work, the save dialog and Word files opened by other ways.
+- Real output of pandoc and python-docx was read as expected. That covered DOCX, ODT and TeX.
+- The release build opened such a DOCX on isolated GNOME and Plasma. Its SHA-256 stayed equal. The window was looked at on GNOME only.
+- The stand-ins `[math]`, `[cite]` and `[ref]` gave no finding in six sample sentences.
+- Open: files written by Word and LibreOffice themselves. Neither is on this machine. Hidden text set by a style is shown.
 
 ### NAT-024 — Implement DOCX preservation
 

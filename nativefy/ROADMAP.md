@@ -17,7 +17,7 @@ The MVP scope is agreed. Later version numbers are planning suggestions. The tea
 
 ## Next release
 
-Decided by the maintainer on 2026-12-30: the next release waits until Nativefy opens Word documents. That needs NAT-023 or NAT-024. No 0.2.1 is planned, so the logout warning waits too.
+Decided by the maintainer on 2026-12-30: the next release waits until Nativefy opens Word documents. Later that day the maintainer chose to wait for both NAT-023 and NAT-024. They come before NAT-020 to NAT-022. No 0.2.1 is planned, so the logout warning waits too.
 
 ## Release discipline
 

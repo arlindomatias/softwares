@@ -985,6 +985,7 @@ mod actions;
 mod controls;
 mod desktop;
 mod find;
+mod import;
 mod offline;
 mod packs;
 mod quick;
