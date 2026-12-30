@@ -80,6 +80,11 @@ class Mind:
     mist_seen: float = -1.0       # frog: time stamp of the last mist it reacted to
     pause_state: str = "graze"    # snail: state shown during a pause
 
+    # saltwater (see reef.py)
+    home_x: float = -1.0          # cleaner shrimp: column of its perch
+    dart_until: float = 0.0       # reef fish: end of the current dart / nuzzle
+    perch_hop_at: float = 0.0     # cleaner shrimp: next hop toward the perch allowed
+
     # life stage and health (see vitals.py)
     vit_at: float = 0.0           # next refresh of length and speeds (they follow growth and health)
     shy: float = 0.0              # 0..1: newborn or sick animals keep low and hide
@@ -95,6 +100,7 @@ class Mind:
     cave_mode: str = "stay"       # stay | pass (tunnel)
     cave_route: list = field(default_factory=list)
     cave_exit: list = field(default_factory=list)
+    cave_gate: tuple | None = None  # saltwater: (spot outside, mouth) of the visit
     cave_i: int = 0
     cave_stay: float = 0.0
     cave_until: float = 0.0
@@ -102,6 +108,8 @@ class Mind:
     cave_speed: float = 30.0
     cave_night: bool = False
     cave_next: float = 0.0
+    cave_pause: float = 0.0       # saltwater: holds still (turning in / peeking out) until this time
+    cave_plan: tuple | None = None  # saltwater: (cave id, mode, stay, start time) called by a mate
     cave_dead: float = 0.0        # a visit that lasts past this is cancelled (safety net)
 
 

@@ -18,7 +18,7 @@ class Species:
     id: str
     common_name: str
     scientific_name: str
-    kind: str                     # "fish" | "shrimp" | "snail" | "crab" | "frog"
+    kind: str                     # "fish" | "shrimp" | "snail" | "crab" | "frog" | "star"
     count: int                    # how many start in a new tank (0 = only from the shop / --stock)
     length_cm: float              # adult standard length
     body_ratio: float             # body height / body length (side view)
@@ -36,6 +36,7 @@ class Species:
     temp_range: tuple[float, float] = (22.0, 28.0)  # comfortable water temperature, deg C
     territorial: float = 0.0      # 0 peaceful .. 1 chases others away from its spot
     price: int = 0                # coins in the shop (per animal)
+    tank_id: str = "freshwater"
 
 
 SPECIES: list[Species] = [
@@ -290,4 +291,84 @@ SPECIES: list[Species] = [
     ),
 ]
 
-SPECIES_BY_ID: dict[str, Species] = {s.id: s for s in SPECIES}
+MARINE_SPECIES: list[Species] = [
+    Species(
+        "ocellaris_clownfish", "Ocellaris clownfish", "Amphiprion ocellaris",
+        "fish", 2, 7.0, 0.42, 0.55, 4.0, (0.25, 0.75), 0.15, False, False,
+        colors={"body": (224, 120, 42), "back": (172, 85, 32),
+                "belly": (242, 177, 100), "stripe": (232, 230, 215),
+                "bar": (232, 230, 215), "edge": (45, 37, 36),
+                "fin": (210, 110, 38), "eye": (26, 24, 22)},
+        notes="Paired reef fish with three pale bars.",
+        temp_range=(24.0, 28.0), territorial=0.45, price=18, tank_id="saltwater",
+    ),
+    Species(
+        "royal_gramma", "Royal gramma", "Gramma loreto",
+        "fish", 1, 6.0, 0.30, 0.5, 5.0, (0.35, 0.85), 0.0, False, False,
+        colors={"body": (133, 74, 162), "back": (96, 57, 122),
+                "belly": (174, 118, 184), "tail": (224, 188, 65),
+                "gold": (224, 188, 65), "fin": (155, 106, 167),
+                "eye": (24, 22, 28)},
+        notes="Purple forebody, golden tail; shelters near reef ledges.",
+        temp_range=(24.0, 28.0), territorial=0.55, price=20, tank_id="saltwater",
+    ),
+    Species(
+        "firefish", "Firefish", "Nemateleotris magnifica",
+        "fish", 2, 6.0, 0.22, 0.45, 6.0, (0.25, 0.65), 0.12, False, False,
+        colors={"body": (221, 211, 193), "back": (191, 179, 163),
+                "belly": (238, 228, 211), "tail": (192, 70, 57),
+                "red": (192, 70, 57), "fin": (212, 127, 103),
+                "eye": (34, 25, 30)},
+        notes="Hovers above rockwork; tall dorsal spine and red tail.",
+        temp_range=(24.0, 28.0), price=16, tank_id="saltwater",
+    ),
+    Species(
+        "banggai_cardinal", "Banggai cardinalfish", "Pterapogon kauderni",
+        "fish", 2, 6.0, 0.46, 0.3, 3.5, (0.25, 0.70), 0.35, False, False,
+        colors={"body": (194, 197, 184), "back": (142, 148, 140),
+                "belly": (224, 221, 204), "bar": (40, 41, 43),
+                "stripe": (40, 41, 43), "spot": (234, 232, 217),
+                "fin": (168, 173, 161), "eye": (25, 25, 27)},
+        notes="Silver with dark bars, pale spots, and extended fins.",
+        temp_range=(24.0, 28.0), price=18, tank_id="saltwater",
+    ),
+    Species(
+        "cleaner_shrimp", "Skunk cleaner shrimp", "Lysmata amboinensis",
+        "shrimp", 2, 5.0, 0.24, 0.3, 7.0, (0.75, 1.0), 0.0, True, True,
+        colors={"body": (192, 84, 64), "shell": (217, 128, 92),
+                "stripe": (235, 226, 200), "legs": (221, 184, 142),
+                "eye": (27, 24, 24)},
+        notes="Pale dorsal stripe and long white antennae.",
+        temp_range=(24.0, 28.0), price=12, tank_id="saltwater",
+    ),
+    Species(
+        "trochus_snail", "Trochus snail", "Trochus histrio",
+        "snail", 3, 3.0, 0.80, 0.035, 0.035, (0.0, 1.0), 0.0, True, True,
+        colors={"shell": (171, 153, 132), "stripe": (119, 77, 77),
+                "foot": (194, 183, 155), "tentacle": (165, 153, 128),
+                "eye": (28, 26, 25)},
+        notes="Conical mottled shell; grazes algae from rock and glass.",
+        temp_range=(24.0, 28.0), price=6, tank_id="saltwater",
+    ),
+    Species(
+        "blue_tang", "Blue tang", "Paracanthurus hepatus",
+        "fish", 1, 9.0, 0.46, 0.55, 4.5, (0.20, 0.80), 0.0, False, True,
+        colors={"body": (34, 88, 196), "back": (24, 58, 146),
+                "belly": (58, 120, 214), "black": (14, 17, 32),
+                "tail": (240, 202, 48), "fin": (30, 78, 180),
+                "eye": (20, 20, 26)},
+        notes="Royal blue with a black palette mark and a yellow tail; a young fish at this size.",
+        temp_range=(24.0, 28.0), territorial=0.2, price=32, tank_id="saltwater",
+    ),
+    Species(
+        "red_starfish", "Red starfish", "Echinaster sepositus",
+        "star", 1, 6.6, 0.95, 0.03, 0.03, (0.2, 0.9), 0.0, False, True,
+        colors={"body": (206, 46, 26), "light": (240, 104, 62),
+                "dark": (128, 20, 18)},
+        notes="Five slender arms; creeps over the rock face and grazes films.",
+        temp_range=(23.0, 28.0), price=14, tank_id="saltwater",
+    ),
+]
+
+TANK_SPECIES = {"freshwater": SPECIES, "saltwater": MARINE_SPECIES}
+SPECIES_BY_ID: dict[str, Species] = {s.id: s for s in SPECIES + MARINE_SPECIES}

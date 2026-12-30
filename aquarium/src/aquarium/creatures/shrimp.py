@@ -1,4 +1,4 @@
-"""Procedural painting of the cherry and Amano shrimp (side view, facing right)."""
+"""Procedural cherry, Amano, and cleaner shrimp, facing right."""
 
 from __future__ import annotations
 
@@ -38,14 +38,20 @@ class _Look:
 _LOOKS = {"amano_shrimp": _Look(
     body_gain=(1.0, 1.0, 1.0), shell_gain=(1.0, 1.0, 1.0), glow=(196, 190, 164), shine=(236, 238, 222),
     joint=(214, 212, 190), organ=(74, 62, 44), saddle=(214, 206, 176), crease=(208, 202, 178),
-    opacity=0.74, dots=(112, 48, 36))}
+    opacity=0.74, dots=(112, 48, 36)),
+    "cleaner_shrimp": _Look(
+        body_gain=(1.0, 1.0, 1.0), shell_gain=(1.0, 1.0, 1.0),
+        glow=(229, 155, 110), shine=(244, 221, 188),
+        joint=(230, 176, 142), organ=(122, 55, 43),
+        saddle=(205, 89, 69), crease=(228, 166, 126), opacity=0.95)}
 
 
 def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: int,
                   noise: Noise) -> pygame.Surface:
     """One premultiplied frame; legs, swimmerets and antennae follow the phase."""
     ph = TAU * frame / n_frames
-    c = Canvas(out_len, ss, EXTENT)
+    cleaner = sp.id == "cleaner_shrimp"
+    c = Canvas(out_len, ss, (2.6, 1.5) if cleaner else EXTENT)
     U, Y = c.U, c.Y
     look = _LOOKS.get(sp.id, _Look())
     red = np.array(sp.colors["body"], dtype=np.float32) * np.array(look.body_gain, dtype=np.float32)
@@ -73,6 +79,9 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
             lift = max(0.0, math.cos(ph + i * 2.1 + off)) * 0.022
             knee = (u - 0.012 + (i - 2) * 0.022 + s * 0.018, 0.140 - lift)
             foot = (u - 0.020 + (i - 2) * 0.045 + s * 0.042, 0.218 - lift * 1.8)
+            if cleaner:
+                knee = (knee[0] + (i - 2) * 0.024, knee[1] + 0.045)
+                foot = (foot[0] + (i - 2) * 0.060, foot[1] + 0.105)
             limb([(u, 0.050), knee, foot], 0.024, alpha, color)
 
     walking_legs(math.pi, leg * 0.70, 0.55)          # far side
@@ -120,6 +129,15 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
     teeth = [[(0.90 + i * 0.033, -0.112 - i * 0.008), (0.915 + i * 0.033, -0.135 - i * 0.008)] for i in range(4)]
     c.over(red * 0.75, c.lines(teeth, 0.010, taper=0.4) * 0.8)
 
+    if cleaner:
+        stripe = spline([(0.09, 0.002), (0.26, -0.139), (0.38, -0.169),
+                         (0.54, -0.130), (0.68, -0.139), (0.82, -0.093),
+                         (0.98, -0.111)])
+        shell_mask = np.maximum(cara, abdomen)
+        c.over((170, 53, 48), c.lines([stripe], 0.082) * shell_mask * 0.85)
+        c.over(sp.colors["stripe"], c.lines([stripe], 0.034) * shell_mask * 0.98)
+        c.over(sp.colors["stripe"], c.ellipse((0.005, 0.070), 0.030, 0.020, 0.4) * 0.90)
+
     if look.dots is not None:
         # Broken rows of reddish dots that follow the arched back.
         shell_mask = np.maximum(cara, abdomen)
@@ -129,6 +147,10 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
                 y = float(curve(_TOP, np.array([min(u, 0.57)]))[0]) + off + max(0.0, u - 0.57) * 0.10
                 c.over(look.dots, c.ellipse((u, y), 0.013, 0.0085, 0.5) * shell_mask * 0.85)
 
+    if cleaner:   # darker underside and soft top highlight for volume
+        belly = smoothstep(0.02, 0.07, Y) * smoothstep(0.12, 0.06, Y)
+        c.over((78, 30, 26), belly * np.maximum(cara, abdomen) * 0.34)
+        c.over((255, 230, 205), np.exp(-((Y + 0.130) / 0.018) ** 2) * cara * 0.14)
     walking_legs(0.0, leg, 0.92)
     # Feeding arms in front of the mouth.
     for k in range(2):
@@ -142,6 +164,20 @@ def render_shrimp(sp: Species, frame: int, n_frames: int, out_len: float, ss: in
 
     # Antennules and the two long sweeping antennae.
     a, b = math.sin(ph), math.sin(ph - 1.6)
+    if cleaner:
+        pale = sp.colors["stripe"]
+        for pts in (
+            [(0.94, -0.08), (1.12, -0.25), (1.40, -0.41 + a * 0.04),
+             (1.71, -0.47 + a * 0.07)],
+            [(0.93, -0.07), (1.13, -0.12), (1.40, -0.14 + b * 0.04),
+             (1.69, -0.08 + b * 0.06)],
+            [(0.92, -0.06), (0.96, -0.31), (0.69, -0.52 + b * 0.03),
+             (0.27, -0.60 + b * 0.05), (-0.14, -0.52 + a * 0.05)],
+            [(0.91, -0.05), (0.83, -0.26), (0.48, -0.39 - a * 0.03),
+             (0.05, -0.40 - a * 0.05)],
+        ):
+            limb(spline(pts), 0.014, 0.92, pale, taper=0.35)
+        return c.surface()
     limb(spline([(0.93, -0.085), (1.05, -0.180 + a * 0.012), (1.17, -0.215 + a * 0.028)]), 0.017, 0.82, taper=0.5)
     limb(spline([(0.93, -0.070), (1.06, -0.125 - a * 0.010), (1.19, -0.115 - a * 0.026)]), 0.017, 0.78, taper=0.5)
     limb(spline([(0.93, -0.055), (1.09, -0.075 + b * 0.012), (1.24, -0.200 + b * 0.028),

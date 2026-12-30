@@ -95,7 +95,7 @@ def _feed(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, food: Food) -> Non
         pitch = motion.clamp(rise, -0.48, 0.48)
     ang = pitch if pitch is not None else 0.0
     goal = V(food.pos.x - side * math.cos(ang) * half, food.pos.y - math.sin(ang) * half)
-    goal.y = max(goal.y, sys.world.terrain.water_top + m.half_h + 1.5)
+    goal.y = max(goal.y, sys.world.terrain.water_top + sys.top_margin(m))
     offset = goal - f.pos
     dist = offset.length()
     excited = m.cruise * (2.0 + 1.4 * f.hunger)
@@ -129,13 +129,15 @@ def _wait(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, foods: list[Food])
              current=0.1, face=face, pitch=-0.15 if face else None, beat=0.8)
 
 
-def _common(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
-    """Fear, hiding, feeding and sleep. True if one of them drove the fish."""
+def _common(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, hide=None, rest=None) -> bool:
+    """Fear, hiding, feeding and sleep. True if one of them drove the fish.
+
+    ``hide`` and ``rest`` replace the freshwater hiding and night-rest movements (reef fish)."""
     if sys.fleeing(m):
         _flee(sys, f, m, dt)
         return True
     if sys.now < m.hide_until:
-        _hide(sys, f, m, dt)
+        (hide or _hide)(sys, f, m, dt)
         return True
     awake = not _asleep(sys, f, m)
     if awake or f.hunger > 0.75:
@@ -159,7 +161,7 @@ def _common(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
                 _wait(sys, f, m, dt, foods)
             return True
     if not awake:
-        _rest(sys, f, m, dt)
+        (rest or _rest)(sys, f, m, dt)
         return True
     m.rest_spot = None
     return False

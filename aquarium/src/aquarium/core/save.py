@@ -75,6 +75,7 @@ def world_to_dict(world: World, modules: dict[str, Any] | None = None) -> dict:
             mods[name] = states
     return {
         "version": VERSION,
+        "tank_id": world.tank_id,
         "saved_at": time.time(),
         "created": world.created.isoformat(),
         "sim_minutes": world.sim_minutes,
@@ -128,6 +129,8 @@ def read(path: Path = SAVE_FILE) -> dict | None:
 
 def apply_core(world: World, data: dict) -> None:
     """Restore clock, settings, water, fish and waste into a fresh World (before modules are built)."""
+    if data.get("tank_id", "freshwater") != world.tank_id:
+        raise ValueError("save belongs to another aquarium")
     try:
         world.created = dt.date.fromisoformat(data.get("created", world.created.isoformat()))
     except ValueError:
@@ -169,7 +172,7 @@ def apply_core(world: World, data: dict) -> None:
         fish: list[Fish] = []
         for d in data["fish"]:
             sp = SPECIES_BY_ID.get(d.get("species", ""))
-            if sp is None:
+            if sp is None or sp.tank_id != world.tank_id:
                 continue
             try:
                 age, sex = life.start_traits(sp.id, world.seed, int(d["id"]))    # saves older than life.py

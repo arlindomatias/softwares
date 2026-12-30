@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import marine
+
 GROWTH_MIN = 0.35
 GROWTH_MAX = 1.30
 PRUNE_REACH = 12.0       # px around the footprint that still count as a hit
@@ -38,6 +40,12 @@ def default_plants() -> dict[str, Plant]:
 @dataclass
 class Flora:
     plants: dict[str, Plant] = field(default_factory=default_plants)
+    tank_id: str = "freshwater"
+
+    def __post_init__(self) -> None:
+        if self.tank_id == "saltwater":
+            self.plants = {pid: Plant(pid, kind, float(height))
+                           for pid, kind, _, _, height in marine.PLANTS}
 
     def plant_at(self, x: float, y: float, world) -> Plant | None:
         """The plant group under a tank point (the narrowest one when several overlap)."""

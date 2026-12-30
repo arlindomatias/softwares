@@ -19,6 +19,7 @@ MIST = "mist"              # pos: Vector2                              ui -> sce
 LIGHTS = "lights"          # on: bool | None (None = back to schedule) ui -> core, audio
 FREEZE = "freeze"          # on: bool | None (None = toggle)            ui -> core (core sets world.frozen), audio
 FULLSCREEN = "fullscreen"  # on: bool | None (None = toggle)            ui -> core (core also handles F11, Alt+Enter)
+SWITCH_TANK = "switch_tank"  # tank_id: str | None (toggle)              ui -> core, between frames
 ANIMAL_ADDED = "animal_added"      # fish_id: int, species_id: str, reason: str ("shop" | "stock" | "born")   core -> all
 ANIMAL_REMOVED = "animal_removed"  # fish_id: int, species_id: str, reason: str ("sold" | "removed" | "siphoned") core -> all
 ANIMAL_DIED = "animal_died"        # fish_id: int, species_id: str, cause: str ("water" | "temperature" | "hunger" | "old age"); the body stays  core -> all
@@ -41,7 +42,7 @@ STARTLED = "startled"      # pos: Vector2, fish_id: int                behavior 
 SURFACE_GULP = "surface_gulp"  # pos: Vector2                          behavior -> render, audio
 SPLASH = "splash"          # pos: Vector2, size: float (radius in px, ~2 drop .. 12 big)  ecosystem/render -> render, audio
 
-ALL = {FEED, TAP_GLASS, SCRUB, SIPHON, WATER_CHANGE, MIST, LIGHTS, FREEZE, FULLSCREEN,
+ALL = {FEED, TAP_GLASS, SCRUB, SIPHON, WATER_CHANGE, MIST, LIGHTS, FREEZE, FULLSCREEN, SWITCH_TANK,
        ANIMAL_ADDED, ANIMAL_REMOVED, ANIMAL_DIED, EGGS, BUY, SELL, COINS, SHOP_REFUSED,
        MOVE_ITEM, LAYOUT_RESET, LAYOUT_CHANGED, LAYOUT_REFUSED, PRUNE, PRUNED, PHOTO, PHOTO_SAVED, STREAM,
        FOOD_EATEN, STARTLED, SURFACE_GULP, SPLASH}

@@ -257,6 +257,9 @@ def _paint(world) -> dict[str, pygame.Surface]:
 
 
 def build(world) -> Module:
+    if world.tank_id == "saltwater":
+        from . import hardscape_marine
+        return hardscape_marine.build(world)
     surfs = cached_surfaces("hardscape", world.seed, lambda: _paint(world))
     anchors = {"stone_big": 943.0, "stone_small": 1134.0, "diver": float(C.DIVER_BASE[0]),
                "wreck": (C.WRECK_BOX[0] + C.WRECK_BOX[2]) / 2}

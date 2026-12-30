@@ -37,6 +37,14 @@ _WASTE_COLOURS = {                 # by Waste.kind
 }
 
 
+_MARINE_WASTE = {                  # paler and greyer: it lies on cream sand
+    "mulm": (96, 78, 56),
+    "algae": (74, 104, 60),
+    "plant": (96, 88, 50),
+}
+_FILM = {"freshwater": (66, 49, 30), "saltwater": (104, 88, 66)}
+
+
 class FlakeSprite(NamedTuple):
     flat: pygame.Surface            # lying on the surface film, seen edge-on
     tumble: list[pygame.Surface]    # sinking, turning
@@ -47,15 +55,16 @@ class FlakeSprite(NamedTuple):
 class Sprites:
     """All cached surfaces the ecosystem layers blit."""
 
-    def __init__(self, seed: int, terrain) -> None:
+    def __init__(self, seed: int, terrain, tank_id: str = "freshwater") -> None:
         self.food = [[_flake(seed, v, size) for v in range(FOOD_VARIANTS)] for size in FOOD_SIZES]
         # waste[kind][size bucket][variant]
         self.waste = {kind: [[_speck(seed, v, size, colour) for v in range(WASTE_VARIANTS)]
                              for size in WASTE_SIZES]
-                      for kind, colour in _WASTE_COLOURS.items()}
+                      for kind, colour in (_MARINE_WASTE if tank_id == "saltwater" else _WASTE_COLOURS).items()}
         # film[bin] = (position, [surface per level]) along the sand.
         self.seed = seed
-        self.film = {i: _film_patch(seed, terrain, i) for i in range(C.WIDTH // FILM_BIN)}
+        self.tank_id = tank_id
+        self.film = {i: _film_patch(seed, terrain, i, _FILM[tank_id]) for i in range(C.WIDTH // FILM_BIN)}
         self._rocks = [list(r) for r in terrain.rocks]
 
     def relayout(self, terrain) -> None:
@@ -65,7 +74,7 @@ class Sprites:
             return
         moved = [r for pair in zip(self._rocks, rocks) if pair[0] != pair[1] for r in pair]
         for i in _rock_bins(moved) & self.film.keys():
-            self.film[i] = _film_patch(self.seed, terrain, i)
+            self.film[i] = _film_patch(self.seed, terrain, i, _FILM[self.tank_id])
         self._rocks = rocks
 
 
@@ -138,20 +147,20 @@ def _speck(seed: int, variant: int, size: int, colour: tuple[int, int, int]) -> 
     return pygame.transform.smoothscale(surf, (size, size))
 
 
-def _film_patch(seed: int, terrain, index: int) -> tuple[tuple[int, int], list[pygame.Surface]]:
+def _film_patch(seed: int, terrain, index: int, colour: tuple[int, int, int] = (66, 49, 30)) -> tuple[tuple[int, int], list[pygame.Surface]]:
     """Soft brown dirt lying on one stretch of sand, clear of rocks, in a few strengths."""
     r = random.Random((seed + 3) * 104_729 + index)
     width, height = FILM_BIN * 2, 56
     left = index * FILM_BIN - FILM_BIN // 2
     top = int(terrain.substrate_y(index * FILM_BIN + FILM_BIN / 2)) - 10
     surf = pygame.Surface((width, height), pygame.SRCALPHA)
-    surf.fill((66, 49, 30, 0))
+    surf.fill((*colour, 0))
     for _ in range(80):
         x = r.gauss(width / 2, width / 6)
         y = terrain.substrate_y(left + x) - top + r.uniform(1.0, 34.0)
         rect = pygame.Rect(0, 0, r.uniform(4.0, 12.0), r.uniform(2.0, 4.0))
         rect.center = (x, y)
-        pygame.draw.ellipse(surf, (66, 49, 30, r.randint(60, 150)), rect)
+        pygame.draw.ellipse(surf, (*colour, r.randint(60, 150)), rect)
     surf = pygame.transform.gaussian_blur(surf, 2)
     for rock in terrain.rocks:  # rocks stand above the sand: no film painted over them
         pygame.draw.polygon(surf, (0, 0, 0, 0), [(x - left, y - top) for x, y in rock])

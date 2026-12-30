@@ -10,6 +10,8 @@ import pygame
 from aquarium.core import config as C
 from aquarium.core import layers as Z
 
+from . import marine as M
+from .profile import FRESH, Profile
 from .util import smoothstep, surface_rgb, surface_rgba, value_noise
 
 W, H = C.WIDTH, C.HEIGHT
@@ -20,7 +22,7 @@ class Grime:
     """Turbidity haze and the algae on the front glass, merged into a single film."""
 
     @classmethod
-    def make(cls, seed: int) -> dict[str, pygame.Surface]:
+    def make(cls, seed: int, prof: Profile = FRESH) -> dict[str, pygame.Surface]:
         """Algae texture (blotches and spot colonies) and the turbid-water haze, both full frame."""
         rng = np.random.default_rng(seed)
         blotch = value_noise(rng, H, W, 46, 60) * 0.55 + value_noise(rng, H, W, 13, 16) * 0.45
@@ -42,7 +44,7 @@ class Grime:
                 pygame.draw.circle(spots, (g - 34, g, 26, int(rng.uniform(150, 235))), p, r)
                 pygame.draw.circle(spots, (g - 48, g - 24, 18, 235), p, r * 0.45)
         detail.blit(pygame.transform.smoothscale(spots, (W, H)), (0, 0))
-        return {"detail": detail, "murk": cls._murk(rng), "speck": cls._speckles(rng)}
+        return {"detail": detail, "murk": cls._murk(rng, prof), "speck": cls._speckles(rng)}
 
     @staticmethod
     def _speckles(rng: np.random.Generator) -> pygame.Surface:
@@ -58,7 +60,11 @@ class Grime:
                          (x, y, size, size))
         return out.convert_alpha()
 
-    def __init__(self, assets: dict[str, pygame.Surface]) -> None:
+    def __init__(self, assets: dict[str, pygame.Surface], world=None, prof: Profile = FRESH) -> None:
+        self.gain = prof.algae_gain
+        self.cover = None
+        if prof.marine and world is not None:
+            self.cover = self._cover(world.terrain, prof.top)
         self.detail = assets["detail"]
         self.murk = assets["murk"]
         self.speck = assets["speck"]
@@ -68,15 +74,28 @@ class Grime:
         self.signature: np.ndarray | None = None
         self.level = 0  # turbidity haze opacity in steps of 4
 
+    def _cover(self, terrain, top: int) -> pygame.Surface:
+        """Marine algae grows on rock, sand and the glass edges; open water and fish stay clean."""
+        solid = (pygame.surfarray.array_red(terrain.solid_surface) > 0).T
+        m = np.where(solid, 1.0, 0.16).astype(np.float32)
+        m[:top] = 0.1
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        edge = np.maximum(np.exp(-xx / 50.0), np.exp(-(W - xx) / 50.0))
+        m = np.maximum(m, 0.6 * edge)
+        m *= self.gain
+        grey = np.repeat((m * 255.0)[:, :, None], 4, axis=2)
+        surf = surface_rgba(grey[:, :, :3], grey[:, :, 3])
+        return pygame.transform.box_blur(surf, 6)
+
     @staticmethod
-    def _murk(rng: np.random.Generator) -> pygame.Surface:
+    def _murk(rng: np.random.Generator, prof: Profile = FRESH) -> pygame.Surface:
         """Grey-green haze of turbid water, fully opaque below the water line."""
-        top = C.WATER_TOP
+        top = prof.top
         h = H - top
         n = value_noise(rng, h, W, 130, 210) * 0.7 + value_noise(rng, h, W, 40, 70) * 0.3
         depth = np.linspace(0, 1, h)[:, None, None]
         rgb = np.zeros((H, W, 3), np.float32)
-        rgb[top:] = (np.array([112.0, 126, 92]) * (1 - depth * 0.35) + (n[:, :, None] - 0.5) * 34
+        rgb[top:] = (np.array(prof.murk) * (1 - depth * 0.35) + (n[:, :, None] - 0.5) * 34
                      + rng.uniform(-0.6, 0.6, (h, W, 1)))
         alpha = np.zeros((H, W), np.float32)
         alpha[top:] = 255.0
@@ -119,6 +138,8 @@ class Grime:
                 dots.blit(gate, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
                 algae.blit(dots, (0, 0))
             algae = algae.premul_alpha()
+            if self.cover is not None:
+                algae.blit(self.cover, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
             if film is None:
                 film = algae
             else:
@@ -151,8 +172,11 @@ class Lighting:
 
     z = Z.LIGHTING
 
-    def __init__(self, world, assets: dict[str, pygame.Surface]) -> None:
-        self.grime = Grime(assets)
+    def __init__(self, world, assets: dict[str, pygame.Surface], prof: Profile = FRESH) -> None:
+        self.prof = prof
+        TOP = prof.top
+        self.actinic = None
+        self.grime = Grime(assets, world, prof)
         sw, sh = W // 4, H // 4
         yy, xx = np.mgrid[0:sh, 0:sw].astype(np.float32)
         x, y = xx / (sw - 1) * W, yy / (sh - 1) * H
@@ -160,21 +184,26 @@ class Lighting:
         edge = np.clip(np.abs(x - W / 2) / (W / 2), 0, 1) ** 4
         corner = 1.0 - 0.20 * edge - 0.10 * smoothstep(y, H * 0.72, H) * (0.4 + edge)
         v = np.clip((0.86 + 0.30 * lamp) * corner, 0, 1)[:, :, None]
-        warm = np.array([255.0, 252, 243])
-        cool = np.array([226.0, 238, 244])
+        warm = np.array(prof.lamp_warm)
+        cool = np.array(prof.lamp_cool)
         tone = warm * (1 - smoothstep(y, 100, 650))[:, :, None] + cool * smoothstep(y, 100, 650)[:, :, None]
         self.day = tone * v
         # Depth cue on everything under water (terrain, plants, fish): less red further down.
-        d = np.clip((y - C.WATER_TOP) / (H - C.WATER_TOP), 0.0, 1.0)[:, :, None]
-        below = (y > C.WATER_TOP)[:, :, None]
-        self.day = self.day * np.where(below, 1.0 - d * np.array([0.17, 0.05, 0.05])
-                                       - np.array([0.07, 0.01, 0.02]), 1.0)
+        d = np.clip((y - TOP) / (H - TOP), 0.0, 1.0)[:, :, None]
+        below = (y > TOP)[:, :, None]
+        self.day = self.day * np.where(below, 1.0 - d * np.array(prof.depth_cue[0])
+                                       - np.array(prof.depth_cue[1]), 1.0)
         moon = np.exp(-(((x - 930) / 620.0) ** 2 + ((y - 60) / 520.0) ** 2))
         m = np.clip((0.78 + 0.55 * moon) * (1.0 - 0.30 * edge), 0, 1.2)[:, :, None]
-        self.night = np.array([66.0, 94, 146]) * m
+        self.night = np.array(prof.night) * m
         # Low evening light through the room window: warm on the wall and the upper water.
         self.dusk = (np.array([104.0, 40, -18]) * (1.0 - smoothstep(y, 60, 470))[:, :, None]
                      * (0.55 + 0.45 * x / W)[:, :, None])
+        if prof.marine:   # gentle warm tint in the air band only; the water keeps its blue
+            self.dusk = (np.array([70.0, 30, -6]) * (1.0 - smoothstep(y, TOP * 0.5, TOP + 6))[:, :, None]
+                         * (0.6 + 0.4 * x / W)[:, :, None])
+            self.actinic = assets["actinic"]
+            self.act_y = TOP
         self.level = -1
         self.age = 0  # frames since the map was rebuilt
         self.map: pygame.Surface | None = None
@@ -193,6 +222,8 @@ class Lighting:
             rgb = np.clip(rgb + self.dusk * (4.0 * k * (1.0 - k)) ** 1.5, 0.0, 255.0)
             small = surface_rgb(rgb + 0.5)
             self.map = pygame.transform.scale(small, (W, H))  # 4 px blocks of a smooth gradient
+        if self.actinic is not None:
+            screen.blit(self.actinic, (0, self.act_y), special_flags=pygame.BLEND_ADD)
         # Algae and murk go under the multiply, so they darken with the night.
         self.grime.draw(screen, world)
         screen.blit(self.map, (0, 0), special_flags=pygame.BLEND_MULT)
@@ -222,7 +253,9 @@ def reflections() -> list[tuple[pygame.Surface, tuple[int, int]]]:
 class Glass:
     z = Z.GLASS
 
-    def __init__(self, world) -> None:
+    def __init__(self, world, prof: Profile = FRESH) -> None:
+        self.led = np.array(prof.led)
+        self.marine = prof.marine
         self.streaks = reflections()
         self.lid = self._lid()
         self.glow_level = -1
@@ -247,10 +280,11 @@ class Glass:
         if level != self.glow_level or self.glow is None:
             self.glow_level = level
             k = level / 16.0
-            self.glow = surface_rgb(self.glow_base[:, :, None] * np.array([92.0, 98, 92]) * k + 0.4)
+            self.glow = surface_rgb(self.glow_base[:, :, None] * self.led * k + 0.4)
         screen.blit(self.glow, (0, LID_H - 1), special_flags=pygame.BLEND_ADD)
         k = level / 16.0
-        strip = (int(30 + 150 * k), int(30 + 158 * k), int(32 + 150 * k))
+        strip = ((int(30 + 140 * k), int(32 + 156 * k), int(38 + 166 * k)) if self.marine
+                 else (int(30 + 150 * k), int(30 + 158 * k), int(32 + 150 * k)))
         screen.fill(strip, (90, LID_H - 4, W - 180, 2))
         screen.fill(tuple(c // 2 for c in strip), (84, LID_H - 4, 6, 2))
         screen.fill(tuple(c // 2 for c in strip), (W - 90, LID_H - 4, 6, 2))

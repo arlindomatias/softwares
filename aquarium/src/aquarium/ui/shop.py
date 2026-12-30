@@ -93,6 +93,11 @@ def silhouette(sp, scale: float = 1.0) -> pygame.Surface:
         circ(sp.colors.get("stripe", dark), 26, 20, 7)
         circ(base, 26, 20, 3.4)
         circ(dark, 41, 24, 1.1)
+    elif sp.kind == "star":
+        for i in range(5):
+            a = -math.pi / 2 + i * math.tau / 5
+            for d in range(0, 17, 2):
+                circ(base, 28 + math.cos(a) * d, 21 + math.sin(a) * d, 4.6 - d * 0.18)
     elif sp.kind == "crab":
         for sx in (-1, 1):
             for j in range(3):
@@ -155,7 +160,8 @@ class Shop:
     COIN: pygame.Surface | None = None
 
     def __init__(self, world) -> None:
-        self.items = Ec.catalogue()
+        self.tank_id = world.tank_id
+        self.items = Ec.catalogue(world.tank_id)
         self.open = False
         self.tab = "buy"
         self.scroll = 0.0
@@ -426,7 +432,10 @@ class Shop:
     def _render(self, world, hover) -> pygame.Surface:
         w, h = self.rect.size
         surf = S.panel(w, h, radius=14, color=(10, 16, 20, 214), edge=(190, 215, 220, 70))
-        surf.blit(S.text("Shop", size=18, bold=True), (20, 12))
+        title = S.text("Shop", size=18, bold=True)
+        surf.blit(title, (20, 12))
+        if self.tank_id == "saltwater":
+            surf.blit(S.text("saltwater stock", S.DIM, 12), (240, 17))
         for name, r in self._tab_rects().items():
             active = name == self.tab
             fill = (150, 196, 202, 90) if active else (255, 255, 255, 34 if hover == ("tab", name) else 12)

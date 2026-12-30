@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from aquarium.core import events as E
 from aquarium.core import life
-from aquarium.core.species import SPECIES
+from aquarium.core.species import SPECIES_BY_ID
 
-NAMES = {sp.id: sp.common_name for sp in SPECIES}
+NAMES = {sid: sp.common_name for sid, sp in SPECIES_BY_ID.items()}
 CAUSES = {"water": "poor water quality", "temperature": "wrong temperature", "hunger": "starvation",
           "old age": "old age"}
 GROUP_WINDOW = 0.35        # s: events within this window of the first one share a toast

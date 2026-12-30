@@ -20,7 +20,7 @@ from .camera import Camera
 from .flora import Flora
 from . import events as E
 from .events import EventBus
-from .species import SPECIES, SPECIES_BY_ID, Species
+from .species import TANK_SPECIES, SPECIES_BY_ID, Species
 from . import life
 from .layout import Layout
 from .terrain import Terrain, current_at
@@ -52,6 +52,10 @@ class Fish:
     gut: float = 0.0          # food eaten but not yet excreted (ecosystem turns it into waste)
     alive: bool = True
     shelter: int = -1         # behavior: id of the cave (terrain.caves) the animal is inside, -1 = outside
+    # behavior, saltwater: opening the animal is passing through (cave id, mouth x, y, unit vector pointing out)
+    # and how far it has gone in (0 outside .. 1 deep inside: smaller, darker, all behind the rim)
+    rim: tuple[int, float, float, float, float] | None = None
+    recess: float = 0.0
     memory: dict[str, Any] = field(default_factory=dict)  # private scratch space of `behavior`
 
     @property
@@ -109,6 +113,7 @@ class WaterState:
     """Water chemistry and cleanliness. Written by `ecosystem`."""
     temperature: float = 25.0     # deg C
     ph: float = 6.8
+    salinity: float = 0.0         # ppt; matched replacement water keeps marine tanks at 35
     ammonia: float = 0.0          # ppm NH3/NH4
     nitrite: float = 0.0          # ppm NO2
     nitrate: float = 8.0          # ppm NO3
@@ -135,15 +140,18 @@ def dt_now() -> dt.datetime:
 
 
 class World:
-    def __init__(self, seed: int = 0, start_hour: float = C.START_HOUR) -> None:
+    def __init__(self, seed: int = 0, start_hour: float = C.START_HOUR,
+                 tank_id: str = "freshwater") -> None:
+        self.tank_id = tank_id
+        self.species = TANK_SPECIES[tank_id]
         self.seed = seed
         self.rng = random.Random(seed)
         self.np_rng = np.random.default_rng(seed)
         self.events = EventBus()
         self.events.clock = lambda: self.time
-        self.layout = Layout()                # written by core (MOVE_ITEM / LAYOUT_RESET)
+        self.layout = Layout(tank_id=tank_id)  # written by core (MOVE_ITEM / LAYOUT_RESET)
         self.terrain = Terrain(self.layout)   # rebuilt in place by core when the layout changes
-        self.flora = Flora()                  # growth of the plant groups (ecosystem grows, core prunes)
+        self.flora = Flora(tank_id=tank_id)    # ecosystem grows; core prunes
         self.input = InputState()
         self.camera = Camera()                # zoom / pan; commands from ui, eased by core
 
@@ -163,6 +171,12 @@ class World:
 
         self.water_log: list[tuple[float, float, float]] = []  # ecosystem.fast_forward: (minutes, life.toxicity, deg C) per step
         self.water = WaterState()             # written by ecosystem
+        if tank_id == "saltwater":
+            self.water.ph = 8.2
+            self.water.salinity = 35.0
+            self.water.tannin = 0.0
+        self.bare_rock = None                 # written by scenery (saltwater): pygame Mask of rock face without
+                                              # corals and cave mouths, where a starfish can walk
         self.fish: list[Fish] = []            # all animals (fish, shrimp, snails, crabs, frogs); positions
                                               # written by behavior; the list itself only via add/remove_animal
         self.next_animal_id = 0               # written by core (add_animal)
@@ -266,7 +280,7 @@ class World:
         """Water current in px/s at a point (zero above the water)."""
         if y <= self.terrain.water_top:
             return pygame.Vector2()
-        return current_at(x, y, self.time)
+        return current_at(x, y, self.time, self.terrain.water_top)
 
     # ------------------------------------------------------------- population
     def spawn_point(self, sp: Species) -> pygame.Vector2:
@@ -287,10 +301,12 @@ class World:
         """Add one animal (shop, --stock, births). Emits ANIMAL_ADDED. Raises KeyError for an
         unknown species. `age` in biological days (None: a young adult)."""
         sp = SPECIES_BY_ID[species_id]
+        if sp.tank_id != self.tank_id:
+            raise ValueError(f"{species_id} cannot live in {self.tank_id}")
         if pos is None:
             pos = self.spawn_point(sp)
         ang = self.rng.uniform(0, 6.283)
-        vel = pygame.Vector2(1, 0).rotate_rad(ang) * (0.0 if sp.habitat != "water" or sp.kind == "snail" else 10.0)
+        vel = pygame.Vector2(1, 0).rotate_rad(ang) * (0.0 if sp.habitat != "water" or sp.kind in ("snail", "star") else 10.0)
         fish = Fish(
             id=self.next_animal_id, species=sp, pos=pygame.Vector2(pos), vel=vel,
             depth=self.rng.uniform(0.15, 0.95), size=self.rng.uniform(0.85, 1.12),
@@ -316,6 +332,6 @@ class World:
 
     def _spawn_fish(self) -> None:
         """Stock a new tank with each species' starting count (no events: modules are not built yet)."""
-        for sp in SPECIES:
+        for sp in self.species:
             for _ in range(sp.count):
                 self.add_animal(sp.id, reason="stock", emit=False)

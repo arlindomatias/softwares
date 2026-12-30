@@ -15,8 +15,7 @@ from aquarium.core import events as E
 from aquarium.core.protocols import Module
 from .draw import BottomLayer, FoodLayer
 from .model import (
-    FISH_BIOMASS_REF,
-    WaterModel,
+        WaterModel,
     add_turbidity,
     clear_turbidity,
     decompose,
@@ -40,9 +39,12 @@ class Ecosystem:
 
     def __init__(self, world) -> None:
         self.world = world
-        self.model = WaterModel.build(world.seed)
+        ref = None
+        if world.tank_id != "freshwater":   # the starting stock of this tank sets the biomass reference
+            ref = sum(sp.count * (sp.length_cm * C.PX_PER_CM / 50.0) ** 2 for sp in world.species)
+        self.model = WaterModel.build(world.seed, world.tank_id, world.terrain.water_top, ref)
         self.particles = ParticleField(world, self.model)
-        self.sprites = Sprites(world.seed, world.terrain)
+        self.sprites = Sprites(world.seed, world.terrain, world.tank_id)
         self._subscribe()
 
     # ------------------------------------------------------------------ events
@@ -70,7 +72,7 @@ class Ecosystem:
         clear_turbidity(self.world.water, TURBIDITY_PER_SIPHON)
 
     def _on_water_change(self, fraction: float) -> None:
-        water_change(self.world.water, fraction, self.world.room_temperature())
+        water_change(self.world.water, fraction, self.world.room_temperature(), self.model.marine)
 
     def _on_layout(self, item_id: str) -> None:
         self.sprites.relayout(self.world.terrain)
@@ -123,7 +125,7 @@ class Ecosystem:
         world.water_log[:] = self.model.fast_forward(world.water, minutes, world.hour, world.sim_minutes, biomass,
                                       flora=world.flora)
         world.heater_heating = self.model.heating
-        self.particles.fast_forward(world, minutes, biomass / FISH_BIOMASS_REF)
+        self.particles.fast_forward(world, minutes, biomass / self.model.biomass_ref)
         world.wetness = decay_wetness(world.wetness, minutes)
 
     def _sync_heater(self, world) -> None:

@@ -50,7 +50,10 @@ PULL_SPEED = 320.0            # px/s toward the tube
 def sinks_x(layout) -> tuple[float, ...]:
     """Low-flow spots on the sand where mulm collects: land foot, plants, flanks of the stones."""
     big, small = layout.get("stone_big").x, layout.get("stone_small").x
-    spots = (712.0, 832.0, big - 75.0, big + 75.0, small - 64.0, small + 48.0, 1258.0)
+    if getattr(layout, "tank_id", "freshwater") == "saltwater":   # between the reef mounds
+        spots = (432.0, 470.0, 868.0, 940.0, big - 75.0, big + 75.0, small - 64.0, small + 48.0, 1258.0)
+    else:
+        spots = (712.0, 832.0, big - 75.0, big + 75.0, small - 64.0, small + 48.0, 1258.0)
     return tuple(min(max(x, 24.0), C.WIDTH - 22.0) for x in spots)
 
 
@@ -78,6 +81,7 @@ class ParticleField:
     def __init__(self, world, model: WaterModel) -> None:
         self.model = model
         self.sinks = sinks_x(world.layout)
+        self.debris_x = (260.0, 1260.0) if world.tank_id == "saltwater" else (700.0, 1260.0)
         self.rng = random.Random(world.seed * 7919 + 131)
         self.flakes: dict[int, Flake] = {}
         self.sucking: dict[int, tuple[float, float, float]] = {}
@@ -171,8 +175,9 @@ class ParticleField:
         terrain = world.terrain
         self.sinks = sinks_x(world.layout)
         solids = [(min(p[0] for p in r), max(p[0] for p in r)) for r in terrain.rocks]
-        (ax, _), _, radius = terrain.diver
-        solids.append((ax - radius, ax + radius))
+        if terrain.has_diver:
+            (ax, _), _, radius = terrain.diver
+            solids.append((ax - radius, ax + radius))
         for p in world.food + world.waste:
             if not p.settled:
                 continue
@@ -378,7 +383,7 @@ class ParticleField:
         self._debris += minutes
         while self._debris >= PLANT_DEBRIS_MINUTES:
             self._debris -= PLANT_DEBRIS_MINUTES
-            x = self.rng.uniform(700.0, 1260.0)
+            x = self.rng.uniform(*self.debris_x)
             y = world.terrain.floor_y(x) - self.rng.uniform(10.0, 90.0)
             if world.terrain.in_water(x, y):
                 self.spawn_waste(world, x, y, size=self.rng.uniform(2.5, 3.5), kind="plant")
@@ -434,14 +439,14 @@ class ParticleField:
         bits = int(self._debris // PLANT_DEBRIS_MINUTES)
         self._debris -= bits * PLANT_DEBRIS_MINUTES
         for _ in range(min(bits, MAX_WASTE)):
-            self._settle_waste(world, self.rng.uniform(700.0, 1260.0),
+            self._settle_waste(world, self.rng.uniform(*self.debris_x),
                                self.rng.uniform(2.5, 3.5), None, "plant")
         # Normal play only drops a bit where the spot is open water: sample that share.
         probe = min(bits, 200)
         if probe:
             ok = 0
             for _ in range(probe):
-                x = self.rng.uniform(700.0, 1260.0)
+                x = self.rng.uniform(*self.debris_x)
                 ok += terrain.in_water(x, terrain.floor_y(x) - self.rng.uniform(10.0, 90.0))
             # Bits fall evenly over the absence: on average only part is still mulm at the end.
             left = TAU_MULM / minutes * (1.0 - math.exp(-minutes / TAU_MULM))

@@ -48,9 +48,10 @@ class UI:
     z = Z.UI
 
     def __init__(self, world) -> None:
-        self.toolbar = hud.Toolbar()
+        self.tank_id = world.tank_id
+        self.toolbar = hud.Toolbar(world.tank_id)
         self.panel = hud.InfoPanel()
-        self.help = hud.HelpOverlay()
+        self.help = hud.HelpOverlay(world.tank_id)
         self.photo_hint = S.text("Wheel: zoom   \u00b7   drag: move   \u00b7   click or Enter: take the photo"
                                  "   \u00b7   Esc or P: leave", S.TEXT, 13).copy()
         self.photo_hint.set_alpha(140)
@@ -64,7 +65,7 @@ class UI:
         self.coins = hud.CoinPill(world.coins)
         self.zoom_pill = hud.ZoomPill()
         self.shop = shop.Shop(world)
-        self.editor = editor.Editor()
+        self.editor = editor.Editor(world.tank_id)
         self.scissors = art.scissor_frames()     # idle (open) .. closed
         self.cut_at = -10.0                      # time of the last snip
         self.cursors = {"feed": art.food_can(), "scrub": art.scraper(), "tap": art.finger(),
@@ -74,6 +75,7 @@ class UI:
         self.rings = (art.ring_frames(130, 28), art.ring_frames(210, 46))
         self.spray = art.spray_frames(world.seed + 71)
         self.water_left = _surface_left(world.terrain)
+        self.flora = world.flora
 
         self.now = 0.0
         self.was_fullscreen = world.fullscreen
@@ -125,7 +127,10 @@ class UI:
         self.toasts.add(message, self.now, "lights")
 
     def _on_water_change(self, fraction: float) -> None:
-        self.toasts.add(f"Water change {fraction * 100:.0f} % done", self.now, "water")
+        if self.tank_id == "saltwater":
+            self.toasts.add(f"Saltwater change {fraction * 100:.0f} % done (35 ppt)", self.now, "water")
+        else:
+            self.toasts.add(f"Water change {fraction * 100:.0f} % done", self.now, "water")
 
     def _on_mist(self, pos) -> None:
         self.spray_at = self.now
@@ -145,10 +150,18 @@ class UI:
         self.toasts.add(f"Can't {verb}: {reason}", self.now, "shop")
 
     def _on_layout_refused(self, item_id: str, reason: str) -> None:
-        self.toasts.add(f"Can't place the {editor.name_of(item_id).lower()}: {reason}", self.now, "layout")
+        self.toasts.add(f"Can't place the {editor.name_of(item_id, self.tank_id).lower()}: {reason}", self.now, "layout")
 
     def _on_pruned(self, plant_id: str, pos, amount: float) -> None:
-        self.toasts.add(f"Pruned the {editor.name_of(plant_id).lower()}", self.now, "prune")
+        name = editor.name_of(plant_id, self.tank_id).lower()
+        plant = self.flora.plants.get(plant_id)
+        if self.tank_id != "saltwater":
+            text = f"Pruned the {name}"
+        elif plant is not None and plant.kind == "coral":
+            text = f"Fragged the {name}"
+        else:
+            text = f"Trimmed the {name}"
+        self.toasts.add(text, self.now, "prune")
 
     def _on_photo(self) -> None:
         self.flash_at = self.now
@@ -274,6 +287,9 @@ class UI:
                 world.events.emit(E.STREAM, on=True)
             elif key in (pygame.K_ESCAPE, pygame.K_n):
                 self.stream_ask = False
+            return False
+        if key == pygame.K_F2:
+            self._switch_tank(world)
             return False
         if key == pygame.K_ESCAPE:
             if self.editor.active:
@@ -414,6 +430,34 @@ class UI:
         elif ev.key in (pygame.K_0, pygame.K_KP0, pygame.K_HOME):
             world.camera.reset()
 
+    def _reset_modals(self, world) -> None:
+        """Close every panel and gesture, so nothing stale is waiting when this tank returns."""
+        self.shop.close()
+        self.editor.leave(world)
+        self.help.visible = False
+        self.stream_ask = False
+        self.pressed = False
+        self.change = None
+        self.drag_btn, self.drag_panning = None, False
+        world.drag_preview.clear()
+        world.ui_modal = False
+        self.cursor_visible = None
+
+    def _switch_tank(self, world) -> None:
+        """F2 / button: leave this tank (modals closed); core switches between frames."""
+        self._reset_modals(world)
+        world.events.emit(E.SWITCH_TANK, tank_id=None)
+
+    def set_active(self, world, active: bool) -> None:
+        """Called by core on a tank switch: clean state on leaving, a label toast on arriving."""
+        self._reset_modals(world)
+        self.mouse_seen = False
+        if active:
+            self.toasts.items = []
+            text = ("Saltwater aquarium \u00b7 35 ppt" if self.tank_id == "saltwater"
+                    else "Freshwater aquarium")
+            self.toasts.add(text, self.now, "tank")
+
     def _cycle_lights(self, world) -> None:
         order = {None: True, True: False, False: None}
         world.events.emit(E.LIGHTS, on=order[world.lights_override])
@@ -432,7 +476,7 @@ class UI:
         item = self.editor.drag
         reason = self.editor.release(world)
         if reason:
-            self.toasts.add(f"Can't place the {editor.name_of(item).lower()}: {reason}", self.now, "layout")
+            self.toasts.add(f"Can't place the {editor.name_of(item, self.tank_id).lower()}: {reason}", self.now, "layout")
 
     def _toggle_heater(self, world) -> None:
         world.heater_on = not world.heater_on
@@ -582,6 +626,8 @@ class UI:
                 self._toggle_editor(world)
             elif tool == hud.Toolbar.STREAM:
                 self._toggle_stream(world)
+            elif tool == hud.Toolbar.TANK:
+                self._switch_tank(world)
             elif tool is not None and self.editor.active:
                 pass                      # the tank tools are off while editing
             elif tool == hud.Toolbar.PHOTO:
@@ -720,7 +766,8 @@ class UI:
             if cam.zoomed:
                 self.zoom_pill.draw(screen, cam.zoom, self.mouse if self.mouse_seen else None)
             if change is not None:
-                self.pill.draw(screen, change)
+                self.pill.draw(screen, change, "Changing seawater" if self.tank_id == "saltwater"
+                               else "Changing water")
             bottom = C.HEIGHT - (66 if change is not None else 16)
             if not self.help.visible:
                 self.toasts.draw(screen, self.now, bottom)

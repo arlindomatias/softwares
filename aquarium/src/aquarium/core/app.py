@@ -22,6 +22,7 @@ from .life import Life
 from .stream import Streamer, setup_cli
 from .protocols import Module
 from .world import World
+from .species import TANK_SPECIES
 
 # Update order: input first, then simulation, then visuals, then sound.
 MODULE_ORDER = ["ui", "ecosystem", "behavior", "scenery", "creatures", "render", "audio"]
@@ -83,8 +84,8 @@ def parse_actions(spec: str) -> list[tuple[float, str, tuple[float, ...]]]:
     out = []
     for part in filter(None, (p.strip() for p in spec.split(";"))):
         t, name, *rest = part.split(":")
-        args = tuple(float(a) for a in rest[0].split(",")) if rest and name not in ("tool", "stock", "buy", "move", "grow", "animal") else ()
-        if name == "tool":
+        args = tuple(float(a) for a in rest[0].split(",")) if rest and name not in ("tool", "tank", "stock", "buy", "move", "grow", "animal") else ()
+        if name in ("tool", "tank") and rest:
             args = (rest[0],)  # type: ignore[assignment]
         elif name in ("stock", "buy"):
             sid, _, n = rest[0].partition(",")
@@ -144,6 +145,8 @@ def fire_action(world: World, name: str, args) -> None:
         world.events.emit(E.PHOTO)
     elif name == "tool":
         world.tool = args[0]
+    elif name == "tank":
+        world.events.emit(E.SWITCH_TANK, tank_id=str(args[0]) if args else None)
     else:
         raise ValueError(f"unknown action {name!r}")
 
@@ -220,11 +223,125 @@ def catch_up(world: World, modules: dict[str, Module], minutes: float) -> float:
     return minutes
 
 
+class Tanks:
+    """Independent aquariums, loaded lazily and retained between switches."""
+
+    def __init__(self, seed: int, hour: float, headless: bool, strict: bool,
+                 real: bool, save_path: Path) -> None:
+        self.seed, self.hour = seed, hour
+        self.headless, self.strict, self.real = headless, strict, real
+        self.save_path = save_path
+        self.loaded: dict[str, tuple[World, dict[str, Module]]] = {}
+        self.inactive_since: dict[str, float] = {}
+        self.elapsed = 0.0
+        self.active_id: str | None = None
+        self.requested: str | None = None
+
+    def path(self, tank_id: str) -> Path:
+        if tank_id == "freshwater":
+            return self.save_path
+        return self.save_path.with_name(f"{self.save_path.stem}-saltwater{self.save_path.suffix}")
+
+    def request(self, tank_id: str | None = None) -> None:
+        target = tank_id or ("saltwater" if self.active_id == "freshwater" else "freshwater")
+        if target not in TANK_SPECIES:
+            raise ValueError(f"unknown tank {target!r}")
+        self.requested = target
+
+    def _activate(self, tank_id: str, active: bool) -> None:
+        world, modules = self.loaded[tank_id]
+        for mod in modules.values():
+            for system in mod.systems:
+                fn = getattr(system, "set_active", None)
+                if callable(fn):
+                    fn(world, active)
+
+    def _resume(self, tank_id: str) -> None:
+        since = self.inactive_since.pop(tank_id, None)
+        if since is None:
+            return
+        world, modules = self.loaded[tank_id]
+        if world.clock_mode == "real":
+            world.advance_clock(0.0)
+        catch_up(world, modules, (self.elapsed - since) * world.minutes_per_second)
+
+    def _discard_save(self, path: Path, reason: str) -> None:
+        bad = path.with_suffix(path.suffix + ".bad")
+        try:
+            os.replace(path, bad)
+        except OSError:
+            pass
+        print(f"[aquarium] could not use the save ({reason}); set aside as {bad.name}, new tank")
+
+    def open(self, tank_id: str, new: bool = False) -> tuple[World, dict[str, Module]]:
+        if tank_id not in TANK_SPECIES:
+            raise ValueError(f"unknown tank {tank_id!r}")
+        self.requested = None
+        if tank_id == self.active_id:
+            return self.loaded[tank_id]
+        old = self.active_id
+        if old is not None:
+            self.save_one(old)
+            self._activate(old, False)
+            self.inactive_since[old] = self.elapsed
+        if tank_id not in self.loaded:
+            world = World(self.seed, self.hour, tank_id=tank_id)
+            saved = None
+            path = self.path(tank_id)
+            if self.real:
+                world.use_real_clock()
+                if new and path.exists():
+                    os.replace(path, path.with_suffix(path.suffix + ".old"))
+                saved = S.read(path)
+                if saved is not None and saved.get("tank_id", "freshwater") != tank_id:
+                    self._discard_save(path, "belongs to another aquarium")
+                    saved = None
+                if saved is not None:
+                    try:
+                        S.apply_core(world, saved)
+                    except (ValueError, TypeError, KeyError) as exc:
+                        world = World(self.seed, self.hour, tank_id=tank_id)
+                        world.use_real_clock()
+                        self._discard_save(path, str(exc))
+                        saved = None
+            bind_core_events(world, self.headless)
+            modules = {"core": Module(systems=[Economy(world), Life(world)]),
+                       **load_modules(world, self.strict)}
+            if saved:
+                S.apply_modules(world, saved, modules)
+                away = catch_up(world, modules, S.absence_minutes(saved))
+                state = "frozen" if world.frozen else f"{away / 60:.1f} h caught up"
+                print(f"[aquarium] {tank_id} loaded (day {world.day + 1}, {state})")
+            world.events.on(E.SWITCH_TANK, self.request)
+            world.events.on(E.FREEZE, lambda on=None, sid=tank_id: self.save_one(sid))
+            self.loaded[tank_id] = world, modules
+        else:
+            self._resume(tank_id)
+        self.active_id = tank_id
+        self._activate(tank_id, True)
+        return self.loaded[tank_id]
+
+    def save_one(self, tank_id: str) -> None:
+        if self.real:
+            world, modules = self.loaded[tank_id]
+            try:
+                S.save(world, modules, self.path(tank_id))
+            except OSError as exc:
+                print(f"[aquarium] could not save {tank_id}: {exc}")
+
+    def save_all(self) -> None:
+        for tank_id in self.loaded:
+            if tank_id != self.active_id:
+                self._resume(tank_id)
+                self.inactive_since[tank_id] = self.elapsed
+            self.save_one(tank_id)
+
+
 def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
         start_hour: float | None = None, screenshot: str | None = None,
         warmup_minutes: float = 0.0, actions: str = "", strict: bool = False,
         report: bool = False, fullscreen: bool = False, save_path: Path | None = None,
-        new_tank: bool = False) -> World:
+        new_tank: bool = False, tank_id: str = "freshwater") -> World:
     """Run the game. Real clock (PC time, saved tank) unless headless or `start_hour` is given;
     `save_path` forces saving (also headless, e.g. tests)."""
     real = save_path is not None or (not headless and start_hour is None)
@@ -241,35 +358,12 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     screen = pygame.display.set_mode((C.WIDTH, C.HEIGHT), 0 if headless else flags)
     pygame.display.set_caption(C.TITLE)
 
-    world = World(seed=seed, start_hour=C.START_HOUR if start_hour is None else start_hour)
+    tanks = Tanks(seed, C.START_HOUR if start_hour is None else start_hour,
+                  headless, strict, real, save_path)
+    world, modules = tanks.open(tank_id, new=new_tank)
     world.fullscreen = fullscreen and not headless
-    saved = None
-    if real:
-        world.use_real_clock()
-        if new_tank and save_path.exists():
-            os.replace(save_path, save_path.with_suffix(save_path.suffix + ".old"))
-            print(f"[aquarium] new tank; previous save kept as {save_path.name}.old")
-        saved = S.read(save_path)
-        if saved:
-            S.apply_core(world, saved)
-    bind_core_events(world, headless)
-
-    modules = {"core": Module(systems=[Economy(world), Life(world)]), **load_modules(world, strict)}
-    if saved:
-        S.apply_modules(world, saved, modules)
-        away = catch_up(world, modules, S.absence_minutes(saved))
-        state = "frozen" if world.frozen else f"{away / 60:.1f} h caught up"
-        print(f"[aquarium] tank loaded (day {world.day + 1}, {state})")
-
-    def save_now() -> None:
-        if real:
-            try:
-                S.save(world, modules, save_path)
-            except OSError as exc:
-                print(f"[aquarium] could not save: {exc}")
 
     last_save = time.monotonic()
-    world.events.on(E.FREEZE, lambda on=None: save_now())
     systems = [(name, s) for name, m in modules.items() for s in m.systems]
     debug = DebugOverlay()
     layers = [(name, l) for name, m in modules.items() for l in m.layers] + [("core", debug)]
@@ -283,6 +377,36 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     world.stream = streamer
     if streamer is not None:
         world.events.on(E.STREAM, lambda on: streamer.start() if on else streamer.stop())
+    bound = {world.tank_id}
+
+    def switch_tank() -> None:
+        nonlocal world, modules, systems, layers, streamer
+        target = tanks.requested
+        if target is None or target == world.tank_id:
+            tanks.requested = None
+            return
+        full = world.fullscreen
+        if streamer is not None:
+            streamer.close()
+            world.stream = None
+        world, modules = tanks.open(target)
+        world.fullscreen = full
+        world.input.events = []
+        world.input.mouse_buttons = (False, False, False)
+        world.drag_preview.clear()
+        systems = [(name, s) for name, m in modules.items() for s in m.systems]
+        layers = [(name, l) for name, m in modules.items() for l in m.layers] + [("core", debug)]
+        layers.sort(key=lambda nl: nl[1].z)
+        photo_wanted[0] = False
+        streamer = None if headless else Streamer(world)
+        world.stream = streamer
+        if world.tank_id not in bound:
+            world.events.on(E.PHOTO, lambda: photo_wanted.__setitem__(0, True))
+            if not headless:
+                world.events.on(E.STREAM, lambda on: streamer.start() if on else streamer.stop())
+            bound.add(world.tank_id)
+        timings.clear()
+        pygame.display.set_caption(f"{C.TITLE} - {world.tank_id.title()}")
 
     def save_photo() -> None:
         """Save the current view (called before the ui layers are drawn)."""
@@ -354,7 +478,7 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
         world.speed = speed
 
     pending = parse_actions(actions) if actions else []
-    start_time = world.time
+    pygame.display.set_caption(f"{C.TITLE} - {world.tank_id.title()}")
     running = True
     while running:
         if headless:
@@ -386,13 +510,14 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
                     path = SCREENSHOT_DIR / time.strftime("shot-%Y%m%d-%H%M%S.png")
                     pygame.image.save(screen, str(path))
                     print(f"[aquarium] saved {path}")
-        elapsed = world.time - start_time
+        elapsed = tanks.elapsed
         while pending and pending[0][0] <= elapsed:
             _, name, args = pending.pop(0)
             fire_action(world, name, args)
+            switch_tank()
 
         if real and time.monotonic() - last_save >= C.AUTOSAVE_SECONDS:
-            save_now()
+            tanks.save_all()
             last_save = time.monotonic()
 
         t0 = time.perf_counter()
@@ -401,12 +526,14 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
         world.stats["fps"] = clock.get_fps() if not headless else 1000.0 / max(frame_times[-1], 1e-3)
         if not headless:
             pygame.display.flip()
+        tanks.elapsed += dt
+        switch_tank()
         if seconds is not None and headless and len(frame_times) * fixed_dt >= seconds:
             running = False
         elif seconds is not None and not headless and elapsed >= seconds:
             running = False
 
-    save_now()
+    tanks.save_all()
     if streamer is not None:
         streamer.close()
     if screenshot:
@@ -431,7 +558,9 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="aquarium", description="Realistic freshwater paludarium.")
+    p = argparse.ArgumentParser(prog="aquarium", description="Freshwater and saltwater paludariums.")
+    p.add_argument("--tank", choices=tuple(TANK_SPECIES), default="freshwater",
+                   help="initial aquarium; F2 switches during play")
     p.add_argument("--seconds", type=float, help="quit after N seconds (headless: simulated)")
     p.add_argument("--headless", action="store_true", help="no window, fixed 60 fps steps")
     p.add_argument("--seed", type=int, default=0)
@@ -456,4 +585,4 @@ def main(argv: list[str] | None = None) -> None:
     actions = ";".join(filter(None, (stock, a.actions)))
     run(seconds=a.seconds, headless=a.headless, seed=a.seed, start_hour=a.hour,
         screenshot=a.screenshot, warmup_minutes=a.warmup, actions=actions,
-        strict=a.strict, report=a.report, fullscreen=a.fullscreen, new_tank=a.new)
+         strict=a.strict, report=a.report, fullscreen=a.fullscreen, new_tank=a.new, tank_id=a.tank)

@@ -14,6 +14,7 @@ import numpy as np
 import pygame
 
 from . import config as C
+from . import marine
 
 # Land mass on the left: rock wall + slope covered in moss, rising above the water.
 # Polygon in screen pixels, clockwise from bottom-left.
@@ -130,8 +131,41 @@ def _capsule(surf: pygame.Surface, color, a, b, r: int) -> None:
     pygame.draw.circle(surf, color, b, r)
 
 
-def _substrate_y(x: float) -> float:
-    pts = SUBSTRATE_POINTS
+def boulder_polygon(boulder, n: int = 40) -> list[tuple[float, float]]:
+    """Outline of one boulder of `core/marine.py`: a tilted, slightly squared ellipse."""
+    cx, cy, rx, ry, tilt = boulder
+    out = []
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        ca, sa = math.cos(a), math.sin(a)
+        x, y = math.copysign(abs(ca) ** 0.8, ca) * rx, math.copysign(abs(sa) ** 0.8, sa) * ry
+        out.append((cx + x * math.cos(tilt) - y * math.sin(tilt),
+                    cy + x * math.sin(tilt) + y * math.cos(tilt)))
+    return out
+
+
+def _pile_outline(boulders, bottom: int) -> list[tuple[int, int]]:
+    """Silhouette of a pile of boulders inside the frame, cut at y = bottom."""
+    surf = pygame.Surface((C.WIDTH, bottom), 0, 32)
+    for boulder in boulders:
+        pygame.draw.polygon(surf, (255, 255, 255), boulder_polygon(boulder))
+    line = pygame.mask.from_threshold(surf, (255, 255, 255), (1, 1, 1, 255)).outline()
+    return line[::8]
+
+
+def _marine_cave(i: int, kind: str, geometry, max_len: float) -> Cave:
+    if kind in ("tunnel", "crevice"):
+        path, width = geometry
+        r = width // 2
+        ends = (path[0], path[-1])
+        return Cave(i, kind, _tube(path, width), tuple((x, y, r) for x, y in ends), path, max_len)
+    x, y, rx, ry = geometry
+    path = ((x, y),) if kind == "hole" else ((x - rx // 3, y), (x + rx // 3, y))
+    return Cave(i, kind, _ellipse(x, y, rx, ry), ((x, y, ry),), path, max_len, nest=kind == "nest")
+
+
+def _substrate_y(x: float, pts=None) -> float:
+    pts = SUBSTRATE_POINTS if pts is None else pts
     if x <= pts[0][0]:
         return float(pts[0][1])
     for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
@@ -146,6 +180,7 @@ class Terrain:
     """Collision and shape queries for the fixed paludarium layout."""
 
     def __init__(self, layout=None) -> None:
+        self.tank_id = getattr(layout, "tank_id", "freshwater")
         self.width, self.height = C.WIDTH, C.HEIGHT
         self.water_top = C.WATER_TOP
         self.land_polygon = LAND_POLYGON
@@ -154,6 +189,28 @@ class Terrain:
         self.waterfall_top = WATERFALL_TOP
         self.waterfall_width = WATERFALL_WIDTH
         self.caves = CAVES
+        self.reef_mounds = []
+        self.boulders: list = []     # marine only: land pile, then one pile per reef mound
+        self.sunken_wood: list = []  # marine only: painted branches under water, chains of (x, y, r)
+        self.lamps: list = []        # marine only: lamp pods, mangroves and epiphytes (core/marine.py)
+        self.mangroves: list = []
+        self.epiphytes: list = []
+        self.has_diver = self.tank_id == "freshwater"
+        self.has_waterfall = self.tank_id == "freshwater"
+        self._rock_templates = ROCKS
+        if self.tank_id == "saltwater":
+            self.water_top = marine.WATER_TOP
+            self.land_polygon = _pile_outline(marine.LAND_BOULDERS, C.HEIGHT)
+            self.reef_mounds = [_pile_outline(pile, 678) for pile in marine.REEF_BOULDERS]
+            self.boulders = [marine.LAND_BOULDERS, *marine.REEF_BOULDERS]
+            self.driftwood = marine.DRIFTWOOD
+            self.sunken_wood = marine.SUNKEN_WOOD
+            self.lamps = marine.LAMPS
+            self.mangroves = marine.MANGROVES
+            self.epiphytes = marine.EPIPHYTES
+            self.substrate_points = marine.SUBSTRATE_POINTS
+            self._rock_templates = marine.ROCKS
+            self.caves = [_marine_cave(i, *cave) for i, cave in enumerate(marine.CAVES)]
         self.rebuild(layout)
 
     # ------------------------------------------------------------------ layout
@@ -167,7 +224,7 @@ class Terrain:
             p = layout.items.get(item_id) if layout is not None else None
             if p is None:
                 return default_x, 0.0, False
-            return p.x, _substrate_y(p.x) - _substrate_y(p.default_x), p.flip
+            return p.x, self.substrate_y(p.x) - self.substrate_y(p.default_x), p.flip
 
         def moved(points, ax, nx, dy, flip):
             out = []
@@ -177,9 +234,9 @@ class Terrain:
             return out
 
         nx, dy, fl = place("stone_big", 943.0)
-        rocks = [moved(ROCKS[0], 943.0, nx, dy, fl)]
+        rocks = [moved(self._rock_templates[0], 943.0, nx, dy, fl)]
         nx, dy, fl = place("stone_small", 1134.0)
-        rocks.append(moved(ROCKS[1], 1134.0, nx, dy, fl))
+        rocks.append(moved(self._rock_templates[1], 1134.0, nx, dy, fl))
         self.rocks = rocks
         dx0 = float(C.DIVER_BASE[0])
         nx, dy, _ = place("diver", dx0)
@@ -197,18 +254,20 @@ class Terrain:
     def _build_masks(self) -> None:
         ROCKS_NOW, DIVER_NOW = self.rocks, self.diver
         white = (255, 255, 255)
-        sub = [(x, int(_substrate_y(x))) for x in range(0, C.WIDTH + 1, 4)]
+        sub = [(x, int(self.substrate_y(x))) for x in range(0, C.WIDTH + 1, 4)]
         sub_poly = sub + [(C.WIDTH, C.HEIGHT), (0, C.HEIGHT)]
 
         # VISUAL solids (land + rocks + driftwood + substrate): what is painted as solid.
         # Use for drawing and masks (caustics, moss placement), never for collision.
         surf = pygame.Surface((C.WIDTH, C.HEIGHT))
         surf.fill((0, 0, 0))
-        pygame.draw.polygon(surf, white, LAND_POLYGON)
+        for poly in [self.land_polygon, *self.reef_mounds]:
+            pygame.draw.polygon(surf, white, poly)
         for rock in ROCKS_NOW:
             pygame.draw.polygon(surf, white, rock)
-        _capsule(surf, white, *DIVER_NOW)
-        for a, b, r in DRIFTWOOD:
+        if self.has_diver:
+            _capsule(surf, white, *DIVER_NOW)
+        for a, b, r in self.driftwood:
             pygame.draw.line(surf, white, a, b, r * 2)
             pygame.draw.circle(surf, white, a, r)
             pygame.draw.circle(surf, white, b, r)
@@ -223,7 +282,8 @@ class Terrain:
         col.fill((0, 0, 0))
         for rock in ROCKS_NOW:
             pygame.draw.polygon(col, white, rock)
-        _capsule(col, white, *DIVER_NOW)
+        if self.has_diver:
+            _capsule(col, white, *DIVER_NOW)
         pygame.draw.polygon(col, white, sub_poly)
         self.collision_surface = col
         self.mask = pygame.mask.from_threshold(col, white, (1, 1, 1, 255))
@@ -236,27 +296,27 @@ class Terrain:
         self._top = np.where(any_v, visual.argmax(axis=0), C.HEIGHT).astype(np.int32)
         # Highest VISUAL solid below the water line (underwater rock slope, wood, rocks, sand).
         vb = visual.copy()
-        vb[: C.WATER_TOP + 1, :] = False
+        vb[: self.water_top + 1, :] = False
         any_vb = vb.any(axis=0)
         self._back = np.where(any_vb, vb.argmax(axis=0), C.HEIGHT).astype(np.int32)
         # Highest COLLISION solid below the water line (floor for bottom dwellers and particles).
         below = solid.copy()
-        below[: C.WATER_TOP + 1, :] = False
+        below[: self.water_top + 1, :] = False
         any_below = below.any(axis=0)
         self._floor = np.where(any_below, below.argmax(axis=0), C.HEIGHT).astype(np.int32)
 
         # Top of the land polygon per column (land animals walk on it).
         land = pygame.Surface((C.WIDTH, C.HEIGHT))
         land.fill((0, 0, 0))
-        pygame.draw.polygon(land, white, LAND_POLYGON)
+        pygame.draw.polygon(land, white, self.land_polygon)
         lv = pygame.surfarray.array_red(land).T > 0
         self._land_top = np.where(lv.any(axis=0), lv.argmax(axis=0), C.HEIGHT).astype(np.int32)
-        self.land_walk_x = LAND_WALK_X
+        self.land_walk_x = LAND_WALK_X if self.tank_id == "freshwater" else (14, 240)
 
         # Cave id per pixel (-1 = none), for cave_at / in_cave.
         cid = pygame.Surface((C.WIDTH, C.HEIGHT))
         cid.fill((0, 0, 0))
-        for cave in CAVES:
+        for cave in self.caves:
             pygame.draw.polygon(cid, (cave.id + 1, 0, 0), cave.interior)
         self._cave_id = pygame.surfarray.array_red(cid).T.astype(np.int16) - 1
 
@@ -284,7 +344,7 @@ class Terrain:
 
     def substrate_y(self, x: float) -> float:
         """y of the sand/gravel surface (ignores land, rocks and wood)."""
-        return _substrate_y(x)
+        return _substrate_y(x, self.substrate_points)
 
     def floor_y(self, x: float) -> float:
         """Collision floor: y of the substrate or rock top below the water line at column x."""
@@ -340,7 +400,7 @@ class Terrain:
 
     def random_land_point(self, rng) -> pygame.Vector2:
         """A point on the land surface above the water, for frogs and crabs."""
-        x = rng.uniform(*LAND_WALK_X)
+        x = rng.uniform(*self.land_walk_x)
         return pygame.Vector2(x, self.land_y(x))
 
     def random_water_point(self, rng, y_min: float | None = None, y_max: float | None = None,
@@ -357,7 +417,7 @@ class Terrain:
 
     def water_depth_fraction(self, y: float) -> float:
         """0 at the surface, 1 at the deepest substrate point."""
-        bottom = max(p[1] for p in SUBSTRATE_POINTS)
+        bottom = max(p[1] for p in self.substrate_points)
         return min(max((y - self.water_top) / (bottom - self.water_top), 0.0), 1.0)
 
     # ---------------------------------------------------------------- internals
@@ -411,10 +471,11 @@ class Terrain:
         self._gx, self._gy = gx, gy
 
 
-def current_at(x: float, y: float, t: float) -> pygame.Vector2:
+def current_at(x: float, y: float, t: float, water_top: float = C.WATER_TOP) -> pygame.Vector2:
     """Water current in px/s: the spray bar pushes water left along the top,
     a weaker return flow runs right along the bottom, plus slow turbulence."""
     ox, oy = C.FILTER_OUTLET
+    oy += water_top - C.WATER_TOP
     top = math.exp(-((y - oy) / 70.0) ** 2) * min(1.0, max(0.0, (x - 300) / 500.0))
     bottom_y = 620
     bottom = math.exp(-((y - bottom_y) / 80.0) ** 2)

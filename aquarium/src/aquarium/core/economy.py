@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from . import config as C
 from . import events as E
-from .species import SPECIES, Species
+from .species import TANK_SPECIES, Species
 
 # ---------------------------------------------------------------- catalogue
 SELL_FRACTION = 0.5          # the shop buys animals back at half price
@@ -26,6 +26,13 @@ MAX_PER_SPECIES = {          # social / territorial limits for one tank this siz
     "honey_gourami": 4,
     "dart_frog": 3,          # small land area
     "red_devil_crab": 4,
+    "ocellaris_clownfish": 2,
+    "royal_gramma": 1,
+    "firefish": 2,
+    "banggai_cardinal": 6,
+    "cleaner_shrimp": 4,
+    "blue_tang": 1,          # needs a lot of room
+    "red_starfish": 3,
 }
 GROUP_MIN = {                # shown as advice in the shop: schooling fish want company
     "neon_tetra": 6, "harlequin_rasbora": 6, "pencilfish": 5, "panda_cory": 4, "otocinclus": 3,
@@ -43,14 +50,14 @@ class ShopItem:
     max_in_tank: int
 
 
-def catalogue() -> list[ShopItem]:
+def catalogue(tank_id: str = "freshwater") -> list[ShopItem]:
     """Everything the shop sells, in display order."""
     return [ShopItem(sp.id, "animal", sp.common_name, sp.price, sp,
                      MAX_PER_SPECIES.get(sp.id, MAX_ANIMALS))
-            for sp in SPECIES if sp.price > 0]
+            for sp in TANK_SPECIES[tank_id] if sp.price > 0]
 
 
-CATALOGUE = {item.id: item for item in catalogue()}
+CATALOGUE = {item.id: item for tank in TANK_SPECIES for item in catalogue(tank)}
 
 # ---------------------------------------------------------------- rewards
 REWARD_FEED = 1              # feeding hungry animals (mean hunger above FEED_HUNGRY)
@@ -64,6 +71,8 @@ DAILY_BONUS_HOUR = 20.0      # paid when the tank clock passes 20:00 while the g
 
 def stock_problems(world, item: ShopItem, n: int) -> str | None:
     """Why `n` of `item` cannot go into the tank now (None = fine)."""
+    if item.species.tank_id != world.tank_id:
+        return f"requires {item.species.tank_id}"
     alive = [f for f in world.fish if f.alive]
     have = sum(1 for f in alive if f.species.id == item.id)
     if have + n > item.max_in_tank:

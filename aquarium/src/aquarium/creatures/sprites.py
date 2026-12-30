@@ -26,6 +26,7 @@ from aquarium.core.species import SPECIES_BY_ID, Species
 from aquarium.core.world import Fish
 
 from . import fish_m2  # noqa: F401  (registers betta, ram and pencilfish)
+from . import fish_marine  # noqa: F401  (registers the four reef fish)
 from . import fish_shop  # noqa: F401  (registers glass catfish, Java loach and goldstripe rasbora)
 from .crab import render_crab
 from .fish import ANATOMY, render_fish
@@ -33,6 +34,8 @@ from .frog import render_frog
 from .paint import Noise
 from .shrimp import _BOT as _SHRIMP_BOT, render_shrimp
 from .snail import render_snail
+from .snail_marine import render_trochus
+from .star import render_star
 
 N_FRAMES = 12
 BASE_SCALE = 1.4             # base sprites are this much larger than adult size
@@ -42,11 +45,14 @@ ROT_STEP = 5.0               # degrees per pitch bucket
 ROT_MAX = 13                 # +- buckets (65 degrees)
 ROT_MAX_SURFACE = 36         # snails, crabs and frogs may sit on walls and ceilings (+- 180 degrees)
 VARIANTS = {"crab": 2, "frog": 3, "betta": 2}   # extra poses: crab claws raised; frog hop / tongue; betta flared
-SURFACE_KINDS = ("snail", "crab", "frog")
+SURFACE_KINDS = ("snail", "crab", "frog", "star")
+FINE_TURN = {"star": 1.0}    # degrees: a big, slowly turning animal must not turn in jumps
 SQUASH_STEPS = 8
 MAX_CACHE = 3000
 NIGHT_VARIANT = 3            # neon tetra only
 _WATER_HAZE = (28, 68, 76)   # teal-blue of the far water
+_MARINE_HAZE = (46, 92, 150)  # clear blue water of the reef tank
+_MARINE_HAZE_STEP = 0.032     # per depth step: back fish are only slightly cooler
 SHRIMP_BOOST = 1.15         # drawn this much larger than the species length (sprite incl. antennae must stay < 2.2 x length)
 CAVE_DARK = 0.35             # darkening of an animal deep inside a cave
 CAVE_STEPS = 5
@@ -106,9 +112,13 @@ def render_frame(sp: Species, frame: int, out_len: float, ss: int = SUPERSAMPLE,
     if sp.kind == "shrimp":
         return render_shrimp(sp, frame, N_FRAMES, out_len, ss, noise)
     if sp.kind == "snail":
+        if sp.id == "trochus_snail":
+            return render_trochus(sp, frame, N_FRAMES, out_len, ss, noise)
         return render_snail(sp, frame, N_FRAMES, out_len, ss, noise)
     if sp.kind == "crab":
         return render_crab(sp, frame, N_FRAMES, out_len, ss, noise, variant)
+    if sp.kind == "star":
+        return render_star(sp, frame, N_FRAMES, out_len, ss, noise)
     if sp.kind == "frog":
         return render_frog(sp, frame, N_FRAMES, out_len, ss, noise, variant)
     return render_fish(sp, frame, N_FRAMES, out_len, ss, noise, variant)
@@ -148,10 +158,10 @@ def _neon_variant(base: pygame.Surface, variant: int) -> pygame.Surface:
     return surf
 
 
-def _haze(surf: pygame.Surface, amount: float) -> None:
+def _haze(surf: pygame.Surface, amount: float, colour=_WATER_HAZE) -> None:
     """Blend a premultiplied surface toward the far-water colour in place."""
     keep = int(256 * (1.0 - amount))
-    add = np.array([int(c * amount) for c in _WATER_HAZE], dtype=np.uint16)
+    add = np.array([int(c * amount) for c in colour], dtype=np.uint16)
     rgb = pygame.surfarray.pixels3d(surf)
     alpha = pygame.surfarray.pixels_alpha(surf)
     rgb[:] = (rgb * np.uint16(keep) + alpha[..., None] * add) >> 8
@@ -332,6 +342,8 @@ class SpriteBook:
         if sp.kind in SURFACE_KINDS:
             deg = (deg + 180.0) % 360.0 - 180.0          # any angle around the circle
         rot_b = max(-rot_max, min(rot_max, round(deg / ROT_STEP)))
+        if sp.kind in FINE_TURN:
+            rot_b = round(deg / FINE_TURN[sp.kind]) * FINE_TURN[sp.kind] / ROT_STEP
         variant = _pose(f) if alive else 0
         night_b = max(0, min(NIGHT_STEPS, round((1.0 - min(1.0, light / 0.6)) * NIGHT_STEPS)))
         if sp.id == "neon_tetra":
@@ -415,7 +427,11 @@ class SpriteBook:
         img = self._hazed.get(key)
         if img is None:
             img = self._hazed[key] = base.copy()
-            _haze(img, (3 - depth_b) * (0.05 if sid in ("cherry_shrimp", "amano_shrimp", "panda_cory") else 0.13))
+            sp = SPECIES_BY_ID.get(sid)
+            if sp is not None and sp.tank_id == "saltwater":
+                _haze(img, (3 - depth_b) * _MARINE_HAZE_STEP, _MARINE_HAZE)
+            else:
+                _haze(img, (3 - depth_b) * (0.05 if sid in ("cherry_shrimp", "amano_shrimp", "panda_cory") else 0.13))
         return img
 
     @staticmethod

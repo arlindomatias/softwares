@@ -1,5 +1,41 @@
 # Plan
 
+## Milestone 3: saltwater paludarium
+
+Specification: [`tasks/saltwater.md`](tasks/saltwater.md).
+
+- [x] Branch and isolated worktree.
+- [x] User choices and visual references.
+- [x] Tank contracts, marine geometry, species, and lifecycle.
+- [x] Independent state, saves, and switching infrastructure.
+- [x] Hardscape, corals, mangroves, and animal sprites.
+- [x] Marine rendering, behavior, and ecosystem.
+- [x] Switching controls, shop, and marine sound.
+- [x] Regression tests and strict interaction scenarios.
+- [x] Visual comparison and performance review.
+- [x] User follow-up: same waterline as freshwater (180 px), dense rear reef
+      filling the dark background, sponges, shells, and larger plants/branches.
+- [x] User follow-up: planted driftwood trunk, mangrove saplings, visible lamps,
+      depth in the rear reef, cast shadows, clearer fish, fewer and larger corals.
+- [x] Front reef and layout groups rebuilt as small 3D models rendered in code (Opus 5.6).
+- [x] Rock in the same style: piles of rounded boulders, a natural arch, 12 caves of five
+      kinds, sunken branches; corals recomposed; fish enter the caves and use the tunnel.
+
+### State (2026-12-30)
+
+Reference photos are not in git (third-party images).
+Art agents (corals, rock) use Opus 5.6 medium; others Sonnet.
+
+- [x] Centre pile no longer reads as a face; rounder loose stone.
+- [x] Cave visits slide in head first, shrink and darken (`Fish.rim`, `Fish.recess`).
+- [x] Contact shadows on sand; feet and shells sunk into the bed.
+- [x] Hair-fine algae swaying behind the reef (`scenery/plants_marine_hair.py`).
+- [x] Blue tang (`tang` style) and red starfish (`star` kind and style).
+- [ ] Look at bubbles and ripples in motion, in a window.
+- [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
+      then clears the cave margins).
+- [ ] Optional: emersed plants with the 3D renderer.
+
 Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
 Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).
 

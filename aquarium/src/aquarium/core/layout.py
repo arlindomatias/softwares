@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import config as C
+from . import marine
 from .terrain import CAVES
 
 NAMES = {"stone_big": "big stone", "stone_small": "small stone"}   # for messages
@@ -37,8 +38,15 @@ class Placement:
         return self.x - self.default_x
 
 
-def default_placements() -> list[Placement]:
+def default_placements(tank_id: str = "freshwater") -> list[Placement]:
     """The original layout (what the constants in terrain.py and config.py describe)."""
+    if tank_id == "saltwater":
+        return [
+            Placement("stone_big", "stone", 943.0, 943.0, 64.0, solid=True),
+            Placement("stone_small", "stone", 1134.0, 1134.0, 35.0, solid=True),
+            *(Placement(pid, "plant", float(x), float(x), float(hw))
+              for pid, _, x, hw, _ in marine.PLANTS),
+        ]
     x0, _, x1, _ = C.WRECK_BOX
     items = [
         Placement("stone_big", "stone", 943.0, 943.0, 64.0, solid=True),
@@ -57,6 +65,11 @@ def default_placements() -> list[Placement]:
 @dataclass
 class Layout:
     items: dict[str, Placement] = field(default_factory=lambda: {p.id: p for p in default_placements()})
+    tank_id: str = "freshwater"
+
+    def __post_init__(self) -> None:
+        if self.tank_id == "saltwater":
+            self.items = {p.id: p for p in default_placements(self.tank_id)}
 
     def get(self, item_id: str) -> Placement:
         return self.items[item_id]
@@ -78,7 +91,7 @@ class Layout:
         if not lo <= x <= hi:
             return "outside the tank"
         if p.solid:
-            for cave in CAVES:  # a cave mouth at sand level must stay open
+            for cave in CAVES if self.tank_id == "freshwater" else ():
                 if any(my > 560 and abs(mx - x) < p.half_width * 0.85 + r for mx, my, r in cave.mouths):
                     return f"it would block the {cave.kind} cave"
             for other in self.items.values():
@@ -100,7 +113,7 @@ class Layout:
         return None
 
     def reset(self) -> None:
-        self.items = {p.id: p for p in default_placements()}
+        self.items = {p.id: p for p in default_placements(self.tank_id)}
 
     def item_at(self, x: float, y: float, terrain) -> Placement | None:
         """The item whose footprint is under a screen point (ui picking): x within the footprint

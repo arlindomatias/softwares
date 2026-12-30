@@ -14,7 +14,7 @@ from dataclasses import dataclass
 class Tuning:
     """Steering parameters for one species."""
 
-    style: str                    # burst_glide | cory | grazer | hover | shrimp | snail | betta | ram | pencil | crab | frog
+    style: str                    # burst_glide | cory | grazer | hover | shrimp | snail | betta | ram | pencil | crab | frog | clown | gramma | firefish | reef_school | cleaner | tang | star
     school_seek: float = 1.0      # pull toward the shared school target
     align: float = 1.0            # match neighbours' heading
     cohere: float = 0.8           # pull toward the neighbour centroid
@@ -138,6 +138,48 @@ GOLDSTRIPE_RASBORA = Tuning(
     rest_depth=0.24, rest_band=(0.50, 0.82), look=0.9, feed_space=0.9, bias=0.22, spacing=0.85,
 )
 
+# --- saltwater species (see reef.py) ---
+OCELLARIS_CLOWNFISH = Tuning(
+    style="clown", school_seek=0.2, align=0.2, cohere=0.3, sep=1.2, sep_r=1.3,
+    wander=0.4, wander_rate=0.7, response=4.0, pulse_gain=1.4,
+    rest_band=(0.05, 0.92), rest_depth=0.45, night_speed=0.2, look=0.9, feed_space=1.0,
+)
+
+ROYAL_GRAMMA = Tuning(
+    style="gramma", school_seek=0.0, align=0.0, cohere=0.0, sep=1.4, sep_r=2.0,
+    wander=0.4, wander_rate=0.6, response=4.5, pulse_gain=1.5,
+    rest_band=(0.05, 0.92), rest_depth=0.3, night_speed=0.2, look=0.9, feed_space=1.3,
+)
+
+FIREFISH = Tuning(
+    style="firefish", school_seek=0.2, align=0.2, cohere=0.3, sep=1.3, sep_r=1.6,
+    wander=0.3, wander_rate=0.5, response=5.0, pulse_gain=1.6,
+    rest_band=(0.05, 0.92), rest_depth=0.3, night_speed=0.15, look=1.0, feed_space=1.0,
+)
+
+BANGGAI_CARDINAL = Tuning(
+    style="reef_school", school_seek=0.8, align=0.7, cohere=0.9, sep=1.4,
+    sep_r=1.2, align_r=4.0, cohere_r=5.0, wander=0.35, wander_rate=0.6,
+    response=3.0, pulse_gain=1.5, pulse_on=(0.5, 1.2), pulse_off=(0.8, 2.2),
+    rest_band=(0.05, 0.92), rest_depth=0.4, night_speed=0.2, look=0.9,
+    feed_space=1.0, bias=0.15, spacing=0.9,
+)
+
+CLEANER_SHRIMP = Tuning(
+    style="cleaner", sep=0.9, sep_r=0.8, wander=0.2, wander_rate=0.4,
+    response=8.0, pulse_gain=1.0, rest_depth=0.9, look=0.5,
+)
+
+BLUE_TANG = Tuning(
+    style="tang", school_seek=0.0, align=0.0, cohere=0.0, sep=1.4, sep_r=1.4,
+    wander=0.3, wander_rate=0.5, response=2.6, pulse_gain=1.5,
+    rest_band=(0.05, 0.92), rest_depth=0.4, night_speed=0.2, look=0.9, feed_space=1.2,
+)
+
+RED_STARFISH = Tuning(style="star", response=1.0, look=0.3, wander=0.0)
+
+TROCHUS_SNAIL = Tuning(style="snail", response=2.0, look=0.5, wander=0.0)
+
 DEFAULT = Tuning(style="burst_glide")
 
 TUNING: dict[str, Tuning] = {
@@ -157,4 +199,12 @@ TUNING: dict[str, Tuning] = {
     "java_loach": JAVA_LOACH,
     "glass_catfish": GLASS_CATFISH,
     "goldstripe_rasbora": GOLDSTRIPE_RASBORA,
+    "ocellaris_clownfish": OCELLARIS_CLOWNFISH,
+    "royal_gramma": ROYAL_GRAMMA,
+    "firefish": FIREFISH,
+    "banggai_cardinal": BANGGAI_CARDINAL,
+    "cleaner_shrimp": CLEANER_SHRIMP,
+    "trochus_snail": TROCHUS_SNAIL,
+    "blue_tang": BLUE_TANG,
+    "red_starfish": RED_STARFISH,
 }

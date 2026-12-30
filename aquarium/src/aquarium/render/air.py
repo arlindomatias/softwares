@@ -10,17 +10,18 @@ import pygame
 from aquarium.core import config as C
 from aquarium.core import layers as Z
 
+from . import marine as M
+from .profile import FRESH, Profile
 from .state import FALL_HIT_X, RenderState
 from .util import smoothstep, surface_rgba, value_noise
 
 W = C.WIDTH
-TOP = C.WATER_TOP
 FOG = (168, 184, 182)
 PREMUL = pygame.BLEND_PREMULTIPLIED
 LEVELS = 8
 
 
-def fog_sheet(rng: np.random.Generator, w: int, h: int, strength: float) -> pygame.Surface:
+def fog_sheet(rng: np.random.Generator, w: int, h: int, strength: float, fog: tuple = FOG) -> pygame.Surface:
     """Horizontally tileable wispy fog, soft towards top and bottom."""
     n = (value_noise(rng, h, w, h / 2.2, 170) * 0.62 + value_noise(rng, h, w, h / 5, 62) * 0.28
          + value_noise(rng, h, w, 9, 24) * 0.10)
@@ -28,7 +29,7 @@ def fog_sheet(rng: np.random.Generator, w: int, h: int, strength: float) -> pyga
     shape = np.sin(math.pi * v) ** 1.4
     alpha = smoothstep(n, 0.36, 0.82) * shape * strength
     alpha += rng.uniform(-0.5, 0.5, alpha.shape) * (alpha > 1)
-    return surface_rgba(FOG, alpha).premul_alpha()
+    return surface_rgba(fog, alpha).premul_alpha()
 
 
 def puff(rng: np.random.Generator, w: int, h: int, strength: float) -> pygame.Surface:
@@ -79,19 +80,25 @@ class Mist:
     z = Z.MIST
 
     @staticmethod
-    def make(world) -> dict[str, pygame.Surface]:
+    def make(world, prof: Profile = FRESH) -> dict[str, pygame.Surface]:
         """Static textures: fog sheets, puffs at the waterfall, condensation (cached on disk)."""
+        TOP = prof.top
         rng = np.random.default_rng(world.seed + 41)
-        return {"sheet0": fog_sheet(rng, 960, 140, 42), "sheet1": fog_sheet(rng, 800, 72, 50),
+        return {"sheet0": fog_sheet(rng, 960, 140, 42, prof.fog),
+                "sheet1": fog_sheet(rng, 800, 72, 22 if prof.marine else 50, prof.fog),
                 "puff0": puff(rng, 170, 90, 60), "puff1": puff(rng, 120, 62, 56),
-                "thick": fog_sheet(rng, 960, TOP, 120),
+                "thick": fog_sheet(rng, 960, TOP, 120, prof.fog),
                 "drops": droplet_layer(rng, 950, 118, 1.0), "fresh": droplet_layer(rng, 2200, TOP - 8, 1.25)}
 
-    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface]) -> None:
+    def __init__(self, state: RenderState, world, assets: dict[str, pygame.Surface],
+                 prof: Profile = FRESH) -> None:
         self.state = state
+        self.top = TOP = prof.top
+        self.marine = prof.marine
+        self.local = M.LocalMist(assets) if prof.marine else None
         # (sheet, y, speed px/s)
         self.sheets = [(assets["sheet0"], 8, 3.5), (assets["sheet1"], TOP - 68, -6.5)]
-        self.fall_puffs = [assets["puff0"], assets["puff1"]]
+        self.fall_puffs = [assets["puff0"], assets["puff1"]] if world.terrain.has_waterfall else []
         self.thick = [self._faded(assets["thick"], k, premultiplied=True) for k in range(1, LEVELS + 1)]
         self.drop_px = pygame.Surface((2, 4), pygame.SRCALPHA)
         self.drop_px.fill((214, 228, 228, 255))
@@ -126,15 +133,36 @@ class Mist:
         for i in range(18):
             x = (i * 211.7 + 37 * math.sin(i * 1.9)) % (W - 480) + 460
             speed = 38.0 + 22.0 * ((i * 7) % 5) / 4.0
-            y = 20 + (t * speed + i * 53.0) % 155.0
+            y = 20 + (t * speed + i * 53.0) % (self.top - 25.0)
             blits.append((self.drop_px, (x + 3 * math.sin(t * 0.8 + i), y)))
         screen.blits(blits, False)
+
+    def _draw_marine(self, screen, t: float, boost: float) -> None:
+        """Faint haze over the water, and soft white-blue clouds near the last MIST."""
+        sheet, y, speed = self.sheets[1]
+        self._scroll(screen, sheet, speed * t + 310, y)
+        at = self.state.mist_at
+        self.local.draw(screen, t, boost, at, self.top)
+        if boost > 0.08:
+            a = int(min(1.0, boost * 1.4) * 120)
+            self.drop_px.set_alpha(a)
+            blits = []
+            for i in range(14):
+                x = at[0] + 150.0 * math.sin(i * 2.3 + 0.4 * t) * (0.4 + (i % 4) / 4.0)
+                y = 24 + (t * (36.0 + 5.0 * (i % 5)) + i * 41.0) % (self.top - 60.0)
+                blits.append((self.drop_px, (x, y)))
+            screen.blits(blits, False)
 
     def draw(self, screen, world) -> None:
         t = self.state.t
         boost = self.state.mist_boost
+        TOP = self.top
         clip = screen.get_clip()
         screen.set_clip((0, 0, W, TOP - 1))
+        if self.marine:
+            self._draw_marine(screen, t, boost)
+            screen.set_clip(clip)
+            return
         for i, (sheet, y, speed) in enumerate(self.sheets):
             self._scroll(screen, sheet, speed * t + i * 310, y)
         for i, p in enumerate(self.fall_puffs):
