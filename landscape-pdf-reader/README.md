@@ -59,10 +59,13 @@ If you ran `scripts/install-desktop.sh` before, delete `~/.local/share/applicati
 
 GitHub builds the program for 64-bit Windows. You need no Windows computer.
 
-1. Open **Actions** and choose **Landscape PDF Reader for Windows**.
+1. Open **Actions** and choose **Build Landscape PDF Reader**.
 2. Click **Run workflow**. Tick the box to also publish a GitHub release.
-3. When it ends, download `landscape-pdf-reader-windows-x64` from the page of the run.
-4. Extract the folder and open `Landscape PDF Reader.exe`. Keep its files together.
+3. When it ends, download one of these from the page of the run.
+   - `landscape-pdf-reader-windows-setup` is the installer. Extract it and open it.
+   - `landscape-pdf-reader-windows-x64` needs no installation. Extract the folder and open `Landscape PDF Reader.exe`. Keep its files together.
+
+The installer needs no administrator. It adds the reader to the Start menu and to **Open With**. Your default PDF program stays the same. Removing the reader keeps your notes.
 
 Windows can warn about an unknown publisher, because the program is not signed.
 
@@ -135,7 +138,6 @@ Conversations are not stored. They end when the document closes.
 - Scanned pages have no text to select, search or send.
 - Only the first running reader keeps its open tabs. One started without a file beside it is empty.
 - Local models for summaries, translation and images are planned, but on hold.
-- There is no download of the Ubuntu package and no Windows installer yet.
 - The Windows version passed automatic tests only. Nobody used it on a real computer yet.
 
 ## Development

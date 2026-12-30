@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Aquarium
+GenericName=Aquarium Simulation
+GenericName[pt_BR]=Simulação de aquário
+Comment=Care for a freshwater and a saltwater tank
+Comment[pt_BR]=Cuide de um aquário de água doce e um de água salgada
+Exec=aquarium
+Icon=aquarium
+Categories=Game;Simulation;
+Terminal=false
+StartupWMClass=aquarium

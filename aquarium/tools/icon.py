@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the program icon for the Windows build: `python tools/icon.py build/aquarium.ico`."""
+"""Write the program icon: `python tools/icon.py build/aquarium.ico`, or a `.png` of 256 px for Linux."""
 import io
 import os
 import struct
@@ -35,4 +35,4 @@ for size, data in images:
     offset += len(data)
 path = Path(sys.argv[1])
 path.parent.mkdir(parents=True, exist_ok=True)
-path.write_bytes(table + b"".join(data for _, data in images))
+path.write_bytes(images[-1][1] if path.suffix == ".png" else table + b"".join(data for _, data in images))

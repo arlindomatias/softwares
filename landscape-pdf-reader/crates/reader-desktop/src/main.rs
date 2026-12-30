@@ -22,6 +22,20 @@ const FOLDERS: [(&str, &str); 2] = if cfg!(windows) {
     ]
 };
 
+/// Tells the installer that the reader is open (packaging/windows.iss).
+#[cfg(windows)]
+fn mark_open() {
+    use std::ffi::c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(security: *const c_void, owned: i32, name: *const u16) -> *mut c_void;
+    }
+    let name: Vec<u16> = "LandscapePdfReader\0".encode_utf16().collect();
+    // SAFETY: the name ends with a zero and lives longer than the call. Windows
+    // closes the mutex when the reader ends.
+    unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
 /// Windows shows no console, so an error needs a window.
 fn fail(error: &str) -> ExitCode {
     eprintln!("{error}");
@@ -46,6 +60,8 @@ fn folder((variable, fallback): (&str, &str)) -> PathBuf {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    mark_open();
     let mut fake = false;
     let mut file = None;
     for argument in std::env::args_os().skip(1) {

@@ -77,6 +77,55 @@ jobs:
           name: landscape-pdf-reader-windows-x64
           path: landscape-pdf-reader/dist
           if-no-files-found: error
+      - name: Installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"')[0].Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$version" packaging\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer was not built" }
+      - name: Test the installer
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          function Setup($file) { (Start-Process $file -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART").ExitCode }
+          $setup = (Get-Item setup\*-setup.exe).FullName
+          $app = "$env:LOCALAPPDATA\Programs\Landscape PDF Reader"
+          $exe = "$app\Landscape PDF Reader.exe"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Landscape PDF Reader.lnk"
+          $desktop = "$([Environment]::GetFolderPath('Desktop'))\Landscape PDF Reader.lnk"
+          $listed = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{01FBBCA0-12E0-4F85-BEA5-C1E34C45145C}_is1"
+          $type = "HKCU:\Software\Classes\LandscapePdfReader.pdf"
+          $code = Setup $setup
+          if ($code -ne 0) { throw "setup failed with exit code $code" }
+          foreach ($path in $exe, "$app\reader-pdf-worker.exe", "$app\pdfium.dll", $menu, $desktop, $listed) { if (-not (Test-Path $path)) { throw "missing after setup: $path" } }
+          $open = (Get-Item "$type\shell\open\command").GetValue("")
+          if ($open -ne "`"$exe`" `"%1`"") { throw "wrong command for PDFs: $open" }
+          if ((Get-Item "HKCU:\Software\Classes\.pdf\OpenWithProgids").Property -notcontains "LandscapePdfReader.pdf") { throw "not in Open With" }
+
+          # An open reader must stop the setup, which would otherwise replace its files.
+          $reader = Start-Process $exe "`"$((Resolve-Path Methods.pdf).Path)`"" -PassThru
+          Start-Sleep 10
+          if ($reader.HasExited) { throw "The installed reader ended with code $($reader.ExitCode)" }
+          Get-Process reader-pdf-worker | Out-Null
+          $code = Setup $setup
+          Stop-Process $reader
+          if ($code -eq 0) { throw "setup ran over an open reader" }
+          Start-Sleep 3
+
+          # Over an older copy, then removal: the notes stay.
+          $code = Setup $setup
+          if ($code -ne 0) { throw "second setup failed with exit code $code" }
+          $code = Setup "$app\unins000.exe"
+          if ($code -ne 0) { throw "uninstall failed with exit code $code" }
+          Start-Sleep 3
+          foreach ($path in $app, $menu, $desktop, $listed, $type) { if (Test-Path $path) { throw "left behind: $path" } }
+          if ((Get-Item "HKCU:\Software\Classes\.pdf\OpenWithProgids" -ErrorAction Ignore).Property -contains "LandscapePdfReader.pdf") { throw "still in Open With" }
+          if (-not (Test-Path "$env:LOCALAPPDATA\landscape-pdf-reader\notes.sqlite")) { throw "the uninstaller deleted the notes" }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: landscape-pdf-reader-windows-setup
+          path: landscape-pdf-reader/setup/*.exe
+          if-no-files-found: error
 
   deb:
     # A package from a newer Ubuntu does not start on 24.04.
@@ -120,11 +169,15 @@ jobs:
           path: landscape-pdf-reader/dist
       - uses: actions/download-artifact@v8
         with:
+          name: landscape-pdf-reader-windows-setup
+          path: landscape-pdf-reader/setup
+      - uses: actions/download-artifact@v8
+        with:
           name: landscape-pdf-reader-deb
           path: landscape-pdf-reader/deb
       - run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           file="landscape-pdf-reader-$version-windows-x64.zip"
           (cd dist && zip -r "../$file" landscape-pdf-reader)
-          gh release create "landscape-pdf-reader-v$version" "$file" deb/*.deb \
+          gh release create "landscape-pdf-reader-v$version" "$file" setup/*.exe deb/*.deb \
             --target "$GITHUB_SHA" --title "Landscape PDF Reader $version" --generate-notes
