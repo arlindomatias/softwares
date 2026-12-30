@@ -45,6 +45,15 @@ sudo apt install ./release/deb/paper-atlas_0.2.0_amd64.deb
 - Paper Atlas appears in the application menu and opens in the browser.
 - `sudo apt remove paper-atlas` removes the program and keeps the library.
 
+## Windows installer
+
+GitHub builds `paper-atlas-windows-setup.exe` on every push that changes this folder.
+
+- It needs no administrator and adds Paper Atlas to the Start menu.
+- It closes a running Paper Atlas before it replaces or removes it.
+- Removing the program keeps the library.
+- Windows can warn about an unknown publisher, because the program is not signed.
+
 ## Library file
 
 - The first run creates `~/.local/share/paper-atlas/library.sqlite`.

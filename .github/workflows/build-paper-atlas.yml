@@ -41,6 +41,47 @@ jobs:
         run: npx concurrently npm:typecheck npm:test "${{ matrix.package }}"
       - run: npm run smoke
         timeout-minutes: 3
+      - if: runner.os == 'Windows'
+        name: Installer
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$version" packaging\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer was not built" }
+      - if: runner.os == 'Windows'
+        name: Test the installer
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          function Setup($file) { (Start-Process $file -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART").ExitCode }
+          function Open {
+            $script:atlas = Start-Process "$app\paper-atlas.exe" -PassThru
+            foreach ($i in 1..60) {
+              try { if ((Invoke-RestMethod http://127.0.0.1:4317/api/app).name -eq "paper-atlas") { return } } catch { Start-Sleep 1 }
+            }
+            throw "the installed program did not start"
+          }
+          $app = "$env:LOCALAPPDATA\Programs\Paper Atlas"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Paper Atlas.lnk"
+          $desktop = "$([Environment]::GetFolderPath('Desktop'))\Paper Atlas.lnk"
+          $listed = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{F44B7BEA-3267-4381-BAA0-2D7DC545B456}_is1"
+          $code = Setup release\paper-atlas-windows-setup.exe
+          if ($code -ne 0) { throw "setup failed with exit code $code" }
+          foreach ($path in "$app\paper-atlas.exe", $menu, $desktop, $listed) { if (-not (Test-Path $path)) { throw "missing after setup: $path" } }
+
+          # The program has no window, so setup and removal end it themselves.
+          Open
+          $code = Setup release\paper-atlas-windows-setup.exe
+          if ($code -ne 0) { throw "setup over an open program failed with exit code $code" }
+          if (-not $atlas.HasExited) { throw "setup left the old program open" }
+          Open
+          $library = (Invoke-RestMethod http://127.0.0.1:4317/api/library).path
+          $code = Setup "$app\unins000.exe"
+          if ($code -ne 0) { throw "uninstall failed with exit code $code" }
+          Start-Sleep 3
+          if (-not $atlas.HasExited) { throw "the uninstaller left the program open" }
+          foreach ($path in $app, $menu, $desktop, $listed) { if (Test-Path $path) { throw "left behind: $path" } }
+          if (-not (Test-Path $library)) { throw "the uninstaller deleted the library" }
       # The tarball keeps the executable bit.
       - name: Name the downloads
         run: |
@@ -72,4 +113,4 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" paper-atlas-linux.tar.gz paper-atlas_*_amd64.deb paper-atlas-windows.exe --repo "$GITHUB_REPOSITORY" --verify-tag --title "Paper Atlas ${TAG#paper-atlas-v}" --generate-notes
+        run: gh release create "$TAG" paper-atlas-linux.tar.gz paper-atlas_*_amd64.deb paper-atlas-windows.exe paper-atlas-windows-setup.exe --repo "$GITHUB_REPOSITORY" --verify-tag --title "Paper Atlas ${TAG#paper-atlas-v}" --generate-notes
