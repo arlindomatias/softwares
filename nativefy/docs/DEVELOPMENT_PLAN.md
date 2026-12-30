@@ -393,14 +393,15 @@ Evidence, 2026-12-29. [Design](PLATFORM_INTEGRATION.md#replacement-as-implemente
 
 ### Release 0.2.0
 
-Prepared on 2026-12-29. Not published yet. [Release notes](RELEASE_NOTES.md).
+Prepared on 2026-12-29. Published on 2026-12-30 as [nativefy-v0.2.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.2.0). [Release notes](RELEASE_NOTES.md).
 
 - 334 tests passed, 0 failed. Clippy and fmt are clean. `lintian` reports only the missing manual page.
 - A minimal Ubuntu 26.04.1 installed the published 0.1.0 and upgraded to 0.2.0. Removal and purge worked. User settings stayed.
 - `replace.sh`, `demo.sh`, `resident.sh` and `quick-review.sh` passed on isolated GNOME and Plasma sessions.
 - The language test gave the same result as before.
 - `zbus` was updated for an advisory of the same day.
-- Open: the maintainer has not confirmed the tray, the menu and Replace original in a real session.
+- The maintainer installed the package on a real Plasma session and approved the release.
+- Open: a real GNOME session.
 
 ## v0.3 · Language resources and research
 

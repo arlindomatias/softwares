@@ -6,9 +6,9 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 ## Status
 
-- Released: 0.1.0, a local editor. See the [release notes](docs/RELEASE_NOTES.md).
-- Prepared as 0.2.0, not published: review controls, find and replace, shortcut changes, the tray and the shortcut menu. Replace original too. These are NAT-014 to NAT-018 of v0.2.
-- Next: [NAT-019, resource management](docs/DEVELOPMENT_PLAN.md#nat-019--deliver-resource-management) of v0.3, after 0.2.0 is published.
+- Released: [0.2.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.2.0). See the [release notes](docs/RELEASE_NOTES.md).
+- It adds review controls, find and replace, shortcut changes, the tray, the shortcut menu and Replace original. These are NAT-014 to NAT-018.
+- Next: [NAT-019, resource management](docs/DEVELOPMENT_PLAN.md#nat-019--deliver-resource-management) of v0.3.
 - Open checks are listed under [NAT-016 to NAT-018](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
 - 0.1.0 refuses a settings file that uses the newer choices.
 
