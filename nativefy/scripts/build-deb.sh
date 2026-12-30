@@ -70,8 +70,8 @@ Section: text
 Priority: optional
 Homepage: https://github.com/arlindomatias/softwares
 Description: offline English proofreader
- Nativefy checks American and British English in TXT and Markdown files while
- you type. You accept one correction at a time. The text stays on this
+ Nativefy checks American and British English in TXT, Markdown and Word files
+ while you type. You accept one correction at a time. The text stays on this
  computer, and each save keeps a backup.
 END
 file="$out/${name}_${version}_amd64.deb"

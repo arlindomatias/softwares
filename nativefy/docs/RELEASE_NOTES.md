@@ -1,6 +1,6 @@
-# Nativefy 0.2.0
+# Nativefy 0.3.0
 
-An offline English proofreader for TXT and Markdown files.
+An offline English proofreader for TXT, Markdown and Word files.
 
 ## What it does
 
@@ -10,23 +10,27 @@ An offline English proofreader for TXT and Markdown files.
 - Quick Review checks text from other programs. Ctrl+Alt+A opens it, once turned on.
 - Works without a network, an account or a key.
 
-## New since 0.1.0
+## New since 0.2.0
 
-- Fix all, for four proven rules and your own substitutions. It shows a preview first.
-- Rigor levels, rule switches, ignoring in a whole document and optional autocorrect.
-- Find and replace, zoom, fonts, focus mode, full screen and your own keys.
-- Closing the window keeps Nativefy in the tray. Ctrl+Q quits. Settings can change this.
-- Ctrl+Alt+A opens a menu for the text selected in another program.
-- Replace original, Ctrl+Shift+E, writes the corrected text back. It works in GNOME Text Editor, Kate and KWrite.
-- Password fields and known password managers are never read. You can exclude more programs.
-- Power saving. The checker leaves memory after five idle minutes.
-- A fix for `zbus`. Another program of your session could use up the memory of Nativefy (RUSTSEC-2026-0740).
+- Open corrects the words of a `.docx` file in place. Formatting, images, citations, comments and tracked changes stay.
+- Import, Ctrl+U, shows the text of a Word, OpenDocument, LaTeX, Markdown or TXT file as a copy. The original is never changed.
+- A logout with unsaved text now warns on GNOME and Plasma.
+- The settings have a Packs page for signed language packs. No pack is published yet.
+- Nativefy can now use the internet, only when you press the button on that page. Strict Offline Mode blocks it and is on by default.
+
+## Word files
+
+- Words inside a paragraph can change. Paragraphs cannot be added, joined or removed.
+- Citations, other fields, formulas, text boxes and tracked changes are shown but cannot be edited.
+- Images, comments, headers and footers are not shown. They stay in the file.
+- Corrections are not recorded as tracked changes.
+- Signed files, files with restricted editing and files over 64 MB open as a copy of their text.
+- Old `.doc` files and files with a password are refused.
 
 ## Before you upgrade
 
-- Save your work and close 0.1.0. It keeps running until you do.
+- Save your work and quit 0.2.0 with Ctrl+Q. Closing the window can leave it in the tray.
 - Your settings and dictionary stay.
-- 0.1.0 refuses settings that use the new choices. Going back then needs a new settings file.
 
 ## Offline demo
 
@@ -62,8 +66,8 @@ It often flags scientific terms, such as `plasmid`. Add them to your dictionary.
 ## Known gaps
 
 - No screen-reader support. Iced 0.14 has none.
-- UTF-8 TXT and Markdown only, up to 1 MiB. No Word, LibreOffice or LaTeX files.
-- No autosave. Unsaved text is lost if the program or session ends, also from the tray. A logout does not ask.
+- Text up to 1 MiB, and UTF-8 only for text files. OpenDocument and LaTeX files can only be imported.
+- No autosave. Unsaved text is lost if the program or session ends, also from the tray. After a logout warning without an answer, GNOME goes on after 60 seconds. Plasma does so after about two minutes.
 - On an rclone folder, old backups are not removed.
 - Kate and KWrite need accessibility turned on for Replace original. Undo there takes two steps.
 - Other editors have only copy and paste. LibreOffice, VS Code and browsers were not tested.
@@ -75,7 +79,9 @@ It often flags scientific terms, such as `plasmid`. Add them to your dictionary.
 ## Tested builds
 
 - Ubuntu 26.04.1 x86_64 only. Older releases cannot install the package.
-- The new functions ran only in isolated GNOME and Plasma sessions. Version 0.1.0 was used in a real Plasma session.
+- The new functions ran in isolated GNOME and Plasma sessions.
+- The maintainer corrected a Word file and checked it in Microsoft Word, with a bibliography refresh. Edited files were also opened in LibreOffice and ONLYOFFICE.
+- The logout warning was tried only in isolated sessions.
 - Version 0.1.0 also ran in isolated sessions, at display scales from 100% to 200%.
 - Version 0.1.0 ran on X11 through XWayland. No native X11 session was tried.
 - Install, upgrade and removal on a minimal Ubuntu 26.04.1.

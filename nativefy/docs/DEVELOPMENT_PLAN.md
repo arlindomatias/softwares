@@ -405,6 +405,16 @@ Prepared on 2026-12-29. Published on 2026-12-30 as [nativefy-v0.2.0](https://git
 - The maintainer installed the package on a real Plasma session and approved the release.
 - Open: a real GNOME session.
 
+### Release 0.3.0
+
+Prepared on 2026-12-30. [Release notes](RELEASE_NOTES.md). It holds NAT-019, NAT-023, NAT-024 and the logout warning.
+
+- 385 tests passed, 0 failed. Clippy and fmt are clean. `lintian` reports only the missing manual page.
+- A minimal Ubuntu 26.04.1 installed the published 0.2.0 and upgraded to 0.3.0. Purge worked. A file in the settings folder stayed.
+- `replace.sh`, `demo.sh`, `resident.sh` and `quick-review.sh` passed on isolated GNOME and Plasma sessions. So did correcting and saving a Word file.
+- The maintainer checked an edited Word file in Microsoft Word and approved the release. That was a source build, not this package.
+- Open: a real GNOME session. The language test was not repeated.
+
 ## v0.3 · Language resources and research
 
 ### NAT-019 — Deliver resource management
@@ -481,8 +491,8 @@ Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md
 Depends on NAT-023.
 
 - [x] Build reversible projections and protected field handling. Patch supported text only.
-- [ ] Run T05 and T06 in Word and LibreOffice including bibliography refresh.
-- [ ] **Acceptance** — All preservation gates pass for supported structures. Unknown structures fail closed.
+- [x] Run T05 and T06 in Word and LibreOffice including bibliography refresh.
+- [x] **Acceptance** — All preservation gates pass for supported structures. Unknown structures fail closed.
 
 Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md#word-files-as-implemented).
 
@@ -494,7 +504,7 @@ Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md
 - PDFs exported by LibreOffice before and after differed only in those words.
 - The release build corrected and saved that file by keyboard on isolated GNOME and Plasma. The backup equalled the original.
 - The stripped program is 29.43 MB, 363 KB more than after NAT-023.
-- Open: Microsoft Word, which is not available here. Refreshing a bibliography with a real citation program was not tried. So the second item and the acceptance stay open.
+- The maintainer edited a copy of a manuscript with citations. It opened in Microsoft Word without repair, the format was the same and the bibliography refreshed. Reported on 2026-12-30, versions not recorded.
 
 ### NAT-025 — Export Word review decisions
 
