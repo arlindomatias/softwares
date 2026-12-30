@@ -322,7 +322,9 @@ Evidence, 2026-12-29. [Design](ARCHITECTURE.md#without-a-window), [tray](PLATFOR
 - Writing profile is missing from the menu until NAT-020.
 - Open: T14 with power saving, on the reference machine and over five minutes.
 - Open: real login sessions, screen lock, X11 and the menu clicked by hand.
-- Open: a logout ends the program without asking. Unsaved text in the tray is lost then.
+- Fixed on 2026-12-30, after 0.2.0: a logout ended the program without asking. See [logout](PLATFORM_INTEGRATION.md#logout-as-implemented).
+- `logout.sh` covers it on isolated Plasma and GNOME. It uses the real KWin, GNOME Shell and GNOME session manager.
+- Open: a logout from a real login session. Without an answer both desktops still end the session.
 
 ### NAT-017 — Deliver Quick Review
 

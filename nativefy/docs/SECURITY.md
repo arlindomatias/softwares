@@ -36,6 +36,8 @@ Diagnostics are configurable, local, minimal and content-free. Record component 
 
 **Tray (NAT-016).** The item shows the program name and whether text is unsaved. It never shows a file name or text. Any process of the user may click its menu. Quit still asks about unsaved text.
 
+**Logout.** On GNOME the session manager learns that Nativefy has unsaved text. It gets a fixed sentence and no file name.
+
 **Action menu (NAT-017).** The shortcut alone reads no selection. The user first chooses an entry. If the desktop does not raise the window, keys still go to the other program.
 
 **Reading and writing other programs (NAT-018).** This happens only after the shortcut and a choice. Before the choice Nativefy learns which program and field had the focus, but no text. It then holds the text around the selection in memory, to notice changes. It is dropped with Quick Review. Password fields, password managers and programs that the user excludes are not read. Only the listed editors are written to. The accessibility bus must be a Unix socket.

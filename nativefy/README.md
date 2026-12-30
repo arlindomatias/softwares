@@ -33,7 +33,8 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 - The checker runs in a second process. It ends after five idle minutes, or when the window closes.
 - An ignore lasts until the document closes. Words, rules and substitutions persist.
 - No screen-reader support. Iced 0.14 has none.
-- Unsaved text lives in memory only. There is no autosave. Logging out or killing the program loses it, also while it waits in the tray.
+- Unsaved text lives in memory only. There is no autosave. Killing the program loses it.
+- A logout warns about unsaved text on GNOME and Plasma. This is newer than the 0.2.0 package. Without an answer GNOME goes on after 60 seconds and Plasma after about two minutes. The text is lost then.
 
 [Save rules and limits](docs/DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
 
@@ -91,7 +92,7 @@ Ctrl+W closes the window. Nativefy then stays in the tray. Ctrl+Q ends it.
 
 - Click the icon, or start Nativefy again, to get the window back.
 - The menu also analyzes the clipboard, opens a file, changes the English variant and pauses the global shortcut.
-- Unsaved text is asked about first. Keep for later holds it in memory.
+- Unsaved text is asked about first. Keep for later holds it in memory and minimizes the window.
 - Without a tray, closing minimizes the window. GNOME needs an extension for the tray.
 - Nothing starts at login.
 - Ctrl+Shift+W in settings turns this off.

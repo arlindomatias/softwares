@@ -299,6 +299,9 @@ Implemented for NAT-016 in `crates/nativefy-gui/src/editor/resident.rs`.
 - The scroll position is not kept.
 - The analyzer ends at once, unless the user keeps it.
 - Unsaved text is asked about first. Closing again keeps it in memory.
+- The window is then only minimized, even with a tray. Its renderer stays loaded.
+- That window is what Plasma closes at a logout. It is raised, never replaced. A new window would let the logout go on.
+- On GNOME, unsaved text holds an objection to the logout.
 - Save and Discard answer the prompt, and then the window closes.
 - Quit always asks about unsaved text. It opens the window for that.
 - A finished dialog or failed save also opens the window.

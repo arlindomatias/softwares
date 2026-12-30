@@ -23,6 +23,11 @@ fn close(app: &mut App) {
     app.send(Message::CloseRequested);
 }
 
+/// Unsaved text keeps a minimized window, so a logout finds one to close.
+fn waits(app: &App) -> bool {
+    app.editor.minimized && !app.editor.hidden && app.editor.window.is_some() && !app.closed
+}
+
 fn click(app: &mut App, name: &str) {
     let messages: Vec<Message> = {
         let mut ui = simulator(app.editor.view());
@@ -65,7 +70,7 @@ fn unsaved_text_is_asked_about_and_can_wait_in_memory() {
     close(&mut app);
     assert!(!app.editor.hidden && app.editor.prompt == Some(Prompt::Unsaved(Pending::Close)));
     click(&mut app, "Keep for later (Ctrl+W)");
-    assert!(app.editor.hidden && app.editor.prompt.is_none());
+    assert!(waits(&app) && app.editor.prompt.is_none());
     assert!(app.editor.tray_state().unsaved);
     app.send(Message::Desktop(Event::ShowRequested { token: None }));
     assert_eq!(app.text(), "draft");
@@ -77,11 +82,34 @@ fn unsaved_text_is_asked_about_and_can_wait_in_memory() {
     close(&mut app);
     assert!(!app.editor.hidden && app.editor.quick.ask == Some(Ask::Close));
     close(&mut app);
-    assert!(app.editor.hidden);
+    assert!(waits(&app));
     tray(&mut app, TrayAction::Open);
     assert_eq!(app.text(), "edit");
     app.send(Message::ToggleQuick);
     assert_eq!(app.text(), "draft");
+}
+
+/// Plasma closes every window at a logout and goes on once they are gone.
+#[test]
+fn a_logout_finds_a_window_and_asks_in_it() {
+    for quick in [false, true] {
+        let mut app = resident();
+        let path = app.file("a.txt", "");
+        app.open(&path);
+        if quick {
+            app.send(Message::ToggleQuick);
+        }
+        app.type_in("draft");
+        close(&mut app);
+        close(&mut app);
+        assert!(waits(&app));
+        let window = app.editor.window;
+        close(&mut app);
+        assert!(app.editor.asks() && !app.editor.hidden && !app.closed);
+        assert_eq!(app.editor.window, window, "a new one would free the logout");
+        app.send(Message::Discard);
+        assert!(app.editor.hidden, "answered, so the logout goes on");
+    }
 }
 
 #[test]
@@ -118,7 +146,7 @@ fn quitting_never_loses_hidden_work() {
     app.type_in("edit");
     close(&mut app);
     close(&mut app);
-    assert!(app.editor.hidden);
+    assert!(waits(&app));
     tray(&mut app, TrayAction::Quit);
     assert!(!app.closed && !app.editor.hidden);
     assert!(app.editor.quick.ask == Some(Ask::Quit));
@@ -196,9 +224,13 @@ fn work_that_ends_without_a_window_is_shown() {
     app.type_in("draft");
     close(&mut app);
     close(&mut app);
-    assert!(app.editor.hidden);
+    assert!(waits(&app));
     app.send(Message::SavePicked(Some(app.path("missing/a.txt"))));
-    assert!(!app.editor.hidden && app.editor.dirty(), "{}", notice(&app));
+    assert!(
+        !app.editor.minimized && app.editor.dirty(),
+        "{}",
+        notice(&app)
+    );
     assert_eq!(app.text(), "draft");
 }
 
@@ -276,16 +308,16 @@ fn the_menu_changes_settings_without_a_window() {
     close(&mut app);
     close(&mut app);
     tray(&mut app, TrayAction::British(true));
-    assert!(app.editor.hidden && app.editor.tray_state().british);
+    assert!(waits(&app) && app.editor.tray_state().british);
     tray(&mut app, TrayAction::PauseShortcut);
     assert!(!app.editor.shortcut_paused, "there is none to pause");
     app.editor.settings.global_shortcut = true;
     tray(&mut app, TrayAction::PauseShortcut);
     app.send(Message::Desktop(Event::Activated { token: None }));
-    assert!(app.editor.hidden, "a paused shortcut does nothing");
+    assert!(waits(&app), "a paused shortcut does nothing");
     tray(&mut app, TrayAction::PauseShortcut);
     app.send(Message::Desktop(Event::Activated { token: None }));
-    assert!(!app.editor.hidden && app.editor.actions);
+    assert!(!waits(&app) && app.editor.actions);
     // The tray asks for the clipboard itself, so the menu goes.
     tray(&mut app, TrayAction::AnalyzeClipboard);
     assert!(app.editor.quick.shown && !app.editor.actions);

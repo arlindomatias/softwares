@@ -87,10 +87,24 @@ No automatic startup at login. Close hides to tray by default once a visible rec
 - Pause gives the keys back to the desktop until resumed or restarted.
 - The title says when text is unsaved.
 - The icon shows only while Nativefy is set to keep running.
-- Without a tray, closing minimizes the window. A new launch then replaces it with a new window, since Wayland restores none.
+- Without a tray or with unsaved text, closing minimizes the window. A new launch then replaces it with a new window, since Wayland restores none.
 - A tray that vanishes later opens no window. A new launch brings it back.
 - GNOME needs an extension for the tray. Ubuntu ships one.
 - Nothing starts at login.
+
+### Logout as implemented
+
+| Desktop | What happens with unsaved text | Without an answer |
+|---|---|---|
+| Plasma, Wayland | KWin asks every window to close. Nativefy shows its prompt. The logout waits. | KWin offers to cancel. Its text says it goes on after 2 minutes. |
+| GNOME | The logout dialog lists Nativefy with "There is unsaved text." | The session ends after 60 seconds. |
+
+- `crates/nativefy-platform/src/logout.rs` calls `Inhibit` of `org.gnome.SessionManager`. It never starts that service.
+- The call carries a fixed sentence. It names no file.
+- The objection ends with a save, a discard or the process.
+- GNOME 50 counts down in spite of an objection. No program can stop that.
+- A forced logout, `systemctl reboot` or a kill can still end the program without asking.
+- Not covered: X11 sessions of Plasma and other desktops.
 
 Integrate Open with Nativefy, Analyze with Nativefy and Quick Import with Nativefy into Nautilus and Windows Explorer for supported files. Analyze opens a review without writing. Escape paths safely, including spaces and Unicode. Use per-user instance forwarding and prompt for dirty work.
 
