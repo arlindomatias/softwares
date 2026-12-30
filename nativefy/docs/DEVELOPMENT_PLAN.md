@@ -481,8 +481,8 @@ Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md
 Depends on NAT-023.
 
 - [x] Build reversible projections and protected field handling. Patch supported text only.
-- [ ] Run T05 and T06 in Word and LibreOffice including bibliography refresh.
-- [ ] **Acceptance** — All preservation gates pass for supported structures. Unknown structures fail closed.
+- [x] Run T05 and T06 in Word and LibreOffice including bibliography refresh.
+- [x] **Acceptance** — All preservation gates pass for supported structures. Unknown structures fail closed.
 
 Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md#word-files-as-implemented).
 
@@ -494,7 +494,7 @@ Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md
 - PDFs exported by LibreOffice before and after differed only in those words.
 - The release build corrected and saved that file by keyboard on isolated GNOME and Plasma. The backup equalled the original.
 - The stripped program is 29.43 MB, 363 KB more than after NAT-023.
-- Open: Microsoft Word, which is not available here. Refreshing a bibliography with a real citation program was not tried. So the second item and the acceptance stay open.
+- The maintainer edited a copy of a manuscript with citations. It opened in Microsoft Word without repair, the format was the same and the bibliography refreshed. Reported on 2026-12-30, versions not recorded.
 
 ### NAT-025 — Export Word review decisions
 

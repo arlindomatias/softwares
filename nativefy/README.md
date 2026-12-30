@@ -6,23 +6,22 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 ## Status
 
-- Released: [0.2.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.2.0). See the [release notes](docs/RELEASE_NOTES.md).
-- It adds review controls, find and replace, shortcut changes, the tray, the shortcut menu and Replace original. These are NAT-014 to NAT-018.
-- Done, not released: the logout warning, [language packs](docs/RESOURCES.md), [Quick Import](docs/DOCUMENT_HANDLING.md#quick-import-as-implemented) and [Word files](docs/DOCUMENT_HANDLING.md#word-files-as-implemented). No pack is published yet.
-- Next: a check of edited files in Microsoft Word, [NAT-024](docs/DEVELOPMENT_PLAN.md#nat-024--implement-docx-preservation). The [next release](ROADMAP.md#next-release) waits for it.
+- Released: [0.3.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.3.0). See the [release notes](docs/RELEASE_NOTES.md).
+- It adds [Word files](docs/DOCUMENT_HANDLING.md#word-files-as-implemented), [Quick Import](docs/DOCUMENT_HANDLING.md#quick-import-as-implemented), the logout warning and the [Packs page](docs/RESOURCES.md). No pack is published yet.
+- Next: the biomedical pack, [NAT-020](docs/DEVELOPMENT_PLAN.md).
 - Open checks are listed under [NAT-016 to NAT-018](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
 - 0.1.0 refuses a settings file that uses the newer choices.
 
 ## What it does
 
-The current build is a plain editor for one TXT, Markdown or Word file. It can also import the text of OpenDocument and TeX files. This is newer than the 0.2.0 package. It checks the text while you type, offline. Findings are underlined and listed. You accept one replacement at a time.
+The current build is a plain editor for one TXT, Markdown or Word file. It can also import the text of OpenDocument and TeX files. It checks the text while you type, offline. Findings are underlined and listed. You accept one replacement at a time.
 
 Quick Review is a second view for outside text. It is a temporary buffer in memory. It is never saved. The text stays on this computer. Ctrl+Alt+A opens it from other programs, once turned on in settings.
 
 - UTF-8 only, up to 1 MiB.
 - New Ctrl+N, Open Ctrl+O, Import Ctrl+U, Save Ctrl+S, Save As Ctrl+Shift+S, close Ctrl+W, quit Ctrl+Q, undo Ctrl+Z, redo Ctrl+Y or Ctrl+Shift+Z.
 - Import shows the text of a DOCX, ODT, TeX, Markdown or TXT file as a copy. [The original is never changed](docs/DOCUMENT_HANDLING.md#quick-import-as-implemented). Open does the same for OpenDocument files.
-- Open corrects the words of a DOCX in place. [Formatting, citations, comments and tracked changes stay](docs/DOCUMENT_HANDLING.md#word-files-as-implemented). It was not tried in Microsoft Word yet.
+- Open corrects the words of a DOCX in place. [Formatting, citations, comments and tracked changes stay](docs/DOCUMENT_HANDLING.md#word-files-as-implemented).
 - Each save that changes a file first copies it to `name.backup-N.ext`. The ten newest are kept for each file.
 - Check all F7, pause or resume Shift+F7.
 - Review and settings keys are listed below.
@@ -37,7 +36,7 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 - An ignore lasts until the document closes. Words, rules and substitutions persist.
 - No screen-reader support. Iced 0.14 has none.
 - Unsaved text lives in memory only. There is no autosave. Killing the program loses it.
-- A logout warns about unsaved text on GNOME and Plasma. This is newer than the 0.2.0 package and comes with the next release. Without an answer GNOME goes on after 60 seconds and Plasma after about two minutes. The text is lost then.
+- A logout warns about unsaved text on GNOME and Plasma. Without an answer GNOME goes on after 60 seconds and Plasma after about two minutes. The text is lost then.
 
 [Save rules and limits](docs/DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
 
@@ -171,7 +170,7 @@ cargo build --workspace --release --locked
 scripts/build-deb.sh
 ```
 
-It writes `target/package/deb/nativefy_0.2.0_amd64.deb`. See the [release notes](docs/RELEASE_NOTES.md).
+It writes `target/package/deb/nativefy_0.3.0_amd64.deb`. See the [release notes](docs/RELEASE_NOTES.md).
 
 ## Check
 

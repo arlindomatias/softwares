@@ -15,9 +15,9 @@ The MVP scope is agreed. Later version numbers are planning suggestions. The tea
 | v0.7 · Windows | NAT-032–033 | Install an .exe on Windows 10 and 11 and review through verified desktop adapters. |
 | Later · CLI | NAT-034 | Reuse local checks and explicit output workflows from the terminal. |
 
-## Next release
+## Release 0.3.0
 
-Decided by the maintainer on 2026-12-30: the next release waits until Nativefy opens Word documents. Later that day the maintainer chose to wait for both NAT-023 and NAT-024. They come before NAT-020 to NAT-022. Both are built. A check in Microsoft Word is open. No 0.2.1 is planned, so the logout warning waits too.
+The maintainer decided on 2026-12-30 that this release waits for Word files. So 0.3.0 holds NAT-019, NAT-023 and NAT-024. The milestone names above no longer match the version numbers. NAT-020 to NAT-022 and NAT-025 to NAT-027 remain.
 
 ## Release discipline
 

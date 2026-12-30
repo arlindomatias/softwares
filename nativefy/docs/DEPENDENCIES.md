@@ -95,6 +95,12 @@ Checked again on 2026-12-29 for 0.2.0, against OSV with every locked version.
 - `lru` 0.16.4 is locked with an advisory, RUSTSEC-2026-0253. It is not compiled into the Linux program.
 - The rest is unchanged.
 
+Checked again on 2026-12-30 for 0.3.0, against OSV with all 522 locked versions.
+
+- `zip` 9.10.1, which opens Word and OpenDocument files, has no advisory.
+- The older `zip` 8.6.0 of Harper has more advisories than before. Nativefy still never opens Weirpack files.
+- The rest is unchanged.
+
 ## Regular expressions (NAT-015)
 
 `regex` `=1.13.2` is now a direct dependency of the window. License: MIT or Apache-2.0.
