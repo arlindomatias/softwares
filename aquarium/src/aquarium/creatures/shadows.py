@@ -44,6 +44,14 @@ class MarineShadows:
             screen.blit(b, (x - b.get_width() * 0.5 + 1, y - b.get_height() * 0.5 + 4))
             return
         crawler = f.species.kind in ("shrimp", "snail")
+        if f.species.kind == "snail":
+            if abs(f.pitch) > 0.6:             # on an end pane: nothing below it
+                return
+            w, a = max(6, int(length * 0.95) // 2 * 2), int(85 * lit)
+            if a:
+                b = self.blob(w, max(4, w // 7), a)
+                screen.blit(b, (x - b.get_width() * 0.5, y + half_h * 0.86 - b.get_height() * 0.5))
+            return
         if crawler:
             w = max(6, int(length * 0.9) // 2 * 2)
             for d in range(int(half_h * 0.5), int(half_h + CRAWL_RANGE), 3):

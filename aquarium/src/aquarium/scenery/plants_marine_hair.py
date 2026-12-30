@@ -14,8 +14,8 @@ from aquarium.core.cache import cached_surfaces
 if TYPE_CHECKING:
     from aquarium.core.world import World
 
-FRAMES = 72                 # one seamless sway
-SECONDS = 6.0
+FRAMES = 144                # one seamless sway
+SECONDS = 8.0
 _SS = 3                     # supersampling: a thread is thinner than a pixel
 _STEPS = 26                 # points along a thread
 _BOTTOM = 625
@@ -100,7 +100,7 @@ def _paint(world: World) -> dict[str, pygame.Surface]:
                     pygame.draw.lines(big, colors[i][part], False, line[a:b + 1], wide[i])
             small = pygame.transform.smoothscale(big, (w, h))
             small.blit(keep, (-x0, -int(top)), special_flags=pygame.BLEND_RGBA_MULT)
-            out[f"c{c}_{frame:02d}"] = small
+            out[f"c{c}_{frame:03d}"] = small
     return out
 
 
@@ -116,7 +116,7 @@ class HairLayer:
         for c, (x0, _, _) in enumerate(_CLUMPS):
             frames = []
             for i in range(FRAMES):
-                surf = art[f"c{c}_{i:02d}"].convert_alpha()
+                surf = art[f"c{c}_{i:03d}"].convert_alpha()
                 box = surf.get_bounding_rect(min_alpha=3)
                 surf = surf.subsurface(box).copy()
                 surf.set_alpha(255, pygame.RLEACCEL)
@@ -125,4 +125,4 @@ class HairLayer:
 
     def draw(self, screen: pygame.Surface, world: World) -> None:
         i = int(world.time / SECONDS * FRAMES)
-        screen.blits([frames[(i + 29 * c) % FRAMES] for c, frames in enumerate(self.clumps)], doreturn=False)
+        screen.blits([frames[(i + 59 * c) % FRAMES] for c, frames in enumerate(self.clumps)], doreturn=False)

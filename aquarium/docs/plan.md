@@ -31,7 +31,8 @@ Art agents (corals, rock) use Opus 5.6 medium; others Sonnet.
 - [x] Contact shadows on sand; feet and shells sunk into the bed.
 - [x] Hair-fine algae swaying behind the reef (`scenery/plants_marine_hair.py`).
 - [x] Blue tang (`tang` style) and red starfish (`star` kind and style).
-- [ ] Look at bubbles and ripples in motion, in a window.
+- [x] Motion checked in a real window; algae sway at 18 images/s (steps of about 1 px).
+- [x] Saltwater snails keep to sand, stones and the end panes, where a side view looks right.
 - [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
       then clears the cave margins).
 - [ ] Optional: emersed plants with the 3D renderer.
