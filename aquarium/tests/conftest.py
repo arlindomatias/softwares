@@ -6,6 +6,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import aquarium  # noqa: E402, F401  (before pygame: it prepares numpy)
 import pygame  # noqa: E402
 import pytest  # noqa: E402
 

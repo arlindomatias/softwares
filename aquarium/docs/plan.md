@@ -39,6 +39,8 @@ Art agents (corals, rock) use Opus 5.6 medium; others Sonnet.
       over the foot and the shadow starts there (`_root`, `_lay` in `scenery/plants_marine.py`).
 - [x] Circulation pump on the right pane, where the current starts (`render/pipes.py`). No air
       stone: bubbles would spread salt over the lid and the plants.
+- [x] Executable: broken corals fixed (numpy's OpenBLAS limited to one thread), both tanks tested in
+      the build, artwork bundled (`prebuilt/`) so the first start does not paint for minutes.
 - [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
       then clears the cave margins).
 
