@@ -17,7 +17,8 @@ Specification: [`tasks/saltwater.md`](tasks/saltwater.md).
       filling the dark background, sponges, shells, and larger plants/branches.
 - [x] User follow-up: planted driftwood trunk, mangrove saplings, visible lamps,
       depth in the rear reef, cast shadows, clearer fish, fewer and larger corals.
-- [ ] Polish the new large corals (tube sponge base, vase sponge, leather coral, mats).
+- [x] Front reef and layout groups rebuilt as small 3D models rendered in code (Opus 5.6).
+- [ ] Rock in the same style: warmer, softer highlights, mound feet, caves free of groups.
 
 Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
 Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).
