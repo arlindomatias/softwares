@@ -33,9 +33,14 @@ Art agents (corals, rock) use Opus 5.6 medium; others Sonnet.
 - [x] Blue tang (`tang` style) and red starfish (`star` kind and style).
 - [x] Motion checked in a real window; algae sway at 18 images/s (steps of about 1 px).
 - [x] Saltwater snails keep to sand, stones and the end panes, where a side view looks right.
+- [x] Emersed plants as 3D models (`scenery/plants_marine_leaves.py`); trunk, forks and roots as
+      one relief (`scenery/hardscape_marine_wood.py`).
+- [x] Reef colonies rooted in the rock, like the freshwater ornaments in the sand: the rock closes
+      over the foot and the shadow starts there (`_root`, `_lay` in `scenery/plants_marine.py`).
+- [x] Circulation pump on the right pane, where the current starts (`render/pipes.py`). No air
+      stone: bubbles would spread salt over the lid and the plants.
 - [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
       then clears the cave margins).
-- [ ] Optional: emersed plants with the 3D renderer.
 
 Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
 Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).
