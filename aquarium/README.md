@@ -102,6 +102,8 @@ In GitHub, run **Actions → Build Aquarium → Run workflow**. It builds and sm
 
 - `Aquarium-windows`: a single `Aquarium.exe` that needs no Python. Cache, saves and `F12`
   screenshots go to `%LOCALAPPDATA%\Aquarium`.
+  `Aquarium-Setup.exe` installs that same file for the current user, without an administrator:
+  Start menu and desktop shortcuts, uninstaller, English or Portuguese. Removing it keeps the tanks.
 - `Aquarium-linux`: `Aquarium-linux.tar.gz` with a single `Aquarium` binary (built on Ubuntu
   22.04, runs on most current distributions): `tar -xzf Aquarium-linux.tar.gz && ./Aquarium`.
   Cache, saves and screenshots go to `~/.local/share/Aquarium`.
@@ -122,5 +124,6 @@ In GitHub, run **Actions → Build Aquarium → Run workflow**. It builds and sm
 | `tests/` | pytest suite |
 | `tools/check.sh` | Every check (syntax, tests, strict headless run with frame-time report) |
 | `tools/shots.sh` | Standard screenshot set in `screenshots/` (git-ignored) |
+| `tools/icon.py`, `packaging/` | Program icon and Windows installer, used by the build |
 | `envs/` | Conda environment and its lock |
 | `docs/` | Plan, agent task specifications, visual QA reports |

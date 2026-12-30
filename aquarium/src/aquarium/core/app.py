@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import importlib
 import os
 import sys
@@ -14,9 +15,10 @@ import pygame
 
 from . import config as C
 from . import events as E
+from . import icon
 from . import layers as Z
 from . import save as S
-from .paths import SAVE_FILE, SCREENSHOT_DIR
+from .paths import FROZEN, SAVE_FILE, SCREENSHOT_DIR
 from .economy import Economy
 from .life import Life
 from .stream import Streamer, setup_cli
@@ -349,6 +351,8 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
     if headless:
         os.environ["SDL_VIDEODRIVER"] = "dummy"
         os.environ["SDL_AUDIODRIVER"] = "dummy"
+    if FROZEN and sys.platform == "win32":     # tells the installer that the game is open (packaging/windows.iss)
+        ctypes.windll.kernel32.CreateMutexW(None, False, "AquariumPaludarium")
     pygame.init()
     try:
         pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
@@ -362,6 +366,8 @@ def run(seconds: float | None = None, headless: bool = False, seed: int = 0,
                   headless, strict, real, save_path)
     world, modules = tanks.open(tank_id, new=new_tank)
     world.fullscreen = fullscreen and not headless
+    if world.portrait:
+        pygame.display.set_icon(icon.paint(world.portrait, 64))
 
     last_save = time.monotonic()
     systems = [(name, s) for name, m in modules.items() for s in m.systems]
