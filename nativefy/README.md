@@ -7,8 +7,8 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 ## Status
 
 - Released: 0.1.0, a local editor. See the [release notes](docs/RELEASE_NOTES.md).
-- In this source, not released: review controls, find and replace, shortcut changes, the tray and the shortcut menu. Replace original too. These are NAT-014 to NAT-018 of v0.2.
-- Next: [NAT-019, resource management](docs/DEVELOPMENT_PLAN.md#nat-019--deliver-resource-management) of v0.3, or a 0.2.0 release.
+- Prepared as 0.2.0, not published: review controls, find and replace, shortcut changes, the tray and the shortcut menu. Replace original too. These are NAT-014 to NAT-018 of v0.2.
+- Next: [NAT-019, resource management](docs/DEVELOPMENT_PLAN.md#nat-019--deliver-resource-management) of v0.3, after 0.2.0 is published.
 - Open checks are listed under [NAT-016 to NAT-018](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
 - 0.1.0 refuses a settings file that uses the newer choices.
 
@@ -167,7 +167,7 @@ cargo build --workspace --release --locked
 scripts/build-deb.sh
 ```
 
-It writes `target/package/deb/nativefy_0.1.0_amd64.deb`. See the [release notes](docs/RELEASE_NOTES.md).
+It writes `target/package/deb/nativefy_0.2.0_amd64.deb`. See the [release notes](docs/RELEASE_NOTES.md).
 
 ## Check
 

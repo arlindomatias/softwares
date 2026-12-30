@@ -391,6 +391,17 @@ Evidence, 2026-12-29. [Design](PLATFORM_INTEGRATION.md#replacement-as-implemente
 - Open: VS Code, LibreOffice, OnlyOffice, browsers and online editors, in a real session.
 - Open: Replace original by hand in a real session of either desktop.
 
+### Release 0.2.0
+
+Prepared on 2026-12-29. Not published yet. [Release notes](RELEASE_NOTES.md).
+
+- 334 tests passed, 0 failed. Clippy and fmt are clean. `lintian` reports only the missing manual page.
+- A minimal Ubuntu 26.04.1 installed the published 0.1.0 and upgraded to 0.2.0. Removal and purge worked. User settings stayed.
+- `replace.sh`, `demo.sh`, `resident.sh` and `quick-review.sh` passed on isolated GNOME and Plasma sessions.
+- The language test gave the same result as before.
+- `zbus` was updated for an advisory of the same day.
+- Open: the maintainer has not confirmed the tray, the menu and Replace original in a real session.
+
 ## v0.3 · Language resources and research
 
 ### NAT-019 — Deliver resource management

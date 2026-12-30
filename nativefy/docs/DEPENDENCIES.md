@@ -89,6 +89,12 @@ Reviewed on 2026-12-29 for NAT-013. 298 crates are linked into the Linux program
 - `paste`, `ttf-parser`, `zbus_names`, `zvariant` and `zvariant_derive` are listed as unmaintained.
 - No other linked version is affected.
 
+Checked again on 2026-12-29 for 0.2.0, against OSV with every locked version.
+
+- `zbus` moved to 5.19.2 and `zvariant` to 5.15.2. They fix RUSTSEC-2026-0740 and RUSTSEC-2026-0741, published that day. A peer on the bus could end the connection or use up memory.
+- `lru` 0.16.4 is locked with an advisory, RUSTSEC-2026-0253. It is not compiled into the Linux program.
+- The rest is unchanged.
+
 ## Regular expressions (NAT-015)
 
 `regex` `=1.13.2` is now a direct dependency of the window. License: MIT or Apache-2.0.
@@ -188,7 +194,7 @@ Adopted on 2026-12-29 for part of NAT-016 and NAT-017. All were already locked. 
 
 | Crate | Version | License | Purpose |
 |---|---|---|---|
-| `zbus` | 5.19.1 | MIT | Single instance and shortcut portal. Features match mundy. |
+| `zbus` | 5.19.2 | MIT | Single instance and shortcut portal. Features match mundy. |
 | `async-channel` | 2.5.0 | Apache-2.0 or MIT | Event stream for the window. |
 | `futures-lite` | 2.7.0 | Apache-2.0 or MIT | Wait on several sources at once. |
 | `rustix` | 1.1.7 | Apache-2.0 with LLVM exception, Apache-2.0 or MIT | Own user ID, without unsafe code. |
