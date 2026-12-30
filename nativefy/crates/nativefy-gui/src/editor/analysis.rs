@@ -125,6 +125,7 @@ pub fn checks(preferences: &Preferences, terms: Arc<[String]>) -> Config {
             .cloned()
             .map(|(from, to)| Substitution { from, to })
             .collect(),
+        packs: Arc::default(),
     }
 }
 

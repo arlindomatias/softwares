@@ -1,12 +1,14 @@
 //! The settings panel and the personal dictionary.
 
+use std::sync::Arc;
+
 use iced::widget::operation;
 use iced::widget::{
     Space, button, column, container, keyed_column, row, scrollable, text, text_input,
 };
 use iced::{Element, Fill, Task};
 use nativefy_core::Code;
-use nativefy_engine::Substitution;
+use nativefy_engine::{Config, Substitution};
 use nativefy_settings::{Dialect, Preferences, Release, Rigor, Theme};
 
 use super::analysis::checks;
@@ -32,7 +34,7 @@ const RELEASES: [(Release, &str); 4] = [
     (Release::FiveMinutes, "5 minutes"),
     (Release::Never, "Never"),
 ];
-const LISTS: [(List, &str); 8] = [
+const LISTS: [(List, &str); 9] = [
     (List::General, "General"),
     (List::View, "View"),
     (List::Words, "Dictionary"),
@@ -40,6 +42,7 @@ const LISTS: [(List, &str); 8] = [
     (List::Rules, "Rules"),
     (List::Keys, "Shortcuts"),
     (List::Apps, "Exclusions"),
+    (List::Packs, "Packs"),
     (List::Background, "Background"),
 ];
 const SETTINGS_ID: &str = "settings";
@@ -59,6 +62,7 @@ pub enum List {
     Rules,
     Keys,
     Apps,
+    Packs,
     Background,
 }
 
@@ -90,6 +94,9 @@ impl Editor {
             Message::Rigor(rigor) => self.set_rigor(rigor),
             Message::Release(release) => self.set_release(release),
             Message::List(list) => self.show_list(list),
+            Message::RemoveTerm(Some(index)) if self.list == List::Packs => {
+                return self.act_on_pack(index);
+            }
             Message::RemoveTerm(Some(index)) => self.act_on_entry(index),
             Message::NewSubstitution => {
                 self.side = Side::Settings;
@@ -196,6 +203,9 @@ impl Editor {
                     ]);
                 }
             }
+            Message::RemoveTerm(None) if self.list == List::Packs => {
+                return self.act_on_pack(self.term);
+            }
             Message::RemoveTerm(None) => self.act_on_entry(self.term),
             _ => {}
         }
@@ -257,7 +267,11 @@ impl Editor {
     fn change_checks(&mut self, preferences: Preferences) -> bool {
         let saved = self.store(preferences);
         let terms = self.worker.config().terms.clone();
-        self.reconfigure(checks(&self.settings, terms));
+        let packs = Arc::clone(&self.worker.config().packs);
+        self.reconfigure(Config {
+            packs,
+            ..checks(&self.settings, terms)
+        });
         saved
     }
 
@@ -318,6 +332,7 @@ impl Editor {
             List::Words => self.worker.config().terms.len(),
             List::Substitutions => self.settings.substitutions.len(),
             List::Apps => self.settings.excluded_apps.len(),
+            List::Packs => self.packs.rows().len(),
             List::Rules => nativefy_engine::rules().len(),
             // The last one resets all.
             List::Keys => Command::ALL.len() + 1,
@@ -327,7 +342,7 @@ impl Editor {
     /// Removes a word or substitution, or switches a rule.
     fn act_on_entry(&mut self, index: usize) {
         match self.list {
-            List::General | List::Background => {}
+            List::General | List::Packs | List::Background => {}
             List::View => {
                 self.term = index;
                 self.next_option(index);
@@ -501,7 +516,7 @@ impl Editor {
             choice(offline, now.strict_offline, Message::ToggleOffline),
             text("Analysis always runs on this computer.").size(13),
             text(enforced).size(13),
-            text("This version has no online features.").size(13),
+            text("Only the Packs page goes online, when you ask.").size(13),
             text("This is not an operating system sandbox.").size(13),
             text(keys.hint("Diagnostics", Command::Diagnostics)),
             choice(recording, now.diagnostics, Message::ToggleDiagnostics),
@@ -574,6 +589,7 @@ impl Editor {
                 .on_press(Message::RemoveTerm(Some(index)))
         };
         let options = self.view_options();
+        let packs = self.packs.rows();
         let count = self.entries();
         let words = &self.worker.config().terms;
         let first = self.term / TERMS * TERMS;
@@ -582,6 +598,7 @@ impl Editor {
                 List::General | List::Background | List::Words => {
                     (words[index].clone(), "Remove".into())
                 }
+                List::Packs => (packs[index].0.clone(), packs[index].1.into()),
                 List::View => (options[index].0.into(), options[index].1.clone()),
                 List::Keys => match Command::ALL.get(index) {
                     Some(&command) if self.capturing == Some(command) => {
@@ -640,6 +657,10 @@ impl Editor {
                 } else {
                     format!("{moves} removes.")
                 },
+            ),
+            List::Packs => (
+                "Language packs".into(),
+                format!("{} {moves} does what the button says.", self.packs_line()),
             ),
             List::Apps => (
                 plural(count, "excluded program"),

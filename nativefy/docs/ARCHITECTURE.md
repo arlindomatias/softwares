@@ -317,7 +317,7 @@ Default to lazy loading. Drop inactive analyzers, indexes and disposable renderi
 | Location | Contents |
 |---|---|
 | XDG config or Windows per-user configuration | Versioned TOML preferences, mode, shortcuts, optional last path |
-| XDG data or local app data | SQLite user words, replacements, disabled rules, installed pack metadata and usage ledger. Versioned resource files alongside it |
+| XDG data or local app data | SQLite user words, replacements, disabled rules and usage ledger. Installed packs with their `state.toml`, see [resources](RESOURCES.md) |
 | XDG cache or Windows local cache | Rebuildable indexes without manuscript content |
 | Secret Service or Windows Credential Manager | Provider keys only |
 | Process memory | Quick buffers, undo, transient source handles, analysis cache |

@@ -27,6 +27,7 @@ mod desktop;
 mod find;
 mod keys;
 mod look;
+mod packs;
 mod quick;
 mod resident;
 mod review;
@@ -39,6 +40,8 @@ use keys::{Command, Keymap, Listener, Press};
 use look::Clip;
 use nativefy_documents::Kind;
 use nativefy_engine::{Outcome, Program, Report};
+use nativefy_resources::{Catalog, Entry};
+use packs::Packs;
 use quick::{Quick, Session, Source};
 use settings::List;
 
@@ -91,6 +94,7 @@ pub struct Editor {
     draft: (String, String),
     /// Every online feature must ask it first.
     network: NetworkPolicy,
+    packs: Packs,
     diagnostics: Diagnostics,
     /// When the running open or save began.
     started: Instant,
@@ -238,6 +242,8 @@ pub enum Message {
     RemoveTerm(Option<usize>),
     /// Ctrl+Shift+N. Strict Offline Mode.
     ToggleOffline,
+    CatalogArrived(Result<Catalog, nativefy_resources::Error>),
+    PackArrived(Box<Entry>, Result<Vec<u8>, nativefy_resources::Error>),
     /// Ctrl+Shift+G.
     ToggleShortcut,
     Desktop(nativefy_platform::Event),
@@ -353,6 +359,7 @@ impl Editor {
             term: 0,
             draft: Default::default(),
             network: NetworkPolicy::default(),
+            packs: Packs::default(),
             diagnostics: diagnostics(true),
             started: Instant::now(),
             platform: None,
@@ -373,7 +380,9 @@ impl Editor {
         match dirs {
             Ok(dirs) => {
                 let mut store = PreferencesStore::open(&dirs.config);
-                let (config, problem) = analysis::config(&dirs, &store);
+                let (mut config, problem) = analysis::config(&dirs, &store);
+                editor.packs = Packs::open(&dirs.data);
+                let bad_packs = editor.packs.load(&mut config);
                 editor.worker = Worker::new(store.preferences(), config);
                 editor.settings = store.preferences().clone();
                 editor.network.set_strict(editor.settings.strict_offline);
@@ -386,6 +395,7 @@ impl Editor {
                 }
                 let mut problems = Vec::from_iter(store.problem().map(|p| p.to_string()));
                 problems.extend(problem);
+                problems.extend(bad_packs);
                 let (keys, bad) = Keymap::load(&store.preferences().keys);
                 editor.keys = keys;
                 if bad {
@@ -521,6 +531,8 @@ impl Editor {
                 | Message::Located(_)
                 | Message::Read(..)
                 | Message::Replaced(..)
+                | Message::CatalogArrived(_)
+                | Message::PackArrived(..)
         );
         if !background && !finished && std::mem::take(&mut self.actions) {
             match message {
@@ -573,6 +585,8 @@ impl Editor {
                 return operation::focus(EDITOR_ID);
             }
             Message::Desktop(event) => return self.desktop(event),
+            Message::CatalogArrived(result) => self.catalog_arrived(result),
+            Message::PackArrived(entry, result) => self.pack_arrived(&entry, result),
             Message::QuickSelection => {
                 self.quick.trip = None;
                 return self.check(Source::Selection(None));

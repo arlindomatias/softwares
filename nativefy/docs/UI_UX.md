@@ -58,7 +58,7 @@ Show up to five ranked replacements, a local explanation and rule actions. Keep 
 - Ctrl+Shift+D switches diagnostics. Ctrl+Shift+R saves the report.
 - The panel says analysis always runs on this computer.
 - A separate line says whether the block is enforced.
-- It says this version has no online features.
+- It says that only the Packs page goes online, when asked.
 - It says this is not an operating system sandbox.
 
 ### Global shortcut

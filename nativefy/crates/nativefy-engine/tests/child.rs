@@ -87,6 +87,7 @@ fn the_findings_are_the_same() {
             to: "wild type".into(),
         }]
         .into(),
+        packs: ["They\ncolour\n".into()].into(),
     });
     let mut counts = Vec::new();
     for config in &configs {
