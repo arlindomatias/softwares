@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from aquarium.core.world import World
 
 _MARGIN = 26                            # room for the soft shadow around a sprite
+_DRIFT = 26                             # px of drifted sand on the rock above the edge of the bed
+_SINK = 5                               # a foot stands this far below the edge of the sand
 GROUPS = ("macroalgae_a", "macroalgae_b", "coral_branch",
           "coral_plate", "coral_soft", "coral_garden")
 
@@ -40,18 +42,22 @@ class _Colony:
     amplitude: float
     pieces: list[tuple[pygame.Surface, pygame.Surface, int, int, int, float]] = field(default_factory=list)
     size: tuple[int, int] = (0, 0)
-    shade: pygame.Surface | None = None
+    shade: pygame.Surface | None = None       # thrown on the rock behind
+    base: pygame.Surface | None = None        # on the sand it stands in
     cast: pygame.Surface | None = None
     spot: tuple = ()
     at: tuple[int, int] = (0, 0)
 
-    def shadow(self, x: int, y: int, flip: bool, ground: pygame.Surface) -> tuple[pygame.Surface, tuple[int, int]]:
-        """Soft shadow for the sprite at (x, y), kept to rock and sand; redone only after a move."""
+    def shadow(self, x: int, y: int, flip: bool, rock: pygame.Surface,
+               sand: pygame.Surface) -> tuple[pygame.Surface, tuple[int, int]]:
+        """Soft shadow for the sprite at (x, y), on the rock behind and at its foot in the sand; redone only after a move."""
         m = _MARGIN
         if self.spot != (x, y, flip, self.size):
             self.spot = x, y, flip, self.size
-            self.cast = pygame.transform.flip(self.shade, True, False) if flip else self.shade.copy()
-            self.cast.blit(ground, (m - x, m - y), special_flags=pygame.BLEND_RGBA_MULT)
+            self.cast, base = (pygame.transform.flip(s, flip, False) for s in (self.shade, self.base))
+            self.cast.blit(rock, (m - x, m - y), special_flags=pygame.BLEND_RGBA_MULT)
+            base.blit(sand, (m - x, m - y), special_flags=pygame.BLEND_RGBA_MULT)
+            self.cast.blit(base, (0, 0))
             out = self.cast.get_bounding_rect(min_alpha=10)
             self.cast = self.cast.subsurface(out)
             self.at = x - m + out.x, y - m + out.y
@@ -64,12 +70,8 @@ class _Colony:
         image = pygame.transform.smoothscale(self.image, self.size)
         mirror = pygame.transform.flip(image, True, False)
         mask = pygame.surfarray.array_alpha(image).T.astype(np.float32) / 255
-        dark = _cast(mask, _MARGIN)
         foot = height - round(art.PAD * height / self.image.get_height())
-        _pool(dark, width / 2 + _MARGIN, foot + _MARGIN + 5, _foot_width(mask[:foot + 4]) * 1.15)
-        rgba = np.zeros(dark.shape + (4,), np.float32)
-        rgba[..., :3], rgba[..., 3] = np.array(_SHADE) / 255, dark
-        self.shade = render.surface(rgba).convert_alpha()
+        self.shade, self.base = (_shade_surface(a) for a in (_cast(mask, _MARGIN), _contact(mask, _MARGIN, foot)))
         self.pieces = []
         step = 6 if self.amplitude > 1 else height
         for y in range(0, height, step):
@@ -85,9 +87,10 @@ class _Colony:
 class _Colonies:
     """Cached reef sprites move without changing shared world state."""
 
-    def __init__(self, z: int, colonies: list[_Colony], ground: pygame.Surface) -> None:
+    def __init__(self, z: int, colonies: list[_Colony], rock: pygame.Surface,
+                 sand: pygame.Surface) -> None:
         self.z = z
-        self.ground = ground
+        self.rock, self.sand = rock, sand
         self.colonies = colonies
 
     def draw(self, screen: pygame.Surface, world: World) -> None:
@@ -100,14 +103,15 @@ class _Colonies:
             placement = world.layout.items[colony.group]
             flora = world.flora.plants[colony.group]
             x, flip = world.drag_preview.get(colony.group, (placement.x, placement.flip))
-            floor = world.terrain.substrate_y(x) + 1
+            floor = world.terrain.substrate_y(x) + 1 + _SINK
             iw, ih = colony.image.get_size()
             growth = flora.height_now / flora.height
             height = max(2, round(min(ih * growth, floor - top - 4)))
             width = max(4, round(iw * growth ** 0.35))
             colony.resize(width, height)
             floor += round(art.PAD * height / ih)
-            shadows.append(colony.shadow(round(x - width / 2), round(floor - height), flip, self.ground))
+            shadows.append(colony.shadow(round(x - width / 2), round(floor - height), flip,
+                                         self.rock, self.sand))
             current = world.current(x, floor - height * 0.65).x
             phase = world.time * 0.75 + colony.phase
             bend = colony.amplitude * (math.sin(phase) + 0.25 * math.sin(phase * 1.7)
@@ -308,7 +312,7 @@ def _plan(world: World) -> list[tuple]:
     # Sand: low pieces that leave the nest cave and the gap between the piles open.
     for x, kind, w, h, color in ((30, "leather", 62, 50, (192, 154, 122)), (470, "acro", 128, 150, (198, 140, 116)),
                                  (712, "mushroom", 88, 42, (150, 148, 92))):
-        plan.append((kind, w, h, color, rng.randrange(1 << 20), x, terrain.substrate_y(x) + 1, 0.0))
+        plan.append((kind, w, h, color, rng.randrange(1 << 20), x, terrain.substrate_y(x) + 1 + _SINK, 0.0))
     return sorted(plan, key=lambda item: item[6])
 
 
@@ -345,8 +349,8 @@ def _back_plan(world: World) -> list[list[tuple]]:
     return steps
 
 
-def _ground(world: World) -> tuple[pygame.Surface, np.ndarray]:
-    """Where shadows may fall (rock, branches and sand, not cave mouths) and all but the sand, (H, W) in 0..1."""
+def _ground(world: World) -> tuple[pygame.Surface, pygame.Surface]:
+    """Where shadows may fall: rock and branches (not cave mouths), and the sand."""
     terrain = world.terrain
     white = (255, 255, 255, 255)
     rock = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
@@ -362,12 +366,25 @@ def _ground(world: World) -> tuple[pygame.Surface, np.ndarray]:
         else:
             pygame.draw.polygon(rock, (0, 0, 0, 0), cave.interior)
             pygame.draw.polygon(rock, (0, 0, 0, 0), cave.interior, 5)
-    ground = rock.copy()
-    sand = [(x, round(terrain.substrate_y(x)) + 1) for x in range(0, C.WIDTH + 20, 20)]
-    pygame.draw.polygon(ground, white, [(0, C.HEIGHT), *sand, (C.WIDTH, C.HEIGHT)])
-    ground = pygame.transform.gaussian_blur(ground, 1)
-    pygame.draw.polygon(rock, (0, 0, 0, 0), [(0, C.HEIGHT), *sand, (C.WIDTH, C.HEIGHT)])
-    return ground, pygame.surfarray.array_alpha(rock).T.astype(np.float32) / 255
+    edge = [(x, round(terrain.substrate_y(x)) + 1) for x in range(0, C.WIDTH + 20, 20)]
+    bed = [(0, C.HEIGHT), *edge, (C.WIDTH, C.HEIGHT)]
+    sand = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
+    sand.fill((255, 255, 255, 0))
+    pygame.draw.polygon(sand, white, bed)
+    pygame.draw.polygon(rock, (255, 255, 255, 0), bed)
+    for up in range(_DRIFT):                  # sand drifts up the rock: one kind of shadow fades into the other
+        share = int(255 * up / _DRIFT)
+        line = [(x, y - up) for x, y in edge]
+        pygame.draw.lines(sand, (255, 255, 255, 255 - share), False, line)
+        cut = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
+        cut.fill((255, 255, 255, 255))
+        pygame.draw.lines(cut, (255, 255, 255, share), False, line)
+        rock.blit(cut, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return rock, sand
+
+
+def _coverage(surf: pygame.Surface) -> np.ndarray:
+    return pygame.surfarray.array_alpha(surf).T.astype(np.float32) / 255
 
 
 def _tint(world: World, rock: np.ndarray) -> np.ndarray:
@@ -404,11 +421,58 @@ def _cast(mask: np.ndarray, pad: int, big: bool = True) -> np.ndarray:
     return np.maximum(_spread(mask, pad, 15, 3.5) * 0.60, _spread(mask, pad, 12, 9.0) * 0.50)
 
 
-def _pool(out: np.ndarray, x: float, y: float, wide: float) -> None:
+def _pool(out: np.ndarray, x: float, y: float, wide: float, high: float = 6.0, dark: float = 0.6) -> None:
     """Add the dark contact pool under a foot at (x, y)."""
     yy, xx = np.ogrid[:out.shape[0], :out.shape[1]]
-    d = ((xx - x) / wide) ** 2 + ((yy - y) / 10.0) ** 2
-    np.maximum(out, 0.65 * np.exp(-(d.astype(np.float32) ** 1.6)), out)
+    d = ((xx - x) / wide) ** 2 + ((yy - y) / high) ** 2
+    np.maximum(out, dark * np.exp(-(d.astype(np.float32) ** 1.6)), out)
+
+
+def _bottoms(mask: np.ndarray, foot: int) -> np.ndarray:
+    """Lowest covered row of every column that reaches the ground near row `foot`, else -1."""
+    lo = max(0, foot - 8)
+    band = mask[lo:] > 0.4
+    return np.where(band.any(0), lo + band.shape[0] - 1 - band[::-1].argmax(0), -1)
+
+
+def _contact(mask: np.ndarray, pad: int, foot: int) -> np.ndarray:
+    """Shadow on level sand under light from above: it starts right where the colony goes into the
+    sand and dies out within a few pixels, so nothing seems to hover."""
+    h, w = mask.shape
+    out = np.zeros((h + 2 * pad, w + 2 * pad), np.float32)
+    low = _bottoms(mask, foot)
+    cols = np.flatnonzero(low >= 0)
+    if not len(cols):
+        return out
+    middle, half = (cols[0] + cols[-1]) / 2 + pad, (cols[-1] - cols[0]) / 2 + 4
+    _pool(out, w / 2 + pad, foot + pad - 1, max(half * 1.1, w * 0.42), 9.0, 0.24)    # dim light below the crown
+    _pool(out, middle, foot + pad - 2, half * 1.12, 5.5, 0.42)
+    below = np.arange(out.shape[0], dtype=np.float32)[:, None] - pad - low[cols][None]
+    touch = np.zeros_like(out)
+    touch[:, cols + pad] = np.where(below > -3, 0.62 * np.exp(-np.maximum(below, 0) / 2.8), 0)
+    return np.maximum(out, render.blur(touch, 1.0))
+
+
+def _bury(img: np.ndarray, foot: int, seed: int) -> None:
+    """Let the sand cover the lower edge of a foot: an uneven, grainy line instead of a clean rim."""
+    rng = np.random.default_rng(seed)
+    low = _bottoms(img[..., 3], foot)
+    w = len(low)
+    knots = np.arange(0, w + 9, 9)
+    wave = np.interp(np.arange(w), knots, rng.random(len(knots)))
+    grip = np.clip((low - foot + 8) / 5, 0, 1)            # the edge rises out of the sand at the sides
+    line = low + 1 - grip * (2.5 + 4.5 * wave + rng.uniform(-0.7, 0.7, w))
+    y = np.arange(img.shape[0], dtype=np.float32)[:, None] + rng.uniform(-0.6, 0.6, img.shape[:2])
+    keep = np.where(low >= 0, np.clip(line[None] - y + 0.5, 0, 1), 1)
+    shade = np.where(low >= 0, 0.35 * grip * np.exp(-np.maximum(line[None] - y, 0) / 4.0), 0)      # dark crease
+    img[..., :3] *= (1 - shade)[..., None]
+    img[..., 3] *= keep
+
+
+def _shade_surface(dark: np.ndarray) -> pygame.Surface:
+    rgba = np.zeros(dark.shape + (4,), np.float32)
+    rgba[..., :3], rgba[..., 3] = np.array(_SHADE) / 255, dark
+    return render.surface(rgba).convert_alpha()
 
 
 def _foot_width(mask: np.ndarray) -> float:
@@ -419,9 +483,10 @@ def _foot_width(mask: np.ndarray) -> float:
 
 def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.Surface:
     """All fixed colonies, back to front, with their shadows on rock, sand and on each other."""
-    ground, rock = _ground(world)
+    rock, sand = (_coverage(s) for s in _ground(world))
     pad = 40
-    fall = np.zeros((C.HEIGHT + 2 * pad, C.WIDTH + 2 * pad), np.float32)    # on rock and sand
+    fall = np.zeros((C.HEIGHT + 2 * pad, C.WIDTH + 2 * pad), np.float32)    # on rock
+    floor = np.zeros_like(fall)                                             # on sand
     under = np.zeros_like(fall)                                             # on lower colonies
     colonies = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
 
@@ -433,6 +498,9 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.
 
     for (_, w, _, _, _, x, y, _), (img, ax, ay) in zip(plan, art3d):
         px, py = round(x - ax), round(y - ay)
+        planted = y > world.terrain.substrate_y(x)
+        if planted:
+            _bury(img, round(ay), round(x))
         mask = img[..., 3].copy()
         h, w = mask.shape
         there, part = window(under, px, py, h, w)
@@ -441,7 +509,13 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.
         big = max(h, w) >= 70
         m = 26
         cast = _cast(mask, m, big)
-        _pool(cast, ax + m, ay + m + 5, _foot_width(mask if ay > h / 2 else mask[::-1]) * 1.15)
+        if ay > h / 2:                    # it stands on the rock: no loose shadow below the foot
+            below = np.arange(cast.shape[0], dtype=np.float32)[:, None] - (ay + m)
+            cast *= np.exp(-np.maximum(below, 0) / 5.0)
+        _pool(cast, ax + m, ay + m + 1, _foot_width(mask if ay > h / 2 else mask[::-1]) * 1.1)
+        if planted:
+            there, part = window(floor, px - m, py - m, *cast.shape)
+            np.maximum(there, _contact(mask, m, round(ay))[part], there)
         there, part = window(fall, px - m, py - m, *cast.shape)
         np.maximum(there, cast[part], there)
         if big:
@@ -450,7 +524,7 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.
             np.maximum(there, shade[part], there)
     # Shadow over tint is blended in floats: 8-bit blits leave blotches where both are faint.
     film = _tint(world, rock)
-    dark = fall[pad:-pad, pad:-pad] * (pygame.surfarray.array_alpha(ground).T.astype(np.float32) / 255)
+    dark = np.maximum(fall[pad:-pad, pad:-pad] * rock, floor[pad:-pad, pad:-pad] * sand)
     keep = film[..., 3] * (1 - dark)
     film[..., :3] = ((np.array(_SHADE, np.float32) / 255 * dark[..., None] + film[..., :3] * keep[..., None])
                      / np.maximum(dark + keep, 1e-4)[..., None])
@@ -461,7 +535,8 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.
 
 
 def _group_art(img: np.ndarray, ay: float, w: int, h: int) -> pygame.Surface:
-    """Centre a draggable colony on its fixed canvas, foot PAD px above the lower edge."""
+    """Centre a draggable colony on its fixed canvas, foot PAD px above the lower edge, set in the sand."""
+    _bury(img, round(ay), w * 7 + h)
     out = pygame.Surface((w + 2 * art.PAD, h + 2 * art.PAD), pygame.SRCALPHA)
     out.blit(render.surface(img), (round((out.get_width() - img.shape[1]) / 2), round(h + art.PAD - ay)))
     return out
@@ -540,12 +615,12 @@ def build(world: World) -> Module:
     front = _tiles(surfaces["front"], 96)
     for tile, _ in front:
         tile.set_alpha(255, pygame.RLEACCEL)      # large clear and solid runs: cheaper to draw
-    ground = _ground(world)[0].convert_alpha()
+    rock, sand = (s.convert_alpha() for s in _ground(world))
     colonies = []
     for i, group in enumerate(GROUPS):
         amplitude = 3.5 if group.startswith("macroalgae") else 2.6 if group == "coral_soft" else 0.0
         colonies.append(_Colony(group, surfaces[group], i * 1.37, amplitude))
     return Module(layers=[_RearReef(_tiles(rear[0][0], 64, rear[0][1]),
                                  _tiles(rear[1][0], 64, rear[1][1])), _Sheets(Z.PLANTS_BACK, front),
-                          _Colonies(Z.PLANTS_BACK, colonies[:-1], ground),
-                          _Colonies(Z.PLANTS_FRONT, colonies[-1:], ground), *plants_marine_emersed.layers(world)])
+                          _Colonies(Z.PLANTS_BACK, colonies[:-1], rock, sand),
+                          _Colonies(Z.PLANTS_FRONT, colonies[-1:], rock, sand), *plants_marine_emersed.layers(world)])

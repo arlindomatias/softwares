@@ -52,6 +52,10 @@ class Fish:
     gut: float = 0.0          # food eaten but not yet excreted (ecosystem turns it into waste)
     alive: bool = True
     shelter: int = -1         # behavior: id of the cave (terrain.caves) the animal is inside, -1 = outside
+    # behavior, saltwater: opening the animal is passing through (cave id, mouth x, y, unit vector pointing out)
+    # and how far it has gone in (0 outside .. 1 deep inside: smaller, darker, all behind the rim)
+    rim: tuple[int, float, float, float, float] | None = None
+    recess: float = 0.0
     memory: dict[str, Any] = field(default_factory=dict)  # private scratch space of `behavior`
 
     @property

@@ -100,6 +100,7 @@ class Mind:
     cave_mode: str = "stay"       # stay | pass (tunnel)
     cave_route: list = field(default_factory=list)
     cave_exit: list = field(default_factory=list)
+    cave_gate: tuple | None = None  # saltwater: (spot outside, mouth) of the visit
     cave_i: int = 0
     cave_stay: float = 0.0
     cave_until: float = 0.0

@@ -77,6 +77,8 @@ CAPACITY = {"grotto": 6, "tunnel": 2, "hole": 1, "crevice": 2, "nest": 5, "burro
 KEEP_FREE = {("harlequin_rasbora", "grotto"): 4, ("panda_cory", "nest"): 2}
 OPEN = V(1.0, 0.25).normalize()     # outside of a one-mouth cave, as seen from the front
 APPROACH = 30.0                     # px outside the mouth where the visit starts / ends
+APPROACH_REEF = 46.0                # the same in saltwater: the head just reaches the hole
+RECESS_RATE = 2.2                   # 1/s, how fast an animal sinks into the dark of a hole (saltwater)
 
 
 def _pt(p) -> V:
@@ -101,7 +103,11 @@ def _outward(cave: Cave, mouth: V, towards_inside: V | None) -> V:
 def _approach(terrain, mouth: V, out: V) -> V:
     """A spot just outside a mouth: clear of the sand, of every hollow and of the screen edge."""
     dirs = [out, OPEN] + [V(1.0, 0.0).rotate(a) for a in range(0, 360, 45)]
-    for dist in (APPROACH, APPROACH * 1.7, APPROACH * 2.5):
+    near = APPROACH
+    if terrain.tank_id == "saltwater":
+        dirs.insert(1, V(-out.x, out.y))
+        near = APPROACH_REEF
+    for dist in (near, near * 1.7, near * 2.5):
         for cand in dirs:
             p = mouth + cand * dist
             if (6.0 < p.x < 1274.0 and p.y > 4.0 and not terrain.solid(p.x, p.y)
@@ -142,7 +148,7 @@ def reset(f: Fish, m: Mind, terrain=None) -> None:
         cave = terrain.caves[f.shelter]
         mouth = _pt(cave.mouths[0][:2])
         f.pos = _approach(terrain, mouth, _outward(cave, mouth, None))
-    f.shelter = -1
+    f.shelter, f.rim, f.recess = -1, None, 0.0
     m.cave_plan, m.cave_pause = None, 0.0
     m.cave, m.cave_phase, m.cave_route = -1, "", []
     if active:
@@ -217,11 +223,36 @@ def _inner(sys: "BehaviorSystem", cave: Cave) -> V:
     return base
 
 
-def _edge(cave: Cave) -> V:
-    """Inside the rim of the cave on its open side: a body centred here is half out of the hole."""
+def _edge(cave: Cave, out: V) -> V:
+    """Inside the rim of the cave on the side ``out``: a body centred here is half out of the hole."""
     c = _centroid(cave)
-    ext = max((_pt(p) - c).dot(OPEN) for p in cave.interior)
-    return c + OPEN * ext * 0.8
+    ext = max((_pt(p) - c).dot(out) for p in cave.interior)
+    return c + out * ext * 0.8
+
+
+def _set_rim(f: Fish, m: Mind, dt: float) -> None:
+    """Saltwater: tell ``creatures`` which opening the animal is passing and how deep it is."""
+    if m.cave_phase == "go" and m.cave_i == 0:
+        return
+    if m.cave_mode == "pass":
+        leaving = m.cave_i >= len(m.cave_route) - 2
+        gate, mouth = m.cave_route[-1 if leaving else 0], m.cave_route[-2 if leaving else 1]
+    else:
+        gate, mouth = m.cave_gate
+    out = gate - mouth
+    reach = out.length()
+    if reach < 1.0:
+        return
+    out /= reach
+    if m.cave_phase == "stay" and m.cave_mode != "half":
+        goal = 1.0
+    else:
+        goal = motion.clamp(0.6 * (reach - (f.pos - mouth).dot(out)) / reach, 0.0, 1.0)
+        if m.cave_mode == "half":
+            goal *= 0.7
+    step_ = RECESS_RATE * dt
+    f.recess += motion.clamp(goal - f.recess, -step_, step_)
+    f.rim = (m.cave, mouth.x, mouth.y, out.x, out.y)
 
 
 def start(sys: "BehaviorSystem", f: Fish, m: Mind, cave: Cave, mode: str, stay: float,
@@ -244,12 +275,15 @@ def start(sys: "BehaviorSystem", f: Fish, m: Mind, cave: Cave, mode: str, stay: 
             side = f.pos - mouth             # come in from the side the animal is on, never across the hollow
             if side.length_squared() > 400.0:
                 out = side.normalize()
+        if sys.marine:                       # animals lie level: always in and out sideways
+            out = V(math.copysign(1.0, f.pos.x - mouth.x), motion.clamp(out.y, -0.25, 0.25)).normalize()
         gate = _approach(sys.world.terrain, mouth, out)
+        m.cave_gate = (gate, mouth)
         route = [gate, mouth]
         if cave.kind == "tunnel" or cave.kind == "crevice":     # in along the passage a little
             route += [_pt(cave.path[1])] if len(cave.path) > 1 else []
         if mode == "half":
-            route = [gate, _edge(cave)]
+            route = [gate, mouth, _edge(cave, (gate - mouth).normalize())]
         else:
             route.append(_inner(sys, cave))
         m.cave_exit = [gate] if mode == "half" else [mouth, gate]
@@ -305,11 +339,29 @@ def _speed_for(m: Mind, f: Fish, inside: bool) -> float:
     return base
 
 
+def _face(f: Fish, m: Mind, free: float | None = None) -> float | None:
+    """Saltwater: into the hole head first, then turn round inside and look (or come) out."""
+    if f.rim is None or abs(f.rim[3]) < 0.3:
+        return free
+    out = 1.0 if f.rim[3] > 0 else -1.0
+    if m.cave_mode == "pass":
+        return out if m.cave_i >= len(m.cave_route) - 2 else -out
+    if m.cave_phase == "go":
+        return out if m.cave_i >= 2 and m.cave_mode == "half" else -out
+    if m.cave_phase == "stay" and m.cave_mode != "half" and f.recess < 0.95:
+        return -out
+    return out
+
+
 def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     """Run the visit plan of this animal. True if it controlled the animal this frame."""
     now = sys.now
     terrain = sys.world.terrain
     if not m.cave_phase:
+        if f.rim is not None:              # just out of a hole
+            f.recess -= RECESS_RATE * dt
+            if f.recess <= 0.0:
+                f.rim, f.recess = None, 0.0
         if f.shelter >= 0:                 # stale (loaded save): bring it out
             reset(f, m, terrain)
         if m.cave_plan is not None and now >= m.cave_plan[3]:      # called along by a mate
@@ -364,7 +416,8 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
         f.vel *= math.exp(-8.0 * dt)
         f.pos += f.vel * dt
         f.shelter = cave.id if terrain.in_cave(cave, f.pos.x, f.pos.y) else -1
-        motion.animate(f, dt, m.burst, 0.3, None, None, 0.6)
+        _set_rim(f, m, dt)
+        motion.animate(f, dt, m.burst, 0.3, _face(f, m), None, 0.6)
         f.state = "rest"
         return True
     if m.cave_phase == "stay":
@@ -410,6 +463,8 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
             nxt = f.pos + f.vel * dt
         f.pos.update(nxt)
     f.shelter = cave.id if terrain.in_cave(cave, f.pos.x, f.pos.y) else -1
+    if sys.marine and m.cave_phase == "go" and m.cave_i == 0:      # still in front of the rock, on its way
+        f.shelter = -1
     if m.cave_phase == "done":
         if f.shelter >= 0:               # ended inside (should not): leave through the mouth
             m.cave_phase, m.cave_route, m.cave_i = "out", list(m.cave_exit or [_pt(cave.mouths[0][:2])]), 0
@@ -429,7 +484,10 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     else:
         f.state = "cruise"
     face = (1.0 if f.vel.x >= 0 else -1.0) if abs(f.vel.x) > 3.0 else None
-    if still and m.cave_mode == "half":
+    if sys.marine:
+        _set_rim(f, m, dt)
+        face = _face(f, m, face)
+    elif still and m.cave_mode == "half":
         face = 1.0                          # head out of the hole
     motion.animate(f, dt, m.burst, 0.3 if still else 0.9, face, None, 0.6)
     return True

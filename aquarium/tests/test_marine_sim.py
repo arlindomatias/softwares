@@ -230,3 +230,41 @@ def test_marine_behaviour_identical_when_interleaved_with_freshwater():
         run(b, [bm], 1)
     assert [(f.pos.x, f.pos.y, f.state) for f in a.fish] == [(f.pos.x, f.pos.y, f.state) for f in solo.fish]
     assert all(b.terrain.water_top == 180 and f.pos.y >= 178 for f in b.fish if f.state != "gulp")
+
+
+# ------------------------------------------------------------------ caves
+@pytest.mark.parametrize("sid, kind, mode", [("royal_gramma", "grotto", "stay"), ("royal_gramma", "hole", "half"),
+                                             ("ocellaris_clownfish", "tunnel", "pass")])
+def test_cave_visit_slides_in_and_out_without_jumps(sid, kind, mode):
+    from aquarium.behavior import caves
+    w = marine()
+    mod = behavior.build(w)
+    run(w, [mod], 5)
+    brain = next(s for s in mod.systems if hasattr(s, "minds"))
+    i = next(i for i, f in enumerate(w.fish) if f.species.id == sid)
+    f, m = w.fish[i], brain.minds[i]
+    caves.reset(f, m, w.terrain)
+    cave = next(c for c in w.terrain.caves if c.kind == kind and caves.fits(w.terrain, f.species, f.length_px, c))
+    caves.start(brain, f, m, cave, mode, 2.0, brain.now, 40.0)
+    deepest, last = 0.0, 0.0
+    for _ in range(60 * 60):
+        run(w, [mod], 1)
+        assert abs(f.recess - last) < 0.06                      # sinks in smoothly
+        assert not (f.shelter >= 0 and f.rim is None)           # never cut off by a rim it did not reach
+        last = f.recess
+        deepest = max(deepest, last)
+        if not m.cave_phase and f.rim is None:
+            break
+    assert f.rim is None and f.recess == 0.0 and f.shelter == -1
+    assert (0.15 < deepest < 0.75) if mode == "half" else deepest > 0.9
+
+
+def test_contact_shadow_starts_at_the_foot():
+    np = pytest.importorskip("numpy")
+    from aquarium.scenery import plants_marine as P
+    mask = np.zeros((60, 80), np.float32)
+    mask[10:50, 30:50] = 1.0
+    dark = P._contact(mask, 20, 49)[:, 60]                      # the column through the middle of the foot
+    below = dark[20 + 50:]
+    assert below[0] > 0.35 and below[0] == below.max()          # darkest where it touches the sand
+    assert below[10:].max() < 0.1                               # and gone a few pixels further

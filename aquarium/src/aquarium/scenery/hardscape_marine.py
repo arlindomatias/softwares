@@ -111,7 +111,7 @@ class _CaveFronts:
             self.blits[cave.id] = (surf, area.topleft)
 
     def draw(self, screen: pygame.Surface, world: World) -> None:
-        used = {f.shelter for f in world.fish if f.shelter >= 0}
+        used = {f.shelter for f in world.fish if f.shelter >= 0} | {f.rim[0] for f in world.fish if f.rim}
         if not used:
             return
         screen.blits([self.blits[i] for i in sorted(used) if i in self.blits], doreturn=False)

@@ -109,9 +109,13 @@ def _place(cv: P.Canvas, kind, size: float, color, x: float, y: float, angle: fl
     win = P.window(x0, y0, x0 + w - 1, y0 + h - 1)
     if win[0].stop - win[0].start != h or win[1].stop - win[1].start != w:
         return
-    # Contact shadow below, then domed light on the shell.
-    sh = np.roll(P.box_blur(a, 2, 2), 2, axis=0)
-    cv.darken(win, sh * (1 - a) * 0.5)
+    # Sunk a little into the sand, with a tight contact shadow; then domed light on the shell.
+    row = np.arange(h, dtype=np.float32)[:, None]
+    low = np.where((a > 0.4).any(0), h - 1 - (a > 0.4)[::-1].argmax(0), -9)
+    line = np.minimum(low, low.max() - 2.0 + np.linspace(*rng.uniform(-0.8, 0.8, 2), w))
+    a *= P.clip01(line - row + 0.5)
+    sh = np.roll(P.box_blur(a, 1, 2), 1, axis=0)
+    cv.darken(win, sh * (1 - a) * 0.6)
     height = P.box_blur(a, 1, 2) * size * 1.2
     lit = P.shade(height, ambient=0.6, diffuse=0.62)
     rim = P.clip01(a - P.box_blur(a, 1, 1)) * 2.0

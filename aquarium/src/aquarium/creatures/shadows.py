@@ -33,12 +33,12 @@ class MarineShadows:
         step = max(1, min(LIGHT_STEPS, round(light * LIGHT_STEPS)))
         return step / LIGHT_STEPS
 
-    def draw(self, screen: pygame.Surface, f, world, half_h: float) -> None:
+    def draw(self, screen: pygame.Surface, f, world, half_h: float, strength: float = 1.0) -> None:
         """Draw the shadow of animal ``f`` (alive or dead) if it is close to a surface."""
         t = world.terrain
         x, y = f.pos.x, f.pos.y
         length = f.length_px
-        lit = self._lit(world.light)
+        lit = self._lit(world.light) * strength
         crawler = f.species.kind in ("shrimp", "snail")
         if crawler:
             w = max(6, int(length * 0.9) // 2 * 2)
