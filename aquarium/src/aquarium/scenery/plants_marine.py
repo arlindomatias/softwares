@@ -18,6 +18,7 @@ from aquarium.core.cache import cached_surfaces
 from aquarium.core.protocols import Module
 from aquarium.core.terrain import boulder_polygon
 
+from . import plants_marine_anemone as anemone
 from . import plants_marine_art as art
 from . import plants_marine_emersed
 from . import plants_marine_forms as forms
@@ -293,6 +294,8 @@ def _plan(world: World) -> list[tuple]:
     for x, kind, w, h, color in ((30, "leather", 62, 50, (192, 154, 122)), (470, "acro", 128, 150, (198, 140, 116)),
                                  (712, "mushroom", 88, 42, (150, 148, 92))):
         plan.append((kind, w, h, color, rng.randrange(1 << 20), x, terrain.substrate_y(x) + 1 + _SINK, 0.0))
+    ax, ay, aw, ah = terrain.anemone                   # its ledge is taken; the other places stay as they were
+    plan = [p for p in plan if not (abs(p[5] - ax) < aw * 0.40 and ay - ah < p[6] < ay + 22)]
     return sorted(plan, key=lambda item: item[6])
 
 
@@ -501,7 +504,7 @@ def _foot_width(mask: np.ndarray) -> float:
     return (cols[-1] - cols[0]) / 2 + 3 if len(cols) else 8.0
 
 
-def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> tuple[pygame.Surface, pygame.Surface]:
+def _paint_front(world: World, plan: list[tuple], art3d: list[tuple], home: tuple) -> tuple[pygame.Surface, pygame.Surface]:
     """All fixed colonies, back to front, with their shadows on rock, sand and on each other;
     and the colonies alone."""
     rock, sand = (_coverage(s) for s in _ground(world))
@@ -517,6 +520,10 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> tuple[p
         y1, x1 = min(field.shape[0], y + pad + h), min(field.shape[1], x + pad + w)
         return field[y0:y1, x0:x1], (slice(y0 - y - pad, y1 - y - pad), slice(x0 - x - pad, x1 - x - pad))
 
+    mask, (px, py), foot = home                       # the anemone moves; only its shadow is painted here
+    cast = _lay(mask, 26, foot, True)
+    there, part = window(fall, px - 26, py - 26, *cast.shape)
+    np.maximum(there, cast[part], there)
     for (_, w, _, _, _, x, y, _), (img, ax, ay) in zip(plan, art3d):
         px, py = round(x - ax), round(y - ay)
         planted = y > world.terrain.substrate_y(x)
@@ -603,6 +610,7 @@ def _tiles(sheet: pygame.Surface, size: int = 64,
 
 def build(world: World) -> Module:
     """Marine art has a separate deterministic disk cache."""
+    loops, *home = anemone.load(world)
 
     def paint() -> dict[str, pygame.Surface]:
         plan, back = _plan(world), _back_plan(world)
@@ -628,7 +636,7 @@ def build(world: World) -> Module:
             rear.blit(art.depth(sheet, *_DEPTH[n]), (0, 0))
         rear.blit(keep, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         surfaces["rear"] = rear
-        surfaces["front"], surfaces["cover"] = _paint_front(world, plan, models[len(GROUPS):])
+        surfaces["front"], surfaces["cover"] = _paint_front(world, plan, models[len(GROUPS):], home)
         return {key: surf.convert_alpha() for key, surf in surfaces.items()}
 
     surfaces = cached_surfaces("plants_saltwater", world.seed, paint)
@@ -638,11 +646,12 @@ def build(world: World) -> Module:
     rock, sand = (s.convert_alpha() for s in _ground(world))
     world.bare_rock = pygame.mask.from_surface(rock, 200)
     world.bare_rock.erase(pygame.mask.from_surface(surfaces["cover"], 60), (0, 0))
+    world.bare_rock.erase(pygame.mask.from_surface(_shade_surface(home[0]), 60), home[1])
     colonies = []
     for i, group in enumerate(GROUPS):
         amplitude = 3.5 if group.startswith("macroalgae") else 2.6 if group == "coral_soft" else 0.0
         colonies.append(_Colony(group, surfaces[group], i * 1.37, amplitude))
     return Module(layers=[_Sheets(Z.BACK_MID, _tiles(surfaces["rear"])), hair.HairLayer(world),
-                          _Sheets(Z.PLANTS_BACK, front),
+                          _Sheets(Z.PLANTS_BACK, front), *loops,
                           _Colonies(Z.PLANTS_BACK, colonies[:-1], rock, sand),
                           _Colonies(Z.PLANTS_FRONT, colonies[-1:], rock, sand), *plants_marine_emersed.layers(world)])

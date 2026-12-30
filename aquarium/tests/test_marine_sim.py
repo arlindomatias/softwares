@@ -323,3 +323,51 @@ def test_marine_snails_stay_on_sand_stones_or_the_end_panes():
             on_pane = min(f.pos.x, C.WIDTH - f.pos.x) < 60.0
             ground = min(w.terrain.floor_y(f.pos.x + d) for d in (-14, 0, 14))   # the stone it climbs
             assert on_pane or f.pos.y > ground - 40.0, f.pos
+
+
+# ------------------------------------------------------------------ clownfish and their anemone
+def _clowns(w):
+    x, y, wide, high = w.terrain.anemone
+    pair = [f for f in w.fish if f.species.id == "ocellaris_clownfish"]
+    home = pygame.Rect(x - wide * 0.7, y - 1.2 * high, wide * 1.4, 1.2 * high)
+    return pair, home
+
+
+def test_clownfish_come_and_go_from_their_anemone():
+    w = marine()
+    mod = behavior.build(w)
+    pair, home = _clowns(w)
+    assert len(pair) == 2
+    run(w, [mod], 20 * 30, dt=1 / 20)
+    inside = steps = 0
+    far = 0.0
+    for _ in range(20 * 600):
+        before = [(V(f.pos), f.depth) for f in pair]
+        run(w, [mod], 1, dt=1 / 20)
+        for f, (pos, depth) in zip(pair, before):
+            steps += 1
+            inside += home.collidepoint(f.pos)
+            far = max(far, abs(f.pos.x - home.centerx))
+            assert f.pos.distance_to(pos) < 30.0
+            if home.collidepoint(f.pos) and home.collidepoint(pos) and f.shelter < 0:
+                assert f.depth < C.PROP_DEPTH                       # among the tentacles, never over them
+    assert 0.35 < inside / steps < 0.97 and far > 100.0
+
+
+def test_clownfish_hide_and_sleep_in_their_anemone():
+    w = marine()
+    mod = behavior.build(w)
+    pair, home = _clowns(w)
+    run(w, [mod], 60 * 5)
+    w.events.emit(E.TAP_GLASS, pos=V(pair[0].pos), strength=1.0)
+    run(w, [mod], 60 * 3)
+    for _ in range(60 * 4):
+        run(w, [mod], 1)
+        assert all(home.collidepoint(f.pos) for f in pair), [f.pos for f in pair]
+    night = World(seed=1, start_hour=23.5, tank_id="saltwater")
+    mod = behavior.build(night)
+    pair, home = _clowns(night)
+    run(night, [mod], 20 * 90, dt=1 / 20)
+    for _ in range(20 * 60):
+        run(night, [mod], 1, dt=1 / 20)
+        assert all(home.collidepoint(f.pos) for f in pair)

@@ -195,6 +195,7 @@ class Terrain:
         self.lamps: list = []        # marine only: lamp pods, mangroves and epiphytes (core/marine.py)
         self.mangroves: list = []
         self.epiphytes: list = []
+        self.anemone: tuple | None = None    # marine only: foot x, y, width, height
         self.has_diver = self.tank_id == "freshwater"
         self.has_waterfall = self.tank_id == "freshwater"
         self._rock_templates = ROCKS
@@ -208,6 +209,7 @@ class Terrain:
             self.lamps = marine.LAMPS
             self.mangroves = marine.MANGROVES
             self.epiphytes = marine.EPIPHYTES
+            self.anemone = marine.ANEMONE
             self.substrate_points = marine.SUBSTRATE_POINTS
             self._rock_templates = marine.ROCKS
             self.caves = [_marine_cave(i, *cave) for i, cave in enumerate(marine.CAVES)]

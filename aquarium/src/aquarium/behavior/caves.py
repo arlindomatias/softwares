@@ -61,8 +61,7 @@ MARINE_USE: dict[str, dict] = {
                          night=("grotto", "hole", "nest"), startle=(("grotto", "hole", "nest"), 0.9)),
     "firefish": dict(per=[(("hole", "crevice"), "stay", 400.0, (10, 40))],
                      night=("hole", "crevice", "grotto"), startle=(("hole", "crevice", "grotto"), 0.95)),
-    "ocellaris_clownfish": dict(per=[(("tunnel",), "pass", 640.0, (0, 0), True)],
-                                startle=(("grotto",), 0.3)),
+    "ocellaris_clownfish": dict(per=[(("tunnel",), "pass", 640.0, (0, 0), True)]),     # hides in its anemone
     "banggai_cardinal": dict(per=[(("tunnel",), "pass", 1200.0, (0, 0), True),
                                   (("grotto",), "stay", 1000.0, (20, 60), True)],
                              night=("grotto",), startle=(("grotto", "tunnel"), 0.6)),

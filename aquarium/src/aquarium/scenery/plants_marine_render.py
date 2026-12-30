@@ -136,10 +136,12 @@ class Scene:
             np.broadcast_to(np.asarray(cav, F), k).ravel()))
 
     def render(self, w: int, h: int, lean: float = 0.0, seed: int = 0,
-               gloss: float = 0.05, held: bool = False) -> tuple[np.ndarray, float, float]:
+               gloss: float = 0.05, held: bool = False, box: tuple | None = None,
+               split: int | None = None) -> tuple:
         """RGBA floats fitted inside w by h, and the pixel of them that sits on the ground.
 
-        A `held` plant keeps its true size and hangs from (or stands on) its own origin."""
+        A `held` plant keeps its true size and hangs from (or stands on) its own origin. `box` fixes the
+        picture (x0, x1, y0, y1 on screen) so that frames match; see `render_split` for `split`."""
         p, n, rgb, glow, cav = (np.concatenate(c) for c in zip(*self.parts))
         if lean:
             c, s = math.cos(lean), math.sin(lean)
@@ -147,6 +149,8 @@ class Scene:
             p, n = p @ turn, n @ turn
         sx, sy, sz = p[:, 0], p @ UP, p @ EYE
         x0, x1, y0, y1 = (float(v) for v in (sx.min(), sx.max(), sy.min(), sy.max()))
+        if box:
+            x0, x1, y0, y1 = box
         k = 1.0 if held else min(w / (x1 - x0), h / (y1 - y0), 1.12)
         w, h = int((x1 - x0) * k) + 4, int((y1 - y0) * k) + 4
         W, H = w * SS, h * SS
@@ -198,10 +202,17 @@ class Scene:
         a = out[..., 3:]
         c = np.clip(out[..., :3] / np.maximum(a, 1e-4), 0, 1) ** (1 / 2.2)
         out = np.concatenate([c, np.clip(a, 0, 1)], 2)
+        if split is not None:
+            share = blur((win.reshape(H, W) >= split).astype(F), SS * 0.30).reshape(h, SS, w, SS).mean((1, 3))
+            return out, np.clip(share / np.maximum(a[..., 0], 1e-4), 0, 1), 2 - x0 * k, 2 + y1 * k
         if held or abs(lean) > 0.5:                   # grows sideways or hangs: held at its own root
             return out, 2 - x0 * k, 2 + y1 * k
         self._sink(out, seed)
         return out, 2 - x0 * k, h - 7
+
+    def render_split(self, split: int, box: tuple, gloss: float = 0.05) -> tuple[np.ndarray, np.ndarray, float, float]:
+        """As a held `render` in a fixed box, plus the share of every pixel owned by samples from `split` on."""
+        return self.render(0, 0, gloss=gloss, held=True, box=box, split=split)
 
     @staticmethod
     def _close(win: np.ndarray, zb: np.ndarray) -> np.ndarray:
