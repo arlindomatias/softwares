@@ -1,4 +1,4 @@
-//! No network client may enter the dependency graph unseen. It reads
+//! No further network client may enter the dependency graph unseen. It reads
 //! Cargo.lock, so it covers every platform and development dependency.
 
 use std::collections::BTreeSet;
@@ -36,7 +36,6 @@ const CLIENTS: &[&str] = &[
     "quinn",
     "reqwest",
     "russh",
-    "rustls",
     "sentry",
     "smol",
     "socket2",
@@ -46,7 +45,6 @@ const CLIENTS: &[&str] = &[
     "tokio-tungstenite",
     "trust-dns-resolver",
     "tungstenite",
-    "ureq",
     "websocket",
     "zeromq",
     "zmq",
@@ -63,6 +61,9 @@ const CAPABLE: &[(&str, &[&str])] = &[
         &["async-process", "async-signal", "mundy", "zbus"],
     ),
     ("async-process", &["zbus"]),
+    // Catalog and packs, on request only. See docs/RESOURCES.md.
+    ("ureq", &["nativefy-resources"]),
+    ("rustls", &["ureq"]),
     // Only for WebAssembly, which is not built.
     ("tokio", &["js-sys"]),
 ];
@@ -89,7 +90,7 @@ fn packages() -> Vec<(&'static str, Vec<&'static str>)> {
 }
 
 #[test]
-fn no_network_client_is_locked() {
+fn no_other_network_client_is_locked() {
     let packages = packages();
     assert!(packages.iter().any(|(name, _)| *name == "nativefy-core"));
     let found: Vec<&str> = packages

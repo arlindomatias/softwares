@@ -415,6 +415,14 @@ Depends on NAT-013.
 - [ ] Run T11 and T12 with interrupted, incompatible and disabled resources.
 - [ ] **Acceptance** — No automatic download. Both bundled variants still work after failed updates.
 
+Progress, 2026-12-30. [Design](RESOURCES.md).
+
+- Done in `crates/nativefy-resources`: signed catalog, download, install, update, going back, disabling and removal.
+- `tests/packs.rs` covers T11. `tests/fetch.rs` covers T12 for downloads. Twenty deliberate faults each failed a test.
+- One download from GitHub over real TLS matched its digest. It is an ignored test.
+- Open: the settings panel, Check for updates and the engine reading enabled packs.
+- Open: the signing key and the first published catalog. Both need the maintainer.
+
 ### NAT-020 — Ship scientific profiles
 
 Depends on NAT-014, NAT-019.

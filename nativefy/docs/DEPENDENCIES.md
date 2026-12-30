@@ -231,6 +231,31 @@ NAT-016 adds no dependency. The tray uses `zbus`.
 
 - `ksni` was considered for the tray. The protocol took about 500 lines here.
 
+## Packs and downloads
+
+Adopted on 2026-12-30 for NAT-019. Each was the latest stable release on crates.io that day, except `sha2`. Pinned in `crates/nativefy-resources/Cargo.toml`.
+
+| Crate | Version | License | Purpose |
+|---|---|---|---|
+| `minisign-verify` | 0.3.2 | MIT | Check the signature of the catalog. No dependencies. |
+| `sha2` | 0.10.9 | MIT or Apache-2.0 | Digest of each pack. Already linked through Harper. |
+| `ureq` | 3.6.1 | MIT or Apache-2.0 | Blocking HTTPS client. Only the `rustls` feature. |
+| `minisign` | 0.11.0 | MIT | Tests only. Signs made-up catalogs. |
+
+`ureq` brings `rustls` 0.23.49, `aws-lc-rs` 1.20.0 and `webpki-roots` 1.0.12. `aws-lc-sys` compiles C code. Its terms are ISC, Apache-2.0, MIT and BSD-3-Clause. `webpki-roots` is CDLA-Permissive-2.0.
+
+Alternatives considered:
+
+- `reqwest`. It needs an async runtime, which nothing here uses.
+- The `curl` program. It is not on every system, and cancelling it is harder.
+- `ring` in place of `aws-lc-rs`. It is smaller, but `ureq` does not choose it by default.
+- Only a checksum. It would come from the same place as the pack.
+
+Limits:
+
+- The certificates are compiled in. A company proxy with its own certificate will fail.
+- Before the window links this crate, its notices must enter the package.
+
 ## Procurement checklist
 
 1. Record purpose, alternatives, maintenance, native runtime requirements, feature flags, size and benchmark impact. Prefer Rust. Accept justified C/C++ dependencies. Avoid requiring Java, Node or Python on end-user systems.
@@ -243,10 +268,11 @@ Reference specifications for implementation include [XDG directories](https://sp
 
 ## Network capability (NAT-012)
 
-A test reads `Cargo.lock` and refuses known network client crates. None is locked. Some locked crates can open sockets. The test fixes who uses them.
+A test reads `Cargo.lock` and refuses known network client crates. Since NAT-019 `ureq` is the one exception. Some locked crates can open sockets. The test fixes who uses them.
 
 | Crate | Used by | Why it is present |
 |---|---|---|
+| ureq, rustls | nativefy-resources | Catalog and packs, on request only |
 | zbus | mundy, nativefy-platform | Session bus: color scheme, single instance, shortcut |
 | async-io | zbus, mundy, async-process, async-signal | Socket readiness for that bus |
 | async-process | zbus | Process transports of that bus |
