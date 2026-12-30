@@ -181,7 +181,7 @@ CAUSTIC_GAIN = 1.0
 NET_LAYERS = ((1.0, 4.9, 5.0, 0.85, 0), (1.73, 7.3, -3.1, 0.7, 13))
 
 
-def caustic_frames(seed: int, tint: tuple = (190.0, 232, 196)) -> list[pygame.Surface]:
+def caustic_frames(seed: int, tint: tuple = (190.0, 232, 196), soft: bool = False) -> list[pygame.Surface]:
     """Tileable, looping caustic net: ridges between drifting Voronoi cells, domain warped."""
     rng = np.random.default_rng(seed)
     nx, ny = 6, 5
@@ -213,7 +213,8 @@ def caustic_frames(seed: int, tint: tuple = (190.0, 232, 196)) -> list[pygame.Su
         # Uneven brightness along the net, so it never reads as a honeycomb.
         line *= 0.62 + 0.75 * (0.5 + 0.5 * np.sin(tau * (xx / TILE_W + 2 * yy / TILE_H) + a)
                                * np.cos(tau * (2 * xx / TILE_W - yy / TILE_H) - a))
-        frames.append(surface_rgb(line[:, :, None] * np.array(tint)))
+        img = surface_rgb(line[:, :, None] * np.array(tint))
+        frames.append(pygame.transform.box_blur(img, 1) if soft else img)
     return frames
 
 
@@ -329,6 +330,11 @@ class Caustics:
         sub = np.array([terrain.substrate_y(x) for x in range(W)], np.float32)
         on_sand = np.arange(H)[:, None] >= sub[None, :] - 2
         sand = 1.1 * patch * np.clip(1.1 - (np.arange(H)[:, None] - sub[None, :]) / 75.0, 0.0, 1.0)
+        if prof.marine:
+            # Faint shimmer on rock, fading with depth, and kept inside the painted outline (no bright rims).
+            core = pygame.transform.box_blur(surface_rgb(np.repeat(np.where(solid, 255.0, 0.0)[:, :, None], 3, axis=2)), 4)
+            core = smoothstep(pygame.surfarray.array_red(core).T.astype(np.float32) / 255.0, 0.85, 1.0)
+            weight = weight * prof.rock_gain * (1.0 - 0.6 * depth) * core
         weight = np.where(on_sand, np.maximum(weight, sand) * 0.75 * prof.sand_gain, weight)
         yy, xx = np.arange(H, dtype=np.float32)[:, None], np.arange(W, dtype=np.float32)[None, :]
         lamp = np.exp(-(((xx - 760.0) / 640.0) ** 2 + ((yy - TOP) / 760.0) ** 2))

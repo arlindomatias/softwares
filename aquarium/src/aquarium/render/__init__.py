@@ -22,7 +22,7 @@ from .water import Caustics, Room, RockHaze, Surface, WaterBack, caustic_frames
 def make_assets(world, prof: Profile = FRESH) -> dict:
     """Every expensive static texture of the package (painted once, then cached on disk)."""
     assets = {}
-    for i, frame in enumerate(caustic_frames(world.seed + 5, prof.caustic)):
+    for i, frame in enumerate(caustic_frames(world.seed + 5, prof.caustic, prof.marine)):
         assets[f"caustic{i:02d}"] = frame
     assets.update(Room.make(prof))
     assets.update(RockHaze.make(world.terrain, prof))

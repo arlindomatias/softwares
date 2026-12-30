@@ -51,17 +51,26 @@ USE: dict[str, dict] = {
     "red_devil_crab": dict(per=(("burrow", "crevice"), "stay", 600.0, (30, 120)),
                            startle=(("burrow", "crevice"), 0.60)),
     "dart_frog": dict(per=(("burrow",), "stay", 500.0, (15, 45)), night=("burrow",)),
-    # saltwater: every marine cave is a "grotto" (see core/terrain.py)
-    "ocellaris_clownfish": dict(startle=(("grotto",), 0.35)),
-    "royal_gramma": dict(per=(("grotto",), "stay", 240.0, (20, 70)), night=("grotto",),
-                         startle=(("grotto",), 0.85)),
-    "firefish": dict(per=(("grotto",), "stay", 420.0, (10, 40)), night=("grotto",),
-                     startle=(("grotto",), 0.95)),
-    "banggai_cardinal": dict(per=(("grotto",), "stay", 600.0, (20, 60)), night=("grotto",),
-                             startle=(("grotto",), 0.5)),
-    "cleaner_shrimp": dict(),     # a reef crawler: it tail-flicks along the rock, never crosses open water
-    "trochus_snail": dict(startle=(("grotto",), 0.15)),
 }
+# Saltwater tables (selected by ``sys.marine``). ``per`` is a list of (kinds, mode, mean seconds between visits
+# while awake, stay s[, group]); mode "half" sits at the rim, half out of its hole, facing out; ``group`` calls
+# the mates of the same species along.
+MARINE_USE: dict[str, dict] = {
+    "royal_gramma": dict(per=[(("grotto", "hole", "nest"), "stay", 300.0, (25, 80)),
+                              (("hole", "grotto", "nest"), "half", 220.0, (30, 90))],
+                         night=("grotto", "hole", "nest"), startle=(("grotto", "hole", "nest"), 0.9)),
+    "firefish": dict(per=[(("hole", "crevice"), "stay", 400.0, (10, 40))],
+                     night=("hole", "crevice", "grotto"), startle=(("hole", "crevice", "grotto"), 0.95)),
+    "ocellaris_clownfish": dict(per=[(("tunnel",), "pass", 640.0, (0, 0), True)],
+                                startle=(("grotto",), 0.3)),
+    "banggai_cardinal": dict(per=[(("tunnel",), "pass", 1200.0, (0, 0), True),
+                                  (("grotto",), "stay", 1000.0, (20, 60), True)],
+                             night=("grotto",), startle=(("grotto", "tunnel"), 0.6)),
+    "cleaner_shrimp": dict(per=[(("nest", "hole"), "stay", 450.0, (15, 45))]),
+    "trochus_snail": dict(per=[(("hole",), "stay", 900.0, (40, 120))], startle=(("hole",), 0.2)),
+}
+FIT = 0.85                  # share of the drawn half height that must pass a mouth radius (saltwater)
+CRAWL_UP = 140.0            # shrimp and snails only use mouths this close above the floor (saltwater)
 REACH = {"trochus_snail": 250.0, "cleaner_shrimp": 450.0, "nerite_snail": 250.0, "dart_frog": 250.0, "cherry_shrimp": 450.0, "amano_shrimp": 450.0, "red_devil_crab": 400.0}
 CAPACITY = {"grotto": 6, "tunnel": 2, "hole": 1, "crevice": 2, "nest": 5, "burrow": 1}
 # places kept free for the species that own the cave (gourami/betta, ram pair)
@@ -97,6 +106,10 @@ def _approach(terrain, mouth: V, out: V) -> V:
             p = mouth + cand * dist
             if (6.0 < p.x < 1274.0 and p.y > 4.0 and not terrain.solid(p.x, p.y)
                     and terrain.cave_at(p.x, p.y) is None):
+                if terrain.tank_id == "saltwater":      # well clear of the rim, so the shelter flag never flickers
+                    q = p + cand * 14.0
+                    if terrain.cave_at(q.x, q.y) is not None or terrain.solid(q.x, q.y):
+                        continue
                 return p
     return V(mouth)
 
@@ -130,6 +143,7 @@ def reset(f: Fish, m: Mind, terrain=None) -> None:
         mouth = _pt(cave.mouths[0][:2])
         f.pos = _approach(terrain, mouth, _outward(cave, mouth, None))
     f.shelter = -1
+    m.cave_plan, m.cave_pause = None, 0.0
     m.cave, m.cave_phase, m.cave_route = -1, "", []
     if active:
         _release(f, m)
@@ -146,6 +160,21 @@ def _release(f: Fish, m: Mind) -> None:
     f.vel = V()
 
 
+def _use(sys: "BehaviorSystem", f: Fish) -> dict | None:
+    return (MARINE_USE if sys.marine else USE).get(f.species.id)
+
+
+def fits(terrain, sp, length_px: float, cave: Cave) -> bool:
+    """Saltwater: the drawn body passes the smallest mouth, and crawlers can reach the mouth over the rock."""
+    half = length_px * sp.body_ratio * 0.5 * FIT
+    if min(m[2] for m in cave.mouths) < half:
+        return False
+    if sp.kind in ("shrimp", "snail"):
+        x, y = cave.mouths[0][:2]
+        return y >= terrain.floor_y(x) - CRAWL_UP
+    return True
+
+
 def pick_cave(sys: "BehaviorSystem", f: Fish, kinds: tuple[str, ...],
               far: bool = False) -> Cave | None:
     terrain = sys.world.terrain
@@ -158,7 +187,7 @@ def pick_cave(sys: "BehaviorSystem", f: Fish, kinds: tuple[str, ...],
     tiny = sp.length_cm <= 2.6
     best = []
     for c in pool:
-        if c.kind not in kinds:
+        if c.kind not in kinds or (sys.marine and not fits(terrain, sp, f.length_px, c)):
             continue
         cap = CAPACITY[c.kind] * (2 if tiny and c.kind in ("hole", "crevice") else 1)
         if use.get(c.id, 0) >= cap - KEEP_FREE.get((sp.id, c.kind), 0):
@@ -188,6 +217,13 @@ def _inner(sys: "BehaviorSystem", cave: Cave) -> V:
     return base
 
 
+def _edge(cave: Cave) -> V:
+    """Inside the rim of the cave on its open side: a body centred here is half out of the hole."""
+    c = _centroid(cave)
+    ext = max((_pt(p) - c).dot(OPEN) for p in cave.interior)
+    return c + OPEN * ext * 0.8
+
+
 def start(sys: "BehaviorSystem", f: Fish, m: Mind, cave: Cave, mode: str, stay: float,
           now: float, speed: float, night: bool = False) -> None:
     path = [_pt(p) for p in cave.path]
@@ -204,12 +240,19 @@ def start(sys: "BehaviorSystem", f: Fish, m: Mind, cave: Cave, mode: str, stay: 
         mouth = min(mouths, key=lambda p: f.pos.distance_to(p))
         inside = path[min(range(len(path)), key=lambda i: path[i].distance_to(mouth))]
         out = _outward(cave, mouth, inside if inside.distance_squared_to(mouth) > 1.0 else None)
+        if sys.marine and mode != "half" and cave.kind in ("grotto", "hole", "nest"):
+            side = f.pos - mouth             # come in from the side the animal is on, never across the hollow
+            if side.length_squared() > 400.0:
+                out = side.normalize()
         gate = _approach(sys.world.terrain, mouth, out)
         route = [gate, mouth]
         if cave.kind == "tunnel" or cave.kind == "crevice":     # in along the passage a little
             route += [_pt(cave.path[1])] if len(cave.path) > 1 else []
-        route.append(_inner(sys, cave))
-        m.cave_exit = [mouth, gate]
+        if mode == "half":
+            route = [gate, _edge(cave)]
+        else:
+            route.append(_inner(sys, cave))
+        m.cave_exit = [gate] if mode == "half" else [mouth, gate]
         home = _home_point(sys, f, m, gate)
         if home is not None:
             m.cave_exit.append(home)
@@ -219,6 +262,14 @@ def start(sys: "BehaviorSystem", f: Fish, m: Mind, cave: Cave, mode: str, stay: 
     m.cave_dead = now + 150.0 + stay + (14000.0 if night else 0.0)
 
 
+def _call_group(sys: "BehaviorSystem", f: Fish, cave: Cave, mode: str, stay: float, now: float) -> None:
+    delay = 0.0
+    for o, om in zip(sys.fish, sys.minds):
+        if o is not f and o.species.id == f.species.id and om.cave_phase == "" and om.cave_plan is None:
+            delay += sys.cave_rng.uniform(1.5, 4.5)
+            om.cave_plan = (cave.id, mode, stay, now + delay)
+
+
 def _can_visit(sys: "BehaviorSystem", f: Fish, m: Mind, now: float) -> bool:
     return (m.cave_phase == "" and not sys.fleeing(m)
             and now >= m.hide_until and f.hunger < 0.85 and f.state not in ("feed", "gulp", "flee"))
@@ -226,7 +277,7 @@ def _can_visit(sys: "BehaviorSystem", f: Fish, m: Mind, now: float) -> bool:
 
 def startle(sys: "BehaviorSystem", f: Fish, m: Mind, now: float) -> None:
     """Tap on the glass: some animals dash to the nearest cave that fits."""
-    use = USE.get(f.species.id)
+    use = _use(sys, f)
     if not use or "startle" not in use or m.cave_phase or f.shelter >= 0:
         return
     kinds, prob = use["startle"]
@@ -261,9 +312,19 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     if not m.cave_phase:
         if f.shelter >= 0:                 # stale (loaded save): bring it out
             reset(f, m, terrain)
+        if m.cave_plan is not None and now >= m.cave_plan[3]:      # called along by a mate
+            cid, mode, stay, _ = m.cave_plan
+            m.cave_plan = None
+            c = terrain.caves[cid] if cid < len(terrain.caves) else None
+            if (c is not None and _can_visit(sys, f, m, now) and fits(terrain, f.species, f.length_px, c)
+                    and sys.cave_use.get(cid, 0) < CAPACITY[c.kind]
+                    and senses.activity(sys.world.light) >= m.wake_level):
+                sys.cave_use[cid] = sys.cave_use.get(cid, 0) + 1
+                start(sys, f, m, c, mode, stay, now, _speed_for(m, f, False))
+                return False
         if now < m.cave_next:
             return False
-        use = USE.get(f.species.id)
+        use = _use(sys, f)
         m.cave_next = now + sys.cave_rng.uniform(2.0, 6.0)
         if not use or not _can_visit(sys, f, m, now):
             return False
@@ -278,13 +339,18 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
             return False
         per = use.get("per")
         if per and not asleep:
-            kinds, mode, every, (lo, hi) = per
-            if sys.cave_rng.random() < 4.0 / every:
-                cave = pick_cave(sys, f, kinds)
-                if cave is not None:
+            for entry in (per if isinstance(per, list) else [per]):
+                kinds, mode, every, (lo, hi) = entry[:4]
+                if sys.cave_rng.random() < 4.0 / every:
+                    cave = pick_cave(sys, f, kinds)
+                    if cave is None:
+                        continue
+                    stay = sys.cave_rng.uniform(lo, hi)
                     sys.cave_use[cave.id] = sys.cave_use.get(cave.id, 0) + 1
-                    start(sys, f, m, cave, mode, sys.cave_rng.uniform(lo, hi), now,
-                          _speed_for(m, f, False))
+                    start(sys, f, m, cave, mode, stay, now, _speed_for(m, f, False))
+                    if len(entry) > 4 and entry[4]:                # the group comes along, one after another
+                        _call_group(sys, f, cave, mode, stay, now)
+                    break
         return False
 
     cave = terrain.caves[m.cave]
@@ -294,13 +360,20 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
         reset(f, m, terrain)
         m.cave_next = now + 60.0
         return False
+    if sys.marine and now < m.cave_pause:        # turning in at the gate / peeking out of the mouth
+        f.vel *= math.exp(-8.0 * dt)
+        f.pos += f.vel * dt
+        f.shelter = cave.id if terrain.in_cave(cave, f.pos.x, f.pos.y) else -1
+        motion.animate(f, dt, m.burst, 0.3, None, None, 0.6)
+        f.state = "rest"
+        return True
     if m.cave_phase == "stay":
         awake = (senses.activity(sys.world.light) >= m.wake_level if f.species.habitat != "land"
                  else senses.activity(sys.world.light) >= 0.3)
         done = (awake if m.cave_night else now >= m.cave_until) or f.hunger > 0.9
         if done:
             m.cave_phase, m.cave_route, m.cave_i = "out", list(m.cave_exit), 0
-        elif now >= m.cave_hold:             # shift a little inside
+        elif now >= m.cave_hold and m.cave_mode != "half":             # shift a little inside
             m.cave_hold = now + sys.cave_rng.uniform(5.0, 10.0)
             m.cave_route, m.cave_i = [_inner(sys, cave)], 0
     target = m.cave_route[m.cave_i] if m.cave_route else f.pos
@@ -308,11 +381,16 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     dist = off.length()
     inside = f.shelter >= 0
     speed = m.cave_speed if not inside else min(m.cave_speed, _speed_for(m, f, True))
+    if sys.marine:
+        speed = min(speed, dist * 3.0 + 9.0)     # ease into each waypoint
     if m.cave_phase == "stay" and dist < 2.0:
         speed = 0.0
     if dist <= max(2.0, speed * dt):
         f.pos.update(target)
         if m.cave_i + 1 < len(m.cave_route):
+            if sys.marine and m.cave_mode == "stay" and m.cave_i == 0 and m.cave_phase in ("go", "out"):
+                span = (0.5, 1.2) if m.cave_phase == "go" else (1.0, 2.6)    # turn in / peek out
+                m.cave_pause = now + sys.cave_rng.uniform(*span)
             m.cave_i += 1
         elif m.cave_phase == "go":
             if m.cave_mode == "pass":
@@ -326,7 +404,11 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     else:
         desired = off * (speed / dist)
         f.vel += (desired - f.vel) * min(1.0, 8.0 * dt)
-        f.pos += f.vel * dt
+        nxt = f.pos + f.vel * dt
+        if sys.marine and terrain.solid(nxt.x, nxt.y):     # a stone in the way: climb over it
+            f.vel.update(0.0, -max(speed, 20.0))
+            nxt = f.pos + f.vel * dt
+        f.pos.update(nxt)
     f.shelter = cave.id if terrain.in_cave(cave, f.pos.x, f.pos.y) else -1
     if m.cave_phase == "done":
         if f.shelter >= 0:               # ended inside (should not): leave through the mouth
@@ -347,5 +429,7 @@ def step(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> bool:
     else:
         f.state = "cruise"
     face = (1.0 if f.vel.x >= 0 else -1.0) if abs(f.vel.x) > 3.0 else None
+    if still and m.cave_mode == "half":
+        face = 1.0                          # head out of the hole
     motion.animate(f, dt, m.burst, 0.3 if still else 0.9, face, None, 0.6)
     return True

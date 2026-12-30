@@ -256,7 +256,7 @@ def _seat(cv: P.Canvas, noise: P.Noise, terrain: Terrain, trunk: np.ndarray, hw:
             py = edge + ry * float(rng.uniform(0.2, 0.7))
             if not terrain.visual_solid(px, py + ry + 3):
                 continue
-            tone = P.rgb(150, 136, 121) * float(rng.uniform(0.85, 1.05))
+            tone = P.rgb(120, 106, 90) * float(rng.uniform(0.85, 1.05))
             P.clump(cv, noise, px, py, rx, ry, tone, rough=0.40, shadow=0.45, fuzz=0.14)
 
 

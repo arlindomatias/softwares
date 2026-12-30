@@ -1,20 +1,21 @@
 """Marine geometry and planting anchors."""
 
 WATER_TOP = 180
-LAND_POLYGON = [
-    (0, 720), (0, 118), (36, 98), (92, 82), (156, 92),
-    (198, 114), (242, 150), (268, 205), (286, 310),
-    (322, 400), (354, 505), (386, 600), (420, 660), (420, 720),
+# Rockwork: piles of overlapping boulders (cx, cy, rx, ry, tilt in radians), listed back to front.
+# `terrain.boulders` hands them to the painters; the silhouettes (`land_polygon`, `reef_mounds`) are
+# the outlines of the piles, so nothing looks like a cone.
+LAND_BOULDERS = [
+    (50, 190, 125, 105, 0.0), (190, 192, 112, 88, 0.12), (80, 350, 150, 120, 0.0),
+    (222, 338, 92, 92, -0.2), (50, 540, 150, 150, 0.0), (262, 492, 112, 108, 0.2),
 ]
-REEF_MOUNDS = [
-    [(55, 661), (72, 548), (108, 478), (146, 454), (178, 386),
-     (228, 368), (278, 408), (312, 460), (356, 500), (394, 594), (410, 662)],
-    [(490, 670), (514, 580), (552, 520), (582, 430), (612, 300),
-     (644, 160), (680, 122), (714, 156), (742, 270), (776, 380),
-     (804, 478), (836, 576), (854, 670)],
-    [(968, 650), (992, 580), (1018, 520), (1052, 460), (1082, 380),
-     (1106, 270), (1128, 158), (1152, 180), (1172, 300),
-     (1192, 410), (1222, 530), (1252, 654)],
+REEF_BOULDERS = [
+    [(108, 604, 112, 82, -0.1), (246, 592, 108, 92, 0.1), (366, 624, 78, 62, 0.15)],
+    [(690, 192, 108, 74, 0.06), (640, 298, 96, 84, -0.25), (752, 306, 88, 80, 0.2),
+     (612, 418, 78, 82, 0.15), (716, 432, 116, 96, -0.1), (556, 592, 98, 92, -0.15),
+     (694, 602, 118, 98, 0.0), (816, 618, 82, 74, 0.2)],
+    [(1192, 204, 98, 64, -0.05), (1246, 322, 104, 104, 0.2), (1146, 416, 88, 76, -0.25),
+     (1254, 486, 112, 104, 0.0), (1076, 606, 98, 80, -0.12), (1222, 602, 112, 98, 0.1)],
+    [(908, 366, 82, 33, 0.02), (1012, 388, 82, 36, 0.28)],     # natural arch between two piles
 ]
 # Emersed wood: a gnarled trunk lying on the left rock and the centre peak, forks, and a second
 # trunk leaning on the right peak. Everything stays above the water; prop roots are paint only.
@@ -52,9 +53,34 @@ ROCKS = [
     [(1100, 670), (1102, 632), (1124, 608), (1150, 612),
      (1166, 638), (1168, 670)],
 ]
-# Cave centres and radii. Reef mounds remain background geometry.
-CAVES = [(216, 466, 32, 20), (658, 470, 38, 24),
-         (1114, 502, 28, 19), (628, 602, 22, 15)]
+# Branches under water, painted only (no collision): chains of (x, y, radius), thick end first. The
+# first leaves the main trunk, the second the right trunk; the last leans on the sand under the arch.
+SUNKEN_WOOD = [
+    ((352, 134, 13), (372, 214, 12), (404, 300, 10), (452, 372, 8), (474, 446, 5)),
+    ((372, 214, 7), (334, 284, 5), (326, 330, 3)),
+    ((404, 300, 7), (474, 316, 5), (520, 288, 3)),
+    ((1010, 146, 10), (984, 226, 9), (940, 292, 7), (886, 336, 5)),
+    ((984, 226, 6), (1030, 292, 5), (1044, 336, 3)),
+    ((850, 656, 11), (896, 572, 9), (962, 506, 7), (1016, 452, 4)),
+    ((896, 572, 6), (880, 500, 4), (900, 452, 3)),
+]
+# Openings in the rockwork that animals enter (kind, geometry, longest animal in cm).
+# "grotto", "hole", "nest": (cx, cy, rx, ry). "tunnel", "crevice": (centre line, width); a tunnel
+# has a mouth at both ends.
+CAVES = [
+    ("grotto", (706, 424, 50, 28), 9.0),
+    ("tunnel", (((598, 322), (656, 352), (738, 348), (794, 320)), 38), 9.0),
+    ("grotto", (212, 338, 44, 26), 9.0),
+    ("hole", (96, 300, 24, 18), 8.0),
+    ("hole", (54, 456, 22, 17), 8.0),
+    ("crevice", (((118, 386), (148, 408), (174, 444)), 18), 5.0),
+    ("grotto", (1150, 428, 42, 25), 9.0),
+    ("hole", (1232, 326, 24, 19), 8.0),
+    ("hole", (1214, 536, 25, 18), 8.0),
+    ("nest", (112, 590, 38, 23), 9.0),
+    ("hole", (700, 240, 22, 16), 7.0),
+    ("hole", (718, 594, 20, 15), 7.0),
+]
 PLANTS = [
     ("macroalgae_a", "macroalgae", 418, 50, 104),
     ("macroalgae_b", "macroalgae", 1208, 48, 94),

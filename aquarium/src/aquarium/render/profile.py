@@ -37,6 +37,7 @@ class Profile:
     room: tuple = ((30, 27, 25), (10, 9, 9))
     haze_scale: float = 1.0                   # rock / wood haze strength
     depth_cue: tuple = ((0.17, 0.05, 0.05), (0.07, 0.01, 0.02))
+    rock_gain: float = 1.0                    # caustic strength on rock
     sand_gain: float = 1.0                    # caustic strength on the sand
     algae_gain: float = 1.0                   # front glass algae film opacity
 
@@ -75,5 +76,5 @@ def profile_for(world) -> Profile:
         night=(58.0, 82, 150), led=(84.0, 96, 128),
         room=((26, 27, 30), (9, 9, 11)),
         haze_scale=0.3, depth_cue=((0.07, 0.03, 0.02), (0.03, 0.0, 0.01)),
-        sand_gain=0.75, algae_gain=0.45,
+        sand_gain=0.5, rock_gain=0.27, algae_gain=0.45,
     )

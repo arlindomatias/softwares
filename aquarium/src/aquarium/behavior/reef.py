@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import pygame
 
 from ..core import config as C
+from ..core.species import SPECIES_BY_ID
 from ..core.world import Fish
 from . import bottom, caves, motion, senses, swimmers
 from .mind import Mind
@@ -41,6 +42,15 @@ class Reef:
         self.world = world
         terrain = world.terrain
         wt = terrain.water_top
+        #: mouth points of the caves each species can use (size and reach checked, see caves.fits)
+        self.cave_pts: dict[str, list[V]] = {}
+        for sid in ("royal_gramma", "firefish", "ocellaris_clownfish", "banggai_cardinal",
+                    "cleaner_shrimp", "trochus_snail"):
+            sp = SPECIES_BY_ID[sid]
+            px = sp.length_cm * C.PX_PER_CM
+            self.cave_pts[sid] = [V(c.mouths[0][0], c.mouths[0][1]) for c in terrain.caves
+                                  if c.kind != "burrow" and sp.length_cm <= c.max_len_cm
+                                  and caves.fits(terrain, sp, px, c)]
         self.caves = [V(c.mouths[0][0], c.mouths[0][1]) for c in terrain.caves]
         #: hover points above the rockwork (reef mounds, roots, stones) and ledge points on its flank
         self.cover: list[V] = []
@@ -50,18 +60,21 @@ class Reef:
             if top < floor - 50.0 and floor > wt + 140.0:
                 hi, lo = wt + 55.0, floor - 70.0
                 self.cover.append(V(x, motion.clamp(top - 40.0, hi, lo)))
-                self.ledges.append(V(x, motion.clamp(top + 34.0, hi + 20.0, lo)))
+                ly = motion.clamp(top + 34.0, hi + 20.0, lo)
+                if terrain.visual_solid(x, ly + 50.0):      # a ledge on a mass of rock, not a thin bridge
+                    self.ledges.append(V(x, ly))
         centre = V(C.WIDTH * 0.5, wt + 0.5 * senses.column(terrain))
         if not self.cover:
             self.cover = [centre]
         if not self.ledges:
             self.ledges = [centre]
-        self.shelters = self.caves + self.ledges
-        #: columns where a cleaner shrimp likes to sit: stones, cave feet, coral bases
+        #: homes of the gramma: the mouths of its caves, and ledges
+        self.shelters = self.cave_pts["royal_gramma"] + self.ledges
+        #: columns where a cleaner shrimp likes to sit: stones, and the low cave mouths it can reach
         self.perches: list[float] = []
         for rock in terrain.rocks:
             self.perches.append(sum(p[0] for p in rock) / len(rock))
-        for c in self.caves:
+        for c in self.cave_pts["cleaner_shrimp"]:
             self.perches.append(float(c.x))
         self.hosts: list[V] = []
         self._host_at = -1e9
@@ -104,14 +117,30 @@ class ReefPath(senses.SchoolPath):
         self.spots: list[V] = []
         for poly in terrain.reef_mounds:
             xs = [p[0] for p in poly]
-            top = min(max(p[1], terrain.water_top + 90.0) for p in poly)
-            self.spots.append(V(sum(xs) / len(xs), top + 60.0))
+            ys = [p[1] for p in poly]
+            cx = sum(xs) / len(xs)
+            if max(ys) - min(ys) < 150.0:        # a natural arch: swim under it, now and then over it
+                self.spots.append(self._open(terrain, cx, max(ys) + 70.0))
+                self.spots.append(self._open(terrain, cx, min(ys) - 60.0))
+            else:
+                top = min(max(y, terrain.water_top + 90.0) for y in ys)
+                self.spots.append(self._open(terrain, cx, top + 60.0))
         if not self.spots:
             self.spots = [V(self.center)]
         self.ax, self.ay = 90.0, 28.0
         self.i = rng.randrange(len(self.spots))
         self.next_at = rng.uniform(60.0, 180.0)
         self.target = V(self.spots[self.i])
+
+    @staticmethod
+    def _open(terrain, x: float, y: float) -> V:
+        """The nearest point to (x, y) in open water with room around it."""
+        for r in range(0, 160, 20):
+            for dx, dy in ((0, 0), (0, r), (0, -r), (r, 0), (-r, 0), (r, r), (-r, r), (r, -r), (-r, -r)):
+                px, py = x + dx, max(y + dy, terrain.water_top + 60.0)
+                if terrain.in_water(px, py) and terrain.clearance(px, py) > 34.0:
+                    return V(px, py)
+        return V(x, y)
 
     def update(self, world, t: float) -> None:
         terrain = world.terrain
@@ -167,12 +196,15 @@ def _home(sys: "BehaviorSystem", f: Fish, m: Mind) -> V:
 def _hide(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     """Frightened: into a cave when one fits, else tucked against the nearest reef ledge."""
     if m.hide_spot is None:
-        cave = None if m.cave_phase else caves.pick_cave(sys, f, ("grotto",))
+        use = caves.MARINE_USE.get(f.species.id, {})
+        kinds = use["startle"][0] if "startle" in use else ("grotto", "hole")
+        cave = None if m.cave_phase else caves.pick_cave(sys, f, kinds)
         left = m.hide_until - sys.now
         if cave is not None and left > 4.0:
             sys.cave_use[cave.id] = sys.cave_use.get(cave.id, 0) + 1
             caves.start(sys, f, m, cave, "stay", left, sys.now, max(m.burst * 0.7, 60.0))
-        near = min(sys.reef.shelters, key=lambda p: f.pos.distance_squared_to(p))
+        spots = sys.reef.cave_pts.get(f.species.id, []) + sys.reef.ledges
+        near = min(spots or sys.reef.shelters, key=lambda p: f.pos.distance_squared_to(p))
         m.hide_spot = _free_point(sys, m, near, 18.0, 10.0)
     m.depth_target = 0.2
     dist = f.pos.distance_to(m.hide_spot)
@@ -290,7 +322,7 @@ def cleaner_flick(f: Fish, m: Mind, threat: pygame.Vector2, now: float) -> None:
     """Tap: a low tail-flick away from the threat along the surface, then straight back to the perch."""
     side = 1.0 if f.pos.x >= threat.x else -1.0
     m.flee_dir = V(side, -0.18).normalize()
-    m.flee_at, m.flee_until = now, now + bottom.FLICK_TIME * 1.3
+    m.flee_at, m.flee_until = now, now + bottom.FLICK_TIME * 0.55
     m.mode = "flick"
     m.perch_hop_at = now + 0.6      # return as soon as it has landed
     m.alarm_until = max(m.alarm_until, now + 5.0)
@@ -305,7 +337,8 @@ def cleaner(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
         base = sys.rng.choice(reef.perches) if reef.perches else f.pos.x
         m.home_x = motion.clamp(base + sys.rng.uniform(-22.0, 22.0), *senses.SAND_X)
     away = m.home_x - f.pos.x
-    if m.mode in ("walk", "pick") and now >= m.hide_until and not sys.fleeing(m):
+    scared_now = now < m.alarm_until and m.mode == "sink"      # just flicked off its rock: head straight back
+    if (m.mode in ("walk", "pick") or scared_now) and now >= m.hide_until and not sys.fleeing(m):
         scared = now < m.alarm_until
         if abs(away) > (55.0 if scared else 130.0) and now >= m.perch_hop_at:   # hop over (it cannot climb a stone)
             m.perch_hop_at = now + (3.0 if scared else 12.0)

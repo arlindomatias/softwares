@@ -810,7 +810,7 @@ FORMS = {
 
 
 def sprite(kind: str, seed: int, w: int, h: int, colour: RGB, lean: float = 0.0) -> tuple[np.ndarray, float, float]:
-    """RGBA image in 0..1 and the pixel in it that sits on the ground."""
+    """RGBA image in 0..1 and the pixel in it that sits on the ground. `lean` is in radians."""
     rng = np.random.default_rng(seed)
-    img, ax, ay = FORMS[kind](rng, float(w), float(h), colour).render(w, h, lean * 0.4, seed)
-    return img, ax, ay - 5
+    size = (max(w, h),) * 2 if abs(lean) > 0.5 else (w, h)
+    return FORMS[kind](rng, float(w), float(h), colour).render(*size, lean, seed)

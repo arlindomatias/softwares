@@ -107,6 +107,8 @@ class Mind:
     cave_speed: float = 30.0
     cave_night: bool = False
     cave_next: float = 0.0
+    cave_pause: float = 0.0       # saltwater: holds still (turning in / peeking out) until this time
+    cave_plan: tuple | None = None  # saltwater: (cave id, mode, stay, start time) called by a mate
     cave_dead: float = 0.0        # a visit that lasts past this is cancelled (safety net)
 
 

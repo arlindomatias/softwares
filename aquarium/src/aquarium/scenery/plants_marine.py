@@ -13,8 +13,10 @@ import pygame
 
 from aquarium.core import config as C
 from aquarium.core import layers as Z
+from aquarium.core import marine
 from aquarium.core.cache import cached_surfaces
 from aquarium.core.protocols import Module
+from aquarium.core.terrain import boulder_polygon
 
 from . import plants_marine_art as art
 from . import plants_marine_emersed
@@ -50,7 +52,7 @@ class _Colony:
             self.spot = x, y, flip, self.size
             self.cast = pygame.transform.flip(self.shade, True, False) if flip else self.shade.copy()
             self.cast.blit(ground, (m - x, m - y), special_flags=pygame.BLEND_RGBA_MULT)
-            out = self.cast.get_bounding_rect(min_alpha=5)
+            out = self.cast.get_bounding_rect(min_alpha=10)
             self.cast = self.cast.subsurface(out)
             self.at = x - m + out.x, y - m + out.y
         return self.cast, self.at
@@ -151,28 +153,12 @@ class _RearReef:
         screen.fblits(self.moved)
 
 
-def _inside(poly: list[tuple[int, int]], x: float, y: float) -> bool:
+def _inside(poly: list[tuple[float, float]], x: float, y: float) -> bool:
     inside = False
     for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
         if (ay > y) != (by > y) and x < ax + (bx - ax) * (y - ay) / (by - ay):
             inside = not inside
     return inside
-
-
-def _slope(poly: list[tuple[int, int]], x: float, y: float) -> tuple[float, float]:
-    """Distance to the nearest edge of the outline and the angle of its outward normal."""
-    best = (1e9, -math.pi / 2)
-    for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
-        dx, dy = bx - ax, by - ay
-        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
-        d = math.hypot(x - ax - dx * t, y - ay - dy * t)
-        if d < best[0]:
-            length = math.hypot(dx, dy)
-            nx, ny = dy / length, -dx / length
-            if _inside(poly, x + nx * 8, y + ny * 8):
-                nx, ny = -nx, -ny
-            best = (d, math.atan2(ny, nx))
-    return best
 
 
 _STONES = ((860, 1030, 560), (1085, 1185, 590))   # default stone footprints: x0, x1, min y
@@ -182,109 +168,147 @@ _ASPECT = {"table": 0.55, "acro": 0.85, "bushy": 0.8, "tube": 1.0, "seafan": 1.2
 _FLAT = {"zoa", "mushroom", "cluster", "brain", "cabbage"}
 _WINE, _OCHRE = (152, 56, 76), (136, 112, 58)
 _OWN = {"algae_red": _WINE, "algae_brown": _OCHRE}      # algae keep their natural colour
-# One dominant colony, a few medium ones, a few small ones at the feet; related tones and one accent.
-_MOUNDS = (
-    dict(main=((196, 142, 116), (184, 118, 112), (186, 150, 112)), accent=(104, 146, 122),
-         dom="table", region=(60, 215, 440, 610), medium=("algae_red", "brain", "frogspawn", "zoa"),
-         accent_kind="brain"),
-    dict(main=((126, 134, 82), (142, 150, 100), (106, 128, 92)), accent=(180, 108, 90),
-         dom="acro", region=(585, 765, 380, 560), medium=("brain", "algae_brown", "zoa", "frogspawn"),
-         accent_kind="vase"),
-    dict(main=((146, 118, 168), (166, 134, 180), (168, 114, 138)), accent=(196, 162, 88),
-         dom="tube", region=(1020, 1190, 330, 540), medium=("bushy", "cabbage", "seafan", "mushroom"),
-         accent_kind="vase"),
+# Per rock pile (the land first): related tones, one accent and what grows there, biggest first, as
+# (kind, narrowest, widest, colour); colour 0-2 picks a tone, 3 is the accent.
+_PILES = (
+    (((184, 104, 114), (196, 138, 112), (170, 116, 138), (128, 138, 88)),
+     (("table", 120, 150, 1), ("seafan", 80, 100, 0), ("algae_red", 78, 92, 0), ("brain", 70, 88, 3),
+      ("cabbage", 58, 72, 2), ("cluster", 34, 42, 1))),
+    (((196, 142, 116), (184, 118, 112), (186, 150, 112), (104, 146, 122)),
+     (("frogspawn", 84, 100, 0), ("bushy", 70, 86, 1), ("zoa", 56, 72, 3))),
+    (((126, 136, 82), (142, 150, 100), (106, 128, 92), (180, 108, 90)),
+     (("acro", 140, 175, 0), ("vase", 72, 88, 3), ("brain", 84, 104, 1), ("algae_brown", 76, 90, 0),
+      ("cabbage", 72, 88, 2), ("zoa", 56, 72, 1), ("cluster", 34, 42, 2))),
+    (((146, 118, 168), (166, 134, 180), (168, 114, 138), (196, 162, 88)),
+     (("tube", 84, 104, 0), ("bushy", 80, 98, 2), ("seafan", 74, 92, 1), ("cabbage", 72, 88, 1),
+      ("zoa", 56, 72, 3), ("mushroom", 40, 50, 0))),
+    (((188, 116, 126), (200, 146, 120), (160, 122, 168), (196, 162, 88)),
+     (("bushy", 62, 74, 1), ("mushroom", 48, 58, 2))),
 )
-_WALL = dict(main=((176, 92, 110), (196, 136, 112), (166, 112, 136)), accent=(126, 134, 82),
-             dom="seafan", region=(100, 200, 330, 440), medium=("brain", "cabbage", "zoa", "algae_red"),
-             accent_kind="brain")
+# Hanging under the arch: (kind, place along the arch 0-1, width, height, colour).
+_HANGING = (("seafan", 0.24, 50, 58, (188, 104, 120)), ("algae_red", 0.62, 50, 38, (176, 92, 104)))
+# On the sunken branches: (chain, place along it 0-1, kind, width, colour).
+_ON_WOOD = ((0, 0.52, "zoa", 40, (190, 130, 104)), (0, 0.80, "seafan", 44, (184, 100, 118)),
+            (1, 0.62, "algae_red", 42, _WINE), (2, 0.55, "tube", 34, (186, 150, 92)),
+            (3, 0.52, "algae_red", 46, _WINE), (4, 0.55, "cluster", 32, (170, 136, 178)),
+            (5, 0.55, "mushroom", 44, (150, 112, 160)))
+
+
+def _mouths(world: World) -> list[pygame.Rect]:
+    """Every opening an animal passes through, with the free margin round it."""
+    out = []
+    for cave in world.terrain.caves:
+        if cave.kind in ("tunnel", "crevice"):
+            out += [pygame.Rect(x - r, y - r, 2 * r, 2 * r) for x, y, r in cave.mouths]
+        else:
+            xs, ys = zip(*cave.interior)
+            out.append(pygame.Rect(min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)))
+    return [rect.inflate(26, 26) for rect in out]
+
+
+def _seats(rng: random.Random, pile: list[tuple], count: int) -> list[tuple[float, float, float]]:
+    """Places on the visible crowns and shoulders of a pile: (x, y, outward normal from upright)."""
+    out = []
+    shapes = [boulder_polygon(b) for b in pile]
+    for _ in range(count * 6):
+        if len(out) >= count:
+            break
+        i = rng.randrange(len(pile))
+        cx, cy, rx, ry, tilt = pile[i]
+        a = rng.triangular(-1.15, 1.15, 0)               # 0 is the crown
+        deep = rng.uniform(5, 9) + rng.random() ** 2 * 34
+        u, v = math.sin(a) * (rx - deep * 0.5), -math.cos(a) * (ry - deep)
+        x, y = cx + u * math.cos(tilt) - v * math.sin(tilt), cy + u * math.sin(tilt) + v * math.cos(tilt)
+        if not any(_inside(shape, x, y) for shape in shapes[i + 1:]):
+            out.append((x, y, math.atan2(math.sin(a) / rx, math.cos(a) / ry)))
+    return out
+
+
+def _along(chain: list[tuple], t: float) -> tuple[float, float, float, float]:
+    """Point, radius and direction at a fraction of the length of a branch."""
+    parts = [math.dist(p[:2], q[:2]) for p, q in zip(chain, chain[1:])]
+    left = t * sum(parts)
+    for p, q, length in zip(chain, chain[1:], parts):
+        if left <= length:
+            break
+        left -= length
+    f = min(1.0, left / length)
+    x, y, r = (u + (v - u) * f for u, v in zip(p, q))
+    return x, y, r, math.atan2(q[1] - p[1], q[0] - p[0])
 
 
 def _plan(world: World) -> list[tuple]:
-    """Few, big colonies: (kind, w, h, colour, seed, base x, base y, lean)."""
+    """Few, big colonies: (kind, w, h, colour, seed, base x, base y, lean in radians)."""
     terrain = world.terrain
     rng = random.Random(world.seed + 7311)
     top = terrain.water_top
+    rock = pygame.Surface((C.WIDTH, C.HEIGHT))
+    for poly in (terrain.land_polygon, *terrain.reef_mounds):
+        pygame.draw.polygon(rock, (255, 255, 255), poly)
+    solid = pygame.mask.from_threshold(rock, (255, 255, 255), (1, 1, 1, 255))
+    mouths = _mouths(world)
+    groups = [pygame.Rect(x - _SIZES[g][0] // 2, C.HEIGHT - 48 - _SIZES[g][1], *_SIZES[g])
+              for g, _, x, _, _ in marine.PLANTS]
     plan: list[tuple] = []
     placed: list[tuple[float, float, float]] = []
-    caves = [(mx, my, r) for cave in terrain.caves for mx, my, r in cave.mouths]
 
-    def blocked(x: float, y: float, w: float, h: float) -> bool:
-        box = pygame.Rect(round(x - w / 2), round(y - h), round(w), round(h))
-        if any(box.inflate(14, 14).colliderect(pygame.Rect(mx - r, my - r, 2 * r, 2 * r))
-               for mx, my, r in caves):
-            return True
-        return any((x0 - 8 < x < x1 + 8 or x0 + 18 < x + w / 2 and x - w / 2 < x1 - 22) and y > ymin
-                   for x0, x1, ymin in _STONES)
-
-    def put(poly, kind, w, color, x, y, spacing=0.62, h=None) -> bool:
-        w = round(w)
-        h = h or round(w * _ASPECT[kind])
-        if y - h < top + 10 or blocked(x, y, w, h):
+    def free(kind: str, w: int, h: int, x: float, y: float) -> bool:
+        box = pygame.Rect(round(x - w / 2), round(y - h), w, h + 4)
+        if box.top < top + 10 or box.left < -w * 0.15 or box.right > C.WIDTH + w * 0.15:
             return False
-        grip = 0.40 if kind in _FLAT else 0.24
-        if poly is not None and not all(_inside(poly, x + dx, y - 4) for dx in (-w * grip, 0, w * grip)):
+        if box.collidelist(mouths) >= 0:
             return False
+        if any((x0 - 8 < x < x1 + 8 or x0 + 18 < box.right and box.left < x1 - 22) and y > ymin
+               for x0, x1, ymin in _STONES):
+            return False
+        grip = w * (0.36 if kind in _FLAT else 0.22)
+        for dx in (-grip, 0, grip):
+            spot = min(C.WIDTH - 1, max(0, round(x + dx))), round(y + 2)
+            if spot[1] >= C.HEIGHT or not solid.get_at(spot):
+                return False
         r = max(w * 0.5, h * 0.4)
-        if any(math.hypot(x - px, y - h * 0.4 - py) < (r + pr) * spacing for px, py, pr in placed):
-            return False
-        lean = 0.0
-        if poly is not None:
-            dist, normal = _slope(poly, x, y)
-            near = max(0.0, 1.0 - dist / 60)
-            out = (normal + math.pi / 2 + math.pi) % math.tau - math.pi
-            lean = max(-1.0, min(1.0, out)) * 0.8 * near + rng.uniform(-0.2, 0.2)
-        if kind in ("table", "seafan"):       # plates stay level, fans stay upright
-            lean *= 0.4
+        return all(math.hypot(x - px, y - h * 0.4 - py) > (r + pr) * 0.72 for px, py, pr in placed)
+
+    def settle(kind: str, w: int, h: int, color, x: float, y: float, lean: float) -> None:
         plan.append((kind, w, h, _OWN.get(kind, color), rng.randrange(1 << 20), x, y, lean))
-        placed.append((x, y - h * 0.4, r))
-        return True
+        placed.append((x, y - h * 0.4, max(w * 0.5, h * 0.4)))
 
-    def compose(poly, spec, ranges, n_medium, n_small):
-        x0, x1, y0, y1 = spec["region"]
-        main = spec["main"]
-        dom = None
-        for _ in range(200):
-            x, y = rng.uniform(x0, x1), rng.uniform(y0, y1)
-            w = rng.uniform(98, 108) if spec["dom"] == "tube" else rng.uniform(150, 200)
-            if put(poly, spec["dom"], w, main[0], x, y,
-                   h=round(w * 1.45) if spec["dom"] == "tube" else None):
-                dom = (x, y, w)
-                break
-        lo_y, hi_y, left, right = ranges
-        medium = 0
-        wants = list(spec["medium"]) + [spec["accent_kind"]]
-        for n in range(400):
-            if medium >= n_medium:
-                break
-            kind = wants[medium % len(wants)]
-            x, y = rng.uniform(left + 8, right - 8), rng.uniform(lo_y, hi_y)
-            colour = spec["accent"] if kind == spec["accent_kind"] and medium == n_medium - 1 else rng.choice(main)
-            if put(poly, kind, rng.uniform(75, 120), colour, x, y, 0.7):
-                medium += 1
-        if dom:
-            small = 0
-            for n in range(80):
-                if small >= n_small:
+    for pile, (tones, wants) in zip(terrain.boulders, _PILES):
+        for kind, small, wide, tone in wants:
+            seats = _seats(rng, pile, 130)
+            full = rng.uniform(small, wide)
+            for scale in (1.0, 0.9, 0.8, 0.7, 0.6):      # the largest size that fits somewhere
+                w = round(full * scale)
+                h = round(w * (1.45 if kind == "tube" else _ASPECT[kind]))
+                fits = []
+                for x, y, out in seats:
+                    if free(kind, w, h, x, y):
+                        box = pygame.Rect(round(x - w / 2), round(y - h), w, h)
+                        hidden = sum(box.clip(g).w * box.clip(g).h for g in groups) / (w * h)
+                        fits.append((math.cos(out) - 2.0 * hidden + rng.uniform(0, 0.35), x, y, out))
+                if fits and max(fits)[0] > 0.1:
+                    _, x, y, out = max(fits)
+                    level = 0.10 if kind in ("table", "seafan") else 0.28
+                    settle(kind, w, h, tones[tone], x, y, max(-0.45, min(0.45, out * level + rng.uniform(-0.06, 0.06))))
                     break
-                side = rng.choice((-1, 1))
-                x = dom[0] + side * dom[2] * rng.uniform(0.45, 0.62)
-                y = dom[1] + rng.uniform(-4, 12)
-                kind = rng.choice(("cluster", "mushroom", "zoa"))
-                if put(poly, kind, rng.uniform(28, 44), rng.choice(main), x, y, 0.45):
-                    small += 1
 
-    for m, (mound, spec) in enumerate(zip(terrain.reef_mounds, _MOUNDS)):
-        high, low = min(p[1] for p in mound), max(p[1] for p in mound)
-        compose(mound, spec, (max(high, top + 130) + 60, low - 20, min(p[0] for p in mound),
-                              max(p[0] for p in mound)), (4, 5, 4)[m], (3, 2, 3)[m])
-    compose(terrain.land_polygon, _WALL, (260, 440, 14, 260), 4, 2)
-    # Sand: a few good pieces (the hero branching colony stays between the first two mounds).
-    sand = ((95, "leather", 125, (192, 154, 122)), (478, "acro", 170, (198, 140, 116)),
-            (716, "cabbage", 104, (150, 148, 92)), (577, "tube", 62, (186, 116, 92)))
-    for x, kind, w, colour in sand:
-        h = 250 if kind == "acro" else round(w * _ASPECT[kind])
-        y = terrain.substrate_y(x) + 1
-        plan.append((kind, w, h, colour, rng.randrange(1 << 20), x, y, 0.0))
+    for kind, t, w, h, color in _HANGING:
+        arch = pygame.Rect(terrain.reef_mounds[-1][0], (1, 1)).unionall(
+            [pygame.Rect(p, (1, 1)) for p in terrain.reef_mounds[-1]])
+        x = round(arch.left + arch.w * (t + rng.uniform(-0.04, 0.04)))
+        y = max((yy for yy in range(arch.top, arch.bottom) if solid.get_at((x, yy))), default=arch.bottom)
+        plan.append((kind, w, h, color, rng.randrange(1 << 20), x, y - 4, math.pi + rng.uniform(-0.12, 0.12)))
+    for chain, t, kind, w, color in _ON_WOOD:
+        x, y, r, along = _along(terrain.sunken_wood[chain], t + rng.uniform(-0.05, 0.05))
+        side = along - math.pi / 2 if math.cos(along) > 0 else along + math.pi / 2   # the upper side
+        lean = ((side + math.pi * 1.5) % math.tau - math.pi) * (0.35 if kind in ("seafan", "algae_red", "tube") else 0.85)
+        x, y = x + math.cos(side) * r * 0.5, y + math.sin(side) * r * 0.5
+        h = round(w * _ASPECT[kind])
+        plan.append((kind, w, h, color, rng.randrange(1 << 20), x, y, lean))
+    # Sand: low pieces that leave the nest cave and the gap between the piles open.
+    for x, kind, w, h, color in ((30, "leather", 62, 50, (192, 154, 122)), (470, "acro", 128, 150, (198, 140, 116)),
+                                 (712, "mushroom", 88, 42, (150, 148, 92))):
+        plan.append((kind, w, h, color, rng.randrange(1 << 20), x, terrain.substrate_y(x) + 1, 0.0))
     return sorted(plan, key=lambda item: item[6])
 
 
@@ -294,26 +318,27 @@ def _back_plan(world: World) -> list[list[tuple]]:
     terrain = world.terrain
     palette = (
         ("fan", (150, 110, 160)), ("bush", (140, 108, 150)),
-        ("algae", (150, 40, 60)), ("algae", (186, 72, 100)), ("algae", (160, 50, 70)),
+        ("algae", (118, 74, 98)), ("bush", (150, 92, 112)), ("algae", (128, 84, 104)),
         ("algae", (130, 108, 44)), ("bush", (134, 108, 62)), ("algae", (108, 126, 48)),
-        ("caulerpa", (70, 150, 60)), ("caulerpa", (92, 160, 72)),
+        ("algae", (92, 122, 66)), ("bush", (104, 118, 74)),
         ("fan", (200, 130, 100)), ("bush", (176, 112, 96)),
     )
-    ranges = ((285, 600), (770, 1100), (1185, 1275), (600, 770))
-    weights = (0.42, 0.40, 0.08, 0.10)
+    # Only the open water between the piles shows this reef; it stays thin and low there so that the
+    # sunken branches and the fish read clearly.
+    ranges, weights = ((290, 560), (830, 1080)), (0.5, 0.5)
     steps = []
-    for step, count in enumerate((13, 14, 14)):
+    for step, count in enumerate((8, 7, 6)):
         items: list[tuple] = []
         for _ in range(count * 5):
             if len(items) >= count:
                 break
             lo, hi = rng.choices(ranges, weights)[0]
             x = rng.uniform(lo, hi)
-            if any(abs(x - px) < 62 for _, _, _, _, _, px, _ in items):
+            if any(abs(x - px) < 66 for _, _, _, _, _, px, _ in items):
                 continue
             kind, color = rng.choice(palette)
             base = terrain.substrate_y(x) - rng.uniform(4, 30) - (2 - step) * 8
-            h = int(base - rng.uniform(210, 420))
+            h = int(base - rng.uniform(300, 470))
             wf = rng.uniform(0.8, 1.1) if kind in ("fan", "bush") else rng.uniform(0.5, 0.8)
             items.append((kind, max(60, int(h * wf)), h, color, rng.randrange(1 << 20), x, base))
         steps.append(sorted(items, key=lambda item: item[6]))
@@ -321,15 +346,22 @@ def _back_plan(world: World) -> list[list[tuple]]:
 
 
 def _ground(world: World) -> tuple[pygame.Surface, np.ndarray]:
-    """Where shadows may fall (rock and sand, not cave mouths) and the rock alone, (H, W) in 0..1."""
+    """Where shadows may fall (rock, branches and sand, not cave mouths) and all but the sand, (H, W) in 0..1."""
     terrain = world.terrain
     white = (255, 255, 255, 255)
     rock = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
+    for chain in terrain.sunken_wood:
+        for (ax, ay, ar), (bx, by, br) in zip(chain, chain[1:]):
+            pygame.draw.line(rock, (255, 255, 255, 185), (ax, ay), (bx, by), max(2, round((ar + br) * 0.85)))
     for poly in (terrain.land_polygon, *terrain.reef_mounds):
         pygame.draw.polygon(rock, white, poly)
     for cave in terrain.caves:
-        for mx, my, r in cave.mouths:
-            pygame.draw.circle(rock, (0, 0, 0, 0), (mx, my), r + 3)
+        if cave.kind == "tunnel":             # the passage itself runs behind the rock
+            for mx, my, r in cave.mouths:
+                pygame.draw.circle(rock, (0, 0, 0, 0), (mx, my), r + 2)
+        else:
+            pygame.draw.polygon(rock, (0, 0, 0, 0), cave.interior)
+            pygame.draw.polygon(rock, (0, 0, 0, 0), cave.interior, 5)
     ground = rock.copy()
     sand = [(x, round(terrain.substrate_y(x)) + 1) for x in range(0, C.WIDTH + 20, 20)]
     pygame.draw.polygon(ground, white, [(0, C.HEIGHT), *sand, (C.WIDTH, C.HEIGHT)])
@@ -345,14 +377,15 @@ def _tint(world: World, rock: np.ndarray) -> np.ndarray:
     broad = render.noise(rng, size, 9, 15, False)
     mid = render.noise(rng, size, 48, 84, False)
     fine = render.noise(rng, size, 240, 430, False)
-    film = render.smooth(0.12, 0.75, broad + 0.55 * mid + 0.38 * fine)
+    film = render.smooth(0.34, 0.95, broad + 0.55 * mid + 0.38 * fine)
     inner = np.clip(render.blur(rock, 5) * 2 - 1.05, 0, 1)
     y = np.arange(size[0], dtype=np.float32)[:, None]
     film = film * inner * render.smooth(world.terrain.water_top + 8, world.terrain.water_top + 60, y)
+    film = film * render.smooth(645, 595, y)              # sand drifts up against the lowest rock
     out = np.zeros(size + (4,), np.float32)
     hue = np.clip(0.5 + 0.6 * render.noise(rng, size, 5, 9, False), 0, 1)[..., None]
     out[..., :3] = (np.array([168, 104, 134]) * hue + np.array([142, 108, 150]) * (1 - hue)) / 255
-    out[..., 3] = 0.50 * film
+    out[..., 3] = 0.40 * film
     return out
 
 
@@ -408,20 +441,21 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.
         big = max(h, w) >= 70
         m = 26
         cast = _cast(mask, m, big)
-        _pool(cast, ax + m, ay + m + 5, _foot_width(mask) * 1.15)
+        _pool(cast, ax + m, ay + m + 5, _foot_width(mask if ay > h / 2 else mask[::-1]) * 1.15)
         there, part = window(fall, px - m, py - m, *cast.shape)
         np.maximum(there, cast[part], there)
         if big:
             shade = _spread(mask, m, 20, 8.0) * (1 - _spread(mask, m, 4, 6.0))
             there, part = window(under, px - m, py - m, *shade.shape)
             np.maximum(there, shade[part], there)
-    dark = np.zeros((C.HEIGHT, C.WIDTH, 4), np.float32)
-    dark[..., :3] = np.array(_SHADE) / 255
-    dark[..., 3] = fall[pad:-pad, pad:-pad]
-    shadows = render.surface(dark)
-    shadows.blit(ground, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    front = render.surface(_tint(world, rock))
-    front.blit(shadows, (0, 0))
+    # Shadow over tint is blended in floats: 8-bit blits leave blotches where both are faint.
+    film = _tint(world, rock)
+    dark = fall[pad:-pad, pad:-pad] * (pygame.surfarray.array_alpha(ground).T.astype(np.float32) / 255)
+    keep = film[..., 3] * (1 - dark)
+    film[..., :3] = ((np.array(_SHADE, np.float32) / 255 * dark[..., None] + film[..., :3] * keep[..., None])
+                     / np.maximum(dark + keep, 1e-4)[..., None])
+    film[..., 3] = np.where(dark + keep < 0.035, 0, dark + keep)      # invisible, but costly to draw
+    front = render.surface(film)
     front.blit(colonies, (0, 0))
     return front
 
@@ -458,10 +492,9 @@ def _tiles(sheet: pygame.Surface, size: int = 64,
 
 def build(world: World) -> Module:
     """Marine art has a separate deterministic disk cache."""
-    plan = _plan(world)
-    back = _back_plan(world)
 
     def paint() -> dict[str, pygame.Surface]:
+        plan, back = _plan(world), _back_plan(world)
         surfaces = {}
         jobs = [(_GROUP_ART[g][0], world.seed + 8200 + i * 71, *_SIZES[g], _GROUP_ART[g][1])
                 for i, g in enumerate(GROUPS)]
@@ -504,12 +537,15 @@ def build(world: World) -> Module:
     for n in range(2):
         pos = tuple(v - 1 for v in surfaces[f"rear_{n}_pos"].get_size())
         rear.append((surfaces[f"rear_{n}"], pos))
+    front = _tiles(surfaces["front"], 96)
+    for tile, _ in front:
+        tile.set_alpha(255, pygame.RLEACCEL)      # large clear and solid runs: cheaper to draw
     ground = _ground(world)[0].convert_alpha()
     colonies = []
     for i, group in enumerate(GROUPS):
         amplitude = 3.5 if group.startswith("macroalgae") else 2.6 if group == "coral_soft" else 0.0
         colonies.append(_Colony(group, surfaces[group], i * 1.37, amplitude))
     return Module(layers=[_RearReef(_tiles(rear[0][0], 64, rear[0][1]),
-                                 _tiles(rear[1][0], 64, rear[1][1])), _Sheets(Z.PLANTS_BACK, _tiles(surfaces["front"])),
+                                 _tiles(rear[1][0], 64, rear[1][1])), _Sheets(Z.PLANTS_BACK, front),
                           _Colonies(Z.PLANTS_BACK, colonies[:-1], ground),
                           _Colonies(Z.PLANTS_FRONT, colonies[-1:], ground), *plants_marine_emersed.layers(world)])

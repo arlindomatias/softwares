@@ -18,7 +18,26 @@ Specification: [`tasks/saltwater.md`](tasks/saltwater.md).
 - [x] User follow-up: planted driftwood trunk, mangrove saplings, visible lamps,
       depth in the rear reef, cast shadows, clearer fish, fewer and larger corals.
 - [x] Front reef and layout groups rebuilt as small 3D models rendered in code (Opus 5.6).
-- [ ] Rock in the same style: warmer, softer highlights, mound feet, caves free of groups.
+- [x] Rock in the same style: piles of rounded boulders, a natural arch, 12 caves of five
+      kinds, sunken branches; corals recomposed; fish enter the caves and use the tunnel.
+
+### Resume here (2026-12-30)
+
+State: branch `aquarium/saltwater-paludarium`, local commits only, not pushed.
+If `/tmp` was cleared: `git worktree prune`, then
+`git worktree add <folder> aquarium/saltwater-paludarium`. Caches rebuild on first start.
+Reference photos are not in git (third-party images): `~/aquarium-saltwater-backup/referencias`.
+Art agents (corals, rock) use Opus 5.6 medium, alias `claude-agent/opus#medium`; others Sonnet.
+
+- [ ] Centre pile reads as a face (tunnel mouths, sponge, grotto): move one opening in
+      `core/marine.py` CAVES and the sponge in `plants_marine.py`.
+- [ ] `core/marine.py` ROCKS: rounder outline for the big loose stone.
+- [ ] A long fish at the left tunnel mouth shows its tail outside the rock: rest deeper inside.
+- [ ] Look at cave entries, the "half out" pose, bubbles and ripples in motion, in a window.
+- [ ] Night, mist and dirty-glass screenshots with the new rock; update `docs/qa/saltwater.md`.
+- [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
+      then clears the cave margins).
+- [ ] Optional: rear reef and emersed plants with the 3D renderer.
 
 Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
 Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).

@@ -25,6 +25,10 @@
   below it.
 - Geometry lives in `core/marine.py` and `core/terrain.py`.
 - `terrain.land_polygon`, `reef_mounds`, `driftwood`, `rocks`, `caves`.
+- `terrain.boulders`: rock piles as (cx, cy, rx, ry, tilt); land first.
+  `land_polygon` and `reef_mounds` are their outlines; the last mound is an arch.
+- `terrain.sunken_wood`: painted branches, chains of (x, y, radius).
+- `terrain.lamps`, `mangroves`, `epiphytes`: anchors above the water.
 - Marine `terrain.has_diver` and `has_waterfall` are false.
 - No marine wreck. Marine layouts contain no `wreck` item.
 - Read placement identifiers through `world.layout.items`.

@@ -131,6 +131,39 @@ def _capsule(surf: pygame.Surface, color, a, b, r: int) -> None:
     pygame.draw.circle(surf, color, b, r)
 
 
+def boulder_polygon(boulder, n: int = 40) -> list[tuple[float, float]]:
+    """Outline of one boulder of `core/marine.py`: a tilted, slightly squared ellipse."""
+    cx, cy, rx, ry, tilt = boulder
+    out = []
+    for i in range(n):
+        a = 2 * math.pi * i / n
+        ca, sa = math.cos(a), math.sin(a)
+        x, y = math.copysign(abs(ca) ** 0.8, ca) * rx, math.copysign(abs(sa) ** 0.8, sa) * ry
+        out.append((cx + x * math.cos(tilt) - y * math.sin(tilt),
+                    cy + x * math.sin(tilt) + y * math.cos(tilt)))
+    return out
+
+
+def _pile_outline(boulders, bottom: int) -> list[tuple[int, int]]:
+    """Silhouette of a pile of boulders inside the frame, cut at y = bottom."""
+    surf = pygame.Surface((C.WIDTH, bottom), 0, 32)
+    for boulder in boulders:
+        pygame.draw.polygon(surf, (255, 255, 255), boulder_polygon(boulder))
+    line = pygame.mask.from_threshold(surf, (255, 255, 255), (1, 1, 1, 255)).outline()
+    return line[::8]
+
+
+def _marine_cave(i: int, kind: str, geometry, max_len: float) -> Cave:
+    if kind in ("tunnel", "crevice"):
+        path, width = geometry
+        r = width // 2
+        ends = (path[0], path[-1])
+        return Cave(i, kind, _tube(path, width), tuple((x, y, r) for x, y in ends), path, max_len)
+    x, y, rx, ry = geometry
+    path = ((x, y),) if kind == "hole" else ((x - rx // 3, y), (x + rx // 3, y))
+    return Cave(i, kind, _ellipse(x, y, rx, ry), ((x, y, ry),), path, max_len, nest=kind == "nest")
+
+
 def _substrate_y(x: float, pts=None) -> float:
     pts = SUBSTRATE_POINTS if pts is None else pts
     if x <= pts[0][0]:
@@ -157,6 +190,8 @@ class Terrain:
         self.waterfall_width = WATERFALL_WIDTH
         self.caves = CAVES
         self.reef_mounds = []
+        self.boulders: list = []     # marine only: land pile, then one pile per reef mound
+        self.sunken_wood: list = []  # marine only: painted branches under water, chains of (x, y, r)
         self.lamps: list = []        # marine only: lamp pods, mangroves and epiphytes (core/marine.py)
         self.mangroves: list = []
         self.epiphytes: list = []
@@ -165,19 +200,17 @@ class Terrain:
         self._rock_templates = ROCKS
         if self.tank_id == "saltwater":
             self.water_top = marine.WATER_TOP
-            self.land_polygon = marine.LAND_POLYGON
-            self.reef_mounds = marine.REEF_MOUNDS
+            self.land_polygon = _pile_outline(marine.LAND_BOULDERS, C.HEIGHT)
+            self.reef_mounds = [_pile_outline(pile, 678) for pile in marine.REEF_BOULDERS]
+            self.boulders = [marine.LAND_BOULDERS, *marine.REEF_BOULDERS]
             self.driftwood = marine.DRIFTWOOD
+            self.sunken_wood = marine.SUNKEN_WOOD
             self.lamps = marine.LAMPS
             self.mangroves = marine.MANGROVES
             self.epiphytes = marine.EPIPHYTES
             self.substrate_points = marine.SUBSTRATE_POINTS
             self._rock_templates = marine.ROCKS
-            self.caves = [
-                Cave(i, "grotto", _ellipse(x, y, rx, ry),
-                     ((x, y, ry),), ((x, y),), max_len_cm=7.0)
-                for i, (x, y, rx, ry) in enumerate(marine.CAVES)
-            ]
+            self.caves = [_marine_cave(i, *cave) for i, cave in enumerate(marine.CAVES)]
         self.rebuild(layout)
 
     # ------------------------------------------------------------------ layout
