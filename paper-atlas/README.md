@@ -39,7 +39,7 @@ Build it after `npm install`, then install it:
 
 ```bash
 scripts/build-deb.sh
-sudo apt install ./release/deb/paper-atlas_0.2.0_amd64.deb
+sudo apt install ./release/deb/paper-atlas_0.2.1_amd64.deb
 ```
 
 - Paper Atlas appears in the application menu and opens in the browser.

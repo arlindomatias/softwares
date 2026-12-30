@@ -1,5 +1,5 @@
 ; Windows installer of release\paper-atlas.exe (Inno Setup 6), built by build-paper-atlas.yml:
-;   iscc /DVersion=0.2.0 packaging\windows.iss
+;   iscc /DVersion=0.2.1 packaging\windows.iss
 ; Per user, so it needs no administrator. The library is never removed.
 
 [Setup]
