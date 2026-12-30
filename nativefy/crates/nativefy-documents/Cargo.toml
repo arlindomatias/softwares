@@ -7,10 +7,14 @@ publish.workspace = true
 
 # See docs/DEPENDENCIES.md.
 [dependencies]
+# Already linked through Harper. Composes TeX accents.
+icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 nativefy-core.workspace = true
 pulldown-cmark = { version = "=0.13.6", default-features = false }
 rustix = { version = "=1.1.7", features = ["fs", "process"] }
+roxmltree = "=0.21.3"
 tempfile = "=3.27.0"
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 rustix = { version = "=1.1.7", features = ["fs"] }

@@ -26,7 +26,7 @@ impl Projection {
 
 /// pulldown-cmark misreads a lone CR, so fences and front matter would pass
 /// as prose. LF in its place keeps every offset.
-fn normalized(text: &str) -> String {
+pub(crate) fn normalized(text: &str) -> String {
     let mut chars = text.chars().peekable();
     std::iter::from_fn(|| {
         chars.next().map(|c| match c {
@@ -37,7 +37,7 @@ fn normalized(text: &str) -> String {
     .collect()
 }
 
-fn parser(text: &str) -> Parser<'_> {
+pub(crate) fn parser(text: &str) -> Parser<'_> {
     Parser::new_ext(
         text,
         Options::ENABLE_TABLES

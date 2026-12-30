@@ -59,6 +59,24 @@ Offer three DOCX outputs. Apply accepted edits while preserving earlier revision
 
 For TeX, resolve literal local `\input` and `\include` within a chosen root. Detect cycles, aliases, missing files and expansion limits. Skip dynamic paths. Map findings to file and range. Preview affected files, stage and validate all changes, back up all originals and keep a recovery record for partial failure. Never claim cross-file atomicity.
 
+## Quick Import as implemented
+
+NAT-023 built this part in `crates/nativefy-documents`. Import, Ctrl+U, reads TXT, Markdown, DOCX, ODT and TeX. Open does the same for Word and OpenDocument files, which cannot be edited in place yet.
+
+**Write authority.** The text has no file. Save asks for a name and suggests `NAME-text.txt`. Every file that was read is refused as a target. Links, hard links and other paths to it are refused too. This lasts until another document replaces the text. Plain text is never saved under a Word or OpenDocument name.
+
+**Text.** Paragraphs, list items and table cells are apart by a blank line. No check reads across them. Footnotes and endnotes follow the text. Text boxes follow their paragraph. Formatting is not shown.
+
+**Report.** The window counts what the text does not show. That covers images, objects, comments, deletions, hidden text, headers, symbols, code, linked files and TeX commands. Formulas, citations and references in TeX appear as `[math]`, `[cite]` and `[ref]`. Formulas in DOCX and ODT appear as `[math]`.
+
+**DOCX.** Tracked insertions count as accepted and deletions are left out. Field results are shown, so formatted citations stay readable. Field codes are not shown. Hidden text is found only where a run sets it, not through a style.
+
+**ODT.** The same rules. Encrypted files are refused.
+
+**TeX.** Nothing is run or expanded. `\input` and `\include` are followed inside the folder of the chosen file only. Unknown commands are left out with their arguments and counted. Without a preamble the whole file is text.
+
+**Limits.** A package holds 512 MB, 10,000 entries and 64 MB for each part read. XML may nest 200 levels. A DTD is refused, so no entity expands. A TeX project may hold 64 files and 4 MB. The text may hold 1 MiB. Pictures and macros are never read. Old `.doc` files and encrypted files get a clear refusal.
+
 ## Save protocol
 
 1. Check identity and modification fingerprint since load. On conflict offer reload with dirty-work protection, Save As or cancel. Reject source aliases in detached import.

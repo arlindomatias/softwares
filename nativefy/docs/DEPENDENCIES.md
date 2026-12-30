@@ -141,7 +141,7 @@ NAT-010 links the engine into the window. The release binary grew from 15,559,91
 
 ## Structured documents probe
 
-Experiment only, adopted on 2026-12-28 for NAT-005. Pinned in `crates/nativefy-documents-probe/Cargo.toml`. No shipped crate uses them. NAT-009 must decide again. Each was the latest stable release on crates.io that day.
+Adopted on 2026-12-28 for the NAT-005 experiment. Since 2026-12-30 `crates/nativefy-documents` ships `zip` and `roxmltree` for Quick Import, NAT-023. It also uses `icu_normalizer` 2.4.0 for TeX accents, already linked through Harper. No crate was added to `Cargo.lock`. Each was the latest stable release on crates.io that day.
 
 | Crate | Version | License | Purpose |
 |---|---|---|---|
@@ -162,7 +162,7 @@ Risks:
 - `roxmltree` cannot write. Edits are byte splices and must be parsed again.
 - `zlib-rs` 0.6.10 does the decompression in Rust. It uses the Zlib license.
 
-Native requirements: none added at build or run time. No HTTP or TLS client crate is in the Linux tree. See [notices and advisories](#notices-and-advisories). Size and speed were not measured, because nothing ships.
+Native requirements: none added at build or run time. No HTTP or TLS client crate is in the Linux tree. See [notices and advisories](#notices-and-advisories). A Word file with 895 KB of text was read in 0.01 s. The stripped program grew by 315 KB to 29.07 MB.
 
 ## Documents and file dialogs
 

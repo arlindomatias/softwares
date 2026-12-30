@@ -4,6 +4,7 @@
 //! Text is the file content without its byte order mark. Nothing else is
 //! changed or substituted.
 
+mod import;
 mod markdown;
 mod save;
 
@@ -16,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::OFlags;
 
+pub use import::{Import, ImportError, LeftOut, Origin, import, is_import_only};
 pub use markdown::{Projection, keeps_structure, project};
 pub use save::{SaveError, SaveFailure, Saved, save_as};
 
