@@ -33,6 +33,8 @@ pub struct Config {
     /// Rule IDs that report nothing.
     pub disabled: Arc<[String]>,
     pub substitutions: Arc<[Substitution]>,
+    /// Language packs. Each has one word per line, sorted by bytes.
+    pub packs: Arc<[Arc<str>]>,
 }
 
 impl Config {
@@ -42,6 +44,7 @@ impl Config {
         analyzer.set_rigor(self.rigor);
         analyzer.set_disabled_rules(self.disabled.iter().cloned());
         analyzer.set_substitutions(&self.substitutions);
+        analyzer.set_packs(&self.packs);
     }
 }
 

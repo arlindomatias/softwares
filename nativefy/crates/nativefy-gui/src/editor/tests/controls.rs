@@ -310,7 +310,7 @@ fn every_control_has_a_key() {
     assert_eq!(settings(&window).disabled_rules, ["ModalOf"]);
     window.press(ctrl_shift("K", Code::KeyK));
     assert!(settings(&window).disabled_rules.is_empty());
-    for _ in 0..7 {
+    for _ in 0..8 {
         window.press(f(Named::F4, Code::F4));
     }
     window.press(ctrl_shift("K", Code::KeyK));

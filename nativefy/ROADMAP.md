@@ -15,6 +15,10 @@ The MVP scope is agreed. Later version numbers are planning suggestions. The tea
 | v0.7 · Windows | NAT-032–033 | Install an .exe on Windows 10 and 11 and review through verified desktop adapters. |
 | Later · CLI | NAT-034 | Reuse local checks and explicit output workflows from the terminal. |
 
+## Next release
+
+Decided by the maintainer on 2026-12-30: the next release waits until Nativefy opens Word documents. That needs NAT-023 or NAT-024. No 0.2.1 is planned, so the logout warning waits too.
+
 ## Release discipline
 
 Use the [test matrix](docs/TESTING.md) at each step. Record supported combinations, missing evidence, failed targets and a recovery procedure. A data-loss defect, unconsented network transmission, incompatible redistribution terms or unsafe write blocks the affected release path. When a performance target is missed, report the measured gap and prioritize remediation. Never describe an unmeasured goal as achieved.

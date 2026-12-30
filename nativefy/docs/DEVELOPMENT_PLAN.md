@@ -411,17 +411,23 @@ Prepared on 2026-12-29. Published on 2026-12-30 as [nativefy-v0.2.0](https://git
 
 Depends on NAT-013.
 
-- [ ] Implement manual GitHub catalog access, authenticated package staging, rollback and Check for updates.
-- [ ] Run T11 and T12 with interrupted, incompatible and disabled resources.
-- [ ] **Acceptance** — No automatic download. Both bundled variants still work after failed updates.
+- [x] Implement manual GitHub catalog access, authenticated package staging, rollback and Check for updates.
+- [x] Run T11 and T12 with interrupted, incompatible and disabled resources.
+- [x] **Acceptance** — No automatic download. Both bundled variants still work after failed updates.
 
-Progress, 2026-12-30. [Design](RESOURCES.md).
+Evidence, 2026-12-30. [Design](RESOURCES.md).
 
-- Done in `crates/nativefy-resources`: signed catalog, download, install, update, going back, disabling and removal.
-- `tests/packs.rs` covers T11. `tests/fetch.rs` covers T12 for downloads. Twenty deliberate faults each failed a test.
+- `crates/nativefy-resources` checks, downloads, installs, updates, goes back, disables and removes.
+- The Packs page of the settings shows it. The analyzer accepts the words of enabled packs.
+- `tests/packs.rs` covers T11 and `tests/fetch.rs` T12 for downloads. Twenty deliberate faults there each failed a test.
+- `editor/tests/packs.rs` goes from the button to the findings. It covers the acceptance in both variants.
 - One download from GitHub over real TLS matched its digest. It is an ignored test.
-- Open: the settings panel, Check for updates and the engine reading enabled packs.
-- Open: the signing key and the first published catalog. Both need the maintainer.
+- `strace` on isolated GNOME and Plasma: no internet socket at start, while typing or in strict mode. A press with strict mode off opened some.
+- That press reached GitHub and got "no such file", since nothing is published.
+- Memory in the tray is 17.6 MB PSS, about 1 MB more than before. With 1,000 words it is 145 to 147 MB.
+- The maintainer made the signing key. The program holds the public part only.
+- Open: no catalog is published. NAT-020 brings the first pack.
+- Open: a check of the page by hand and against a real catalog.
 
 ### NAT-020 — Ship scientific profiles
 

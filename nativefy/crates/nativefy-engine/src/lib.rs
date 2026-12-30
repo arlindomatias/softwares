@@ -9,6 +9,7 @@ mod text;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use harper_core::linting::{LintGroup, Suggestion};
 use harper_core::parsers::PlainEnglish;
@@ -173,6 +174,7 @@ pub struct Analyzer {
     rigor: Rigor,
     disabled: HashSet<String>,
     substitutions: Vec<Substitution>,
+    packs: Arc<[Arc<str>]>,
     group: Option<LintGroup>,
 }
 
@@ -185,6 +187,7 @@ impl Analyzer {
             rigor: Rigor::default(),
             disabled: HashSet::new(),
             substitutions: Vec::new(),
+            packs: Arc::default(),
             group: None,
         }
     }
@@ -221,6 +224,11 @@ impl Analyzer {
     /// Unusable ones are dropped.
     pub fn set_substitutions(&mut self, substitutions: &[Substitution]) {
         self.substitutions = usable(substitutions);
+    }
+
+    /// Words of language packs, one per line and sorted by bytes.
+    pub fn set_packs(&mut self, packs: &Arc<[Arc<str>]>) {
+        self.packs = Arc::clone(packs);
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -401,14 +409,16 @@ impl Analyzer {
     }
 
     fn is_term(&self, flagged: &str, before: &str) -> bool {
-        if self.terms.contains(flagged) {
+        if self.knows(flagged) {
             return true;
         }
         // A lowercase term also covers its form at the start of a sentence.
         let lower = flagged.to_lowercase();
-        flagged == capitalize(&lower)
-            && text::starts_sentence(before)
-            && self.terms.contains(&lower)
+        flagged == capitalize(&lower) && text::starts_sentence(before) && self.knows(&lower)
+    }
+
+    fn knows(&self, word: &str) -> bool {
+        self.terms.contains(word) || self.packs.iter().any(|pack| listed(pack, word))
     }
 
     fn finding(
@@ -463,6 +473,31 @@ impl Analyzer {
             replacements,
         }
     }
+}
+
+/// Looks a word up in sorted lines. An index would cost more memory.
+fn listed(pack: &str, word: &str) -> bool {
+    let bytes = pack.as_bytes();
+    let (mut low, mut high) = (0, bytes.len());
+    while low < high {
+        // The whole line around the middle. A line feed is never inside a
+        // character.
+        let middle = low + (high - low) / 2;
+        let start = bytes[low..middle]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(low, |at| low + at + 1);
+        let end = bytes[middle..high]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(high, |at| middle + at);
+        match bytes[start..end].cmp(word.as_bytes()) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => low = end + 1,
+            std::cmp::Ordering::Greater => high = start,
+        }
+    }
+    false
 }
 
 fn usable(substitutions: &[Substitution]) -> Vec<Substitution> {
@@ -542,4 +577,25 @@ fn capitalize(word: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::listed;
+
+    #[test]
+    fn every_line_of_a_pack_is_found_and_nothing_else() {
+        let words = ["Zea", "a", "ab", "abc", "b", "kinase", "α-actinin", "β"];
+        for count in 0..=words.len() {
+            for end in ["", "\n"] {
+                let pack = words[..count].join("\n") + end;
+                for (at, word) in words.iter().enumerate() {
+                    assert_eq!(listed(&pack, word), at < count, "{word} in {pack:?}");
+                }
+                for other in ["A", "abcd", "kinas", "inase", "z", "a\nab"] {
+                    assert!(!listed(&pack, other), "{other:?} in {pack:?}");
+                }
+            }
+        }
+    }
 }

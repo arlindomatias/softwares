@@ -17,6 +17,7 @@ nativefy-core.workspace = true
 nativefy-documents = { path = "../nativefy-documents" }
 nativefy-engine = { path = "../nativefy-engine" }
 nativefy-platform = { path = "../nativefy-platform" }
+nativefy-resources = { path = "../nativefy-resources" }
 nativefy-settings = { path = "../nativefy-settings" }
 # Linear time patterns for Find. Harper already brings it.
 regex = "=1.13.2"
@@ -24,6 +25,8 @@ regex = "=1.13.2"
 rfd = { version = "=0.18.0", default-features = false, features = ["wayland", "xdg-portal"] }
 
 [dev-dependencies]
+minisign = "=0.11.0"
+sha2 = "=0.10.9"
 iced_test = "=0.14.0"
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 tempfile = "=3.27.0"

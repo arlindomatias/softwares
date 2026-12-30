@@ -254,7 +254,7 @@ Alternatives considered:
 Limits:
 
 - The certificates are compiled in. A company proxy with its own certificate will fail.
-- Before the window links this crate, its notices must enter the package.
+- Its notices are in the package. `packaging/licenses.py` collects them.
 
 ## Procurement checklist
 

@@ -173,6 +173,8 @@ fn write_config(config: &Config) -> Writer {
         message.text(from);
         message.text(to);
     }
+    message.number(config.packs.len());
+    config.packs.iter().for_each(|pack| message.text(pack));
     message
 }
 
@@ -189,6 +191,9 @@ fn read_config(message: &mut Reader) -> io::Result<Config> {
                     to: message.text()?,
                 })
             })?
+            .into(),
+        packs: message
+            .list(|message| message.text().map(Into::into))?
             .into(),
     })
 }
@@ -310,6 +315,7 @@ mod tests {
                 to: String::new(),
             }]
             .into(),
+            packs: ["kinase\nplasmid\n".into(), "taxon\n".into()].into(),
         }
     }
 

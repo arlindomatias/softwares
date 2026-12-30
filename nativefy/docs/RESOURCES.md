@@ -1,6 +1,6 @@
 # Language packs
 
-[Plan](../PLANNING.md) · [Security](SECURITY.md) · Started for NAT-019. The code is in `crates/nativefy-resources`. The window does not use it yet.
+[Plan](../PLANNING.md) · [Security](SECURITY.md) · Started for NAT-019. The code is in `crates/nativefy-resources`. The window shows it on the Packs page of the settings.
 
 Packs are optional. American and British English come with the program and need none.
 
@@ -36,9 +36,23 @@ One GitHub release holds these files. Its tag is `nativefy-packs`.
 - A damaged or newer `state.toml` is never rewritten. No pack is used then.
 - The files are in `packs` in the Nativefy data folder.
 
+## The Packs page
+
+- Each row has one button. F2 selects a row and Ctrl+Shift+K presses its button.
+- Check for updates reads the catalog. It also names a newer Nativefy and copies its address. It installs no program.
+- Nothing is downloaded without a press. Strict Offline Mode refuses the press.
+- One download runs at a time, on its own thread.
+- The catalog is kept in memory only.
+- A damaged pack is left out and named at the start. The other checks go on.
+
+The words go to the analyzer with the settings. They count like personal terms, for spelling only. The window keeps a copy in memory. A pack is searched as sorted text, without an index.
+
+- Limit: the words must be in Unicode NFC. The pack is not checked for that yet.
+- Limit: the source address is fixed in the program. `Source::new` takes others.
+
 ## Keys
 
-- The program carries the public keys. No key is chosen yet.
+- The program carries the public keys, in `editor/packs.rs`. The first has the ID `9D988F4524CDA318`.
 - The secret key stays with the maintainer, outside every repository and service.
 - To change it, release an app with both keys. Sign with the new one. Later drop the old one.
 - If the secret key leaks, release an app without it. Older apps still trust it.

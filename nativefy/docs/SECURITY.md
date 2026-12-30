@@ -23,7 +23,7 @@ Diagnostics are configurable, local, minimal and content-free. Record component 
 
 **Preference.** Strict Offline Mode is on by default. It stays on when the file is missing or damaged. Turning it on blocks at once, even if saving fails. Turning it off needs a successful save.
 
-**Packs and downloads (NAT-019).** `nativefy-resources` is the only crate with a network client. The window does not use it yet. A download needs a permit and runs once per user action. Strict mode refuses it before DNS. It stops a running one between two reads. A silent server delays that by up to 10 seconds. A request sends the file name and the client name `nativefy`. See [resources](RESOURCES.md).
+**Packs and downloads (NAT-019).** `nativefy-resources` is the only crate with a network client. A download needs a permit and runs once per user action. Strict mode refuses it before DNS. It stops a running one between two reads. A silent server delays that by up to 10 seconds. A request sends the file name and the client name `nativefy`. See [resources](RESOURCES.md).
 
 **Limits.** The policy governs Nativefy's own code. It is not an operating system sandbox. It opens no connection and intercepts none. These stay outside it:
 

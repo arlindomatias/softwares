@@ -8,7 +8,8 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 
 - Released: [0.2.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.2.0). See the [release notes](docs/RELEASE_NOTES.md).
 - It adds review controls, find and replace, shortcut changes, the tray, the shortcut menu and Replace original. These are NAT-014 to NAT-018.
-- Next: [NAT-019, resource management](docs/DEVELOPMENT_PLAN.md#nat-019--deliver-resource-management) of v0.3.
+- Done, not released: the logout warning and [language packs](docs/RESOURCES.md), NAT-019. No pack is published yet.
+- Next: Word documents, [NAT-023](docs/DEVELOPMENT_PLAN.md#nat-023--deliver-quick-import) and NAT-024. The [next release](ROADMAP.md#next-release) waits for them.
 - Open checks are listed under [NAT-016 to NAT-018](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
 - 0.1.0 refuses a settings file that uses the newer choices.
 
@@ -25,7 +26,7 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 - Review and settings keys are listed below.
 - Checking is local. It starts 400 ms after you stop typing.
 - Strict Offline Mode is on by default.
-- This version has no online features.
+- The Packs page of the settings can look for language packs and new versions. This happens only when you press its button. None is published yet.
 - Theme, English variant, delay and reopening are settings.
 - Most findings are labelled Probable. You decide on each.
 - Fix all covers four proven rules and your own substitutions. It shows a preview first.
@@ -34,7 +35,7 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 - An ignore lasts until the document closes. Words, rules and substitutions persist.
 - No screen-reader support. Iced 0.14 has none.
 - Unsaved text lives in memory only. There is no autosave. Killing the program loses it.
-- A logout warns about unsaved text on GNOME and Plasma. This is newer than the 0.2.0 package. Without an answer GNOME goes on after 60 seconds and Plasma after about two minutes. The text is lost then.
+- A logout warns about unsaved text on GNOME and Plasma. This is newer than the 0.2.0 package and comes with the next release. Without an answer GNOME goes on after 60 seconds and Plasma after about two minutes. The text is lost then.
 
 [Save rules and limits](docs/DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
 

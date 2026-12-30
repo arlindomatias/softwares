@@ -986,6 +986,7 @@ mod controls;
 mod desktop;
 mod find;
 mod offline;
+mod packs;
 mod quick;
 mod resident;
 mod review;
