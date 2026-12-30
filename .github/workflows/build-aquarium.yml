@@ -149,9 +149,11 @@ jobs:
           END
           xvfb-run -a bash /tmp/start.sh
           pkill -x aquarium
+          # Removal keeps the tanks.
+          install -D /dev/null ~/.local/share/Aquarium/save/tank.json
           sudo apt-get remove -y aquarium
           test ! -e /usr/bin/aquarium
-          test -d ~/.local/share/Aquarium
+          test -f ~/.local/share/Aquarium/save/tank.json
       - uses: actions/upload-artifact@v4
         with:
           name: Aquarium-linux
