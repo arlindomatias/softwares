@@ -43,8 +43,8 @@ Art agents (corals, rock) use Opus 5.6 medium; others Sonnet.
       the build, artwork bundled (`prebuilt/`) so the first start does not paint for minutes.
 - [x] Anemone for the clownfish (`core/marine.py: ANEMONE`, `scenery/plants_marine_anemone.py`): swaying
       tentacles in two layers, the fish between them; they hide and sleep in it (`behavior/reef.py`).
-- [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
-      then clears the cave margins).
+- [x] Three coral groups moved off the caves (310, 565, 841); the fixed colonies stay where they were
+      (`_PLANNED` in `scenery/plants_marine.py`).
 
 Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
 Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).
