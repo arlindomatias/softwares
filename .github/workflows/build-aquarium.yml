@@ -148,7 +148,8 @@ jobs:
           exit 1
           END
           xvfb-run -a bash /tmp/start.sh
-          pkill -x aquarium
+          pkill -x aquarium || true      # it may have ended with the display
+          while pgrep -x aquarium; do sleep 1; done
           # Removal keeps the tanks.
           install -D /dev/null ~/.local/share/Aquarium/save/tank.json
           sudo apt-get remove -y aquarium
