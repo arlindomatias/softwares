@@ -127,7 +127,7 @@ One session does these tasks in order. Milestone 5 is on hold.
 
 ## Backlog
 
-Requested by the user. B1 to B15 were done on 2026-12-25, B17 to B22 on 2026-12-26. B23 and B24 were done on 2026-12-27. B16 is in the code. It still needs the test on the Intel UHD 620 computer and the release.
+Requested by the user. B1 to B15 were done on 2026-12-25, B17 to B22 on 2026-12-26. B23 and B24 were done on 2026-12-27. B16 was done on 2026-12-30: the user installed 0.1.3 on Windows and it worked.
 
 | ID | Role | Task | Done when |
 |---|---|---|---|

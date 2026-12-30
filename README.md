@@ -6,7 +6,7 @@ Desktop programs and web apps, one per folder.
 |---|---|---|
 | [aquarium](aquarium/) | Realistic paludarium simulation. Python and pygame-ce. | In development |
 | [entrez-gui](entrez-gui/) | Search and download NCBI data with Entrez Direct. Linux only. Electron, TypeScript and React. | Released, 0.1.0 |
-| [landscape-pdf-reader](landscape-pdf-reader/) | Fast PDF reader with separate viewer and control windows. Rust, egui and PDFium. | In development |
+| [landscape-pdf-reader](landscape-pdf-reader/) | Fast PDF reader with separate viewer and control windows, for Windows and Linux. Rust, egui and PDFium. | Released, [0.1.3](https://github.com/arlindomatias/softwares/releases/tag/landscape-pdf-reader-v0.1.3) |
 | [nativefy](nativefy/) | Offline English proofreader for TXT, Markdown and Word files, with a tray and Quick Review for other programs. Linux only. Rust and Iced. | Released, [0.3.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.3.0) |
 | [paper-atlas](paper-atlas/) | Local scientific article library in the style of the legacy Mendeley Desktop, with [installers and portable executables](https://github.com/arlindomatias/softwares/releases/tag/paper-atlas-v0.2.1) for Windows and Linux. TypeScript. | Released, 0.2.1 |
 | [paper-hunter](paper-hunter/) | Follow journals and PubMed searches in one feed. Installable web app for phone and desktop. TypeScript, React and Cloudflare Workers. | In development |

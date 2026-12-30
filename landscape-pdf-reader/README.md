@@ -138,7 +138,6 @@ Conversations are not stored. They end when the document closes.
 - Scanned pages have no text to select, search or send.
 - Only the first running reader keeps its open tabs. One started without a file beside it is empty.
 - Local models for summaries, translation and images are planned, but on hold.
-- The Windows version passed automatic tests only. Nobody used it on a real computer yet.
 
 ## Development
 

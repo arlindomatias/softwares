@@ -98,4 +98,4 @@ O teste automático do GitHub não substitui este: a versão 0.1.2 passou nele e
 
 - O código da etapa 1 compila no Linux, sem avisos do `clippy` no `reader-desktop`.
 - O DirectX 12 e o OpenGL abriram o programa 0.1.2 no computador afetado.
-- **Falta:** compilar para Windows com a mudança e abrir o novo `.exe` nesse computador (etapa 3).
+- Em 2026-12-30, o usuário instalou a 0.1.3 no Windows e ela funcionou normalmente.
