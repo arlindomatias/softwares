@@ -21,6 +21,7 @@ from aquarium.core.terrain import boulder_polygon
 from . import plants_marine_art as art
 from . import plants_marine_emersed
 from . import plants_marine_forms as forms
+from . import plants_marine_hair as hair
 from . import plants_marine_render as render
 
 if TYPE_CHECKING:
@@ -134,27 +135,6 @@ class _Sheets:
 
     def draw(self, screen: pygame.Surface, world: World) -> None:
         screen.fblits(self.tiles)
-
-
-class _RearReef:
-    """Three pre-baked depth steps of distant reef life; nearer steps drift slightly."""
-
-    z = Z.BACK_MID
-
-    def __init__(self, still: list[tuple[pygame.Surface, tuple[int, int]]],
-                 near: list[tuple[pygame.Surface, tuple[int, int]]]) -> None:
-        self.still = still
-        self.near = near
-        self.shift = 0
-        self.moved = near
-
-    def draw(self, screen: pygame.Surface, world: World) -> None:
-        screen.fblits(self.still)
-        shift = round(1.6 * math.sin(world.time * 0.35))
-        if shift != self.shift:
-            self.shift = shift
-            self.moved = [(image, (x + shift, y)) for image, (x, y) in self.near]
-        screen.fblits(self.moved)
 
 
 def _inside(poly: list[tuple[float, float]], x: float, y: float) -> bool:
@@ -583,35 +563,19 @@ def build(world: World) -> Module:
         for poly in (world.terrain.land_polygon, *world.terrain.reef_mounds):
             pygame.draw.polygon(keep, (255, 255, 255, 0), poly)      # hidden behind the rock
             pygame.draw.polygon(keep, (255, 255, 255, 255), poly, 14)  # keep a safe 7 px rim
-        still = None
+        rear = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
         for n, items in enumerate(back):
             sheet = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
             for kind, w, h, color, seed, x, y in items:
                 image = art.backdrop(kind, seed, w, h, color)
                 sheet.blit(image, (round(x - image.get_width() / 2), round(y - image.get_height() + art.PAD)))
-            sheet = art.depth(sheet, *_DEPTH[n])
-            sheet.blit(keep, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-            if n < 2:                      # the two far steps never move: merge them
-                if still is not None:
-                    still.blit(sheet, (0, 0))
-                    sheet = still
-                still = sheet
-                if n == 0:
-                    continue
-                n = 0
-            else:
-                n = 1
-            bounds = sheet.get_bounding_rect(min_alpha=1)
-            surfaces[f"rear_{n}"] = sheet.subsurface(bounds).copy()
-            surfaces[f"rear_{n}_pos"] = pygame.Surface((bounds.x + 1, bounds.y + 1))
+            rear.blit(art.depth(sheet, *_DEPTH[n]), (0, 0))
+        rear.blit(keep, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        surfaces["rear"] = rear
         surfaces["front"] = _paint_front(world, plan, models[len(GROUPS):])
         return {key: surf.convert_alpha() for key, surf in surfaces.items()}
 
     surfaces = cached_surfaces("plants_saltwater", world.seed, paint)
-    rear = []
-    for n in range(2):
-        pos = tuple(v - 1 for v in surfaces[f"rear_{n}_pos"].get_size())
-        rear.append((surfaces[f"rear_{n}"], pos))
     front = _tiles(surfaces["front"], 96)
     for tile, _ in front:
         tile.set_alpha(255, pygame.RLEACCEL)      # large clear and solid runs: cheaper to draw
@@ -620,7 +584,7 @@ def build(world: World) -> Module:
     for i, group in enumerate(GROUPS):
         amplitude = 3.5 if group.startswith("macroalgae") else 2.6 if group == "coral_soft" else 0.0
         colonies.append(_Colony(group, surfaces[group], i * 1.37, amplitude))
-    return Module(layers=[_RearReef(_tiles(rear[0][0], 64, rear[0][1]),
-                                 _tiles(rear[1][0], 64, rear[1][1])), _Sheets(Z.PLANTS_BACK, front),
+    return Module(layers=[_Sheets(Z.BACK_MID, _tiles(surfaces["rear"])), hair.HairLayer(world),
+                          _Sheets(Z.PLANTS_BACK, front),
                           _Colonies(Z.PLANTS_BACK, colonies[:-1], rock, sand),
                           _Colonies(Z.PLANTS_FRONT, colonies[-1:], rock, sand), *plants_marine_emersed.layers(world)])
