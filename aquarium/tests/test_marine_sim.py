@@ -289,3 +289,20 @@ def test_blue_tang_tours_the_tank_and_the_starfish_stays_on_bare_rock():
     assert max(a.distance_to(b) for a, b in zip(spots, spots[1:])) < 1.0      # it never jumps
     assert max(p.distance_to(spots[0]) for p in spots) > 10.0                 # but it does walk
     assert_valid(w)
+
+
+def test_marine_snails_stay_on_sand_stones_or_the_end_panes():
+    w = marine()
+    mod = behavior.build(w)
+    snails = [f for f in w.fish if f.species.id == "trochus_snail"]
+    run(w, [mod], 5)
+    snails[0].pos.x = 90.0
+    last = [V(f.pos) for f in snails]
+    for _ in range(20 * 900):
+        run(w, [mod], 1, dt=1 / 20)
+        for f, q in zip(snails, last):
+            assert f.pos.distance_to(q) < 4.0                       # no jumps
+            q.update(f.pos)
+            on_pane = min(f.pos.x, C.WIDTH - f.pos.x) < 60.0
+            ground = min(w.terrain.floor_y(f.pos.x + d) for d in (-14, 0, 14))   # the stone it climbs
+            assert on_pane or f.pos.y > ground - 40.0, f.pos

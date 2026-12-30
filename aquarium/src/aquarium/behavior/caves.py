@@ -69,7 +69,6 @@ MARINE_USE: dict[str, dict] = {
     "cleaner_shrimp": dict(per=[(("nest", "hole"), "stay", 450.0, (15, 45))]),
     "blue_tang": dict(per=[(("grotto", "tunnel"), "stay", 420.0, (10, 35))],
                       night=("grotto",), startle=(("grotto",), 0.8)),
-    "trochus_snail": dict(per=[(("hole",), "stay", 900.0, (40, 120))], startle=(("hole",), 0.2)),
 }
 FIT = 0.85                  # share of the drawn half height that must pass a mouth radius (saltwater)
 CRAWL_UP = 140.0            # shrimp and snails only use mouths this close above the floor (saltwater)

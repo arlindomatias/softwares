@@ -48,10 +48,6 @@ class Geometry:
         # the underwater slope of the land: from the water line down to the sand
         self.slope_x = (float(min(under)), float(max(under))) if under else (460.0, 680.0)
         self.shore_x = self.slope_x[0]
-        # saltwater: the painted rockwork (reef mounds, roots) under the water line, sand elsewhere
-        # (the lowest top within +-12 px: thin roots are not walked up)
-        back = [terrain.back_y(x) for x in range(width)]
-        self.reef = [max(max(back[max(0, x - 12):x + 13]), wt + 56.0) for x in range(width)]
         self.wood = list(terrain.driftwood)
         self.seg_len = [math.dist(a, b) for a, b, _ in self.wood]
         self.wood_len = sum(self.seg_len)
@@ -71,9 +67,9 @@ class Geometry:
         i = 0 if i < 0 else (len(self.land) - 1 if i >= len(self.land) else i)
         return float(self.land[i]) if x <= self.slope_x[1] else float(self.floor[i])
 
-    def reef_surface(self, x: float) -> float:
-        i = int(x)
-        return float(self.reef[0 if i < 0 else (len(self.reef) - 1 if i >= len(self.reef) else i)])
+    def near_sand(self, x: float) -> float:
+        """The floor a little nearer to the viewer (saltwater snails pass in front of the corals)."""
+        return self.floor_surface(x) + SAND_NEAR
 
     def floor_surface(self, x: float) -> float:
         i = int(x)
@@ -168,8 +164,10 @@ def over_wreck_box(box: tuple[int, int, int, int], f: Fish, m: Mind) -> bool:
 
 # ===================================================================== snail
 SNAIL_WEIGHTS = {"glass": 0.45, "floor": 0.25, "slope": 0.18, "wood": 0.12}
-SNAIL_DEPTH = {"glass": 1.0, "floor": 0.88, "slope": 0.7, "wood": 0.6, "reef": 0.7}
-MARINE_SNAIL_WEIGHTS = {"glass": 0.35, "floor": 0.3, "reef": 0.35}      # no driftwood: roots stand above the water
+SNAIL_DEPTH = {"glass": 1.0, "floor": 0.88, "slope": 0.7, "wood": 0.6}
+# Saltwater snails keep to surfaces seen edge-on, where a side view looks right: sand, stones and the end panes.
+SIDE_X = 6.0                  # px, inner face of an end pane
+SAND_NEAR = 7.0               # px nearer to the viewer than the back edge of the sand
 
 
 def _snail_speed(m: Mind) -> float:
@@ -209,16 +207,12 @@ def glass_point(sys: "BehaviorSystem", f: Fish, m: Mind, near: float = 0.0) -> V
 def _choose_destination(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
     """Pick the next surface and walk to it over the glass."""
     rng, geo, now = sys.rng, sys.geo, sys.now
-    weights = MARINE_SNAIL_WEIGHTS if sys.marine else SNAIL_WEIGHTS
-    kinds = [k for k in weights if k != m.mode or k == "glass"]
-    kind = rng.choices(kinds, [weights[k] for k in kinds])[0]
+    kinds = [k for k in SNAIL_WEIGHTS if k != m.mode or k == "glass"]
+    kind = rng.choices(kinds, [SNAIL_WEIGHTS[k] for k in kinds])[0]
     m.kind = kind
     if kind == "floor":
         x = motion.clamp(f.pos.x + rng.uniform(-450.0, 450.0), *senses.SAND_X)
         m.target = V(x, geo.floor_surface(x) - m.half_h * K)
-    elif kind == "reef":
-        x = motion.clamp(f.pos.x + rng.uniform(-450.0, 450.0), *senses.SAND_X)
-        m.target = V(x, stand_y(geo.reef_surface, x, m.half_h)[0])
     elif kind == "slope":
         x = rng.uniform(geo.slope_x[0] + 10.0, geo.slope_x[1] - 10.0)
         m.target = V(x, stand_y(geo.land_surface, x, m.half_h)[0])
@@ -238,7 +232,7 @@ def _snail_init(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
     x = motion.clamp(f.pos.x, *senses.SAND_X)
     ground = geo.floor_surface(x) - m.half_h * K
     m.direction = 1.0 if rng.random() < 0.5 else -1.0
-    if terrain.water_top + 12.0 < f.pos.y < ground - 10.0:     # saved on the glass
+    if not sys.marine and terrain.water_top + 12.0 < f.pos.y < ground - 10.0:     # saved on the glass
         f.pos.x = x
         m.mode = m.kind = "glass"
         m.target = glass_point(sys, f, m, near=150.0)
@@ -249,6 +243,44 @@ def _snail_init(sys: "BehaviorSystem", f: Fish, m: Mind) -> None:
         m.mode_until = now + rng.uniform(20.0, 90.0)
     f.vel.update(0.0, 0.0)
     _snap_depth(sys, f, m, SNAIL_DEPTH[m.mode])
+
+
+def _reef_snail(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float, speed: float) -> None:
+    """Saltwater: along the sand and over the stones; at an end pane it may climb the glass and come back."""
+    rng, geo = sys.rng, sys.geo
+    bend = m.length * 0.55                 # radius of the way round the corner
+    wall = SIDE_X + m.half_h * K
+    lo, hi = wall + bend, C.WIDTH - wall - bend
+    m.depth_target = SNAIL_DEPTH["floor"]
+    if m.mode != "side":
+        ahead = f.pos.x + m.direction * speed * dt
+        if lo < ahead < hi:
+            walk(sys, f, m, dt, speed, geo.near_sand, lo, hi, "graze")
+            return
+        if rng.random() < 0.4:             # turns back
+            m.direction = 1.0 if f.pos.x < C.WIDTH * 0.5 else -1.0
+            f.pos.x = motion.clamp(f.pos.x, lo + 0.5, hi - 0.5)
+            return
+        m.mode, m.u, m.wander = "side", 0.0, rng.uniform(90.0, 380.0)
+        m.kind = "up"
+    inward = 1.0 if f.pos.x < C.WIDTH * 0.5 else -1.0
+    m.u += speed * dt if m.kind == "up" else -speed * dt
+    if m.u >= m.wander:                    # rasps a while, then down again
+        m.kind, m.act_at, m.pause_state = "down", sys.now + rng.uniform(10.0, 60.0), "graze"
+    arc = bend * HALF_PI
+    turn = motion.clamp(m.u / arc, 0.0, 1.0) * HALF_PI
+    corner = lo if inward > 0 else hi
+    ground = stand_y(geo.near_sand, corner, m.half_h)[0]
+    x = corner - inward * bend * math.sin(turn)
+    y = ground - bend * (1.0 - math.cos(turn)) - max(0.0, m.u - arc)
+    f.vel.update((x - f.pos.x) / dt, (y - f.pos.y) / dt)
+    f.pos.update(x, y)
+    f.state = "graze"
+    up = m.kind == "up"
+    motion.animate(f, dt, m.burst, beat_scale(f, m, 0.5), -inward if up else inward, -turn if up else turn, HALF_PI)
+    if m.u <= 0.0:
+        m.mode, m.direction = "floor", inward
+        f.pos.x += inward
 
 
 def snail(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
@@ -268,6 +300,9 @@ def snail(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     if rng.random() < dt / 30.0:           # pauses now and then
         m.act_at = now + rng.uniform(5.0, 25.0)
         m.pause_state = "graze" if rng.random() < 0.7 else "rest"
+    if sys.marine:
+        _reef_snail(sys, f, m, dt, speed)
+        return
 
     if m.mode == "glass":
         off = m.target - f.pos
@@ -306,8 +341,6 @@ def snail(sys: "BehaviorSystem", f: Fish, m: Mind, dt: float) -> None:
     m.depth_target = SNAIL_DEPTH[m.mode]
     if m.mode == "floor":
         walk(sys, f, m, dt, speed, geo.floor_surface, senses.SAND_X[0], senses.SAND_X[1], "graze")
-    elif m.mode == "reef":
-        walk(sys, f, m, dt, speed, geo.reef_surface, senses.SAND_X[0], senses.SAND_X[1], "graze")
     elif m.mode == "slope":
         walk(sys, f, m, dt, speed, geo.land_surface, geo.slope_x[0] + 6.0, geo.slope_x[1] - 6.0,
              "graze")
