@@ -445,7 +445,7 @@ Depends on NAT-014, NAT-019.
 
 - [ ] Introduce seven profiles, Biomedical Core and discipline pack pipeline. Add reviewed packs incrementally.
   - [x] Biomedical Core and the pipeline.
-  - [ ] Publish the pack. The maintainer signs the catalog.
+  - [x] Publish the pack. The maintainer signed the catalog.
   - [ ] Seven profiles.
   - [ ] Discipline packs.
 - [ ] Measure terminology false alarms and memory before and after each pack.

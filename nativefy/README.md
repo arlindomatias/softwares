@@ -7,8 +7,8 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 ## Status
 
 - Released: [0.3.0](https://github.com/arlindomatias/softwares/releases/tag/nativefy-v0.3.0). See the [release notes](docs/RELEASE_NOTES.md).
-- It adds [Word files](docs/DOCUMENT_HANDLING.md#word-files-as-implemented), [Quick Import](docs/DOCUMENT_HANDLING.md#quick-import-as-implemented), the logout warning and the [Packs page](docs/RESOURCES.md). No pack is published yet.
-- Next: the biomedical pack, [NAT-020](docs/DEVELOPMENT_PLAN.md).
+- It adds [Word files](docs/DOCUMENT_HANDLING.md#word-files-as-implemented), [Quick Import](docs/DOCUMENT_HANDLING.md#quick-import-as-implemented), the logout warning and the [Packs page](docs/RESOURCES.md). The first pack is [Biomedical Core](docs/BIOMEDICAL_PACK.md).
+- Next: writing profiles, [NAT-020](docs/DEVELOPMENT_PLAN.md).
 - Open checks are listed under [NAT-016 to NAT-018](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
 - 0.1.0 refuses a settings file that uses the newer choices.
 
