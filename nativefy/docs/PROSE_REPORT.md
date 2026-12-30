@@ -70,4 +70,4 @@ It also fixes the suggestion `AN` for `A`.
 
 ## Next
 
-Most remaining alerts in abstracts are scientific terms, such as `plasmid` and `epitope`. That needs a specialist dictionary, planned in NAT-020.
+Most remaining alerts in abstracts are scientific terms, such as `plasmid` and `epitope`. The [Biomedical Core pack](BIOMEDICAL_PACK.md) covers most of them.

@@ -1,0 +1,55 @@
+Biomedical Core 1, a word list for Nativefy
+===========================================
+
+SOURCES
+
+SPECIALIST NLP Tools, SPECIALIST Lexicon, release 2027, file LRAGR of
+2026-10-22. Lister Hill National Center for Biomedical Communications,
+U.S. National Library of Medicine (NLM).
+
+Medical Subject Headings (MeSH) 2027, file desc2027.xml of 2026-12-01.
+Courtesy of the U.S. National Library of Medicine.
+
+This list does not reflect the most current or accurate data available from
+NLM. NLM has not endorsed Nativefy or this list. The data come without any
+warranty. The parts taken from these sources are a United States Government
+product. Nativefy claims no rights in them.
+
+CHANGES
+
+Only single words were taken. All other fields were removed. Words were left
+out when Nativefy knows them, when they are shorter than five letters, or when
+they are too close to another word. The Nativefy project added and removed
+some words by review. The complete description of the changes is the script
+packs/build.py with the lists in packs/biomedical-core, at
+https://github.com/arlindomatias/softwares/tree/main/nativefy
+
+TERMS AND CONDITIONS FOR USE OF THE SPECIALIST NLP TOOLS, SECTION 4
+
+a. Redistributions of the SPECIALIST NLP Tools in source or binary form must
+include this list of conditions in the documentation and/or other materials
+provided with the distribution.
+
+b. In any publication or distribution of all or any portion of the SPECIALIST
+NLP Tools (1) you must attribute the source of the tools as the SPECIALIST NLP
+Tools with the release number and date; (2) you must state any modifications
+made to the SPECIALIST NLP Tools along with a complete description of the
+modifications, which may be in the form of patch files.
+
+c. You shall not assert any proprietary rights to any portion of the
+SPECIALIST NLP Tools, nor represent the SPECIALIST NLP Tools or any part
+thereof to anyone as other than a United States Government product.
+
+d. The name of the U.S. Department of Health and Human Services, National
+Institutes of Health, National Library of Medicine, Lister Hill National
+Center for Biomedical Communications may not be used to endorse or promote
+products derived from the SPECIALIST NLP Tools without specific prior written
+permission.
+
+e. Neither the United States Government, U.S. Department of Health and Human
+Services, National Institutes of Health, National Library of Medicine, Lister
+Hill National Center for Biomedical Communications, nor any of its agencies,
+contractors, subcontractors or employees of the United States Government make
+any warranties, expressed or implied, with respect to the SPECIALIST NLP
+Tools, and, furthermore, assume no liability for any party's use, or the
+results of such use, of any part of these tools.

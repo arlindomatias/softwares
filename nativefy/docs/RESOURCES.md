@@ -21,6 +21,8 @@ One GitHub release holds these files. Its tag is `nativefy-packs`.
 - Limits: 1 MiB for the catalog, 32 MiB and one million words for a pack.
 - Other sources must be `https` addresses. The same keys apply.
 
+The first pack is [Biomedical Core](BIOMEDICAL_PACK.md). `NOTICE.txt` holds its license terms and goes in the same release. `packs/catalog.py` writes the catalog.
+
 ## Installing
 
 1. Check the signature before reading the catalog.

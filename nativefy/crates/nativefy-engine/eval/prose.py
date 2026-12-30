@@ -2,6 +2,7 @@
 
 Run in an empty folder. The texts are not stored in this repository.
   prose.py fetch          PLOS abstracts and Wikinews articles, both CC BY
+  prose.py fresh          other PLOS abstracts, February to May 2024
   prose.py build          split by source and insert real misspellings
   prose.py score DIALECT  after `prose DIALECT x.held.tsv > x.held.DIALECT.new`
                           for x in plos, news and inj
@@ -10,10 +11,10 @@ import collections, hashlib, json, random, re, sys, time, urllib.parse, urllib.r
 
 UA={"User-Agent":"text-quality-check/0.1"}
 def get(u): return json.load(urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=25))
-def plos():
+def plos(start="2023-03-01", end="2023-06-30"):
     out=[]
     for j in ["PLOS ONE","PLOS Medicine","PLOS Biology","PLOS Computational Biology","PLOS Genetics","PLOS Neglected Tropical Diseases"]:
-        q=urllib.parse.urlencode({"q":f'journal:"{j}" AND publication_date:[2023-03-01T00:00:00Z TO 2023-06-30T00:00:00Z] AND article_type:"Research Article"',"fq":"doc_type:full","fl":"id,abstract","rows":70,"wt":"json","sort":"id asc"})
+        q=urllib.parse.urlencode({"q":f'journal:"{j}" AND publication_date:[{start}T00:00:00Z TO {end}T00:00:00Z] AND article_type:"Research Article"',"fq":"doc_type:full","fl":"id,abstract","rows":70,"wt":"json","sort":"id asc"})
         for d in get("https://api.plos.org/search?"+q)["response"]["docs"]:
             t=re.sub(r"\s+"," "," ".join(d.get("abstract") or [])).strip()
             if len(t)>400: out.append((d["id"],t))
@@ -39,6 +40,8 @@ def fetch():
         open(n + ".tsv", "w").write("".join(f"{i}\t{t}\n" for i, t in f()))
     r = urllib.request.Request(MISSPELLINGS, headers=UA)
     open("miss.txt", "wb").write(urllib.request.urlopen(r, timeout=25).read())
+def fresh():
+    open("fresh.tsv", "w").write("".join(f"{i}\t{t}\n" for i, t in plos("2024-02-01", "2024-05-31")))
 def build():
     for n in ("plos", "news"):
         L=open(n+".tsv").read().splitlines(); a=[];b=[]
@@ -82,4 +85,4 @@ def score(d):
         f = [a for a in found.get(i, []) if int(a[2]) < p + len(b) and p < int(a[3])]
         if f: hit += 1; new = f[0][5].split("|"); first += new[0] == g; five += g in new
     print("typos", total, "found", hit, "first", first, "in five", five)
-{"fetch": fetch, "build": build, "score": lambda: score(sys.argv[2])}[sys.argv[1]]()
+{"fetch": fetch, "fresh": fresh, "build": build, "score": lambda: score(sys.argv[2])}[sys.argv[1]]()
