@@ -12,7 +12,8 @@ Each seed keeps its own entry (tests use seed 1, the game seed 0); a code change
 entry of that seed. Entries are written to a temporary folder and renamed, so parallel runs never
 see a half-written entry.
 The hash covers every .py file of the calling package and of `core/`, plus the seed, so any
-code change rebuilds automatically. Values must be plain dicts {key: Surface} (keys are file
+code change rebuilds automatically. The packaged executable carries the entries painted while it was
+built (`prebuilt/`, see `.github/workflows/build-aquarium.yml`) and only loads them. Values must be plain dicts {key: Surface} (keys are file
 names: letters, digits, `_`, `-`). Set AQUARIUM_NO_CACHE=1 to bypass. `cache/` is git-ignored.
 """
 
@@ -29,7 +30,7 @@ from typing import Callable
 
 import pygame
 
-from .paths import CACHE_DIR, FROZEN
+from .paths import CACHE_DIR, FROZEN, RESOURCE_DIR
 
 SRC = Path(__file__).resolve().parents[1]          # src/aquarium
 _KEY = re.compile(r"^[A-Za-z0-9_\-]+$")
@@ -48,6 +49,15 @@ def _code_hash(package_dir: Path, seed: int) -> str:
     return h.hexdigest()[:12]
 
 
+def _load(folder: Path) -> dict[str, pygame.Surface]:
+    out: dict[str, pygame.Surface] = {}
+    for p in folder.glob("*.png"):
+        key, kind = p.stem.rsplit(".", 1)
+        img = pygame.image.load(str(p))
+        out[key] = img.convert_alpha() if kind == "a" else img.convert()
+    return out
+
+
 def cached_surfaces(name: str, seed: int,
                     build: Callable[[], dict[str, pygame.Surface]]) -> dict[str, pygame.Surface]:
     """Return `build()`'s surfaces, loading them from disk when the code and seed are unchanged.
@@ -57,17 +67,16 @@ def cached_surfaces(name: str, seed: int,
     """
     if os.environ.get("AQUARIUM_NO_CACHE"):
         return build()
+    if FROZEN:
+        ready = next((RESOURCE_DIR / "prebuilt").glob(f"{name}-s{seed}-*"), None)
+        if ready:
+            return _load(ready)
     caller = Path(inspect.stack()[1].filename).resolve()
     package_dir = caller.parent
     folder = CACHE_DIR / f"{name}-s{seed}-{_code_hash(package_dir, seed)}"
     done = folder / ".complete"
     if done.exists():
-        out: dict[str, pygame.Surface] = {}
-        for p in folder.glob("*.png"):
-            key, kind = p.stem.rsplit(".", 1)
-            img = pygame.image.load(str(p))
-            out[key] = img.convert_alpha() if kind == "a" else img.convert()
-        return out
+        return _load(folder)
 
     surfs = build()
     tmp = CACHE_DIR / f".tmp-{folder.name}-{os.getpid()}"

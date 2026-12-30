@@ -109,3 +109,17 @@ def test_marine_tank_has_a_pump_where_the_current_starts():
     assert pump.get_at((x - corner[0], y - corner[1])).a > 240          # solid housing
     assert glass.get_at((x - at[0], y - at[1])).a < 200                 # freshwater keeps its glass pipe
     assert corner[0] + pump.get_width() <= C.WIDTH - 5                  # held on the pane, inside the tank
+
+
+def test_corals_modelled_in_parallel_equal_the_ones_modelled_alone():
+    from concurrent.futures import ThreadPoolExecutor
+    from aquarium.scenery import plants_marine as P
+    from aquarium.scenery import plants_marine_forms as forms
+    jobs = [(kind, seed, w, h, color, lean) for kind, w, h, color, seed, _, _, lean
+            in P._plan(World(tank_id="saltwater")) if kind in ("brain", "vase", "cabbage", "frogspawn", "bushy")]
+    alone = [forms.sprite(*job)[0] for job in jobs]
+    for _ in range(3):
+        with ThreadPoolExecutor(8) as pool:
+            together = list(pool.map(lambda job: forms.sprite(*job)[0], jobs))
+        for job, a, b in zip(jobs, alone, together):
+            assert a.shape == b.shape and np.array_equal(a, b), job[0]
