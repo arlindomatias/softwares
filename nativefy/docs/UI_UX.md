@@ -132,7 +132,7 @@ Settings group appearance, editor, profile, English variant, rules, resources, p
 
 - Ctrl+W closes the window. Ctrl+Q quits.
 - By default closing leaves Nativefy in the tray.
-- The unsaved work prompt then also offers Keep for later.
+- The unsaved work prompt then also offers Keep for later. It minimizes the window.
 - The page says what closing does on this desktop.
 - Power saving waits at least 1.5 s before a check. Counts wait for it.
 - It shows a long check only when it is complete. The findings are the same.

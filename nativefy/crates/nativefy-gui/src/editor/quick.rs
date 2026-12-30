@@ -225,6 +225,11 @@ impl Editor {
         if self.hidden {
             return self.show_window();
         }
+        self.raise_same(other)
+    }
+
+    /// Never replaces the window.
+    pub(super) fn raise_same(&mut self, other: String) -> Task<Message> {
         let focused = self.focused;
         if !focused && let Some(platform) = &self.platform {
             platform.raise(vec![self.title(), other]);

@@ -39,7 +39,8 @@ for editor in "gnome-text gnome-text-editor --standalone" "kate kate -n" "kwrite
   $W Nativefy; sleep 0.5; $K ctrl+w wait:0.5 ctrl+w wait:1; $W t.txt; sleep 0.5
   $K ctrl+a wait:0.4 ctrl+alt+a wait:2.5 2 wait:3 ctrl+1 wait:0.8 ctrl+shift+e wait:1.5 ctrl+s wait:0.6
   ok "$name, from the tray" "$(line)" "$(printf 'Caf\303\251 \360\237\247\254 the cell.')"
-  ok "$name, window gone again" "$($T windows)" 0
+  # The unsaved draft keeps a minimized window.
+  ok "$name, only the minimized window" "$($T windows)" 1
   # The text changes before the write. Then nothing is written.
   $K ctrl+a wait:0.4 ctrl+alt+a wait:2.5 1 wait:2.5 ctrl+end text:x wait:0.3
   $W t.txt; sleep 0.5; $K ctrl+end text:y wait:0.3; $W Nativefy; sleep 0.5

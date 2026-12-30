@@ -319,19 +319,19 @@ fn success_goes_back_to_how_it_was() {
         app.editor.tray_shown = true;
         app.send(Message::CloseRequested);
         app.send(Message::CloseRequested);
-        assert!(app.editor.hidden);
+        assert!(app.editor.minimized);
         over(&mut app, "kate");
         over(&mut app, "kate");
-        assert!(!app.editor.hidden);
+        assert!(!app.editor.minimized);
         if choice.is_none() {
             app.send(Message::Cancel);
-            assert!(app.editor.hidden, "Escape goes back too");
+            assert!(app.editor.minimized, "Escape goes back too");
             continue;
         }
         answer(&mut app, 0, Ok(Selected::synthetic("teh")));
         app.type_in("x");
         write_back(&mut app, Ok(()));
-        assert!(app.editor.hidden && !app.editor.quick_dirty());
+        assert!(app.editor.minimized && !app.editor.quick_dirty());
         assert_eq!(app.editor.main().document.text(), "my draft");
     }
 

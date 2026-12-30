@@ -40,12 +40,28 @@ impl Editor {
         self.settings.keep_running && self.reachable
     }
 
+    fn unsaved(&self) -> bool {
+        self.dirty() || self.quick_dirty()
+    }
+
+    /// GNOME closes no window at a logout. It asks if a program objects.
+    /// Call after every update.
+    pub(super) fn guard_logout(&mut self) {
+        if !self.unsaved() {
+            self.hold = None;
+        } else if self.hold.is_none()
+            && let Some(platform) = &self.platform
+        {
+            self.hold = Some(platform.hold_logout("There is unsaved text."));
+        }
+    }
+
     pub(super) fn tray_state(&self) -> TrayState {
         TrayState {
             british: self.settings.dialect == nativefy_settings::Dialect::EnGb,
             shortcut_on: self.settings.global_shortcut,
             shortcut_paused: self.shortcut_paused,
-            unsaved: self.dirty() || self.quick_dirty(),
+            unsaved: self.unsaved(),
         }
     }
 
@@ -82,7 +98,10 @@ impl Editor {
         match (self.settings.keep_running, self.reachable, self.tray_shown) {
             (false, ..) => "Closing the window quits.",
             (true, false, _) => "Closing quits. There is no session bus to reach Nativefy again.",
-            (true, true, true) => "The tray icon or a new launch opens the window again.",
+            (true, true, true) => {
+                "The tray icon or a new launch opens the window again. \
+                 With unsaved text it is only minimized."
+            }
             (true, true, false) => "No tray was found. Closing minimizes the window.",
         }
     }
@@ -111,10 +130,18 @@ impl Editor {
         } else {
             Task::none()
         };
-        if pending == Pending::Quit && !self.focused && self.asks() {
-            return Task::batch([work, self.raise(self.title())]);
+        if self.focused || !self.asks() {
+            return work;
         }
-        work
+        let title = self.title();
+        let raise = if pending == Pending::Quit {
+            self.raise(title)
+        } else {
+            // Plasma closes every window at a logout and waits for them. A
+            // new window in place of this one would let the logout go on.
+            self.raise_same(title)
+        };
+        Task::batch([work, raise])
     }
 
     pub(super) fn asks(&self) -> bool {
@@ -147,6 +174,7 @@ impl Editor {
     }
 
     /// Without a tray the window is only minimized, so it stays reachable.
+    /// With unsaved text too, so a logout on Plasma finds a window to close.
     pub(super) fn hide(&mut self) -> Task<Message> {
         self.prompt = None;
         self.quick.ask = None;
@@ -156,7 +184,7 @@ impl Editor {
         self.worker.release();
         // A check that was dropped starts again with the next look at it.
         self.session.analysis.resume_view();
-        if self.tray_shown {
+        if self.tray_shown && !self.unsaved() {
             return self.close_window();
         }
         self.minimized = true;

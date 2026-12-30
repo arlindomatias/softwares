@@ -40,7 +40,7 @@ $T click 1; sleep 3; ok "tray opens a window" "$($T windows)" 1
 $K wait:0.5 ctrl+home text:x wait:0.3 ctrl+s wait:0.6; ok "it takes keys" "$(head -c 1 "$F")" x
 # Unsaved text waits in memory. A second launch brings it back.
 $K ctrl+home text:y wait:0.3 ctrl+w wait:0.6; ok "asks first" "$($T windows)" 1
-$K ctrl+w wait:1.5; ok "kept for later" "$($T windows)" 0
+$K ctrl+w wait:1.5; ok "kept for later, minimized" "$($T windows)" 1
 $T title; "$PROBE_ARG"; sleep 3; ok "a launch reopens it" "$($T windows)" 1
 $K wait:0.3 ctrl+s wait:0.6; ok "the text came back" "$(head -c 2 "$F")" yx
 # Many launches at once, while hidden.

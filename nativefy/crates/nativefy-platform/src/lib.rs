@@ -5,6 +5,7 @@
 mod access;
 mod instance;
 mod kwin;
+mod logout;
 mod portal;
 mod tray;
 mod wayland;
@@ -99,6 +100,11 @@ impl Tray {
     pub fn update(&self, state: TrayState) {
         _ = self.0.try_send(state);
     }
+}
+
+/// An objection to a logout. Dropping it withdraws it.
+pub struct Hold {
+    _open: Sender<()>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +214,18 @@ impl Platform {
                 _ = zbus::block_on(kwin::raise(&connection, &titles));
             });
         }
+    }
+
+    /// Asks GNOME to warn before a logout or shutdown ends this program. The
+    /// user can still go on. Other desktops lack the service. Does not wait.
+    pub fn hold_logout(&self, reason: &'static str) -> Hold {
+        let (sender, dropped) = async_channel::bounded(1);
+        if let Some(connection) = self.connection.clone() {
+            std::thread::spawn(move || {
+                _ = zbus::block_on(logout::hold(&connection, reason, &dropped));
+            });
+        }
+        Hold { _open: sender }
     }
 
     /// Finds the program and field that have the focus now, in less than a

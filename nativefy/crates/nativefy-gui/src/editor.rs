@@ -113,6 +113,8 @@ pub struct Editor {
     hidden: bool,
     /// Closing minimized the window, and it had no focus since.
     minimized: bool,
+    /// Keeps a logout from ending the program while text is unsaved.
+    hold: Option<nativefy_platform::Hold>,
     /// What to do once the window is open.
     next: Option<Message>,
 }
@@ -364,6 +366,7 @@ impl Editor {
             token: None,
             hidden: false,
             minimized: false,
+            hold: None,
             next: None,
         };
         let mut reopen = None;
@@ -484,10 +487,13 @@ impl Editor {
         // Nobody can answer a question or read an answer without a window.
         if self.hidden && (picked || self.asks()) {
             task = Task::batch([self.show_window(), task]);
+        } else if self.minimized && picked {
+            task = Task::batch([self.raise(self.title()), task]);
         }
         self.follow();
         self.find.refresh(&self.session.document);
         self.tell_tray();
+        self.guard_logout();
         task
     }
 
