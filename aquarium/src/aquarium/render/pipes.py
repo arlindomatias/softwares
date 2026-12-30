@@ -1,4 +1,4 @@
-"""Glass lily pipes of the canister filter, on the back glass behind the plants."""
+"""Glass lily pipes of the canister filter and, in the marine tank, the circulation pump."""
 
 from __future__ import annotations
 
@@ -117,13 +117,65 @@ def _intake() -> tuple[pygame.Surface, tuple[int, int]]:
     return _finish(rgb, alpha, rect)
 
 
+def _pump(outlet: tuple[int, int]) -> tuple[pygame.Surface, tuple[int, int]]:
+    """Small circulation pump held by a magnet on the right pane: its cage is where the current starts."""
+    ox, oy = outlet
+    rect = pygame.Rect(ox - 16, 0, C.WIDTH - 5 - ox + 16, oy + 44)
+    xx, yy = _canvas(rect)
+    rgb, alpha = np.zeros((*xx.shape, 3), np.float32), np.zeros(xx.shape, np.float32)
+    pane = rect.right
+
+    def part(x0: float, x1: float, half: np.ndarray | float, corner: float) -> tuple[np.ndarray, np.ndarray]:
+        """Coverage and light of a round part lying along x."""
+        v = (yy - oy) / half
+        ends = np.minimum(xx - x0, x1 - xx)
+        inset = corner - np.sqrt(np.clip(corner ** 2 - np.clip(corner - ends, 0, corner) ** 2, 0, None))
+        cover = smoothstep(half - inset - np.abs(yy - oy), -0.4, 0.4) * smoothstep(ends, -0.3, 0.3)
+        lit = 0.30 + 0.85 * np.clip(0.80 * -v + 0.55 * np.sqrt(np.clip(1 - v * v, 0, 1)), 0, 1)
+        return cover, lit + 0.55 * np.exp(-(((v + 0.52) / 0.13) ** 2))
+
+    cone = 9.0 + 6.0 * np.clip((ox + 17 - xx) / 13, 0, 1) ** 0.6
+    parts = [(*part(pane - 24, pane - 8, 3.6, 1.0), (58, 60, 66)),          # ball joint
+             (*part(pane - 9, pane + 6, 12.5, 3.0), (50, 53, 59)),         # magnet
+             (*part(ox + 14, pane - 19, 9.0, 5.0), (66, 70, 77)),          # motor
+             (*part(ox, ox + 17, cone, 4.5), (60, 64, 71))]                 # cage
+    shape = np.max([c for c, _, _ in parts], axis=0)
+    pad = 14 * S
+    drop = np.pad(shape, pad)
+    drop[:, -pad:] = drop[:, -pad - 1:-pad]                      # the magnet goes on into the pane
+    drop = np.roll(drop, (8 * S, 3 * S), (0, 1))
+    for _ in range(3):
+        for ax in (0, 1):
+            drop = np.mean([np.roll(drop, k, ax) for k in range(-2 * S, 2 * S + 1)], axis=0)
+    drop = drop[pad:-pad, pad:-pad] * smoothstep(xx, rect.x, rect.x + 6)
+    _over(rgb, alpha, (8, 12, 24), drop * 165)
+    cable = np.where(yy < oy - 22, pane - 6.0, pane - 6.0 - 14 * np.clip((yy - oy + 22) / 14, 0, 1) ** 2)
+    line = (1 - smoothstep(np.abs(xx - cable), 0.8, 1.5)) * (yy < oy - 8)
+    _over(rgb, alpha, (34, 36, 41), line * 235)
+    for cover, lit, color in parts:
+        shade = np.clip(np.array(color, np.float32) * lit[..., None], 0, 255)
+        a = cover[..., None]
+        rgb[:] = rgb * (1 - a) + shade * a
+        alpha[:] = np.maximum(alpha, cover * 255)
+    slots = ((xx - ox) % 3.0 < 1.4) * (xx > ox + 2.5) * (xx < ox + 14) * (np.abs(yy - oy) < cone - 2.0)
+    _over(rgb, alpha, (10, 12, 16), slots * 215.0)
+    seam = np.exp(-(((xx - ox - 24) / 0.6) ** 2)) * parts[2][0]
+    _over(rgb, alpha, (14, 16, 20), seam * 170)
+    # Coralline algae have started to settle on it.
+    rng = np.random.default_rng(23)
+    for x, dy, size in zip(rng.uniform(ox + 15, pane - 2, 9), rng.uniform(-8, 6, 9), rng.uniform(0.9, 2.6, 9)):
+        spot = 1 - smoothstep(np.hypot((xx - x) * 0.8, yy - oy - dy), size - 0.7, size + 0.7)
+        _over(rgb, alpha, (128, 84, 108), spot * shape * 130)
+    return _finish(rgb, alpha, rect)
+
+
 class FilterPipes:
     """Behind the plants and fish, over the hardscape."""
 
     z = Z.CAUSTICS
 
-    def __init__(self, outlet: tuple[int, int] = C.FILTER_OUTLET) -> None:
-        self.pipes = [_outlet(outlet), _intake()]
+    def __init__(self, outlet: tuple[int, int] = C.FILTER_OUTLET, marine: bool = False) -> None:
+        self.pipes = [_intake(), _pump(outlet)] if marine else [_outlet(outlet), _intake()]
 
     def draw(self, screen, world) -> None:
         screen.blits(self.pipes, False)

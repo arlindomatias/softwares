@@ -270,6 +270,23 @@ def test_contact_shadow_starts_at_the_foot():
     assert below[10:].max() < 0.1                               # and gone a few pixels further
 
 
+def test_rock_closes_over_the_foot_and_the_shadow_joins_it():
+    np = pytest.importorskip("numpy")
+    from aquarium.scenery import plants_marine as P
+    img = np.zeros((80, 90, 4), np.float32)
+    img[..., :3] = 0.8
+    img[10:70, 25:65, 3] = 1.0
+    crest = P._root(img, 69, 5, 7.0)
+    mask = img[..., 3]
+    assert (mask[69, 25:65] < 0.5).all()                        # the clean lower edge is gone
+    assert np.ptp(crest[25:65]) > 1.5                           # under an uneven line
+    assert mask[55, 25:65].min() == 1.0 and mask[60:, 25:65].max() == 1.0      # not much deeper
+    assert img[62, 45, 0] < img[30, 45, 0]                      # contact shadow lies on the colony
+    dark = P._lay(mask, 26, 69, True)
+    assert dark[26 + 66, 26 + 45] > 0.35                        # the thrown one starts at the foot
+    assert dark[26 + 69 + 8:].max() < 0.05                      # and never hangs below it
+
+
 # ------------------------------------------------------------------ blue tang and starfish
 def test_blue_tang_tours_the_tank_and_the_starfish_stays_on_bare_rock():
     from aquarium import scenery

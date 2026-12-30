@@ -53,7 +53,7 @@ def build(world) -> Module:
     return Module(
         systems=[state],
         layers=[*([M.Wall(assets, prof.top)] if prof.marine else [Room(assets, prof)]), WaterBack(world.terrain, prof), Caustics(state, world, assets, prof),
-                FilterPipes(tuple(prof.outlet)), WaterFront(state, world, assets, prof),
+                FilterPipes(tuple(prof.outlet), prof.marine), WaterFront(state, world, assets, prof),
                 Surface(state, prof, world), Mist(state, world, assets, prof),
                 Lighting(world, assets, prof), *glow, Glass(world, prof)],
     )

@@ -98,3 +98,14 @@ def test_marine_render_has_no_waterfall_layers_drawn_without_crash_on_empty_worl
         w.remove_animal(fish)
     run(mod, w, 10)
     frame(mod, w)
+
+
+def test_marine_tank_has_a_pump_where_the_current_starts():
+    from aquarium.render.pipes import FilterPipes
+    outlet = (1215, 215)
+    pump, corner = FilterPipes(outlet, True).pipes[-1]
+    glass, at = FilterPipes(outlet).pipes[0]
+    x, y = outlet[0] + 8, outlet[1]
+    assert pump.get_at((x - corner[0], y - corner[1])).a > 240          # solid housing
+    assert glass.get_at((x - at[0], y - at[1])).a < 200                 # freshwater keeps its glass pipe
+    assert corner[0] + pump.get_width() <= C.WIDTH - 5                  # held on the pane, inside the tank
