@@ -17,7 +17,7 @@ use nativefy_core::{
 use nativefy_documents::{
     DocumentFile, MAX_BYTES, OpenError, SaveError, SaveFailure, Saved, is_separator,
 };
-use nativefy_platform::{Platform, ShortcutState, Tray, TrayState};
+use nativefy_platform::{AccessError, Origin, Platform, Selected, ShortcutState, Tray, TrayState};
 use nativefy_settings::{Dialect, Dirs, Preferences, PreferencesStore, Release, Rigor, Theme};
 
 mod actions;
@@ -259,6 +259,13 @@ pub enum Message {
     OpenFile(PathBuf),
     /// An entry of the action menu, from zero.
     Choose(usize),
+    /// The program that had the focus when the shortcut was pressed.
+    Located(Origin),
+    /// The answer to that request.
+    Read(u64, Source, Result<Selected, AccessError>),
+    /// Ctrl+Shift+E writes the text back to where it was selected.
+    ReplaceOriginal,
+    Replaced(String, Result<(), AccessError>),
     /// Ctrl+Shift+V.
     AnalyzeClipboard,
     /// Ctrl+Shift+C.
@@ -505,16 +512,17 @@ impl Editor {
                 | Message::FocusTimeout(_)
                 | Message::ReadSelection(_)
                 | Message::Received(..)
+                | Message::Located(_)
+                | Message::Read(..)
+                | Message::Replaced(..)
         );
         if !background && !finished && std::mem::take(&mut self.actions) {
             match message {
                 Message::Choose(index) => return self.choose(index),
                 // The keys were meant for the menu, not for the text.
                 // Nor for a prompt that the menu covers.
-                Message::Cancel
-                | Message::Edit(Action::Edit(_))
-                | Message::Discard
-                | Message::Reload => {
+                Message::Cancel => return self.go_back(),
+                Message::Edit(Action::Edit(_)) | Message::Discard | Message::Reload => {
                     return operation::focus(EDITOR_ID);
                 }
                 _ => {}
@@ -554,11 +562,19 @@ impl Editor {
             }
             Message::ToggleQuick => {
                 self.show_view(!self.quick.shown);
+                self.quick.trip = None;
                 self.notice = None;
                 return operation::focus(EDITOR_ID);
             }
             Message::Desktop(event) => return self.desktop(event),
-            Message::QuickSelection => return self.check(Source::Selection(None)),
+            Message::QuickSelection => {
+                self.quick.trip = None;
+                return self.check(Source::Selection(None));
+            }
+            Message::Located(origin) => return self.located(origin),
+            Message::Read(request, source, found) => return self.read(request, source, found),
+            Message::ReplaceOriginal => return self.replace_original(),
+            Message::Replaced(app, result) => return self.replaced(&app, result),
             Message::AnalyzeClipboard => return self.analyze_clipboard(),
             Message::CopyQuick if self.quick.shown => return self.copy_quick(),
             Message::DiscardQuick if self.quick.shown => return self.discard_quick(),
@@ -566,7 +582,7 @@ impl Editor {
             Message::WindowFocus(focused) => return self.window_focus(focused),
             Message::FocusTimeout(request) => self.focus_timeout(request),
             Message::ReadSelection(request) => return self.read_selection(request),
-            Message::Received(source, text) => return self.received(source, text),
+            Message::Received(source, text) => return self.received(source, text, None),
             Message::OpenFile(path) => {
                 self.show_view(false);
                 if self.prompt.is_none() && self.ready() {

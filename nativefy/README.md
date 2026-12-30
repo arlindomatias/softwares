@@ -7,9 +7,9 @@ A free Rust and Iced English proofreader for researchers and general writers. It
 ## Status
 
 - Released: 0.1.0, a local editor. See the [release notes](docs/RELEASE_NOTES.md).
-- In this source, not released: review controls, find and replace, shortcut changes, the tray and the shortcut menu. These are NAT-014 to NAT-017 of v0.2.
-- Next: [NAT-018, targeted replacement](docs/DEVELOPMENT_PLAN.md#nat-018--qualify-targeted-replacement).
-- Open checks are listed under [NAT-016](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle) and [NAT-017](docs/DEVELOPMENT_PLAN.md#nat-017--deliver-quick-review).
+- In this source, not released: review controls, find and replace, shortcut changes, the tray and the shortcut menu. Replace original too. These are NAT-014 to NAT-018 of v0.2.
+- Next: [NAT-019, resource management](docs/DEVELOPMENT_PLAN.md#nat-019--deliver-resource-management) of v0.3, or a 0.2.0 release.
+- Open checks are listed under [NAT-016 to NAT-018](docs/DEVELOPMENT_PLAN.md#nat-016--implement-resident-lifecycle).
 - 0.1.0 refuses a settings file that uses the newer choices.
 
 ## What it does
@@ -79,6 +79,7 @@ Settings, Shortcuts lets you change these keys. Select one, press Ctrl+Shift+K, 
 | Ctrl+Shift+B | Check the current selection |
 | Ctrl+Shift+V | Analyze clipboard |
 | Ctrl+Shift+C | Copy corrected text |
+| Ctrl+Shift+E | Replace original |
 | Ctrl+Shift+X | Discard Quick Review |
 | Ctrl+D | Discard, when a prompt asks |
 
@@ -106,9 +107,12 @@ Select text in another program and press Ctrl+Alt+A. Nativefy must be running. I
 | 3 | Fix grammar, one issue at a time |
 | 4 | Analyze the clipboard instead |
 | 5 | Only open Nativefy |
+| 6 | Never read from this program |
 | Esc | Close the menu |
 
-Then copy the corrected text and paste it back yourself.
+Ctrl+Shift+E then writes the text back. This works in GNOME Text Editor, Kate and KWrite. Kate and KWrite need accessibility turned on in the desktop. Undo there takes two steps. For [other programs](docs/PLATFORM_INTEGRATION.md#tested-matrix), copy the corrected text and paste it yourself.
+
+If the text there changed meanwhile, nothing is written. Password fields and password managers are never read.
 
 - It is off by default. Turn it on in settings.
 - The desktop then asks for your permission.
@@ -127,7 +131,7 @@ These work while settings are shown.
 | Ctrl+Shift+O | Reopen the last saved file, on or off |
 | Ctrl+G | Next rigor level |
 | Ctrl+Shift+Y | Autocorrect, on or off |
-| F4 | Next page: general, view, dictionary, substitutions, rules, shortcuts, background |
+| F4 | Next page: general, view, dictionary, substitutions, rules, shortcuts, exclusions, background |
 | F2, Shift+F2 | Next or previous entry of the page |
 | Ctrl+Shift+K | Remove, switch or change the selected entry |
 | Ctrl+Shift+G | Global shortcut, on or off |
@@ -185,7 +189,7 @@ Nativefy defines no Cargo features of its own. The Iced features are fixed in th
 | `crates/nativefy-documents` | TXT and Markdown reading, safe saving and source projection. |
 | `crates/nativefy-documents-probe` | NAT-005 experiment on DOCX, ODT and TeX. Not shipped. |
 | `crates/nativefy-gui` | Iced window. Builds the `nativefy` binary. |
-| `crates/nativefy-platform` | Single instance, global shortcut, window activation and tray. |
+| `crates/nativefy-platform` | Single instance, global shortcut, window activation, tray and fields of other programs. |
 | `crates/nativefy-settings` | Preferences and personal terms. The window reads and changes them. |
 
 Original code is MIT licensed. See the repository [LICENSE](../LICENSE). The package carries the third-party notices. Do not distribute the binary without them.

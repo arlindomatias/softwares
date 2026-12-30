@@ -196,6 +196,7 @@ commands! {
     QuickSelection "check-selection" "Check selection" "Ctrl+Shift+B" Message::QuickSelection;
     QuickClipboard "analyze-clipboard" "Analyze clipboard" "Ctrl+Shift+V" Message::AnalyzeClipboard;
     QuickCopy "copy-corrected" "Copy corrected text" "Ctrl+Shift+C" Message::CopyQuick;
+    QuickReplace "replace-original" "Replace original" "Ctrl+Shift+E" Message::ReplaceOriginal;
     QuickDiscard "discard-quick" "Discard Quick Review" "Ctrl+Shift+X" Message::DiscardQuick;
     Discard "discard" "Discard, in a prompt" "Ctrl+D" Message::Discard;
     Reload "reload" "Reload, in a prompt" "Ctrl+R" Message::Reload;
@@ -385,7 +386,9 @@ impl Listener<'_> {
             if *key == Key::Named(Named::Enter) {
                 return Some(Message::Choose(0));
             }
-            if let Some(index) = press.digit() {
+            let sixth = [Code::Digit6, Code::Numpad6].map(Physical::Code);
+            let sixth = sixth.contains(&press.physical).then_some(5);
+            if let Some(index) = press.digit().or(sixth) {
                 return Some(Message::Choose(index));
             }
         }

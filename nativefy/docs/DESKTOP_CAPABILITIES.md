@@ -37,7 +37,7 @@ Ratings follow [PLATFORM_INTEGRATION](PLATFORM_INTEGRATION.md). Full, Partial an
 | Clipboard write | Partial. Needs focus on Wayland. Isolated. | Partial or better. Data-control needs no focus. Isolated. | Copy from the focused Nativefy window |
 | Selected range through AT-SPI | Partial. Synthetic GTK and Qt fields. Isolated. | Partial. Same. Isolated. | Selection read plus Copy |
 
-No capability is rated Full for replacing text in another app. Real editors were not tested.
+No capability was rated Full for replacing text in another app by this probe. Real editors came later, in [the matrix of NAT-018](PLATFORM_INTEGRATION.md#tested-matrix).
 
 ## Global shortcut
 
@@ -170,6 +170,8 @@ All observations are isolated. Fixtures set the selection themselves, or through
 - Read the text again after writing. Never trust the return value.
 - Role alone misses some protected fields. Treat masked content as protected too.
 - Fixtures forced accessibility on. Qt may expose nothing until it is enabled. `IsEnabled` was true Live.
+- gnome-shell can say that its own window is active all the time.
+- Headless GNOME has a keyboard focus only while a client sends keys. Scripts must keep one connected.
 - Identity available: bus name, object path and process ID. Stability across time was not tested.
 
 LibreOffice, OnlyOffice, browsers, Electron editors, Kate, Flatpak and Snap apps were not tested.
@@ -191,7 +193,7 @@ LibreOffice, OnlyOffice, browsers, Electron editors, Kate, Flatpak and Snap apps
 | PRIMARY read | Small gain. A focused window can already read |
 | Global shortcut | None. The portal works |
 | Tray | None on Ubuntu. AppIndicator is already shipped |
-| Replacement | Not examined |
+| Replacement | None. The accessibility bus works without one |
 
 A throwaway extension was tested in isolation:
 

@@ -32,13 +32,14 @@ const RELEASES: [(Release, &str); 4] = [
     (Release::FiveMinutes, "5 minutes"),
     (Release::Never, "Never"),
 ];
-const LISTS: [(List, &str); 7] = [
+const LISTS: [(List, &str); 8] = [
     (List::General, "General"),
     (List::View, "View"),
     (List::Words, "Dictionary"),
     (List::Substitutions, "Substitutions"),
     (List::Rules, "Rules"),
     (List::Keys, "Shortcuts"),
+    (List::Apps, "Exclusions"),
     (List::Background, "Background"),
 ];
 const SETTINGS_ID: &str = "settings";
@@ -57,6 +58,7 @@ pub enum List {
     Substitutions,
     Rules,
     Keys,
+    Apps,
     Background,
 }
 
@@ -315,6 +317,7 @@ impl Editor {
             List::View => OPTIONS,
             List::Words => self.worker.config().terms.len(),
             List::Substitutions => self.settings.substitutions.len(),
+            List::Apps => self.settings.excluded_apps.len(),
             List::Rules => nativefy_engine::rules().len(),
             // The last one resets all.
             List::Keys => Command::ALL.len() + 1,
@@ -351,6 +354,18 @@ impl Editor {
                 }
             }
             List::Substitutions => {}
+            List::Apps if index < self.settings.excluded_apps.len() => {
+                let mut excluded_apps = self.settings.excluded_apps.clone();
+                let app = excluded_apps.remove(index);
+                self.term = self.term.min(excluded_apps.len().saturating_sub(1));
+                if self.store(Preferences {
+                    excluded_apps,
+                    ..self.settings.clone()
+                }) {
+                    self.notice = Some(format!("{app} is no longer excluded."));
+                }
+            }
+            List::Apps => {}
             List::Rules => {
                 if let Some(rule) = nativefy_engine::rules().get(index) {
                     self.term = index;
@@ -579,6 +594,7 @@ impl Editor {
                     let (from, to) = &self.settings.substitutions[index];
                     (format!("{from} → {to}"), "Remove".into())
                 }
+                List::Apps => (self.settings.excluded_apps[index].clone(), "Remove".into()),
                 List::Rules => {
                     let rule = &nativefy_engine::rules()[index];
                     let off = self.settings.disabled_rules.iter().any(|r| r == rule.name);
@@ -623,6 +639,16 @@ impl Editor {
                     "Empty. Upper and lower case count.".into()
                 } else {
                     format!("{moves} removes.")
+                },
+            ),
+            List::Apps => (
+                plural(count, "excluded program"),
+                if count == 0 {
+                    "Empty. The menu of the global shortcut can add a program. Password managers are always excluded.".into()
+                } else {
+                    format!(
+                        "{moves} removes. The selection is also not read if the program cannot be identified."
+                    )
                 },
             ),
             List::Rules => (

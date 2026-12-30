@@ -2,6 +2,7 @@
 //! See docs/PLATFORM_INTEGRATION.md.
 #![cfg(target_os = "linux")]
 
+mod access;
 mod instance;
 mod kwin;
 mod portal;
@@ -12,6 +13,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub use access::{AccessError, Field, Origin, Selected};
 use async_channel::{Receiver, Sender};
 pub use wayland::activate;
 use zbus::connection::{Builder, Connection};
@@ -206,6 +208,12 @@ impl Platform {
                 _ = zbus::block_on(kwin::raise(&connection, &titles));
             });
         }
+    }
+
+    /// Finds the program and field that have the focus now, in less than a
+    /// second. Call it before raising the own window. It reads no text.
+    pub fn locate(&self) -> impl Future<Output = Origin> + Send + 'static {
+        access::locate(self.connection.clone())
     }
 
     /// Gives the shortcut back. Later presses are not reported. An open

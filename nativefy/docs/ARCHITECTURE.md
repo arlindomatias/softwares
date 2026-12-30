@@ -228,10 +228,13 @@ Implemented for NAT-017 in `crates/nativefy-gui/src/editor/quick.rs`.
 | `QuickSelection` | Raise the window, read PRIMARY once, show Quick Review |
 | `OpenFile(path)` | Open a file as if chosen with Open |
 
+**Way back.** `Target` holds the field and the selection that the visible text came from. It travels with its text, also through the replace prompt. One write takes it away. `Trip` remembers how the window was before the shortcut.
+
 **Action menu.** `actions.rs` holds it.
 
 - It takes digits, Enter and Escape. Other typing does nothing.
 - The view, its text and its prompts stay as they were.
+- The program and field are found before the window comes forward. Afterwards they would not have the focus.
 - The selection is read after the choice, once.
 - Finished file work leaves the menu open. Any command closes it.
 

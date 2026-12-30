@@ -147,9 +147,10 @@ impl Editor {
     }
 
     /// Without a tray the window is only minimized, so it stays reachable.
-    fn hide(&mut self) -> Task<Message> {
+    pub(super) fn hide(&mut self) -> Task<Message> {
         self.prompt = None;
         self.quick.ask = None;
+        self.quick.trip = None;
         self.notice = None;
         self.session.popup = false;
         self.worker.release();

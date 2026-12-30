@@ -38,6 +38,10 @@ Diagnostics are configurable, local, minimal and content-free. Record component 
 
 **Action menu (NAT-017).** The shortcut alone reads no selection. The user first chooses an entry. If the desktop does not raise the window, keys still go to the other program.
 
+**Reading and writing other programs (NAT-018).** This happens only after the shortcut and a choice. Before the choice Nativefy learns which program and field had the focus, but no text. It then holds the text around the selection in memory, to notice changes. It is dropped with Quick Review. Password fields, password managers and programs that the user excludes are not read. Only the listed editors are written to. The accessibility bus must be a Unix socket.
+
+Limits: the program is known by its file name, which any program can use. A script runs under the name of its interpreter. The check and the write are two steps, so an edit in the milliseconds between them can be missed. The next look then reports it.
+
 **Raising the window on GNOME.** The portal gives a token for one press. It goes to the compositor once and is not stored elsewhere. One unsafe block borrows the Wayland connection of the window for that call.
 
 **Raising the window on Plasma.** Nativefy sends its own title to KWin. The answer may list similar windows. Only an exact title is used. The rest is dropped at once.
