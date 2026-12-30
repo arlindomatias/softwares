@@ -16,7 +16,7 @@ raw-window-handle = "=0.6.2"
 wayland-client = { version = "=0.31.15", features = ["system"] }
 wayland-protocols = { version = "=0.32.13", features = ["client", "staging"] }
 # The same features that mundy already compiles.
-zbus = { version = "=5.19.1", default-features = false, features = ["async-io"] }
+zbus = { version = "=5.19.2", default-features = false, features = ["async-io"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 tempfile = "=3.27.0"
