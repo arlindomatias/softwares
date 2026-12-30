@@ -107,6 +107,8 @@ In GitHub, run **Actions → Build Aquarium → Run workflow**. It builds and sm
 - `Aquarium-linux`: `Aquarium-linux.tar.gz` with a single `Aquarium` binary (built on Ubuntu
   22.04, runs on most current distributions): `tar -xzf Aquarium-linux.tar.gz && ./Aquarium`.
   Cache, saves and screenshots go to `~/.local/share/Aquarium`.
+  `aquarium_<version>_amd64.deb` installs that same file on Ubuntu 22.04 and newer, with a menu entry:
+  `sudo apt install ./aquarium_<version>_amd64.deb`. Removing it keeps the tanks.
 
 ## Layout
 
@@ -124,6 +126,6 @@ In GitHub, run **Actions → Build Aquarium → Run workflow**. It builds and sm
 | `tests/` | pytest suite |
 | `tools/check.sh` | Every check (syntax, tests, strict headless run with frame-time report) |
 | `tools/shots.sh` | Standard screenshot set in `screenshots/` (git-ignored) |
-| `tools/icon.py`, `packaging/` | Program icon and Windows installer, used by the build |
+| `tools/icon.py`, `tools/build-deb.sh`, `packaging/` | Program icon, Ubuntu package and Windows installer, used by the build |
 | `envs/` | Conda environment and its lock |
 | `docs/` | Plan, agent task specifications, visual QA reports |

@@ -129,11 +129,34 @@ jobs:
           if ls ~/.local/share/Aquarium/cache/*saltwater* 2>/dev/null; then echo "the bundled artwork was not used"; exit 1; fi
       # A tarball keeps the executable bit (artifact zips drop it).
       - name: Package
-        run: tar -czf dist/Aquarium-linux.tar.gz -C dist Aquarium
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends desktop-file-utils x11-utils xvfb
+          tar -czf dist/Aquarium-linux.tar.gz -C dist Aquarium
+          tools/build-deb.sh "$(date +%Y.%m.%d)"
+      - name: Install the package and start the game
+        timeout-minutes: 5
+        run: |
+          sudo apt-get install -y --no-install-recommends ./dist/*.deb
+          cat > /tmp/start.sh <<'END'
+          SDL_AUDIODRIVER=dummy aquarium &
+          for i in $(seq 60); do
+            # The menu entry finds the window by this name.
+            xwininfo -root -tree | grep '("aquarium" "aquarium")' && exit 0
+            sleep 1
+          done
+          xwininfo -root -tree
+          exit 1
+          END
+          xvfb-run -a bash /tmp/start.sh
+          pkill -x aquarium
+          sudo apt-get remove -y aquarium
+          test ! -e /usr/bin/aquarium
+          test -d ~/.local/share/Aquarium
       - uses: actions/upload-artifact@v4
         with:
           name: Aquarium-linux
           path: |
             aquarium/dist/Aquarium-linux.tar.gz
+            aquarium/dist/*.deb
             aquarium/dist/preview-*.png
           if-no-files-found: error
