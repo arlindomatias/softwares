@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import numpy as np
 import pygame
@@ -12,7 +12,8 @@ from aquarium.core import config as C
 from aquarium.core import layers as Z
 from aquarium.core.cache import cached_surfaces
 
-from . import plants_marine_emersed_art as art
+from . import plants_marine_leaves as leaves
+from .plants_marine_render import surface
 
 if TYPE_CHECKING:
     from aquarium.core.world import World
@@ -34,12 +35,14 @@ def _seat(world: World, x: float, depth: float = 4.0, anchor: float | None = Non
 
 
 def _edge_down(world: World, x: float, y: float) -> float:
-    """First y below the wood that is no longer solid (start of hanging strands)."""
-    t = world.terrain
-    yy = int(y)
-    while yy < 168 and t.visual_solid(x, yy):
-        yy += 1
-    return yy - 2.0
+    """Lower edge of the wood at column x (start of hanging strands), or y where there is none."""
+    low = y
+    for (ax, ay), (bx, by), r in world.terrain.driftwood:
+        if min(ax, bx) <= x <= max(ax, bx):
+            mid = ay + (by - ay) * (x - ax) / ((bx - ax) or 1.0)
+            if mid + r > y:
+                low = max(low, mid + r)
+    return min(low, 150.0) - 2.0
 
 
 def _lamp_cap(world: World, x: float, y: float, reach: float) -> float:
@@ -71,96 +74,109 @@ def _sway_plan(world: World) -> list[tuple]:
 
 
 # ------------------------------------------------------------------ painting
-def _paint_sway(world: World, spec: tuple, seed: int):
+def _sprite(image: tuple, x: float, y: float) -> tuple[pygame.Surface, int, int]:
+    """A rendered plant and the screen position that puts its root at (x, y)."""
+    rgba, ax, ay = image
+    return surface(rgba), round(x - ax), round(y - ay)
+
+
+def _paint_sway(world: World, spec: tuple, seed: int) -> tuple[pygame.Surface, int, int]:
     kind, x, y, size, style = spec
-    rng = random.Random(seed + style * 977 + int(x))
+    rng = np.random.default_rng(seed + style * 977 + int(x))
     if kind == "mangrove":
-        cv = art.canvas(x - 78, y - size - 40, 156, size + 46)
-        art.mangrove(cv, rng, x, y, size, style)
+        image = leaves.mangrove(rng, size)
     elif kind.startswith("fern_"):
-        cap = _lamp_cap(world, x, y, size)
-        reach = size * 1.05
-        cv = art.canvas(x - reach, y - reach - 6, reach * 2, reach + 12)
-        art.fern(cv, rng, x, y, size, kind[5:], cap)
+        image = leaves.fern(rng, size, kind[5:], _lamp_cap(world, x, y, size))
     else:
-        length = min(46.0, LIMIT - 5 - y)
-        cv = art.canvas(x - size - 6, y - 4, size * 2 + 12, length + 10)
-        art.strands(cv, rng, x, y, size, length, 4 if size > 28 else 3)
-    surf = art.bake(cv, seed + style, bottom=0.84 if kind != "strand" else 0.95)
-    return art.trim(surf, cv.x0, cv.y0)
+        length = min(46.0, LIMIT - 5 - y) * (1.0, 0.55, 0.85, 0.45, 1.0, 0.7)[style % 6]
+        image = leaves.strands(rng, size, length, (4, 2, 5, 3, 2)[style % 5])
+    return _sprite(image, x, y)
 
 
-def _paint_static(world: World, seed: int, contacts: list):
+def _stamp(sheet: pygame.Surface, image: tuple, x: float, y: float, shade: float = 0.55) -> None:
+    """Paste a plant; what is already on the sheet falls into its soft shadow."""
+    surf, x0, y0 = _sprite(image, x, y)
+    pad = 10
+    alpha = np.pad(pygame.surfarray.array_alpha(surf).astype(np.float32) / 255.0, pad)
+    soft = _blurred(alpha, 4, 3)
+    dark = pygame.Surface(soft.shape)
+    pygame.surfarray.blit_array(dark, np.repeat(((1 - shade * soft) * 255).astype(np.uint8)[..., None], 3, 2))
+    sheet.blit(dark, (x0 - pad, y0 - pad), special_flags=pygame.BLEND_RGB_MULT)
+    sheet.blit(surf, (x0, y0))
+
+
+def _ground(world: World, x: float) -> tuple[float, Callable[[np.ndarray], np.ndarray]]:
+    """Surface height at x and the profile around it (up is positive, steps are smoothed out)."""
+    y = _seat(world, x, 0)
+    dx = np.arange(-64, 65)
+    up = np.array([y - _seat(world, x + d, 0, y) if abs(d) < 3 else y - world.terrain.top_y(x + d) for d in dx])
+    up = np.clip(up, -0.9 * np.abs(dx), 0.9 * np.abs(dx))
+    up = np.convolve(np.pad(up, 4, mode="edge"), np.ones(9) / 9, "valid")
+    return y, lambda d: np.interp(d, dx, up)
+
+
+def _paint_static(world: World, seed: int, contacts: list) -> tuple[pygame.Surface, pygame.Surface]:
     """Back sheet (dark, behind the wood) and over sheet (in front of everything else)."""
     t = world.terrain
-    top = t.top_y
-    rng = random.Random(seed + 31)
-    lamps = t.lamps
-
-    def clear(x: float) -> bool:
-        return all(abs(x - lx) > 48 for lx, _ in lamps)
+    rng, art = random.Random(seed + 31), np.random.default_rng(seed + 32)
+    back, over = (pygame.Surface((C.WIDTH, LIMIT), pygame.SRCALPHA) for _ in range(2))
 
     # --- back: darker plants peeking over the wood
-    back = art.canvas(0, 0, C.WIDTH, LIMIT)
-    spots = [x for x in range(56, 700, 46)] + [x for x in range(936, 1124, 56)]
-    for x in spots:
+    for x in [*range(56, 700, 46), *range(936, 1124, 56)]:
         x += rng.randint(-10, 10)
         y = _seat(world, x, 6)
         if rng.random() < 0.7:
-            art.fern(back, rng, x, y, rng.uniform(46, 72), "dark", _lamp_cap(world, x, y, 60) if not clear(x) else 1e9)
+            _stamp(back, leaves.fern(art, rng.uniform(46, 72), "dark", _lamp_cap(world, x, y, 60)), x, y)
         else:
-            art.bromeliad(back, rng, x, y, rng.uniform(34, 46), rng.choice(PALETTES))
-    back_surf = art.bake(back, seed + 1, dark=0.66, haze=((34, 46, 74), 0.28), top=1.0, bottom=0.92)
+            _stamp(back, leaves.bromeliad(art, rng.uniform(34, 46), rng.choice(PALETTES)), x, y)
+    back.fill((150, 158, 176), special_flags=pygame.BLEND_RGB_MULT)
 
-    # --- over: moss, creepers, small plants, bromeliads, tillandsias
-    over = art.canvas(0, 0, C.WIDTH, LIMIT)
+    # --- over: moss, creepers, small plants, bromeliads, air plants
     ep = t.epiphytes
     mosses = [(x, w) for k, x, _, w in ep if k == "moss"]
-    mosses += [(62, 56), (292, 54), (540, 52), (652, 46), (136, 50), (1002, 52), (1112, 44), (950, 40)]
+    mosses += [(62, 56), (292, 54), (540, 52), (652, 46), (136, 50), (1002, 52), (1112, 44), (950, 40),
+               (96, 50), (212, 58), (250, 46), (372, 56), (452, 60), (500, 44), (596, 50), (1050, 46)]
     for x, w in mosses:
-        art.moss(over, rng, x, w, top)
-    for x in range(70, 660, 52):
-        if rng.random() < 0.65:
-            art.creeper(over, rng, x + rng.randint(-8, 8), top, rng.uniform(26, 44), rng.choice((-1, 1)))
-    for x in (944, 990, 1050, 1090):
-        art.creeper(over, rng, x, top, rng.uniform(22, 34), rng.choice((-1, 1)))
-    # filler: tiny ferns and sprouts crowd the left trunk
-    for x in range(48, 700, 26):
+        y, ground = _ground(world, x)
+        _stamp(over, leaves.moss(art, w, ground), x, y, 0.3)
+        contacts.append((x, y + 3, w * 0.3, 2.0))
+    runs = [x + rng.randint(-8, 8) for x in range(70, 660, 52) if rng.random() < 0.65] + [944, 990, 1050, 1090]
+    for x in runs:
+        y, ground = _ground(world, x)
+        _stamp(over, leaves.creeper(art, rng.uniform(24, 42), rng.choice((-1, 1)), ground), x, y)
+    small = []
+    rosette = False                                         # never two small bromeliads side by side
+    for x in range(48, 700, 20):
         x += rng.randint(-8, 8)
-        if rng.random() < 0.2:
+        if rng.random() < 0.12:
             continue
         y = _seat(world, x, 3)
         contacts.append((x, y, 5, 2.0))
-        art.occlude(over, x, y - 10, 20, 12, 0.25)
-        if rng.random() < 0.55:
-            art.fern(over, rng, x, y, rng.uniform(30, 46), rng.choice(("lush", "dark", "lush")),
-                     _lamp_cap(world, x, y, 40))
+        rosette = not rosette and rng.random() < 0.55
+        if not rosette:
+            small.append((leaves.fern(art, rng.uniform(26, 42), rng.choice(("lush", "dark", "lush")),
+                                      _lamp_cap(world, x, y, 40)), x, y))
         else:
-            art.bromeliad(over, rng, x, y, rng.uniform(22, 32), "green" if rng.random() < 0.6 else rng.choice(PALETTES))
-    for x in (940, 975, 1030, 1070, 1105):
+            pal = "green" if rng.random() < 0.6 else rng.choice(PALETTES)
+            small.append((leaves.bromeliad(art, rng.uniform(22, 32), pal), x, y))
+    for x in (926, 948, 975, 1008, 1030, 1052, 1070, 1105, 1122):
         if rng.random() < 0.8:
-            art.fern(over, rng, x, _seat(world, x, 3), rng.uniform(22, 32), "dark")
-    bro = [e for e in ep if e[0] == "bromeliad"]
-    for i, (_, x, y, w) in enumerate(bro):
+            small.append((leaves.fern(art, rng.uniform(22, 32), "dark"), x, _seat(world, x, 3)))
+    for x, y0, _ in t.mangroves:                            # a low skirt at the sapling bases
+        y = _seat(world, x, 3, y0)
+        contacts.append((x, y, 4, 2.0))
+        small.append((leaves.fern(art, 24, "lush", 30), x + rng.randint(-10, 10), y + 1))
+    for image, x, y in small:
+        _stamp(over, image, x, y)
+    for i, (_, x, y, w) in enumerate(e for e in ep if e[0] == "bromeliad"):
         sy = _seat(world, x, 5, y)
         contacts.append((x, sy, w * 0.2, 2.5))
-        art.occlude(over, x, sy - w * 0.3, w * 0.62, w * 0.42, 0.3)
-        art.bromeliad(over, rng, x, sy, w, PALETTES[i % 4])
+        _stamp(over, leaves.bromeliad(art, w * 1.28, PALETTES[i % 4]), x, sy, 0.7)
     for _, x, y, w in (e for e in ep if e[0] == "tillandsia"):
         sy = _seat(world, x, 3, y)
         contacts.append((x, sy, w * 0.14, 2.0))
-        art.occlude(over, x, sy - w * 0.4, w * 0.55, w * 0.5, 0.22)
-        art.tillandsia(over, rng, x, sy, w)
-    # fern anchors on the right trunk and a low skirt at the mangrove bases
-    for x, y0, _ in t.mangroves:
-        y = _seat(world, x, 3, y0)
-        contacts.append((x, y, 4, 2.0))
-        art.fern(over, rng, x + rng.randint(-10, 10), y + 1, 24, "lush", 30)
-        art.moss(over, rng, x, 30, top, 0.8)
-    over_surf = art.bake(over, seed + 2)
-    for x, w in mosses:
-        contacts.append((x, top(x) + 3, w * 0.3, 2.0))
-    return back_surf, over_surf
+        _stamp(over, leaves.tillandsia(art, w), x, sy)
+    return back, over
 
 
 def _build(world: World) -> dict[str, pygame.Surface]:

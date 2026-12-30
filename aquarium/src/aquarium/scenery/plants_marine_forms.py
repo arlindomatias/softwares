@@ -6,6 +6,7 @@ number, layout and proportions of its parts.
 from __future__ import annotations
 
 import math
+from typing import Callable
 
 import numpy as np
 
@@ -43,7 +44,9 @@ def crust(scene: Scene, rng: np.random.Generator, rx: float, rz: float, h: float
     n = grid_normals(p)
     n = np.where(n[..., 1:2] < 0, -n, n)
     rgb = mix(lin(tone(colour, dark=0.35)), lin(tone(colour, light=0.10)), np.clip(0.45 + 0.55 * knob, 0, 1))
-    rgb = mix(rgb, lin((150, 132, 138)), smooth(-0.2, 0.7, noise(rng, shape, 3, 9)) * 0.5 * s)
+    rock = mix(lin((140, 128, 116)), lin((146, 112, 128)), smooth(-0.3, 0.5, noise(rng, shape, 2, 6)))
+    patchy = 0.25 * noise(rng, shape, 4, 12)               # towards its rim the crust becomes the rock itself
+    rgb = mix(rgb, rock, smooth(0.30, 0.80, s + patchy) * 0.9)
     scene.add(p, n, rgb, 0.1, np.clip(0.86 + 0.25 * knob, 0.5, 1.1))
     return p, n
 
@@ -571,7 +574,7 @@ def cabbage(rng, w: float, h: float, colour: RGB) -> Scene:
         at = (math.cos(az) * w * 0.05 * (1 - f), h * 0.05 + h * 0.10 * f, math.sin(az) * w * 0.05)
         sheet(scene, rng, at, az, rng.uniform(1.7, 2.6), r, 0.35 + 1.25 * f, jitter(rng, colour, 0.08),
               ruffle=0.17, curl=0.18, folds=7, rim=0.5, grain=0.35)
-    crust(scene, rng, w * 0.24, w * 0.15, 5, tone(colour, dark=0.35))
+    crust(scene, rng, w * 0.15, w * 0.10, 5, tone(colour, dark=0.35))
     return scene
 
 
@@ -798,6 +801,21 @@ def brown_algae(rng, w: float, h: float, colour: RGB) -> Scene:
     ball = at[pick] + out[pick] * 1.8
     tubes(scene, rng, ball, ball + tan[pick] * 0.5, ball + tan[pick], 1.35, 1.35, light, lin(tone(colour, light=0.3)), glow=0.4)
     crust(scene, rng, w * 0.13, w * 0.09, 3, tone(colour, dark=0.5))
+    return scene
+
+
+def knobs(rng: np.random.Generator, half: float, edge: Callable[[np.ndarray], np.ndarray]) -> Scene:
+    """A few clumps of coralline knobs on the line where a foot enters the rock; `edge(x)` is its height."""
+    scene = Scene()
+    x = np.concatenate([rng.uniform(-0.95, 0.95) * half + rng.normal(0, 2.6, rng.integers(2, 5))
+                        for _ in range(max(2, round(half / 11)))])
+    n = len(x)
+    r = 0.9 + 1.9 * rng.random(n) ** 1.5
+    at = np.stack([x, edge(x) + r * 0.10 + rng.uniform(-0.8, 0.8, n), 4 + rng.uniform(0, 3, n)], 1).astype(F)
+    way = np.stack([rng.uniform(0.8, 2.2, n) * r, rng.uniform(-0.4, 0.4, n) * r, np.zeros(n)], 1).astype(F)
+    tones = lin(np.array([(134, 124, 108), (142, 114, 124), (120, 112, 102)]))
+    col = tones[rng.integers(0, 3, n)] * rng.uniform(0.6, 0.95, (n, 1)).astype(F)
+    tubes(scene, rng, at - way / 2, at, at + way / 2, r, r * 0.8, col, col, bump=0.35)
     return scene
 
 

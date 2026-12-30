@@ -136,8 +136,10 @@ class Scene:
             np.broadcast_to(np.asarray(cav, F), k).ravel()))
 
     def render(self, w: int, h: int, lean: float = 0.0, seed: int = 0,
-               gloss: float = 0.05) -> tuple[np.ndarray, float, float]:
-        """RGBA floats fitted inside w by h, and the pixel of them that sits on the ground."""
+               gloss: float = 0.05, held: bool = False) -> tuple[np.ndarray, float, float]:
+        """RGBA floats fitted inside w by h, and the pixel of them that sits on the ground.
+
+        A `held` plant keeps its true size and hangs from (or stands on) its own origin."""
         p, n, rgb, glow, cav = (np.concatenate(c) for c in zip(*self.parts))
         if lean:
             c, s = math.cos(lean), math.sin(lean)
@@ -145,7 +147,7 @@ class Scene:
             p, n = p @ turn, n @ turn
         sx, sy, sz = p[:, 0], p @ UP, p @ EYE
         x0, x1, y0, y1 = (float(v) for v in (sx.min(), sx.max(), sy.min(), sy.max()))
-        k = min(w / (x1 - x0), h / (y1 - y0), 1.12)
+        k = 1.0 if held else min(w / (x1 - x0), h / (y1 - y0), 1.12)
         w, h = int((x1 - x0) * k) + 4, int((y1 - y0) * k) + 4
         W, H = w * SS, h * SS
         ix = ((sx - x0) * k * SS + 2 * SS).astype(np.int64)
@@ -196,7 +198,7 @@ class Scene:
         a = out[..., 3:]
         c = np.clip(out[..., :3] / np.maximum(a, 1e-4), 0, 1) ** (1 / 2.2)
         out = np.concatenate([c, np.clip(a, 0, 1)], 2)
-        if abs(lean) > 0.5:                   # grows sideways or hangs: held at its own root
+        if held or abs(lean) > 0.5:                   # grows sideways or hangs: held at its own root
             return out, 2 - x0 * k, 2 + y1 * k
         self._sink(out, seed)
         return out, 2 - x0 * k, h - 7

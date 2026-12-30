@@ -449,6 +449,46 @@ def _bury(img: np.ndarray, foot: int, seed: int) -> None:
     img[..., 3] *= keep
 
 
+def _root(img: np.ndarray, foot: int, seed: int, deep: float) -> np.ndarray:
+    """Let the rock close over a foot, the way sand banks against the ornaments of the other tank:
+    an uneven crest covers the lower edge and the contact shadow lies on the colony, above it.
+    Returns the row of the crest in every column."""
+    rng = np.random.default_rng(seed)
+    low = _bottoms(img[..., 3], foot)
+    w = len(low)
+    x = np.arange(w)
+    wave = np.interp(x, np.arange(0, w + 11, 11), rng.random(len(np.arange(0, w + 11, 11))))
+    wave = 0.7 * wave + 0.3 * np.interp(x, np.arange(0, w + 4, 4), rng.random(len(np.arange(0, w + 4, 4))))
+    cols = np.flatnonzero(low >= 0)
+    if not len(cols):
+        return np.full(w, float(foot))
+    side = (x - (cols[0] + cols[-1]) / 2) / max(4.0, (cols[-1] - cols[0]) / 2)
+    crest = foot + 1 - deep * (0.95 * wave + 0.75 * np.clip(np.abs(side), 0, 1) ** 2.2)      # round, like the foot
+    line = np.minimum(crest, low - 1.0)
+    y = np.arange(img.shape[0], dtype=np.float32)[:, None]
+    above = line[None] - y
+    held = low >= 0
+    keep = np.where(held, np.clip((above + rng.uniform(-0.5, 0.5, img.shape[:2])) / 1.8 + 0.5, 0, 1), 1)
+    dark = np.where(held, 0.36 * np.clip(1 - above / 13, 0, 1) ** 1.4, 0)
+    img[..., :3] *= (1 - dark)[..., None]
+    img[..., 3] *= keep
+    return np.where(held, line, crest)
+
+
+def _lay(mask: np.ndarray, pad: int, foot: float, big: bool) -> np.ndarray:
+    """Shadow on the rock a colony grows from: joined to it at the foot, further off towards the crown."""
+    h, w = mask.shape
+    reach = 15.0 if big else 7.0
+    rise = foot - np.arange(h + 2 * pad, dtype=np.float32) + pad          # height of every shadow row
+    tall = np.where(rise < reach * 3, rise * 4 / 3, rise + reach)       # height of what throws it
+    row = np.round(foot - tall).astype(int)
+    out = np.zeros((h + 2 * pad, w + 2 * pad), np.float32)
+    ok = (row >= 0) & (row < h) & (rise > -1)
+    out[ok, pad + 3:pad + 3 + w] = mask[row[ok]]
+    out = np.maximum(render.blur(out, 2.5) * 0.60, render.blur(out, 7.0) * 0.45)
+    return out * np.exp(-np.maximum(-rise, 0) / 2.0)[:, None]
+
+
 def _shade_surface(dark: np.ndarray) -> pygame.Surface:
     rgba = np.zeros(dark.shape + (4,), np.float32)
     rgba[..., :3], rgba[..., 3] = np.array(_SHADE) / 255, dark
@@ -482,18 +522,33 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> tuple[p
         planted = y > world.terrain.substrate_y(x)
         if planted:
             _bury(img, round(ay), round(x))
+        upright = ay > img.shape[0] / 2
+        spot = min(C.HEIGHT - 1, round(y)), min(C.WIDTH - 1, max(0, round(x)))
+        rooted = upright and not planted and rock[spot] + sand[spot] > 0.9      # a branch is too thin to close over a foot
+        if rooted:
+            half = _foot_width(img[..., 3])
+            crest = _root(img, round(ay), round(x), min(8.0, 2.0 + half * 0.18, img.shape[0] * 0.11))
         mask = img[..., 3].copy()
         h, w = mask.shape
         there, part = window(under, px, py, h, w)
         img[part][..., :3] *= (1 - 0.70 * there)[..., None]
         colonies.blit(render.surface(img), (px, py))
+        if rooted:
+            edge = ay - np.interp(np.arange(-40, 41) + ax, np.arange(w), crest)
+            grown = forms.knobs(np.random.default_rng(round(x * 7 + y)), min(half, 36),
+                                lambda at: np.interp(at, np.arange(-40, 41), edge))
+            knobs, kx, ky = grown.render(0, 0, held=True)
+            colonies.blit(render.surface(knobs), (round(x - kx), round(y - ky)))
         big = max(h, w) >= 70
         m = 26
-        cast = _cast(mask, m, big)
-        if ay > h / 2:                    # it stands on the rock: no loose shadow below the foot
-            below = np.arange(cast.shape[0], dtype=np.float32)[:, None] - (ay + m)
-            cast *= np.exp(-np.maximum(below, 0) / 5.0)
-        _pool(cast, ax + m, ay + m + 1, _foot_width(mask if ay > h / 2 else mask[::-1]) * 1.1)
+        if rooted:
+            cast = _lay(mask, m, ay, big)
+        else:
+            cast = _cast(mask, m, big)
+            if upright:                       # no loose shadow below the foot
+                below = np.arange(cast.shape[0], dtype=np.float32)[:, None] - (ay + m)
+                cast *= np.exp(-np.maximum(below, 0) / 5.0)
+            _pool(cast, ax + m, ay + m + 1, _foot_width(mask if upright else mask[::-1]) * 1.1)
         if planted:
             there, part = window(floor, px - m, py - m, *cast.shape)
             np.maximum(there, _contact(mask, m, round(ay))[part], there)
