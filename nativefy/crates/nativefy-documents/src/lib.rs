@@ -7,6 +7,7 @@
 mod import;
 mod markdown;
 mod save;
+mod word;
 
 use std::error::Error;
 use std::fmt;
@@ -17,9 +18,10 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::OFlags;
 
-pub use import::{Import, ImportError, LeftOut, Origin, import, is_import_only};
+pub use import::{Import, ImportError, LeftOut, Opened, Origin, import, is_package, open_word};
 pub use markdown::{Projection, keeps_structure, project};
-pub use save::{SaveError, SaveFailure, Saved, save_as};
+pub use save::{SaveError, SaveFailure, Saved, save_as, save_word_as};
+pub use word::{Regions, Word};
 
 /// Largest file that can be opened, overwritten or edited. The editor shapes
 /// the whole text when it loads it, which limits the size.
@@ -208,7 +210,7 @@ pub fn open(path: &Path) -> Result<(DocumentFile, String), OpenError> {
     if !metadata.is_file() {
         return Err(OpenError::NotAFile);
     }
-    let bytes = read_limited(&mut file)?;
+    let bytes = read_limited(&mut file, MAX_BYTES)?;
     if bytes.len() > MAX_BYTES {
         return Err(OpenError::TooLarge);
     }
@@ -226,15 +228,15 @@ pub fn open(path: &Path) -> Result<(DocumentFile, String), OpenError> {
     if let Some(c) = text.chars().find(|&c| is_separator(c)) {
         return Err(OpenError::Separator(c));
     }
-    let disk = disk(&file, &metadata, bytes);
+    let disk = disk(&file, &metadata, bytes.into());
     Ok((DocumentFile { path, bom, disk }, text))
 }
 
-fn disk(file: &File, metadata: &Metadata, bytes: Vec<u8>) -> Disk {
+fn disk(file: &File, metadata: &Metadata, bytes: std::sync::Arc<Vec<u8>>) -> Disk {
     use std::os::unix::fs::MetadataExt;
     Disk {
         identity: (!is_fuse(file)).then(|| (metadata.dev(), metadata.ino())),
-        bytes: bytes.into(),
+        bytes,
     }
 }
 
@@ -254,8 +256,8 @@ fn open_regular(path: &Path) -> io::Result<(File, Metadata)> {
 }
 
 /// Reads one byte past the limit at most.
-fn read_limited(file: &mut File) -> io::Result<Vec<u8>> {
+fn read_limited(file: &mut File, limit: usize) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }

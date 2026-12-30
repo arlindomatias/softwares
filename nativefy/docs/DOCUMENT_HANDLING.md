@@ -61,7 +61,7 @@ For TeX, resolve literal local `\input` and `\include` within a chosen root. Det
 
 ## Quick Import as implemented
 
-NAT-023 built this part in `crates/nativefy-documents`. Import, Ctrl+U, reads TXT, Markdown, DOCX, ODT and TeX. Open does the same for Word and OpenDocument files, which cannot be edited in place yet.
+NAT-023 built this part in `crates/nativefy-documents`. Import, Ctrl+U, reads TXT, Markdown, DOCX, ODT and TeX. Open does the same for OpenDocument files. It also does so for [Word files that cannot be edited in place](#word-files-as-implemented).
 
 **Write authority.** The text has no file. Save asks for a name and suggests `NAME-text.txt`. Every file that was read is refused as a target. Links, hard links and other paths to it are refused too. This lasts until another document replaces the text. Plain text is never saved under a Word or OpenDocument name.
 
@@ -76,6 +76,30 @@ NAT-023 built this part in `crates/nativefy-documents`. Import, Ctrl+U, reads TX
 **TeX.** Nothing is run or expanded. `\input` and `\include` are followed inside the folder of the chosen file only. Unknown commands are left out with their arguments and counted. Without a preamble the whole file is text.
 
 **Limits.** A package holds 512 MB, 10,000 entries and 64 MB for each part read. XML may nest 200 levels. A DTD is refused, so no entity expands. A TeX project may hold 64 files and 4 MB. The text may hold 1 MiB. Pictures and macros are never read. Old `.doc` files and encrypted files get a clear refusal.
+
+## Word files as implemented
+
+NAT-024 built this part. Open edits a `.docx` in place. The window shows the same text as Quick Import, without formatting.
+
+**What can change.** Words inside a paragraph of the body, a table cell, a link, a footnote or an endnote. Commented text can change too.
+
+**What stays.** Every other text is shown but refuses edits, with a reason in the window. This covers fields such as Zotero citations, content controls, tracked insertions and runs with tracked formatting. It also covers text boxes, formulas, tabs, line breaks and unknown structure. Paragraphs cannot be added, joined or removed. Nothing is reported in these parts. Replace all skips them and says how many.
+
+**Format of new text.** An edit is compared with the original by whole words. A corrected word keeps its format. New text takes the format of the text before it.
+
+**Saving.** Only the bytes of changed text nodes are replaced. At times a node also gets the attribute that keeps its outer blanks. All other parts are copied still compressed. Then the result is checked before any file is touched:
+
+- Both XML trees must match in elements, attributes and all other text.
+- The changed nodes must hold exactly the expected text.
+- The packages must match in names, order, sizes and checksums of all other parts.
+
+If a check fails, nothing is saved. The [save protocol](#save-protocol) then applies as for text files, with backups. Undoing every edit and saving gives back the original bytes.
+
+**Only imported.** Signed files, files with restricted editing, files over 64 MB and formats such as `.docm` or `.doc`. The window says why. Save As needs a name that ends in `.docx`.
+
+**Track Changes.** Existing revisions stay as they are. Edits made here are not tracked, even if the file asks for it. The window says so. NAT-025 adds tracked output.
+
+**Limits.** The file stays in memory while it is open. A paragraph rewritten over thousands of words is taken as one change. Its new text then takes the format at its start. Headers, footers and comments cannot be edited.
 
 ## Save protocol
 

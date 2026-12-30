@@ -7,7 +7,7 @@ use super::super::quick::Ask;
 use super::*;
 
 /// A second launch would find this program, and a panel shows the icon.
-fn resident() -> App {
+pub(super) fn resident() -> App {
     let mut app = App::new();
     app.editor.reachable = true;
     app.send(Message::Desktop(Event::TrayShown(true)));

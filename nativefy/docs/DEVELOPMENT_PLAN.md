@@ -473,15 +473,28 @@ Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md
 - Real output of pandoc and python-docx was read as expected. That covered DOCX, ODT and TeX.
 - The release build opened such a DOCX on isolated GNOME and Plasma. Its SHA-256 stayed equal. The window was looked at on GNOME only.
 - The stand-ins `[math]`, `[cite]` and `[ref]` gave no finding in six sample sentences.
-- Open: files written by Word and LibreOffice themselves. Neither is on this machine. Hidden text set by a style is shown.
+- Later the same day, DOCX and ODT files written by LibreOffice 26.8 were read as expected.
+- Open: files written by Word itself. Hidden text set by a style is shown.
 
 ### NAT-024 — Implement DOCX preservation
 
 Depends on NAT-023.
 
-- [ ] Build reversible projections and protected field handling. Patch supported text only.
+- [x] Build reversible projections and protected field handling. Patch supported text only.
 - [ ] Run T05 and T06 in Word and LibreOffice including bibliography refresh.
 - [ ] **Acceptance** — All preservation gates pass for supported structures. Unknown structures fail closed.
+
+Evidence, 2026-12-30, Ubuntu 26.04 x86_64. [As implemented](DOCUMENT_HANDLING.md#word-files-as-implemented).
+
+- `tests/word.rs` runs 8 tests on synthetic files. One makes 300 random edit sequences. Each was refused or read back the same. Undoing all of them restored the original bytes.
+- Only the expected bytes changed in the edited parts. Every other part stayed equal, including an unknown one.
+- Four window tests cover correction, refusal, Replace all, Save As, conflict, reload and discard.
+- Files made by pandoc, python-docx and LibreOffice were edited. Only `word/document.xml` changed. Formats, images and entry dates stayed.
+- A file with a tracked insertion and deletion, a Zotero field, a bookmark, a reference and a comment was edited. LibreOffice 26.8 and the converter of ONLYOFFICE 10.0 opened it. Their exports differed only in the corrected words.
+- PDFs exported by LibreOffice before and after differed only in those words.
+- The release build corrected and saved that file by keyboard on isolated GNOME and Plasma. The backup equalled the original.
+- The stripped program is 29.43 MB, 363 KB more than after NAT-023.
+- Open: Microsoft Word, which is not available here. Refreshing a bibliography with a real citation program was not tried. So the second item and the acceptance stay open.
 
 ### NAT-025 — Export Word review decisions
 

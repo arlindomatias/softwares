@@ -324,17 +324,36 @@ impl Editor {
             .filter_map(|index| self.find.proposal(&snapshot, index))
             .filter(|p| p.expected != p.replacement)
             .collect();
+        let all = proposals.len();
+        let proposals: Vec<Proposal> = proposals
+            .into_iter()
+            .filter(|proposal| self.may_change(proposal))
+            .collect();
+        let fixed = all - proposals.len();
+        if proposals.is_empty() && fixed > 0 {
+            self.notice = Some(super::fixed_notice());
+            return;
+        }
         if proposals.is_empty() {
             self.notice = Some("The matches already have this text.".into());
             return;
         }
         if self.find.preview.take().is_some() {
             self.notice = Some(match self.replace_found(&proposals) {
-                Ok(()) => format!(
-                    "Replaced {}. One undo ({}) restores the text.",
-                    plural_matches(proposals.len()),
-                    self.keys.of(Command::Undo)
-                ),
+                Ok(()) => {
+                    let mut done = format!(
+                        "Replaced {}. One undo ({}) restores the text.",
+                        plural_matches(proposals.len()),
+                        self.keys.of(Command::Undo)
+                    );
+                    if fixed > 0 {
+                        done.push_str(&format!(
+                            " Not replaced: {} in citations and other fixed parts.",
+                            plural_matches(fixed)
+                        ));
+                    }
+                    done
+                }
                 Err(problem) => problem,
             });
         } else {
@@ -346,6 +365,14 @@ impl Editor {
             self.session.popup = false;
             self.notice = None;
         }
+    }
+
+    pub(super) fn may_change(&self, proposal: &Proposal) -> bool {
+        let text = self.session.document.text();
+        self.session
+            .regions
+            .as_ref()
+            .is_none_or(|regions| regions.allow(text, &proposal.range, &proposal.replacement))
     }
 
     /// Unlike a correction, this is an edit of the user. So it may also change
@@ -360,9 +387,14 @@ impl Editor {
         if self.find.with.contains(|c| c == '\0' || is_separator(c)) {
             return Err("Not replaced. The new text holds a paragraph separator.".into());
         }
+        if !proposals.iter().all(|proposal| self.may_change(proposal)) {
+            return Err(super::fixed_notice());
+        }
+        let before = self.session.document.snapshot();
         let done = Protection::new(&self.session.document.snapshot(), Vec::new())
             .and_then(|nothing| self.session.document.apply_all(proposals, &nothing))
             .map_err(|error| format!("Not replaced: {error}."))?;
+        self.session.track(&before, &done);
         self.show(Some(done));
         Ok(())
     }

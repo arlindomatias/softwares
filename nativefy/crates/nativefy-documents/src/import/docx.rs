@@ -1,12 +1,14 @@
 //! The text of a Word document as Word would show it with all tracked
 //! insertions accepted.
 
-use std::fs::File;
+use std::io::{Read, Seek};
 
 use roxmltree::Node;
 
 use super::package::{Package, attribute, parse};
 use super::{ImportError, LeftOut, Prose};
+use crate::is_separator;
+use crate::word::{Part, Span, offsets};
 
 /// The usual and the strict namespace.
 const WORD: [&str; 2] = [
@@ -33,8 +35,24 @@ fn related(rels: &str, folder: &str, kind: &str) -> Result<Vec<String>, ImportEr
         .collect())
 }
 
-pub fn read(file: File, prose: &mut Prose) -> Result<(), ImportError> {
+/// What an editor of the file must know.
+#[derive(Default)]
+pub struct Found {
+    /// The parts that `Span::part` counts.
+    pub parts: Vec<Part>,
+    pub signed: bool,
+    /// Its author allows no or only some changes.
+    pub restricted: bool,
+    /// Its author wants every change tracked.
+    pub tracked: bool,
+}
+
+pub fn read(file: impl Read + Seek, prose: &mut Prose) -> Result<Found, ImportError> {
     let mut package = Package::open(file)?;
+    let mut found = Found {
+        signed: package.is_signed(),
+        ..Found::default()
+    };
     let rels = package.part("_rels/.rels")?.ok_or(ImportError::Damaged)?;
     let main = related(&rels, "", "officeDocument")?
         .into_iter()
@@ -49,9 +67,14 @@ pub fn read(file: File, prose: &mut Prose) -> Result<(), ImportError> {
     if !is(root, "document") {
         return Err(ImportError::Damaged);
     }
-    Walk::new(prose).children(root);
+    Walk::new(prose, 0).children(root);
+    drop(document);
+    found.parts.push(Part {
+        name: main.clone(),
+        source,
+    });
 
-    let Some(rels) = rels else { return Ok(()) };
+    let Some(rels) = rels else { return Ok(found) };
     for kind in ["footnotes", "endnotes"] {
         for part in related(&rels, folder, kind)? {
             let source = package.part(&part)?.ok_or(ImportError::Damaged)?;
@@ -60,8 +83,10 @@ pub fn read(file: File, prose: &mut Prose) -> Result<(), ImportError> {
             for note in notes.root_element().children().filter(|note| {
                 note.is_element() && attribute(*note, "type").is_none_or(|t| t == "normal")
             }) {
-                prose.note(|prose| Walk::new(prose).children(note));
+                prose.note(|prose| Walk::new(prose, found.parts.len()).children(note));
             }
+            drop(notes);
+            found.parts.push(Part { name: part, source });
         }
     }
     for kind in ["header", "footer"] {
@@ -74,7 +99,21 @@ pub fn read(file: File, prose: &mut Prose) -> Result<(), ImportError> {
             }
         }
     }
-    Ok(())
+    for part in related(&rels, folder, "settings")? {
+        let source = package.part(&part)?.unwrap_or_default();
+        let settings = parse(&source)?;
+        let on = |name, value| {
+            settings.descendants().any(|node| {
+                is(node, name) && !matches!(attribute(node, value), Some("0" | "false" | "off"))
+            })
+        };
+        found.restricted |= settings
+            .descendants()
+            .any(|node| is(node, "documentProtection") && attribute(node, "enforcement").is_some())
+            && on("documentProtection", "enforcement");
+        found.tracked |= on("trackRevisions", "val");
+    }
+    Ok(found)
 }
 
 fn within(node: Node, spaces: &[&str]) -> bool {
@@ -89,6 +128,9 @@ fn is(node: Node, name: &str) -> bool {
 
 struct Walk<'p, 'a> {
     prose: &'p mut Prose,
+    part: usize,
+    /// Above zero inside anything that an edit could break.
+    locks: usize,
     /// Open complex fields, and whether their result has begun.
     fields: Vec<bool>,
     /// Text boxes wait for the end of the paragraph that holds them.
@@ -96,9 +138,11 @@ struct Walk<'p, 'a> {
 }
 
 impl<'p, 'a> Walk<'p, 'a> {
-    fn new(prose: &'p mut Prose) -> Self {
+    fn new(prose: &'p mut Prose, part: usize) -> Self {
         Self {
             prose,
+            part,
+            locks: 0,
             fields: Vec::new(),
             boxes: Vec::new(),
         }
@@ -109,6 +153,32 @@ impl<'p, 'a> Walk<'p, 'a> {
             .children()
             .filter(Node::is_element)
             .for_each(|node| self.node(node));
+    }
+
+    fn locked(&mut self, parent: Node<'a, 'a>) {
+        self.locks += 1;
+        self.children(parent);
+        self.locks -= 1;
+    }
+
+    /// The text of a run, with its source if it may be edited.
+    fn text(&mut self, node: Node<'a, 'a>) {
+        let texts: String = node.children().filter_map(|child| child.text()).collect();
+        let span = (self.locks == 0 && self.fields.is_empty())
+            .then(|| editable(node, &texts))
+            .flatten();
+        let at = self.prose.text.len();
+        self.prose.push(&texts);
+        if let Some((raw, space)) = span {
+            self.prose.spans.push(Span {
+                at,
+                skip: 0,
+                len: texts.len(),
+                part: self.part,
+                raw,
+                space,
+            });
+        }
     }
 
     /// The instruction of a field is not text.
@@ -130,10 +200,10 @@ impl<'p, 'a> Walk<'p, 'a> {
                 // Both hold the same content for different programs.
                 "AlternateContent" => {
                     if let Some(choice) = node.children().find(Node::is_element) {
-                        self.children(choice);
+                        self.locked(choice);
                     }
                 }
-                _ => self.children(node),
+                _ => self.locked(node),
             };
         }
         match name {
@@ -143,7 +213,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                 self.children(node);
                 self.prose.paragraph();
                 for text_box in std::mem::replace(&mut self.boxes, outer) {
-                    self.children(text_box);
+                    self.locked(text_box);
                 }
             }
             "r" if hidden(node) => {
@@ -151,7 +221,7 @@ impl<'p, 'a> Walk<'p, 'a> {
                     self.prose.leave_out(LeftOut::HiddenText);
                 }
             }
-            "t" if self.shown() => self.prose.push(node.text().unwrap_or("")),
+            "t" if self.shown() => self.text(node),
             "tab" | "ptab" if self.shown() => self.prose.push("\t"),
             "br" | "cr" if self.shown() => self.prose.line(),
             "noBreakHyphen" if self.shown() => self.prose.push("-"),
@@ -175,7 +245,7 @@ impl<'p, 'a> Walk<'p, 'a> {
             }
             "ins" | "moveTo" => {
                 self.prose.insertions = true;
-                self.children(node);
+                self.locked(node);
             }
             "commentReference" => self.prose.leave_out(LeftOut::Comments),
             "drawing" | "pict" | "object" => self.drawing(node),
@@ -185,7 +255,12 @@ impl<'p, 'a> Walk<'p, 'a> {
             "t" | "tab" | "ptab" | "br" | "cr" | "noBreakHyphen" | "sym" | "delText"
             | "instrText" | "delInstrText" => {}
             name if name.ends_with("Pr") || name == "tblGrid" => {}
-            _ => self.children(node),
+            // Two versions of it may exist.
+            "r" if tracked(node) => self.locked(node),
+            // Nothing in these depends on the words.
+            "body" | "tbl" | "tr" | "tc" | "r" | "hyperlink" => self.children(node),
+            // Such as the controls that citation programs fill in.
+            _ => self.locked(node),
         }
     }
 
@@ -209,6 +284,40 @@ impl<'p, 'a> Walk<'p, 'a> {
             });
         }
     }
+}
+
+/// Where the text of a `w:t` stands in the source, and where to put the
+/// attribute that keeps its outer blanks.
+fn editable(node: Node, text: &str) -> Option<(std::ops::Range<usize>, Option<usize>)> {
+    let mut children = node.children();
+    let (Some(child), None) = (children.next(), children.next()) else {
+        return None;
+    };
+    let source = node.document().input_text();
+    offsets(&source[child.range()], text)?;
+    if text.contains(|c: char| c.is_control() || is_separator(c)) {
+        return None;
+    }
+    let space = match node.attribute(("http://www.w3.org/XML/1998/namespace", "space")) {
+        Some("preserve") => None,
+        // Word does not show these blanks. An edit must not reveal them.
+        None if text.trim() == text => {
+            let start = node.range().start;
+            let name = source[start..].find(|c: char| c.is_whitespace() || c == '>')?;
+            Some(start + name)
+        }
+        _ => return None,
+    };
+    Some((child.range(), space))
+}
+
+fn tracked(run: Node) -> bool {
+    run.children()
+        .filter(|child| is(*child, "rPr"))
+        .flat_map(|properties| properties.children())
+        .any(|property| {
+            ["rPrChange", "ins", "del", "moveFrom", "moveTo"].contains(&property.tag_name().name())
+        })
 }
 
 fn hidden(run: Node) -> bool {

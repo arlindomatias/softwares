@@ -1,10 +1,10 @@
 //! Quick Import: the prose of a file as plain text. The source is only read.
 //! See docs/DOCUMENT_HANDLING.md.
 
-mod docx;
+pub(crate) mod docx;
 mod markdown;
 mod odt;
-mod package;
+pub(crate) mod package;
 mod tex;
 
 use std::collections::BTreeMap;
@@ -15,6 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::save::resolve;
+use crate::word::{self, Span};
 use crate::{Kind, MAX_BYTES, OpenError, SaveError, SaveFailure, is_fuse, is_separator};
 
 /// What the text does not show.
@@ -74,22 +75,28 @@ pub struct Import {
 impl Import {
     /// What the user should know, in one line for each fact.
     pub fn summary(&self) -> String {
-        let mut lines = vec![
-            "Imported as plain text, without formatting. The original stays as it is.".to_owned(),
-        ];
-        if !self.left_out.is_empty() {
-            let parts: Vec<String> = self
-                .left_out
-                .iter()
-                .map(|(what, count)| format!("{}: {count}", what.name()))
-                .collect();
-            lines.push(format!("Left out: {}.", parts.join("; ")));
-        }
-        if self.insertions {
-            lines.push("Tracked insertions are shown as if accepted.".into());
-        }
-        lines.join("\n")
+        let first = "Imported as plain text, without formatting. The original stays as it is.";
+        summary(first, &self.left_out, self.insertions)
     }
+}
+
+pub(crate) fn summary(
+    first: &str,
+    left_out: &BTreeMap<LeftOut, usize>,
+    insertions: bool,
+) -> String {
+    let mut lines = vec![first.to_owned()];
+    if !left_out.is_empty() {
+        let parts: Vec<String> = left_out
+            .iter()
+            .map(|(what, count)| format!("{}: {count}", what.name()))
+            .collect();
+        lines.push(format!("Not shown: {}.", parts.join("; ")));
+    }
+    if insertions {
+        lines.push("Tracked insertions are shown as if accepted.".into());
+    }
+    lines.join("\n")
 }
 
 /// The files that were read. The imported text is never written to them.
@@ -128,7 +135,7 @@ impl Origin {
 }
 
 /// Device and inode, as in `Disk`.
-fn identity(file: &File) -> io::Result<Option<(u64, u64)>> {
+pub(crate) fn identity(file: &File) -> io::Result<Option<(u64, u64)>> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata()?;
     Ok((!is_fuse(file)).then(|| (metadata.dev(), metadata.ino())))
@@ -199,8 +206,27 @@ fn format(path: &Path) -> Format {
     }
 }
 
-/// Files that can be imported but not edited in place.
-pub fn is_import_only(path: &Path) -> bool {
+/// What opening a Word or OpenDocument file gave.
+#[derive(Clone, Debug)]
+pub enum Opened {
+    /// It can be edited in place.
+    Word(crate::DocumentFile, crate::Word),
+    /// Only its text, and why.
+    Text(Import, &'static str),
+}
+
+/// Opens a Word file for editing. Files that Nativefy cannot write back are
+/// imported.
+pub fn open_word(path: &Path) -> Result<Opened, ImportError> {
+    let why = match word::open(path)? {
+        Ok((file, word)) => return Ok(Opened::Word(file, word)),
+        Err(why) => why,
+    };
+    Ok(Opened::Text(import(path)?, why))
+}
+
+/// Files that are not plain text.
+pub fn is_package(path: &Path) -> bool {
     matches!(format(path), Format::Docx | Format::Odt)
 }
 
@@ -218,7 +244,9 @@ pub fn import(path: &Path) -> Result<Import, ImportError> {
     let mut origin = Origin::new(path.clone(), &file)?;
     let mut prose = Prose::default();
     match format(&path) {
-        Format::Docx => docx::read(file, &mut prose)?,
+        Format::Docx => {
+            docx::read(std::io::BufReader::new(file), &mut prose)?;
+        }
         Format::Odt => odt::read(file, &mut prose)?,
         Format::Tex => tex::read(&path, &mut origin, &mut prose)?,
         Format::Markdown => markdown::read(&crate::open(&path)?.1, &mut prose),
@@ -246,12 +274,15 @@ pub fn import(path: &Path) -> Result<Import, ImportError> {
 /// The text on its way. Paragraphs are apart by a blank line, so no check
 /// reads across them.
 #[derive(Default)]
-struct Prose {
+pub(crate) struct Prose {
     text: String,
+    /// The pieces of the text that can be written back, in order.
+    pub(crate) spans: Vec<Span>,
     /// Footnotes and endnotes. They follow the text.
     notes: String,
-    left_out: BTreeMap<LeftOut, usize>,
-    insertions: bool,
+    note_spans: Vec<Span>,
+    pub(crate) left_out: BTreeMap<LeftOut, usize>,
+    pub(crate) insertions: bool,
 }
 
 impl Prose {
@@ -280,8 +311,19 @@ impl Prose {
     }
 
     fn trim(&mut self) {
-        let end = self.text.trim_end_matches([' ', '\t']).len();
+        self.cut(self.text.trim_end_matches([' ', '\t']).len());
+    }
+
+    /// The source keeps what is cut here.
+    fn cut(&mut self, end: usize) {
         self.text.truncate(end);
+        while let Some(last) = self.spans.last_mut() {
+            if last.at < end {
+                last.len = last.len.min(end - last.at);
+                break;
+            }
+            self.spans.pop();
+        }
     }
 
     fn line(&mut self) {
@@ -292,8 +334,7 @@ impl Prose {
     }
 
     fn paragraph(&mut self) {
-        let end = self.text.trim_end().len();
-        self.text.truncate(end);
+        self.cut(self.text.trim_end().len());
         if !self.text.is_empty() {
             self.text.push_str("\n\n");
         }
@@ -301,25 +342,45 @@ impl Prose {
 
     /// Sends what `write` adds to the notes.
     fn note(&mut self, write: impl FnOnce(&mut Self)) {
-        std::mem::swap(&mut self.text, &mut self.notes);
+        self.swap();
         self.paragraph();
         let start = self.text.len();
         write(self);
         // Word puts a blank after the number.
         let blanks = self.text[start..].len() - self.text[start..].trim_start().len();
         self.text.drain(start..start + blanks);
+        self.spans.retain_mut(|span| {
+            if span.at >= start {
+                let cut = (start + blanks).saturating_sub(span.at).min(span.len);
+                span.skip += cut;
+                span.len -= cut;
+                span.at = span.at + cut - blanks;
+            }
+            span.len > 0
+        });
         self.paragraph();
-        std::mem::swap(&mut self.text, &mut self.notes);
+        self.swap();
     }
 
-    fn finish(&mut self) -> String {
+    fn swap(&mut self) {
+        std::mem::swap(&mut self.text, &mut self.notes);
+        std::mem::swap(&mut self.spans, &mut self.note_spans);
+    }
+
+    pub(crate) fn finish(&mut self) -> String {
         if !self.notes.is_empty() {
             self.paragraph();
             let notes = std::mem::take(&mut self.notes);
+            let start = self.text.len();
+            let spans = std::mem::take(&mut self.note_spans).into_iter();
+            self.spans.extend(spans.map(|span| Span {
+                at: span.at + start,
+                ..span
+            }));
             self.text.push_str(&notes);
         }
+        self.cut(self.text.trim_end().len());
         let mut text = std::mem::take(&mut self.text);
-        text.truncate(text.trim_end().len());
         text.push('\n');
         text
     }

@@ -993,6 +993,7 @@ mod resident;
 mod review;
 mod screen;
 mod view;
+mod word;
 
 /// Run in release with `--ignored --nocapture`. One keystroke is the update,
 /// the new view, its layout and the draw calls. Pixels are not rasterized.

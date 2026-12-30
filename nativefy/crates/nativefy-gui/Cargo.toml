@@ -30,6 +30,7 @@ sha2 = "=0.10.9"
 iced_test = "=0.14.0"
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 tempfile = "=3.27.0"
+zip = { version = "=9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # No harness, so that a child can panic on its main thread.
 [[test]]

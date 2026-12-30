@@ -1,8 +1,7 @@
 //! Bounded reading of single parts of a ZIP package. Nothing is unpacked to
 //! disk, and pictures are never read.
 
-use std::fs::File;
-use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 
 use roxmltree::{Document, Node, ParsingOptions};
 use zip::ZipArchive;
@@ -18,13 +17,14 @@ const MAX_DEPTH: usize = 200;
 /// The start of an OLE file: an encrypted package or a format before 2007.
 const OLE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
-pub struct Package(ZipArchive<BufReader<File>>);
+pub struct Package<R>(ZipArchive<R>);
 
-impl Package {
-    pub fn open(mut file: File) -> Result<Self, ImportError> {
-        if file.metadata()?.len() > MAX_PACKAGE {
+impl<R: Read + Seek> Package<R> {
+    pub fn open(mut file: R) -> Result<Self, ImportError> {
+        if file.seek(SeekFrom::End(0))? > MAX_PACKAGE {
             return Err(ImportError::TooLarge);
         }
+        file.seek(SeekFrom::Start(0))?;
         let mut start = Vec::new();
         file.by_ref()
             .take(OLE.len() as u64)
@@ -33,7 +33,7 @@ impl Package {
             return Err(ImportError::Encrypted);
         }
         file.seek(SeekFrom::Start(0))?;
-        let zip = ZipArchive::new(BufReader::new(file)).map_err(|_| ImportError::Damaged)?;
+        let zip = ZipArchive::new(file).map_err(|_| ImportError::Damaged)?;
         // Two parts of one name can show different texts to two programs.
         if zip.has_duplicate_names() {
             return Err(ImportError::Damaged);
@@ -42,6 +42,13 @@ impl Package {
             return Err(ImportError::TooLarge);
         }
         Ok(Self(zip))
+    }
+
+    /// A change would break its signature.
+    pub fn is_signed(&self) -> bool {
+        self.0
+            .file_names()
+            .any(|name| name.is_ok_and(|name| name.starts_with("_xmlsignatures/")))
     }
 
     /// `None` if there is no such part.

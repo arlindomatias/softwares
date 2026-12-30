@@ -72,7 +72,7 @@ Used by NAT-009. NAT-011 builds on it. `text_editor::Content` holds its own copy
 
 ## Documents and source projection
 
-`crates/nativefy-documents` owns file access for TXT and Markdown. It also extracts text for [Quick Import](DOCUMENT_HANDLING.md#quick-import-as-implemented). It has no GUI dependency. See [the save rules](DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
+`crates/nativefy-documents` owns file access for TXT and Markdown. It also extracts text for [Quick Import](DOCUMENT_HANDLING.md#quick-import-as-implemented) and edits [Word files](DOCUMENT_HANDLING.md#word-files-as-implemented). It has no GUI dependency. See [the save rules](DOCUMENT_HANDLING.md#txt-and-markdown-as-implemented).
 
 `project` splits a source into prose ranges and protected ranges. Both are UTF-8 bytes and cover the text exactly. `Projection::protection` gives the core `Protection`. Plain text is one prose range.
 
