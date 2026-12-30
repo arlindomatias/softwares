@@ -39,6 +39,10 @@ class MarineShadows:
         x, y = f.pos.x, f.pos.y
         length = f.length_px
         lit = self._lit(world.light) * strength
+        if f.species.kind == "star":           # flat on the rock: a tight shadow just below it
+            b = self.blob(int(length * 0.42) // 2 * 2, int(length * 0.38) // 2 * 2, int(95 * lit))
+            screen.blit(b, (x - b.get_width() * 0.5 + 1, y - b.get_height() * 0.5 + 4))
+            return
         crawler = f.species.kind in ("shrimp", "snail")
         if crawler:
             w = max(6, int(length * 0.9) // 2 * 2)

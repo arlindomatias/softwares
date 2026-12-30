@@ -35,6 +35,7 @@ from .paint import Noise
 from .shrimp import _BOT as _SHRIMP_BOT, render_shrimp
 from .snail import render_snail
 from .snail_marine import render_trochus
+from .star import render_star
 
 N_FRAMES = 12
 BASE_SCALE = 1.4             # base sprites are this much larger than adult size
@@ -44,7 +45,8 @@ ROT_STEP = 5.0               # degrees per pitch bucket
 ROT_MAX = 13                 # +- buckets (65 degrees)
 ROT_MAX_SURFACE = 36         # snails, crabs and frogs may sit on walls and ceilings (+- 180 degrees)
 VARIANTS = {"crab": 2, "frog": 3, "betta": 2}   # extra poses: crab claws raised; frog hop / tongue; betta flared
-SURFACE_KINDS = ("snail", "crab", "frog")
+SURFACE_KINDS = ("snail", "crab", "frog", "star")
+FINE_TURN = {"star": 1.0}    # degrees: a big, slowly turning animal must not turn in jumps
 SQUASH_STEPS = 8
 MAX_CACHE = 3000
 NIGHT_VARIANT = 3            # neon tetra only
@@ -115,6 +117,8 @@ def render_frame(sp: Species, frame: int, out_len: float, ss: int = SUPERSAMPLE,
         return render_snail(sp, frame, N_FRAMES, out_len, ss, noise)
     if sp.kind == "crab":
         return render_crab(sp, frame, N_FRAMES, out_len, ss, noise, variant)
+    if sp.kind == "star":
+        return render_star(sp, frame, N_FRAMES, out_len, ss, noise)
     if sp.kind == "frog":
         return render_frog(sp, frame, N_FRAMES, out_len, ss, noise, variant)
     return render_fish(sp, frame, N_FRAMES, out_len, ss, noise, variant)
@@ -338,6 +342,8 @@ class SpriteBook:
         if sp.kind in SURFACE_KINDS:
             deg = (deg + 180.0) % 360.0 - 180.0          # any angle around the circle
         rot_b = max(-rot_max, min(rot_max, round(deg / ROT_STEP)))
+        if sp.kind in FINE_TURN:
+            rot_b = round(deg / FINE_TURN[sp.kind]) * FINE_TURN[sp.kind] / ROT_STEP
         variant = _pose(f) if alive else 0
         night_b = max(0, min(NIGHT_STEPS, round((1.0 - min(1.0, light / 0.6)) * NIGHT_STEPS)))
         if sp.id == "neon_tetra":

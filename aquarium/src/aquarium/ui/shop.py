@@ -93,6 +93,11 @@ def silhouette(sp, scale: float = 1.0) -> pygame.Surface:
         circ(sp.colors.get("stripe", dark), 26, 20, 7)
         circ(base, 26, 20, 3.4)
         circ(dark, 41, 24, 1.1)
+    elif sp.kind == "star":
+        for i in range(5):
+            a = -math.pi / 2 + i * math.tau / 5
+            for d in range(0, 17, 2):
+                circ(base, 28 + math.cos(a) * d, 21 + math.sin(a) * d, 4.6 - d * 0.18)
     elif sp.kind == "crab":
         for sx in (-1, 1):
             for j in range(3):

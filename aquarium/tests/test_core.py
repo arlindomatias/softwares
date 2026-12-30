@@ -232,7 +232,7 @@ def test_marine_world_has_independent_geometry_and_stock(world):
     assert "diver" not in marine.layout.items and "wreck" not in marine.layout.items
     assert marine.water.salinity == 35 and marine.water.ph == 8.2
     assert marine.water.tannin == 0 and world.water.salinity == 0
-    assert len(marine.fish) == 12
+    assert len(marine.fish) == 14
     assert all(f.species.tank_id == "saltwater" for f in marine.fish)
     assert all(marine.terrain.in_water(*f.pos) for f in marine.fish)
     marine.layout.move("stone_big", 850)

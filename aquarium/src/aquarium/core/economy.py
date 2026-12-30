@@ -31,6 +31,8 @@ MAX_PER_SPECIES = {          # social / territorial limits for one tank this siz
     "firefish": 2,
     "banggai_cardinal": 6,
     "cleaner_shrimp": 4,
+    "blue_tang": 1,          # needs a lot of room
+    "red_starfish": 3,
 }
 GROUP_MIN = {                # shown as advice in the shop: schooling fish want company
     "neon_tetra": 6, "harlequin_rasbora": 6, "pencilfish": 5, "panda_cory": 4, "otocinclus": 3,

@@ -175,6 +175,8 @@ class World:
             self.water.ph = 8.2
             self.water.salinity = 35.0
             self.water.tannin = 0.0
+        self.bare_rock = None                 # written by scenery (saltwater): pygame Mask of rock face without
+                                              # corals and cave mouths, where a starfish can walk
         self.fish: list[Fish] = []            # all animals (fish, shrimp, snails, crabs, frogs); positions
                                               # written by behavior; the list itself only via add/remove_animal
         self.next_animal_id = 0               # written by core (add_animal)
@@ -304,7 +306,7 @@ class World:
         if pos is None:
             pos = self.spawn_point(sp)
         ang = self.rng.uniform(0, 6.283)
-        vel = pygame.Vector2(1, 0).rotate_rad(ang) * (0.0 if sp.habitat != "water" or sp.kind == "snail" else 10.0)
+        vel = pygame.Vector2(1, 0).rotate_rad(ang) * (0.0 if sp.habitat != "water" or sp.kind in ("snail", "star") else 10.0)
         fish = Fish(
             id=self.next_animal_id, species=sp, pos=pygame.Vector2(pos), vel=vel,
             depth=self.rng.uniform(0.15, 0.95), size=self.rng.uniform(0.85, 1.12),

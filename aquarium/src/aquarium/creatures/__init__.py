@@ -121,7 +121,7 @@ class CreatureLayer:
 
     def draw(self, screen: pygame.Surface, world: World) -> None:
         cave = self.mode == "cave"
-        for f in sorted(self._select(world), key=lambda fish: fish.depth):
+        for f in sorted(self._select(world), key=lambda fish: (fish.species.kind != "star", fish.depth)):
             x, y = f.pos.x, f.pos.y
             if not (0 <= x < C.WIDTH and 0 <= y < C.HEIGHT):
                 continue

@@ -10,7 +10,7 @@ from aquarium.ui import build, hud
 
 DT = 1 / 60
 MARINE = {"ocellaris_clownfish", "royal_gramma", "firefish", "banggai_cardinal",
-          "cleaner_shrimp", "trochus_snail"}
+          "cleaner_shrimp", "trochus_snail", "blue_tang", "red_starfish"}
 
 
 class Rig:
@@ -96,14 +96,14 @@ def test_toolbar_points_to_the_other_tank(rig):
     assert rig.ui.toolbar.other_tank == ("saltwater" if rig.world.tank_id == "freshwater" else "freshwater")
 
 
-def test_saltwater_shop_lists_only_the_six_marine_species():
+def test_saltwater_shop_lists_only_the_marine_species():
     w = World(seed=1, tank_id="saltwater")
     w.coins = 100
     Economy(w)
     r = Rig(w)
     assert {i.id for i in r.ui.shop.items} == MARINE
     assert [i.id for i in r.ui.shop.items] == [i.id for i in catalogue("saltwater")]
-    assert len(r.ui.shop.items) == 6
+    assert len(r.ui.shop.items) == 8
     r.key(pygame.K_b)
     r.frame(n=3)
     screen = pygame.Surface((1280, 720))

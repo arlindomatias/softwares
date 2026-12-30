@@ -22,7 +22,7 @@ Switching stops an active live stream.
 
 The marine paludarium follows the supplied reference photographs.
 It combines pale sand, limestone, corals, and emersed mangroves.
-Marine animals include clownfish, grammas, firefish, and cardinalfish.
+Marine animals include clownfish, grammas, firefish, cardinalfish, a blue tang, and a starfish.
 Cleaner shrimp and trochus snails complete the stock.
 The shop lists species suitable for the active tank.
 Saltwater changes use matched seawater at 35 ppt.

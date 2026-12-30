@@ -18,7 +18,7 @@ class Species:
     id: str
     common_name: str
     scientific_name: str
-    kind: str                     # "fish" | "shrimp" | "snail" | "crab" | "frog"
+    kind: str                     # "fish" | "shrimp" | "snail" | "crab" | "frog" | "star"
     count: int                    # how many start in a new tank (0 = only from the shop / --stock)
     length_cm: float              # adult standard length
     body_ratio: float             # body height / body length (side view)
@@ -349,6 +349,24 @@ MARINE_SPECIES: list[Species] = [
                 "eye": (28, 26, 25)},
         notes="Conical mottled shell; grazes algae from rock and glass.",
         temp_range=(24.0, 28.0), price=6, tank_id="saltwater",
+    ),
+    Species(
+        "blue_tang", "Blue tang", "Paracanthurus hepatus",
+        "fish", 1, 9.0, 0.46, 0.55, 4.5, (0.20, 0.80), 0.0, False, True,
+        colors={"body": (34, 88, 196), "back": (24, 58, 146),
+                "belly": (58, 120, 214), "black": (14, 17, 32),
+                "tail": (240, 202, 48), "fin": (30, 78, 180),
+                "eye": (20, 20, 26)},
+        notes="Royal blue with a black palette mark and a yellow tail; a young fish at this size.",
+        temp_range=(24.0, 28.0), territorial=0.2, price=32, tank_id="saltwater",
+    ),
+    Species(
+        "red_starfish", "Red starfish", "Echinaster sepositus",
+        "star", 1, 6.6, 0.95, 0.03, 0.03, (0.2, 0.9), 0.0, False, True,
+        colors={"body": (206, 46, 26), "light": (240, 104, 62),
+                "dark": (128, 20, 18)},
+        notes="Five slender arms; creeps over the rock face and grazes films.",
+        temp_range=(23.0, 28.0), price=14, tank_id="saltwater",
     ),
 ]
 

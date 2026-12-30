@@ -36,8 +36,12 @@
   `coral_plate`, `coral_soft`, `coral_garden`.
 - Flora kinds: `macroalgae`, `coral`. Existing growth/pruning applies.
 - Marine species: `ocellaris_clownfish`, `royal_gramma`, `firefish`,
-  `banggai_cardinal`, `cleaner_shrimp`, `trochus_snail`.
-- Marine species use existing kinds: fish, shrimp, snail.
+  `banggai_cardinal`, `cleaner_shrimp`, `trochus_snail`, `blue_tang`,
+  `red_starfish`.
+- Marine species use the kinds fish, shrimp, snail, and `star`.
+- `Fish.rim`, `Fish.recess`: opening an animal passes and how deep it is.
+  Behavior writes them; creatures draws the inner and outer parts.
+- `world.bare_rock`: mask of free rock face, written by scenery.
 - `E.SWITCH_TANK`, payload `tank_id=None` toggles tanks.
 - Core applies switches between frames.
 - Optional `system.set_active(world, active)` manages audio resources.

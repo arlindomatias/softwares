@@ -15,7 +15,7 @@ MODULES = ["scenery", "creatures", "render", "ecosystem", "behavior", "ui", "aud
 MARINE_FLORA = {"macroalgae_a", "macroalgae_b", "coral_branch", "coral_plate", "coral_soft",
                 "coral_garden"}
 MARINE_IDS = {"ocellaris_clownfish", "royal_gramma", "firefish", "banggai_cardinal",
-              "cleaner_shrimp", "trochus_snail"}
+              "cleaner_shrimp", "trochus_snail", "blue_tang", "red_starfish"}
 
 
 def build_all(world):

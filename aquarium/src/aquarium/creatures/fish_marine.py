@@ -44,6 +44,16 @@ ANATOMY["banggai_cardinal"] = Anatomy(
     amp=0.012, gloss=0.28, extent=(2.10, 1.62), shorten=0.12,
 )
 
+ANATOMY["blue_tang"] = Anatomy(
+    top=((0, -0.036), (0.08, -0.050), (0.22, -0.130), (0.42, -0.205),
+         (0.62, -0.225), (0.78, -0.200), (0.90, -0.135), (0.97, -0.062), (1.0, -0.018)),
+    bottom=((0, 0.036), (0.08, 0.050), (0.22, 0.130), (0.42, 0.205),
+            (0.62, 0.222), (0.78, 0.190), (0.89, 0.125), (0.96, 0.060), (1.0, 0.022)),
+    eye=(0.862, -0.066), eye_r=0.040, iris=(60, 62, 84), gill=0.765,
+    mouth=((1.0, 0.004), (0.962, 0.018)), scale_size=0.022, scale_strength=0.025,
+    amp=0.016, gloss=0.16, extent=(1.76, 0.92),
+)
+
 
 def _contour(p: _Painter, col: np.ndarray, back: float = 0.26, belly: float = 0.22,
              edge: float = 0.22, glow: float = 0.10) -> np.ndarray:
@@ -232,7 +242,53 @@ def _cardinal(p: _Painter) -> None:
     p.pectoral((0.735, 0.060), 0.160, fin_c, 0.60, 0.5)
 
 
+def _tang_flank(p: _Painter, U: np.ndarray, Y: np.ndarray) -> np.ndarray:
+    """Royal blue; a black band runs from the eye along the back, widens and curls round a blue oval."""
+    colors, v = p.sp.colors, p.V
+    col = np.broadcast_to(rgbf(colors["body"]), (*U.shape, 3)).copy()
+    col = blend(col, colors["back"], smoothstep(-0.45, -1.0, v) * 0.55)
+    col = blend(col, colors["belly"], smoothstep(0.35, 0.95, v) * 0.50)
+    top = np.interp(U, (0.0, 0.10, 0.30, 0.60, 0.80, 0.90), (-0.95, -0.86, -0.80, -0.74, -0.62, -0.42))
+    low = np.interp(U, (0.0, 0.10, 0.30, 0.46, 0.60, 0.70, 0.76, 0.90), (0.95, 0.62, 0.34, 0.42, 0.40, 0.18, -0.26, -0.22))
+    band = smoothstep(top - 0.05, top + 0.05, v) * smoothstep(low + 0.05, low - 0.05, v)
+    band = band * smoothstep(0.915, 0.885, U)
+    oval = np.hypot((U - 0.585 - 0.05 * v) / 0.150, (v + 0.10) / 0.27)
+    band = band * smoothstep(0.92, 1.08, oval)
+    col = blend(col, colors["black"], band * 0.96)
+    wedge = smoothstep(0.012, -0.012, np.abs(Y) - (0.075 - U) * 0.55)       # the yellow of the tail starts here
+    col = blend(col, colors["tail"], wedge)
+    return _contour(p, col, back=0.16, belly=0.20, edge=0.20, glow=0.08)
+
+
+def _tang(p: _Painter) -> None:
+    colors, c = p.sp.colors, p.c
+    r0, r1 = p.top(0.03), p.bot(0.03)
+    tail = p.fin([r0, (0.01, 0.0), r1],
+                 [r0, (-0.11, -0.120), (-0.27, -0.185), (-0.235, -0.085), (-0.225, 0.0),
+                  (-0.235, 0.085), (-0.27, 0.185), (-0.11, 0.120), r1],
+                 colors["tail"], 0.98, rays=17, ray_color=(196, 142, 30), ray_alpha=0.35)
+    margin = smoothstep(0.020, 0.044, np.abs(c.Y) - (0.030 + np.clip(-c.U, 0, 1) * 0.36))
+    c.over(colors["black"], tail * margin * 0.95)
+    dorsal = p.fin([p.top(0.80), p.top(0.55), p.top(0.30), p.top(0.09)],
+                   [p.top(0.80), (0.72, -0.268), (0.56, -0.292), (0.38, -0.278),
+                    (0.20, -0.215), (0.075, -0.125), p.top(0.09)],
+                   colors["fin"], 0.95, rays=26, ray_color=(16, 40, 108), ray_alpha=0.32)
+    anal = p.fin([p.bot(0.56), p.bot(0.30), p.bot(0.09)],
+                 [p.bot(0.56), (0.47, 0.275), (0.34, 0.262), (0.19, 0.205), (0.075, 0.122), p.bot(0.09)],
+                 colors["fin"], 0.95, rays=20, ray_color=(16, 40, 108), ray_alpha=0.32)
+    for fin, line in ((dorsal, [p.top(0.80), (0.72, -0.268), (0.56, -0.292), (0.38, -0.278), (0.20, -0.215), (0.075, -0.125)]),
+                      (anal, [p.bot(0.56), (0.47, 0.275), (0.34, 0.262), (0.19, 0.205), (0.075, 0.122)])):
+        c.over(colors["black"], c.lines([spline(line)], 0.022) * fin * 0.85)
+    p.fin([p.bot(0.70), p.bot(0.62)],
+          [p.bot(0.70), (0.60, 0.285), (0.555, 0.268), p.bot(0.62)],
+          colors["fin"], 0.90, rays=5, tip=colors["black"])
+    p.body(_tang_flank)
+    p.head()
+    p.pectoral((0.745, 0.035), 0.165, (44, 100, 206), 0.72, 0.42, tip=colors["tail"])
+
+
 _PAINTERS.update({
+    "blue_tang": _tang,
     "ocellaris_clownfish": _clown,
     "royal_gramma": _gramma,
     "firefish": _firefish,

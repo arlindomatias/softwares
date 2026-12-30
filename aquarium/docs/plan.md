@@ -21,23 +21,20 @@ Specification: [`tasks/saltwater.md`](tasks/saltwater.md).
 - [x] Rock in the same style: piles of rounded boulders, a natural arch, 12 caves of five
       kinds, sunken branches; corals recomposed; fish enter the caves and use the tunnel.
 
-### Resume here (2026-12-30)
+### State (2026-12-30)
 
-State: branch `aquarium/saltwater-paludarium`, local commits only, not pushed.
-If `/tmp` was cleared: `git worktree prune`, then
-`git worktree add <folder> aquarium/saltwater-paludarium`. Caches rebuild on first start.
-Reference photos are not in git (third-party images): `~/aquarium-saltwater-backup/referencias`.
-Art agents (corals, rock) use Opus 5.6 medium, alias `claude-agent/opus#medium`; others Sonnet.
+Reference photos are not in git (third-party images).
+Art agents (corals, rock) use Opus 5.6 medium; others Sonnet.
 
-- [ ] Centre pile reads as a face (tunnel mouths, sponge, grotto): move one opening in
-      `core/marine.py` CAVES and the sponge in `plants_marine.py`.
-- [ ] `core/marine.py` ROCKS: rounder outline for the big loose stone.
-- [ ] A long fish at the left tunnel mouth shows its tail outside the rock: rest deeper inside.
-- [ ] Look at cave entries, the "half out" pose, bubbles and ripples in motion, in a window.
-- [ ] Night, mist and dirty-glass screenshots with the new rock; update `docs/qa/saltwater.md`.
+- [x] Centre pile no longer reads as a face; rounder loose stone.
+- [x] Cave visits slide in head first, shrink and darken (`Fish.rim`, `Fish.recess`).
+- [x] Contact shadows on sand; feet and shells sunk into the bed.
+- [x] Hair-fine algae swaying behind the reef (`scenery/plants_marine_hair.py`).
+- [x] Blue tang (`tang` style) and red starfish (`star` kind and style).
+- [ ] Look at bubbles and ripples in motion, in a window.
 - [ ] Optional: PLANTS x `coral_branch` 310, `coral_soft` 841, `coral_plate` 565 (full growth
       then clears the cave margins).
-- [ ] Optional: rear reef and emersed plants with the 3D renderer.
+- [ ] Optional: emersed plants with the 3D renderer.
 
 Orchestrator: Opus 5.5. Agents run as OpenCode subagents, each owning one package (see `AGENTS.md`).
 Wave 1 used free models (stopped by the free-tier limit); since wave 2 every agent uses Sonnet 5.5 (medium).

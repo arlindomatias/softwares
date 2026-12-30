@@ -62,8 +62,10 @@ STYLES = {
     "firefish": reef.firefish,
     "reef_school": reef.cardinal,
     "cleaner": reef.cleaner,
+    "tang": reef.tang,
+    "star": reef.star,
 }
-CRAWLERS = ("snail", "crab", "frog")
+CRAWLERS = ("snail", "crab", "frog", "star")
 SCHOOL_STYLES = ("burst_glide", "pencil", "reef_school")     # follow a shared school path
 SELF_FEEDING = ("frog", "crab")               # find their own tiny prey (not fed from the tank)
 
@@ -309,7 +311,7 @@ class BehaviorSystem:
     def _make_valid(self, world: World, f: Fish) -> None:
         terrain = world.terrain
         x, y = f.pos.x, f.pos.y
-        if f.species.habitat != "water" or f.species.kind == "snail":
+        if f.species.habitat != "water" or f.species.kind in ("snail", "star"):
             # crawlers re-find their surface from wherever they are (a snail on the glass stays)
             if f.species.habitat != "water":
                 lo, hi = crawl.FROG_X if f.species.kind == "frog" else crawl.CRAB_LAND_X
@@ -520,7 +522,7 @@ class BehaviorSystem:
             for f, m in zip(self.fish, self.minds):
                 sp = f.species
                 if (f.hunger <= best_hunger or sp.grazer and not sp.bottom_dweller
-                        or sp.kind in ("snail", "frog", "crab")):
+                        or sp.kind in ("snail", "frog", "crab", "star")):
                     continue
                 if on_bottom != sp.bottom_dweller:
                     continue

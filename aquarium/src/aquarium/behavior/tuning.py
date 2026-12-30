@@ -14,7 +14,7 @@ from dataclasses import dataclass
 class Tuning:
     """Steering parameters for one species."""
 
-    style: str                    # burst_glide | cory | grazer | hover | shrimp | snail | betta | ram | pencil | crab | frog | clown | gramma | firefish | reef_school | cleaner
+    style: str                    # burst_glide | cory | grazer | hover | shrimp | snail | betta | ram | pencil | crab | frog | clown | gramma | firefish | reef_school | cleaner | tang | star
     school_seek: float = 1.0      # pull toward the shared school target
     align: float = 1.0            # match neighbours' heading
     cohere: float = 0.8           # pull toward the neighbour centroid
@@ -170,6 +170,14 @@ CLEANER_SHRIMP = Tuning(
     response=8.0, pulse_gain=1.0, rest_depth=0.9, look=0.5,
 )
 
+BLUE_TANG = Tuning(
+    style="tang", school_seek=0.0, align=0.0, cohere=0.0, sep=1.4, sep_r=1.4,
+    wander=0.3, wander_rate=0.5, response=2.6, pulse_gain=1.5,
+    rest_band=(0.05, 0.92), rest_depth=0.4, night_speed=0.2, look=0.9, feed_space=1.2,
+)
+
+RED_STARFISH = Tuning(style="star", response=1.0, look=0.3, wander=0.0)
+
 TROCHUS_SNAIL = Tuning(style="snail", response=2.0, look=0.5, wander=0.0)
 
 DEFAULT = Tuning(style="burst_glide")
@@ -197,4 +205,6 @@ TUNING: dict[str, Tuning] = {
     "banggai_cardinal": BANGGAI_CARDINAL,
     "cleaner_shrimp": CLEANER_SHRIMP,
     "trochus_snail": TROCHUS_SNAIL,
+    "blue_tang": BLUE_TANG,
+    "red_starfish": RED_STARFISH,
 }

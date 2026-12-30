@@ -461,8 +461,9 @@ def _foot_width(mask: np.ndarray) -> float:
     return (cols[-1] - cols[0]) / 2 + 3 if len(cols) else 8.0
 
 
-def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.Surface:
-    """All fixed colonies, back to front, with their shadows on rock, sand and on each other."""
+def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> tuple[pygame.Surface, pygame.Surface]:
+    """All fixed colonies, back to front, with their shadows on rock, sand and on each other;
+    and the colonies alone."""
     rock, sand = (_coverage(s) for s in _ground(world))
     pad = 40
     fall = np.zeros((C.HEIGHT + 2 * pad, C.WIDTH + 2 * pad), np.float32)    # on rock
@@ -511,7 +512,7 @@ def _paint_front(world: World, plan: list[tuple], art3d: list[tuple]) -> pygame.
     film[..., 3] = np.where(dark + keep < 0.035, 0, dark + keep)      # invisible, but costly to draw
     front = render.surface(film)
     front.blit(colonies, (0, 0))
-    return front
+    return front, colonies
 
 
 def _group_art(img: np.ndarray, ay: float, w: int, h: int) -> pygame.Surface:
@@ -572,7 +573,7 @@ def build(world: World) -> Module:
             rear.blit(art.depth(sheet, *_DEPTH[n]), (0, 0))
         rear.blit(keep, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
         surfaces["rear"] = rear
-        surfaces["front"] = _paint_front(world, plan, models[len(GROUPS):])
+        surfaces["front"], surfaces["cover"] = _paint_front(world, plan, models[len(GROUPS):])
         return {key: surf.convert_alpha() for key, surf in surfaces.items()}
 
     surfaces = cached_surfaces("plants_saltwater", world.seed, paint)
@@ -580,6 +581,8 @@ def build(world: World) -> Module:
     for tile, _ in front:
         tile.set_alpha(255, pygame.RLEACCEL)      # large clear and solid runs: cheaper to draw
     rock, sand = (s.convert_alpha() for s in _ground(world))
+    world.bare_rock = pygame.mask.from_surface(rock, 200)
+    world.bare_rock.erase(pygame.mask.from_surface(surfaces["cover"], 60), (0, 0))
     colonies = []
     for i, group in enumerate(GROUPS):
         amplitude = 3.5 if group.startswith("macroalgae") else 2.6 if group == "coral_soft" else 0.0

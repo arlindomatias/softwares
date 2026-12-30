@@ -81,6 +81,8 @@ LIFE: dict[str, LifeSpec] = {
     "banggai_cardinal": LifeSpec(1800, 300, (1, 2), 150, 25, 6),
     "cleaner_shrimp": LifeSpec(1000, 150),
     "trochus_snail": LifeSpec(1500, 180),
+    "blue_tang": LifeSpec(7000, 500),
+    "red_starfish": LifeSpec(2600, 300),
 }
 DEFAULT = LifeSpec(1500, 130)
 

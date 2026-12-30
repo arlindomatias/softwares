@@ -268,3 +268,24 @@ def test_contact_shadow_starts_at_the_foot():
     below = dark[20 + 50:]
     assert below[0] > 0.35 and below[0] == below.max()          # darkest where it touches the sand
     assert below[10:].max() < 0.1                               # and gone a few pixels further
+
+
+# ------------------------------------------------------------------ blue tang and starfish
+def test_blue_tang_tours_the_tank_and_the_starfish_stays_on_bare_rock():
+    from aquarium import scenery
+    w = marine()
+    scenery.build(w)
+    mod = behavior.build(w)
+    tang = next(f for f in w.fish if f.species.id == "blue_tang")
+    star = next(f for f in w.fish if f.species.id == "red_starfish")
+    xs, spots = [], []
+    for _ in range(60 * 60 * 4 // 3):
+        run(w, [mod], 1, dt=1 / 20)
+        xs.append(tang.pos.x)
+        spots.append(V(star.pos))
+        assert w.bare_rock.get_at((int(star.pos.x), int(star.pos.y)))
+        assert star.depth < min(f.depth for f in w.fish if f.species.kind == "fish") + 1e-6
+    assert max(xs) - min(xs) > 500.0
+    assert max(a.distance_to(b) for a, b in zip(spots, spots[1:])) < 1.0      # it never jumps
+    assert max(p.distance_to(spots[0]) for p in spots) > 10.0                 # but it does walk
+    assert_valid(w)

@@ -67,6 +67,8 @@ MARINE_USE: dict[str, dict] = {
                                   (("grotto",), "stay", 1000.0, (20, 60), True)],
                              night=("grotto",), startle=(("grotto", "tunnel"), 0.6)),
     "cleaner_shrimp": dict(per=[(("nest", "hole"), "stay", 450.0, (15, 45))]),
+    "blue_tang": dict(per=[(("grotto", "tunnel"), "stay", 420.0, (10, 35))],
+                      night=("grotto",), startle=(("grotto",), 0.8)),
     "trochus_snail": dict(per=[(("hole",), "stay", 900.0, (40, 120))], startle=(("hole",), 0.2)),
 }
 FIT = 0.85                  # share of the drawn half height that must pass a mouth radius (saltwater)
@@ -158,7 +160,7 @@ def reset(f: Fish, m: Mind, terrain=None) -> None:
 def _release(f: Fish, m: Mind) -> None:
     """Hand the animal back to its style after a visit."""
     style = m.tune.style
-    if style in ("snail", "crab", "frog", "grazer", "burst_glide", "pencil", "reef_school", "cleaner"):
+    if style in ("snail", "crab", "frog", "grazer", "burst_glide", "pencil", "reef_school", "cleaner", "tang"):
         m.mode = ""
         m.target = None
     elif style in ("betta", "hover", "ram", "cory", "clown", "gramma", "firefish"):
