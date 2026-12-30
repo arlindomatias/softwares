@@ -1,0 +1,10 @@
+id = "biomedical-core"
+version = 1
+title = "Biomedical Core"
+purpose = "Terms of medicine and the life sciences, for spelling only."
+source = "SPECIALIST Lexicon 2027 and MeSH 2027, U.S. National Library of Medicine, changed"
+license = "NLM terms, see NOTICE.txt of the release"
+attribution = "Words from the SPECIALIST NLP Tools, Lexicon release 2027, and from MeSH 2027. Courtesy of the U.S. National Library of Medicine, which does not endorse Nativefy. Selected and changed by Nativefy. Not the most current or complete NLM data. No warranty."
+kind = "words"
+format = 1
+min_app = "0.3.0"

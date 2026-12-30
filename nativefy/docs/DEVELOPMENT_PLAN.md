@@ -444,8 +444,19 @@ Evidence, 2026-12-30. [Design](RESOURCES.md).
 Depends on NAT-014, NAT-019.
 
 - [ ] Introduce seven profiles, Biomedical Core and discipline pack pipeline. Add reviewed packs incrementally.
+  - [x] Biomedical Core and the pipeline.
+  - [x] Publish the pack. The maintainer signed the catalog.
+  - [ ] Seven profiles.
+  - [ ] Discipline packs.
 - [ ] Measure terminology false alarms and memory before and after each pack.
 - [ ] **Acceptance** — Only enabled packs load. Every released dataset has provenance and a quality report.
+
+Biomedical Core, 2026-12-30. [Report](BIOMEDICAL_PACK.md).
+
+- 253,983 words from the SPECIALIST Lexicon and MeSH, with provenance, notice and a reproducible script.
+- Alerts in new abstracts fell from 11.5 to 2.6 per 1,000 words. Known misspellings found went from 98.8% to 97.9%.
+- Nativefy 0.3.0 used it on isolated GNOME and Plasma sessions. It takes about 10 MB of memory.
+- Open: a review of the word lists by a specialist.
 
 ### NAT-021 — Expand grammar and scientific rules
 
