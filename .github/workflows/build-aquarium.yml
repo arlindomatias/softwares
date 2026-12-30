@@ -33,7 +33,9 @@ jobs:
       - name: Build
         env:
           PYTHONPATH: src
-        run: pyinstaller --onefile --windowed --name Aquarium --paths src --collect-submodules aquarium --add-data "assets;assets" --add-data "cache;prebuilt" run.py
+        run: |
+          python tools/icon.py build/aquarium.ico
+          pyinstaller --onefile --windowed --name Aquarium --icon build/aquarium.ico --paths src --collect-submodules aquarium --add-data "assets;assets" --add-data "cache;prebuilt" run.py
       - name: Smoke test
         timeout-minutes: 5
         run: |
@@ -43,11 +45,50 @@ jobs:
             if (-not (Test-Path dist\preview-$tank.png)) { throw "no screenshot of $tank was written" }
           }
           if (Test-Path "$env:LOCALAPPDATA\Aquarium\cache\*saltwater*") { throw "the bundled artwork was not used" }
+      - name: Installer
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$(Get-Date -Format yyyy.MM.dd)" packaging\windows.iss
+          if ($LASTEXITCODE -ne 0) { throw "the installer was not built" }
+      - name: Test the installer
+        timeout-minutes: 5
+        run: |
+          function Setup($file) { (Start-Process $file -Wait -PassThru -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART").ExitCode }
+          $app = "$env:LOCALAPPDATA\Programs\Aquarium"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Aquarium.lnk"
+          $desktop = "$([Environment]::GetFolderPath('Desktop'))\Aquarium.lnk"
+          $listed = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{14E0C7D9-7E55-463B-B48D-574859F07A5D}_is1"
+          $code = Setup dist\Aquarium-Setup.exe
+          if ($code -ne 0) { throw "setup failed with exit code $code" }
+          foreach ($path in "$app\Aquarium.exe", $menu, $desktop, $listed) { if (-not (Test-Path $path)) { throw "missing after setup: $path" } }
+          Get-ItemProperty $listed | Format-List DisplayName, DisplayVersion, InstallLocation, DisplayIcon
+
+          # An open game must stop the setup, which would otherwise replace it before it saves.
+          $game = Start-Process "$app\Aquarium.exe" -PassThru -ArgumentList "--headless --seconds 100000"
+          $mutex = $null
+          foreach ($i in 1..60) { if ([Threading.Mutex]::TryOpenExisting("AquariumPaludarium", [ref]$mutex)) { break }; Start-Sleep 1 }
+          if ($null -eq $mutex) { throw "the open game was not detected" }
+          $mutex.Dispose()
+          $code = Setup dist\Aquarium-Setup.exe
+          Get-Process Aquarium | Stop-Process -Force
+          if ($code -eq 0) { throw "setup ran over an open game" }
+          Start-Sleep 3
+
+          # Over an older copy, then removal: the tanks stay.
+          $code = Setup dist\Aquarium-Setup.exe
+          if ($code -ne 0) { throw "second setup failed with exit code $code" }
+          $tank = "$env:LOCALAPPDATA\Aquarium\save\tank.json"
+          New-Item -Force -ItemType File $tank | Out-Null
+          $code = Setup "$app\unins000.exe"
+          if ($code -ne 0) { throw "uninstall failed with exit code $code" }
+          Start-Sleep 3
+          foreach ($path in "$app\Aquarium.exe", $menu, $desktop, $listed) { if (Test-Path $path) { throw "left behind: $path" } }
+          if (-not (Test-Path $tank)) { throw "the uninstaller deleted a tank" }
       - uses: actions/upload-artifact@v4
         with:
           name: Aquarium-windows
           path: |
             aquarium/dist/Aquarium.exe
+            aquarium/dist/Aquarium-Setup.exe
             aquarium/dist/preview-*.png
           if-no-files-found: error
 
