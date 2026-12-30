@@ -232,7 +232,7 @@ def _plan(world: World) -> list[tuple]:
         pygame.draw.polygon(rock, (255, 255, 255), poly)
     solid = pygame.mask.from_threshold(rock, (255, 255, 255), (1, 1, 1, 255))
     mouths = _mouths(world)
-    groups = [pygame.Rect(x - _SIZES[g][0] // 2, C.HEIGHT - 48 - _SIZES[g][1], *_SIZES[g])
+    groups = [pygame.Rect(_PLANNED.get(g, x) - _SIZES[g][0] // 2, C.HEIGHT - 48 - _SIZES[g][1], *_SIZES[g])
               for g, _, x, _, _ in marine.PLANTS]
     plan: list[tuple] = []
     placed: list[tuple[float, float, float]] = []
@@ -591,6 +591,8 @@ _GROUP_ART = {"macroalgae_a": ("algae_red", (156, 54, 76)), "macroalgae_b": ("al
               "coral_soft": ("leathers", (186, 156, 122)), "coral_garden": ("garden", (118, 106, 100))}
 _SIZES = {"macroalgae_a": (130, 104), "macroalgae_b": (124, 94), "coral_branch": (220, 260),
           "coral_plate": (260, 125), "coral_soft": (172, 182), "coral_garden": (170, 96)}
+# The fixed colonies were composed round these places; the groups later moved a little, off the caves.
+_PLANNED = {"coral_branch": 282, "coral_plate": 570, "coral_soft": 826}
 _DEPTH = ((0.52, 0.78, 3), (0.38, 0.92, 2), (0.26, 1.0, 1))   # haze, dark, blur per step
 
 

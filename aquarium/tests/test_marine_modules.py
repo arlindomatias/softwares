@@ -150,3 +150,25 @@ def test_marine_portraits_and_sprites_render():
         img = world.portrait(sp.id, 120, 80)
         assert img.get_width() > 0 and img.get_height() > 0
         assert pygame.mask.from_surface(img, 10).count() > 50, sp.id
+
+
+def test_full_grown_corals_leave_every_cave_open():
+    from aquarium import scenery
+    from aquarium.core import flora
+    from aquarium.scenery import plants_marine as P
+    world = World(tank_id="saltwater")                # the seed of the app: it shapes the corals
+    for plant in world.flora.plants.values():
+        plant.growth = flora.GROWTH_MAX
+    corals = [layer for layer in scenery.build(world).layers if isinstance(layer, P._Colonies)]
+    assert corals
+    screen = pygame.Surface((C.WIDTH, C.HEIGHT), pygame.SRCALPHA)
+    for t in range(0, 40, 2):                          # they sway
+        world.time = float(t)
+        screen.fill((0, 0, 0, 0))
+        for layer in corals:
+            layer.draw(screen, world)
+        for cave in world.terrain.caves:
+            for x, y, r in cave.mouths:
+                spots = [(round(x + dx * r), round(y + dy * r)) for dx in (-0.6, 0, 0.6) for dy in (-0.6, 0, 0.6)]
+                hidden = sum(screen.get_at(spot).a > 200 for spot in spots)
+                assert hidden <= 1, (cave.kind, x, y, hidden)
