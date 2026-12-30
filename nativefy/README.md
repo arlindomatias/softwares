@@ -27,7 +27,7 @@ Quick Review is a second view for outside text. It is a temporary buffer in memo
 - Review and settings keys are listed below.
 - Checking is local. It starts 400 ms after you stop typing.
 - Strict Offline Mode is on by default.
-- The Packs page of the settings can look for language packs and new versions. This happens only when you press its button. None is published yet.
+- The Packs page of the settings can look for language packs and new versions. This happens only when you press its button. [Biomedical Core](docs/BIOMEDICAL_PACK.md) is the first pack.
 - Theme, English variant, delay and reopening are settings.
 - Most findings are labelled Probable. You decide on each.
 - Fix all covers four proven rules and your own substitutions. It shows a preview first.

@@ -456,6 +456,8 @@ Biomedical Core, 2026-12-30. [Report](BIOMEDICAL_PACK.md).
 - 253,983 words from the SPECIALIST Lexicon and MeSH, with provenance, notice and a reproducible script.
 - Alerts in new abstracts fell from 11.5 to 2.6 per 1,000 words. Known misspellings found went from 98.8% to 97.9%.
 - Nativefy 0.3.0 used it on isolated GNOME and Plasma sessions. It takes about 10 MB of memory.
+- Published on 2026-12-30 as [nativefy-packs](https://github.com/arlindomatias/softwares/releases/tag/nativefy-packs). The signature matches the key in the program.
+- The installed 0.3.0 downloaded it from there through the Packs page on isolated GNOME and Plasma sessions. In Strict Offline Mode nothing was downloaded.
 - Open: a review of the word lists by a specialist.
 
 ### NAT-021 — Expand grammar and scientific rules
