@@ -21,6 +21,10 @@ The full specification is `landscape-pdf-reader-plan.md`. Read only the section 
 - Windows and Ubuntu packages are built by hand in `.github/workflows/landscape-pdf-reader-windows.yml`. The user installed 0.1.3 on Windows on 2026-12-30 and it worked.
 - Update this section when a milestone passes its exit test.
 
+## To implement later
+
+- Add an entry to **Menu** that opens the folder of the current PDF in the system file manager. This is B25 in `agent-tasks.md`.
+
 ## Stack
 
 - Language: Rust, in one Cargo workspace.

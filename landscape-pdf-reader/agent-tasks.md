@@ -127,7 +127,7 @@ One session does these tasks in order. Milestone 5 is on hold.
 
 ## Backlog
 
-Requested by the user. B1 to B15 were done on 2026-12-25, B17 to B22 on 2026-12-26. B23 and B24 were done on 2026-12-27. B16 was done on 2026-12-30: the user installed 0.1.3 on Windows and it worked.
+Requested by the user. B1 to B15 were done on 2026-12-25, B17 to B22 on 2026-12-26. B23 and B24 were done on 2026-12-27. B16 was done on 2026-12-30: the user installed 0.1.3 on Windows and it worked. B25 was requested on 2027-01-01 and is open.
 
 | ID | Role | Task | Done when |
 |---|---|---|---|
@@ -155,6 +155,7 @@ Requested by the user. B1 to B15 were done on 2026-12-25, B17 to B22 on 2026-12-
 | B22 | Desktop | Drag a document tab to change the order of the tabs. **Move Left** and **Move Right** in its menu do the same from the keyboard. Needs B21. | Tests cover a drag, `Escape`, the edge of a row that scrolls, and the menu. The order survives a restart |
 | B23 | Desktop | `Shift` with the mouse wheel scrolls faster, by a setting of its own. The default is 2. It replaces the setting of B7: the wheel alone keeps the normal speed. `Alt` with the wheel scrolls sideways instead. | A test covers both, a changed setting and a touchpad. `README.md` and **Shortcuts** list them |
 | B24 | Desktop | `F11` shows the reading window in full screen and leaves it again. `Escape` leaves it too, after it closes any open menu or cancels a drag. The Control Panel does not change. | A test covers both keys, and `Escape` with an open menu. `README.md` and **Shortcuts** list `F11` |
+| B25 | Desktop | Add **Open Folder** to **Menu**. It opens the folder of the current PDF in the system file manager, on Linux and Windows. It is disabled without a document. | A test covers the entry with a document and without one. `README.md` mentions it |
 
 ### New look of the panel
 
